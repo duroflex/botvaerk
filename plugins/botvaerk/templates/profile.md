@@ -49,5 +49,11 @@ Rules the architect applies (e.g. preferred image base, free and local only, dat
 ## Sensitive data
 What counts as sensitive here (used by the devsecops impact rating):
 
+## Operator steps (optional)
+Manual steps the owner must run after a merge. DevSecOps checks each change against this table and lists the steps that apply.
+| Changed files (pattern) | Step | Shell | Command | Success looks like |
+|---|---|---|---|---|
+| `<path/glob>` | `<what to do>` | `<PowerShell or Ubuntu/bash>` | `<exact command, absolute paths>` | `<expected output>` |
+
 ## Models and cost rules
 Model per tier (small, mid, top), paid APIs allowed or not, budget caps (turns per outcome, CI runs per day):

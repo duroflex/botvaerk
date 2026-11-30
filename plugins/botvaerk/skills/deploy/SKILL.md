@@ -48,6 +48,9 @@ Fix forward through Git, always:
 
 If the profile defines a rehearsed faster path, it is: move `release` back to the last good commit via the release workflow. Never push `release` by hand, and never use the controller's own rollback button (auto-sync undoes it).
 
+### After a merge or release
+List the operator steps the owner must run, as described in the devsecops skill, section "Operator steps after a merge".
+
 ### One-time setup
 The owner runs cluster commands and credential setup; the agent writes the exact commands and never runs them.
 
