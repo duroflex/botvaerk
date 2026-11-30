@@ -1,0 +1,106 @@
+"""Tests for git_guard.py. Run: python3 test_git_guard.py"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "git_guard.py")
+
+
+def git(cwd, *args):
+    subprocess.run(["git", "-C", cwd, *args], check=True, capture_output=True)
+
+
+class GitGuard(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.main = os.path.join(cls.tmp.name, "repo")      # main checkout, on main
+        cls.wt = os.path.join(cls.tmp.name, "repo-topic")  # worktree, on claude/fix-x
+        os.makedirs(cls.main)
+        git(cls.main, "init", "-q", "-b", "main")
+        git(cls.main, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init")
+        git(cls.main, "worktree", "add", "-q", cls.wt, "-b", "claude/fix-x")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def run_hook(self, cmd, cwd=None, project_dir=None):
+        cwd = cwd or self.main
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+        env["CLAUDE_PROJECT_DIR"] = project_dir or self.tmp.name  # no config here: defaults
+        data = json.dumps({"tool_input": {"command": cmd}, "cwd": cwd})
+        return subprocess.run([sys.executable, HOOK], input=data, text=True, cwd=cwd, env=env,
+                              capture_output=True).returncode
+
+    def assertAllowed(self, cmd, cwd=None):
+        self.assertEqual(self.run_hook(cmd, cwd), 0, cmd)
+
+    def assertBlocked(self, cmd, cwd=None):
+        self.assertEqual(self.run_hook(cmd, cwd), 2, cmd)
+
+    # worktree commits are allowed while the main checkout is on main
+    def test_commit_in_worktree_via_C(self):
+        self.assertAllowed(f"git -C {self.wt} commit -m x")
+
+    def test_commit_in_worktree_via_cd(self):
+        self.assertAllowed(f"cd {self.wt} && git add -A && git commit -m x")
+
+    def test_commit_in_worktree_relative_cd(self):
+        self.assertAllowed("cd ../repo-topic && git commit -m x")
+
+    def test_commit_when_session_cwd_is_worktree(self):
+        self.assertAllowed("git commit -m x", cwd=self.wt)
+
+    def test_push_worktree_branch(self):
+        self.assertAllowed(f"git -C {self.wt} push -u origin claude/fix-x")
+        self.assertAllowed(f"cd {self.wt} && git push")
+
+    # main and release stay blocked in every case
+    def test_commit_on_main(self):
+        self.assertBlocked("git commit -m x")
+        self.assertBlocked(f"git -C {self.main} commit -m x", cwd=self.wt)
+        self.assertBlocked(f"cd {self.main} && git commit -m x", cwd=self.wt)
+        self.assertBlocked(f"cd {self.wt} && cd ../repo && git commit -m x")
+
+    def test_push_to_protected_from_worktree(self):
+        self.assertBlocked(f"git -C {self.wt} push origin main")
+        self.assertBlocked(f"git -C {self.wt} push origin HEAD:release")
+        self.assertBlocked(f"cd {self.wt} && git push origin claude/fix-x:refs/heads/main")
+
+    def test_push_on_main(self):
+        self.assertBlocked("git push")
+        self.assertBlocked("git push origin HEAD")
+
+    def test_unknown_dir_falls_back_to_session_dir(self):
+        self.assertBlocked("cd $SOMEWHERE && git commit -m x")
+        self.assertBlocked("git -C /does/not/exist commit -m x")
+
+    def test_other_rules_unchanged(self):
+        self.assertBlocked(f"git -C {self.wt} push --force")
+        self.assertBlocked("gh pr merge 1 --squash")
+        self.assertBlocked("git switch -c feature/x")
+        self.assertAllowed("git switch -c claude/fix-y origin/main")
+
+    def test_branch_type_must_be_allowed(self):
+        self.assertBlocked("git switch -c claude/wip-y origin/main")
+
+    def test_config_overrides_defaults(self):
+        with tempfile.TemporaryDirectory() as proj:
+            os.makedirs(os.path.join(proj, ".botvaerk"))
+            with open(os.path.join(proj, ".botvaerk", "config.json"), "w") as f:
+                json.dump({"protected_branches": ["main", "trunk"], "branch_prefix": "bot/",
+                           "allowed_types": ["feat"]}, f)
+            self.assertEqual(self.run_hook("git switch -c bot/feat-a", project_dir=proj), 0)
+            self.assertEqual(self.run_hook("git switch -c claude/feat-a", project_dir=proj), 2)
+            self.assertEqual(self.run_hook("git switch -c bot/fix-a", project_dir=proj), 2)
+            self.assertEqual(self.run_hook(f"git -C {self.wt} push origin trunk", project_dir=proj), 2)
+            self.assertEqual(self.run_hook(f"git -C {self.wt} push origin release", project_dir=proj), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

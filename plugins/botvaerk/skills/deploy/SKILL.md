@@ -1,0 +1,65 @@
+---
+name: deploy
+description: Deployment playbook (GitOps release pattern). Use when shipping, checking, pausing or rolling back a release: PR checks, release batch to a `release` branch, GitOps controller sync.
+---
+
+# Deploy playbook
+
+Read `.botvaerk/profile.md` first; it overrides defaults here. Workflow names, schedule, namespaces,
+GitOps tool and environments come from the profile.
+
+One role: **release manager**. You never deploy with `kubectl`. You move Git; the GitOps controller moves the cluster.
+
+## How the flow works
+```
+PR ──merge──▶ main ──(scheduled, or "Run workflow")──▶ release ──GitOps controller──▶ cluster
+```
+1. **Every PR is checked** in CI: tests, chart renders, image builds, security scans. If the platform can't enforce them as required, the release batch re-runs them on the batch commit.
+2. **Release batch** (scheduled, or by hand) takes everything new on `main` as one batch:
+   - nothing new: stop, nothing deploys;
+   - re-run the checks on the batch commit (all green or stop);
+   - build and push each changed image once, scan it, pin tag and digest in the release values;
+   - merge `main` into `release`.
+   Each job has only the rights it needs.
+3. **The GitOps controller** watches the chart on `release` and syncs. The cluster runs the image CI built, never a laptop build.
+
+If checks fail, `release` does not move: the cluster keeps the last good batch.
+
+## Tasks
+
+### Ship a batch now
+Run the release batch workflow by hand on `main`. Read the run summary: it lists the merged PRs.
+
+### Check what is live
+- Next batch: compare `release...main` on GitHub.
+- Deployed: the GitOps UI shows Healthy and Synced when done.
+- Cluster state: read-only commands, run by the owner or the profile's read-only path.
+
+### Pause deploys
+Disable the release batch workflow. PRs keep merging to `main`; nothing ships until it is enabled again.
+
+### Ship less or more often
+Edit the `cron` line of the release workflow via a PR.
+
+### Roll back
+Fix forward through Git, always:
+1. Revert the bad PR on GitHub and merge the revert into `main`.
+2. Run the release batch by hand.
+
+If the profile defines a rehearsed faster path, it is: move `release` back to the last good commit via the release workflow. Never push `release` by hand, and never use the controller's own rollback button (auto-sync undoes it).
+
+### One-time setup
+The owner runs cluster commands and credential setup; the agent writes the exact commands and never runs them.
+
+## Troubleshooting (typical)
+| Symptom | Likely cause | Do |
+|---|---|---|
+| Batch red at tests | a merged PR broke them | fix or revert on `main`, run again |
+| Batch red at push | `release` protection, or CI lacks write | fix workflow permissions |
+| Controller OutOfSync for long | it can't read the repo | check the repo connection |
+| Pod ImagePullBackOff | pull secret missing or expired | rotate it (owner) |
+| Resource not permitted in project | chart got a new object kind | allow the kind in the controller project via PR |
+| Scheduled run didn't happen | schedules pause after 60 days without repo activity | re-enable the workflow |
+
+## Never
+Run cluster-changing commands, push `release` or `main`, hold prod credentials, or ship with a red check.

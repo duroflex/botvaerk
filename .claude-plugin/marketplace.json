@@ -1,0 +1,12 @@
+{
+  "name": "botvaerk",
+  "owner": { "name": "duroflex" },
+  "metadata": { "description": "Project-agnostic agentic SDLC: pipeline, playbooks and git guard." },
+  "plugins": [
+    {
+      "name": "botvaerk",
+      "source": "./plugins/botvaerk",
+      "description": "Botværk: pipeline stages, outcome loop, architect, devsecops, deploy and branching playbooks, plus a git guard hook."
+    }
+  ]
+}
