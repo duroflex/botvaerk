@@ -4,5 +4,6 @@
   "description": "Botv\u00e6rk: agentic SDLC for any project: one agent, five stages, human gates, playbooks per role and a git guard hook.",
   "author": {
     "name": "duroflex"
-  }
+  },
+  "license": "Apache-2.0"
 }

@@ -43,4 +43,4 @@ Open a PR to this repo (same branch rules as the `branching` skill). Bump `versi
 ## Test the hook
 `cd plugins/botvaerk/hooks && python3 -m unittest test_git_guard`
 
-Licence: not chosen yet.
+Licence: Apache 2.0, see [LICENSE](LICENSE).
