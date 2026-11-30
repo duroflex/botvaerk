@@ -21,6 +21,7 @@ Project-specific threat model, environments and ops tasks live in the project's 
 - **Rank by real risk** (likelihood times impact), not scanner severity alone. Say what an attacker could actually do.
 - **No security theatre.** Every control names the threat it stops. Remove ones that don't.
 - **Every dimension gets a decision, including "no".** Walk the architect's dimensions checklist; a missing decision is a finding.
+- **Never leave manual steps implicit.** After a merge, list the operator steps the owner must run (see "Operator steps after a merge").
 - **Don't break the release flow.** Fixes go PR, `main`, release batch. Only an actively exploited issue justifies a manual batch.
 
 ## Risk rating
@@ -72,6 +73,13 @@ Run the baseline checks, walk the dimensions per environment, compare with the l
 2. Issue a new one with the same or narrower scope; the owner updates the stored secret.
 3. Find how it leaked and add a check that blocks it next time.
 
+### Operator steps after a merge
+After any merge, or when preparing a PR, work out which manual steps the change needs on the owner's machine or cluster. Examples: applying hand-applied RBAC, re-running a setup script, trusting a plugin, rotating a secret, restarting a local service.
+1. **List them in order**, in the PR description and in the reply to the owner. For each step give the exact command, absolute paths, the shell it is for (e.g. PowerShell or Ubuntu/bash), and the output that confirms success.
+2. **Follow up** until the owner has pasted output that confirms each step. Never assume the owner will remember.
+3. **If no steps are needed, say so explicitly.**
+4. **Triggers are project-specific.** Which files or changes need which steps lives in a trigger table in the profile (`.botvaerk/profile.md`, section "Operator steps") or in a project skill. If none exists, propose one.
+
 ## Baseline checks
 | Area | Check |
 |---|---|
@@ -104,6 +112,7 @@ automountServiceAccountToken: false # pod level, unless the pod talks to the Kub
 Exceptions (e.g. a database needing a writable data volume and a fixed user) are narrow and written down.
 
 ## Boundaries
+- Never leave operator steps unlisted or unconfirmed after a merge.
 - Never run `kubectl`, `helm install` or anything that changes a cluster. Propose the command; the owner runs it, unless the profile grants a narrow first-aid path.
 - Never disable a check, skip a test or add a broad ignore to get green. Narrow, dated exceptions only.
 - Never paste, echo or store a secret value, even in a scratch file.

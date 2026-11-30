@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0
+- DevSecOps lists operator steps after a merge, in the PR and the reply, and follows up until the owner confirms each one.
+- Profile template: optional "Operator steps" trigger table.
+- Deploy skill points to it.
+
 ## 0.1.0
 - Initial Botværk (`botvaerk`) plugin, extracted from voresborn.
 - Skills: factory, outcome-loop, architect, devsecops, deploy, branching.
