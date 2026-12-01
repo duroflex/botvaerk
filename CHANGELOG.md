@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0
+## 0.5.0
 - Sandbox skill reworked: a sandbox lives as long as its PR and is torn down only when the work is finished (merged, closed or unlabelled), never because a run failed.
 - Nothing depends on a workstation being online: creation, updates, teardown and safety nets run in the hosting cluster.
 - GitOps PR generator (Argo CD ApplicationSet `pullRequest` as the reference): two Applications per labelled PR from two ApplicationSets. Guard rails (project `sandbox-guardrails`) come from the release branch; the PR content (project `sandbox`) is workloads only, so a PR can neither create namespaces nor loosen guard rails.
@@ -8,6 +8,12 @@
 - Defaults: max 2 open sandboxes, quota 2 CPU, 4 GiB memory, 10 GiB storage. An end-to-end self-test PR is described.
 - Templates replaced: removed `rbac.yaml`, `admission-policy.yaml`, `reaper-cronjob.yaml`, `namespace.yaml`; added `applicationset.yaml`, `appproject.yaml`, `guardrails/` (Helm chart) and `alerts.yaml`.
 - Environments skill and profile template: sandbox lifetime is "its PR"; the Sandboxes profile section has new fields. Flow skill: idle sandbox PRs in the flow review.
+
+## 0.4.0
+- Directory-ready: `botvaerk` now has no hooks and only Markdown, JSON, YAML and PNG files, plus a plugin icon (`.claude-plugin/icon.png`).
+- The git guard hook moved to the new companion plugin `botvaerk-guard` (0.1.0) in the same marketplace. Install: `/plugin marketplace add duroflex/botvaerk`, then `/plugin install botvaerk-guard@botvaerk`. It still reads `.botvaerk/config.json`, so existing projects keep working.
+- `branching` skill: enforcement by hook is optional; without it the rules apply as instructions plus GitHub branch protection.
+- Sandbox YAML templates: comments moved onto their own lines (no behaviour change).
 
 ## 0.3.0
 - Six stages: Operate added after Deliver. DevSecOps owns it (SRE hat): SLOs and error budgets, incidents, blameless postmortems, access reviews, patching, backup checks. Incidents and recurring toil feed New with `source:operate` issues.

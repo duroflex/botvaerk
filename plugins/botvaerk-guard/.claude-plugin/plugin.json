@@ -1,0 +1,9 @@
+{
+  "name": "botvaerk-guard",
+  "version": "0.1.0",
+  "description": "Git guard hook for Botværk: blocks commits/pushes to protected branches, plain --force, badly named branches and PR merges by agents.",
+  "author": {
+    "name": "duroflex"
+  },
+  "license": "Apache-2.0"
+}

@@ -1,7 +1,7 @@
 {
   "name": "botvaerk",
-  "version": "0.4.0",
-  "description": "Botv\u00e6rk: agentic SDLC for any project: one agent, six stages, human gates, playbooks per role and a git guard hook.",
+  "version": "0.5.0",
+  "description": "Botværk: agentic SDLC for any project: one agent, six stages, human gates and playbooks per role.",
   "author": {
     "name": "duroflex"
   },
