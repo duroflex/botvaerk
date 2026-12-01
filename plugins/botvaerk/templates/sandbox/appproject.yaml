@@ -1,0 +1,32 @@
+# The fence for all sandboxes. Sandboxes may only touch namespaces sbx-*, create only Namespaces at
+# cluster level, and use common workload kinds. No RBAC, no CRDs, no webhooks.
+# Placeholders: ${OWNER} ${REPO}.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: sandbox
+  namespace: argocd
+spec:
+  description: Throw-away sandboxes, one per labelled PR
+  sourceRepos:
+    - https://github.com/${OWNER}/${REPO}.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: "sbx-*"
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - { group: apps, kind: Deployment }
+    - { group: apps, kind: StatefulSet }
+    - { group: batch, kind: Job }
+    - { group: batch, kind: CronJob }
+    - { group: "", kind: Service }
+    - { group: "", kind: ConfigMap }
+    - { group: "", kind: Secret }
+    - { group: "", kind: PersistentVolumeClaim }
+    - { group: "", kind: ResourceQuota }
+    - { group: "", kind: LimitRange }
+    - { group: networking.k8s.io, kind: NetworkPolicy }
+    - { group: "", kind: ServiceAccount }
+    - { group: "", kind: Pod }

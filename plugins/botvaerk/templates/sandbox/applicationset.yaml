@@ -1,0 +1,57 @@
+# Botværk sandbox generator (Argo CD ApplicationSet). One Application per open PR that has the label
+# `sandbox`. When the PR is merged, closed or unlabelled, the Application and everything it made go away.
+# Placeholders: ${OWNER} ${REPO} (GitHub), ${TOKEN_SECRET} (Secret with a read-only token, key `token`,
+# in the argocd namespace), ${DEFAULT_BRANCH} (usually main). Flux or others have an equivalent.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: sandboxes
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - pullRequest:
+        github:
+          owner: ${OWNER}
+          repo: ${REPO}
+          tokenRef:
+            secretName: ${TOKEN_SECRET}
+            key: token
+          labels: [sandbox]
+        requeueAfterSeconds: 300
+  template:
+    metadata:
+      name: "sbx-{{.number}}"
+      finalizers:
+        - resources-finalizer.argocd.argoproj.io # deleting the Application deletes all it made
+    spec:
+      project: sandbox
+      sources:
+        # Guard rails come from the default branch, so a PR cannot loosen them.
+        - repoURL: https://github.com/${OWNER}/${REPO}.git
+          targetRevision: ${DEFAULT_BRANCH}
+          path: sandbox-guardrails # where you copied the guardrails/ chart
+          helm:
+            parameters:
+              - name: namespace
+                value: "sbx-{{.number}}"
+              - name: pr
+                value: "{{.number}}"
+        # The work itself, at the PR's latest commit.
+        - repoURL: https://github.com/${OWNER}/${REPO}.git
+          targetRevision: "{{.head_sha}}"
+          path: sandbox
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "sbx-{{.number}}"
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        retry:
+          limit: 5
+          backoff:
+            duration: 30s
+            factor: 2
+            maxDuration: 10m

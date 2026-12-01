@@ -1,0 +1,10 @@
+# Set by the ApplicationSet for each sandbox.
+namespace: sbx-0
+pr: "0"
+# Caps (defaults; the profile may change them).
+caps:
+  cpu: "2"
+  memory: 4Gi
+  storage: 10Gi
+  pods: "20"
+  pvcs: "5"

@@ -1,0 +1,5 @@
+# Tiny chart with the sandbox guard rails. Keep it on the default branch; the ApplicationSet reads it from there.
+apiVersion: v2
+name: sandbox-guardrails
+description: Namespace, quota, limits and network policies for one sandbox
+version: 0.1.0

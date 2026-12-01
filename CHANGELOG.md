@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+- Sandbox skill reworked: a sandbox lives as long as its PR and is torn down only when the work is finished (merged, closed or unlabelled), never because a run failed.
+- Nothing depends on a workstation being online: creation, updates, teardown and safety nets run in the hosting cluster.
+- GitOps PR generator (Argo CD ApplicationSet `pullRequest` as the reference): a multi-source Application per labelled PR, guard rails from the default branch, an AppProject fence.
+- Safety nets: the generator as source of truth, alerts for sandbox count and orphans, idle sandbox PRs listed in the flow review.
+- Defaults: max 2 open sandboxes, quota 2 CPU, 4 GiB memory, 10 GiB storage. An end-to-end self-test PR is described.
+- Templates replaced: removed `rbac.yaml`, `admission-policy.yaml`, `reaper-cronjob.yaml`, `namespace.yaml`; added `applicationset.yaml`, `appproject.yaml`, `guardrails/` (Helm chart) and `alerts.yaml`.
+- Environments skill and profile template: sandbox lifetime is "its PR"; the Sandboxes profile section has new fields. Flow skill: idle sandbox PRs in the flow review.
+
 ## 0.3.0
 - Six stages: Operate added after Deliver. DevSecOps owns it (SRE hat): SLOs and error budgets, incidents, blameless postmortems, access reviews, patching, backup checks. Incidents and recurring toil feed New with `source:operate` issues.
 - Factory: roles per stage, exit checklists, hand-over artifacts on the issue, gate comments (PASS, CONCERNS, FAIL, WAIVED), WIP limits, new labels (`stage:deliver`, `stage:operate`, `source:operate`), principles (one agent many hats, shift-left, Lean with Kanban, left to right only, owner gates). `stage:delivered` is replaced by `stage:deliver`.

@@ -31,7 +31,8 @@ Hat: **Flow manager**, the Lean and Kanban "agile manager". Stages: all. You loo
 1. **Collect numbers** (Small model): cycle time per stage and end to end, throughput, blocked time, FAIL and rework count, shift-left escapes, SLO status (from Operate).
 2. **Read them** (Top model): where does work wait? What repeats?
 3. **Pick ONE improvement** and file it as an issue: to Botværk if the fix is generic, to the project if specific. If an escape was found, the improvement is the missing check in the earliest stage.
-4. Post a short review comment: numbers, finding, the one improvement.
+4. List idle sandbox PRs (open, label `sandbox`, no commit for 7 days) and ask the owner: keep, or remove the label to tear it down.
+5. Post a short review comment: numbers, finding, the one improvement.
 
 ## Exit checklist items
 - Flow review: numbers collected, one improvement filed.
