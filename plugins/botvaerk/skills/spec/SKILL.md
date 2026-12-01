@@ -8,10 +8,10 @@ description: "Spec writer playbook for the Ready stage. Use when an issue has a 
 Read `.botvaerk/profile.md` first; it overrides defaults here.
 
 Stage: **Ready**. Hat: Spec writer, working with `ux`, `architect` and `compliance`.
-In: an issue with a chosen solution and a Discovery brief. Out: a **Spec** comment (template in `factory/references/artifacts.md`).
+In: an issue with an approved Problem & Premise Brief. Out: a **Spec** comment (template in `factory/references/artifacts.md`).
 
 ## Steps
-1. **Read the Discovery brief.** If the solution or risk flags are unclear, send it back to New.
+1. **Read the Problem & Premise Brief** and the issue, nothing else from New. Keep its non-goals in Out of scope and answer its shift-left flags in Non-functional. If it is not approved, or you would need to ask what New should have answered, send it back to New.
 2. **Write the user story:** who, what, why.
 3. **Write acceptance criteria.** Each one can be checked by a test or a run, with a clear pass or fail. No "fast" or "nice"; use numbers and examples.
 4. **Write out of scope.** What this issue will not do, so the PR stays small.

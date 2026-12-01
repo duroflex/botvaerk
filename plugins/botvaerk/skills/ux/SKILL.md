@@ -8,7 +8,7 @@ description: "UX playbook for Ready and Build. Use when work touches what a user
 Read `.botvaerk/profile.md` first; it overrides defaults here (tone and product rules are there).
 
 Stages: **Ready** (design the flow) and **Build** (check the result). Hat: UX.
-In: a Discovery brief or Spec. Out: **UX notes and a design sketch** inside the Spec, and a UX check line in the PR.
+In: a Problem & Premise Brief or Spec. Out: **UX notes and a design sketch** inside the Spec, and a UX check line in the PR.
 
 ## Steps in Ready
 1. **Know the user and the moment:** who, what they feel, what they want to do next.

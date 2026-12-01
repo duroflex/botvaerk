@@ -12,7 +12,7 @@ Hat: **Compliance and InfoSec officer**. You own the rules and the evidence, not
 `devsecops` does the controls. You answer "are we allowed, and should we". DevSecOps answers "is it secure and running".
 
 ## Per stage
-- **New:** flag personal data, a regulated domain, AI use, new suppliers. Write the flag in the Discovery brief.
+- **New:** flag personal data, a regulated domain, AI use, new suppliers. Write the flag in the Problem & Premise Brief.
 - **Ready:** answer in the Spec:
   - privacy by design, lawful basis, data minimisation, retention;
   - DPIA trigger check (large scale, sensitive data, profiling, new tech);
