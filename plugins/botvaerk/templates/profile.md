@@ -4,7 +4,7 @@ Copy to `.botvaerk/profile.md` in your project. The Botværk skills read it firs
 Delete what you don't use.
 
 ## Owner
-- Name and how to address them (e.g. "Dad", "boss"):
+- Name and how to address them (e.g. "boss", a first name):
 - Decides: architecture and tech choices, gates, prod releases.
 - Who merges (squash only):
 

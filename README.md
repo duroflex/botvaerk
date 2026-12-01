@@ -4,7 +4,6 @@ A Claude Code plugin marketplace with one plugin, `botvaerk`: a project-agnostic
 One agent runs six stages (New, Ready, Build, Validate, Deliver, Operate), loads a playbook per role, and
 asks the owner at the gates. Includes a git guard hook that enforces the branch strategy.
 
-Extracted from the voresborn repo.
 
 ## What is in `botvaerk`
 - Skills: `factory` (pipeline, with gate and artifact references), `outcome-loop`, `discovery`, `spec`, `ux`, `architect` (with ADR template and dimensions checklist), `compliance`, `devsecops` (Build security and Operate), `reviewer`, `qa`, `deploy`, `flow`, `branching`.
