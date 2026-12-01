@@ -8,7 +8,7 @@ asks the owner at the gates. Includes a git guard hook that enforces the branch 
 ## What is in `botvaerk`
 - Skills: `factory` (pipeline, with gate and artifact references), `outcome-loop`, `discovery`, `spec`, `ux`, `architect` (with ADR template and dimensions checklist), `compliance`, `devsecops` (Build security and Operate), `reviewer`, `qa`, `deploy`, `flow`, `branching`, `environments`, `sandbox` (per-PR throw-away environments with proven cleanup).
 - Hook: `git_guard.py` blocks commits on protected branches, pushes to them, plain `--force`, bad branch names and `gh pr merge`.
-- Templates: `plugins/botvaerk/templates/profile.md` and `config.json`; `plugins/botvaerk/templates/sandbox/` (PR generator, project fence, guard-rails chart and alerts for sandboxes).
+- Templates: `plugins/botvaerk/templates/profile.md` and `config.json`; `plugins/botvaerk/templates/sandbox/` (PR generator, project fence, guard-rails chart and alerts for sandboxes; copy the `guardrails/` folder into your repo and rename `Chart.yaml.example` to `Chart.yaml`).
 
 ## Install
 One step:

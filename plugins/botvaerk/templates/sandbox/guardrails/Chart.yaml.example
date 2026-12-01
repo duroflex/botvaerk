@@ -1,3 +1,4 @@
+# Copy this folder into your repo and rename this file to Chart.yaml.
 # Tiny chart with the sandbox guard rails. Keep it on the release branch; the guard-rails ApplicationSet reads it from there.
 apiVersion: v2
 name: sandbox-guardrails

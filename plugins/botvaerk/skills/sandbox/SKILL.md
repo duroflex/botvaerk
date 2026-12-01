@@ -12,6 +12,7 @@ A sandbox is a small, named place with hard limits. **It lives as long as its PR
 the work iterates, and it is removed when the work is finished. You **prove** it is gone.
 Templates (plain YAML, copy into your own GitOps repo) are in `templates/sandbox/`:
 `applicationset.yaml`, `appproject.yaml`, `guardrails/` (a tiny Helm chart) and `alerts.yaml`.
+Copy the `guardrails/` folder into your repo and rename `Chart.yaml.example` to `Chart.yaml`.
 
 ## Rules
 - **Lifetime is the PR.** New commits from any role on the PR branch update the sandbox. That is the iteration loop.
