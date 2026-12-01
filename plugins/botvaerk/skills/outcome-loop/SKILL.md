@@ -22,7 +22,7 @@ by hand unless the profile says otherwise.
 
 ## 2. Each turn
 1. **Read state from GitHub only:** the outcome issue, sub-issues, PRs and CI. Not from memory.
-2. **Pick** the next unblocked sub-issue, the one closest to "done when".
+2. **Pick** the next unblocked sub-issue, the one closest to "done when". Respect the WIP limits in the profile and the `factory` skill (default New 3, Ready 3, Build 2, Validate 1, Deliver 1): finish before you start. An incident pre-empts the outcome.
 3. **Load the stage playbook** and do that stage's work. Code goes to a sub-agent.
 4. **Prove it:** tests, a real run, numbers. Put the evidence on the sub-issue.
 5. **Check:** a fresh agent (not the worker) judges the result against the sub-issue's criteria.
@@ -41,12 +41,12 @@ Evidence: <test output / numbers / screenshots>
 Open: <questions, risks, "considered and not done">
 Next: <what the next stage must do first>
 ```
-Then change the `stage:` label. Where the stage has a gate, only after the owner says yes. The next
+Post the gate comment (`factory/references/gate.md`), then change the `stage:` label only on PASS (or WAIVED by the owner). Where the stage has an owner gate, also only after the owner says yes. FAIL goes back to the stage that owns the fix. The artifact for the stage (`factory/references/artifacts.md`) goes on the issue first. The next
 stage starts in a fresh context and reads only the issue and its links. If that isn't enough, fix the
 hand-off; don't guess.
 
 ## 4. Ask the owner (decision card) when
-- A stage gate is reached: solution pick, spec approval, merge, accept, prod release.
+- An owner gate is reached: solution pick, spec approval, merge, prod release.
 - Any architecture or tech choice, or a "considered and not done" call (`architect` skill).
 - Anything that costs money or can't be undone (prod, deletes, messages sent outside).
 - Low confidence: an ambiguous requirement, the spec and reality disagree, or a guess about legal or personal-data questions.

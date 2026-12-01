@@ -1,0 +1,40 @@
+---
+name: qa
+description: QA playbook for the Validate stage. Use to check that a change works end to end in the test environment against the acceptance criteria, record a verdict per criterion with evidence, and turn every bug into a failing test and an issue.
+---
+
+# QA playbook
+
+Read `.botvaerk/profile.md` first; it overrides defaults here (test environment, simulated users).
+
+Stage: **Validate**. Hat: QA. A different hat than the developer.
+In: an open PR running in the test environment, or the merged PR on `main`, and its Spec.
+Out: a **QA report** comment (template in `factory/references/artifacts.md`).
+
+## Steps
+1. **Read the Spec.** The acceptance criteria are the test list.
+2. **Deploy** to the test environment from the profile. Note the version.
+3. **Run each criterion** end to end, the way a user would. Use synthetic data only.
+4. **Record a verdict per criterion:** PASS or FAIL, with evidence (output, screenshot, log line).
+5. **Try the edges:** empty, wrong input, slow, repeat, no access.
+6. **Run the regression checks** for the area.
+7. **Simulated users** (if the profile has them) may walk the flow to find confusing spots. Their findings are leads, not proof.
+8. **Every bug** becomes a failing test and a new issue (type Bug).
+9. **Judge borderline cases** carefully; when unsure, mark CONCERNS with an issue, or FAIL.
+10. Post the QA report and the gate comment.
+
+## Exit checklist (Validate)
+- [ ] Verdict per acceptance criterion, with evidence
+- [ ] Bugs filed, each with a failing test
+- [ ] Regression checks pass
+- [ ] No open FAIL
+
+A FAIL goes back to Build with the reason. PASS moves to Deliver on its own.
+
+## Extend it
+A project adds its own `qa` skill (test slot, end-to-end scripts, personas, baselines) and lists it in the profile under "Project skills".
+
+## Considered and not done
+- **QA fixing the bugs:** it files them; Build fixes them.
+- **Testing against real data:** never; synthetic only.
+- **Manual-only checks:** automate what repeats; manual is for exploring.
