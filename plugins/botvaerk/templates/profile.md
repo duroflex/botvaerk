@@ -46,7 +46,7 @@ Rules every answer or UI text must follow.
 | Env | Where | GitOps tool | Deploy trigger | Stability target | Data | Notes |
 |---|---|---|---|---|---|---|
 | local | | | | best effort | synthetic or own | |
-| sandbox | | | | none, deleted after use | synthetic only | |
+| sandbox | | | | none, lives as long as its PR | synthetic only | |
 | test | | | | may break, reset | synthetic only | |
 | staging | | | | 99% monthly | synthetic or anonymised | |
 | prod | | | | SLO (e.g. 99.5% monthly) | real | |
@@ -57,13 +57,16 @@ Release workflow name and schedule:
 Branches: protected (default main, release), prefix (default claude/). Mirror them in `.botvaerk/config.json`.
 
 ## Sandboxes (optional)
-Throw-away environments (`sandbox` skill). Templates are in `templates/sandbox/`.
+Per-PR environments that live as long as the PR (`sandbox` skill). Templates are in `templates/sandbox/`.
 - Enabled: yes / no (if no, say why)
+- Generator (default: Argo CD ApplicationSet `pullRequest`; or the Flux or other equivalent):
+- Token secret name (read-only GitHub token for the generator):
+- Caps (defaults: 2 CPU, 4 GiB memory, 10 GiB storage per sandbox):
+- Max open sandboxes (default 2):
+- Guard-rails chart path and release branch:
 - Tech: namespace per sandbox (default) / vcluster (needs its own ADR: link)
-- Caps (defaults: 1 sandbox at a time, 2 h lifetime, 2 CPU, 4 GiB memory, 10 GiB storage):
-- Reaper image (project choice, pinned by digest, ADR link):
 - Where they run (cluster, which environment tier hosts them):
-- RBAC, admission policy and reaper applied by whom, and when:
+- AppProject, ApplicationSet and alerts applied by whom, and when:
 
 ## Decisions (ADRs)
 Directory (default `docs/adr/`):

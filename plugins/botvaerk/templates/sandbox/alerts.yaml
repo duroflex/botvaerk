@@ -1,0 +1,31 @@
+# Prometheus alert rules for sandboxes (the `groups:` block of a PrometheusRule or a rules file).
+# They run in the cluster, so they work when no workstation is online. Needs kube-state-metrics.
+# Namespace labels as metric labels (label_botvaerk_dev_sandbox) need KSM to allow the label, e.g.
+# --metric-labels-allowlist=namespaces=[botvaerk.dev/sandbox]. Otherwise use the kube_namespace_created variant.
+groups:
+  - name: botvaerk-sandbox
+    rules:
+      - alert: SandboxCountHigh
+        # More sandboxes than the cap (default 2). Change 2 to the profile's "max open".
+        expr: count(kube_namespace_labels{label_botvaerk_dev_sandbox="true"}) > 2
+        # Without the label metric: count(kube_namespace_created{namespace=~"sbx-.*"}) > 2
+        for: 10m
+        labels:
+          severity: ticket # never page for sandboxes
+        annotations:
+          summary: "More than the allowed number of sandboxes are open"
+      - alert: SandboxOrphan
+        # A sandbox namespace older than 1 h with no Argo Application. Each sandbox has two apps, sbx-<n> and
+        # sbx-<n>-guardrails; the rule maps both names to the namespace sbx-<n>.
+        # Needs the Argo Application as a metric: either Argo's own `argocd_app_info` (labels: name),
+        # or kube-state-metrics customResourceState for kind Application. If neither is available,
+        # drop this rule and rely on SandboxCountHigh, and say so in the profile.
+        expr: |
+          (time() - kube_namespace_created{namespace=~"sbx-.*"} > 3600)
+          unless on (namespace)
+          label_replace(argocd_app_info{name=~"sbx-[0-9]+(-guardrails)?"}, "namespace", "$1", "name", "(sbx-[0-9]+)(-guardrails)?")
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Sandbox namespace {{ $labels.namespace }} has no Argo Application"

@@ -11,7 +11,7 @@ Read `.botvaerk/profile.md` first. It lists the tiers the project has, and it ov
 | Tier | Purpose | Stability target (default) | Changes how | Data |
 |---|---|---|---|---|
 | local | owner's dev machine or cluster | best effort | anything, by owner or agent | synthetic, or the owner's own |
-| sandbox | throw-away experiments | none, deleted after use | agent, within caps | synthetic only |
+| sandbox | throw-away experiments | none, lives as long as its PR | agent, within caps | synthetic only |
 | test | shared slot(s) to validate a PR | may break and be reset; usable when needed | test workflow | synthetic only |
 | staging | prod-like rehearsal of release candidates | 99% monthly; fixed within 1 working day | release candidates only, same pipeline as prod | synthetic or anonymised, never real personal data |
 | prod | real users | SLO, e.g. 99.5% monthly, with an error budget | owner-authorised release only | real; full compliance rules |

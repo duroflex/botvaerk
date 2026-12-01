@@ -1,0 +1,105 @@
+# Botværk sandbox generators (two Argo CD ApplicationSets, same PR generator). For each open PR with the
+# label `sandbox` they make TWO Applications, so a PR can neither create namespaces nor loosen guard rails:
+#   sbx-<n>-guardrails  project sandbox-guardrails: Namespace, quota, limits, network policies,
+#                       from ${RELEASE_BRANCH} (the branch that ships), never from the PR.
+#   sbx-<n>             project sandbox: the PR's `sandbox/` path at its head commit, workloads only.
+#                       It does not create the namespace; it retries until the guard rails have.
+# When the PR is merged, closed or unlabelled, both Applications and everything they made go away.
+# Placeholders: ${OWNER} ${REPO} (GitHub), ${TOKEN_SECRET} (Secret with a read-only token, key `token`,
+# in the argocd namespace), ${RELEASE_BRANCH} (e.g. release). Flux or others have an equivalent.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: sandbox-guardrails
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - pullRequest:
+        github:
+          owner: ${OWNER}
+          repo: ${REPO}
+          tokenRef:
+            secretName: ${TOKEN_SECRET}
+            key: token
+          labels: [sandbox]
+        requeueAfterSeconds: 300
+  template:
+    metadata:
+      name: "sbx-{{.number}}-guardrails"
+      finalizers:
+        - resources-finalizer.argocd.argoproj.io # deleting the Application deletes all it made
+    spec:
+      project: sandbox-guardrails
+      source:
+        repoURL: https://github.com/${OWNER}/${REPO}.git
+        targetRevision: ${RELEASE_BRANCH}
+        path: ${GUARDRAILS_PATH} # where you copied the guardrails/ chart
+        helm:
+          parameters:
+            - name: namespace
+              value: "sbx-{{.number}}"
+            - name: pr
+              value: "{{.number}}"
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "sbx-{{.number}}"
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        retry:
+          limit: 5
+          backoff:
+            duration: 30s
+            factor: 2
+            maxDuration: 10m
+        syncOptions:
+          - CreateNamespace=false
+---
+# The work itself. CreateNamespace=false: it retries (generously) until the guard rails made the namespace.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: sandbox-workloads
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - pullRequest:
+        github:
+          owner: ${OWNER}
+          repo: ${REPO}
+          tokenRef:
+            secretName: ${TOKEN_SECRET}
+            key: token
+          labels: [sandbox]
+        requeueAfterSeconds: 300
+  template:
+    metadata:
+      name: "sbx-{{.number}}"
+      finalizers:
+        - resources-finalizer.argocd.argoproj.io # deleting the Application deletes all it made
+    spec:
+      project: sandbox
+      source:
+        repoURL: https://github.com/${OWNER}/${REPO}.git
+        targetRevision: "{{.head_sha}}"
+        path: sandbox
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "sbx-{{.number}}"
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        retry:
+          limit: 20
+          backoff:
+            duration: 30s
+            factor: 2
+            maxDuration: 10m
+        syncOptions:
+          - CreateNamespace=false

@@ -1,0 +1,79 @@
+# Guard rails for one sandbox: Namespace, quota, limits, default-deny and an allow for same-namespace and DNS.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespace }}
+  labels:
+    botvaerk.dev/sandbox: "true"
+    botvaerk.dev/pr: {{ .Values.pr | quote }}
+    pod-security.kubernetes.io/enforce: restricted # pods must run non-root, no privilege escalation
+---
+# Hard ceiling for everything in the sandbox together.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: sandbox-quota
+  namespace: {{ .Values.namespace }}
+spec:
+  hard:
+    requests.cpu: {{ .Values.caps.cpu | quote }}
+    limits.cpu: {{ .Values.caps.cpu | quote }}
+    requests.memory: {{ .Values.caps.memory }}
+    limits.memory: {{ .Values.caps.memory }}
+    requests.storage: {{ .Values.caps.storage }}
+    persistentvolumeclaims: {{ .Values.caps.pvcs | quote }}
+    pods: {{ .Values.caps.pods | quote }}
+    services.loadbalancers: "0"
+    services.nodeports: "0" # nothing is exposed outside the cluster
+---
+# Defaults, so pods without their own sizes still fit under the quota.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: sandbox-limits
+  namespace: {{ .Values.namespace }}
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+      default:
+        cpu: 500m
+        memory: 512Mi
+      max:
+        cpu: "1"
+        memory: 2Gi
+---
+# Nothing in, nothing out by default.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: {{ .Values.namespace }}
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+---
+# Pods may talk to each other and to cluster DNS, nothing else.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-same-namespace-and-dns
+  namespace: {{ .Values.namespace }}
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector: {}
+  egress:
+    - to:
+        - podSelector: {}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }

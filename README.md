@@ -6,8 +6,8 @@ asks the owner at the gates. The guard plugin enforces the branch strategy with 
 
 
 ## What is in `botvaerk`
-- Skills: `factory` (pipeline, with gate and artifact references), `outcome-loop`, `discovery`, `spec`, `ux`, `architect` (with ADR template and dimensions checklist), `compliance`, `devsecops` (Build security and Operate), `reviewer`, `qa`, `deploy`, `flow`, `branching`, `environments`, `sandbox` (throw-away environments with proven cleanup).
-- Templates: `plugins/botvaerk/templates/profile.md` and `config.json` (guard config); `plugins/botvaerk/templates/sandbox/` (RBAC, admission policy, namespace guard rails and reaper for sandboxes).
+- Skills: `factory` (pipeline, with gate and artifact references), `outcome-loop`, `discovery`, `spec`, `ux`, `architect` (with ADR template and dimensions checklist), `compliance`, `devsecops` (Build security and Operate), `reviewer`, `qa`, `deploy`, `flow`, `branching`, `environments`, `sandbox` (per-PR throw-away environments with proven cleanup).
+- Templates: `plugins/botvaerk/templates/profile.md` and `config.json`; `plugins/botvaerk/templates/sandbox/` (PR generator, project fence, guard-rails chart and alerts for sandboxes; copy the `guardrails/` folder into your repo and rename `Chart.yaml.example` to `Chart.yaml`).
 
 ## What is in `botvaerk-guard`
 - Hook: `git_guard.py` blocks commits on protected branches, pushes to them, plain `--force`, bad branch names and `gh pr merge`.
