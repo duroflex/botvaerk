@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.6.4
+- Plugin directory: `branching` skill avoids the words fetch, install and pull next to commands (download-and-run lint still matched).
+
 ## 0.6.3
 - Plugin directory: `branching` skill states the worktree steps and the CI check setup in words (no git one-liners, no link to the remote workflow) to clear the download-and-run warning.
 

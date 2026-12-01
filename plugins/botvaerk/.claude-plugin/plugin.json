@@ -1,6 +1,6 @@
 {
   "name": "botvaerk",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "description": "Botværk: agentic SDLC for any project: one agent, six stages, human gates and playbooks per role.",
   "author": {
     "name": "duroflex"
