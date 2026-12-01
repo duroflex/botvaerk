@@ -10,7 +10,7 @@ asks the owner at the gates. The guard plugin enforces the branch strategy with 
 - Templates: `plugins/botvaerk/templates/profile.md` and `config.json`; `examples/sandbox/` (PR generator, project fence, guard-rails chart and alerts for sandboxes; kept outside the plugin folder so the plugin stays directory-clean; copy the `guardrails/` folder into your repo).
 
 ## What is in `botvaerk-guard`
-- CI check: `.github/workflows/branch-policy.yml` is a reusable workflow with the same branch rule (see the `branching` skill for how to call it and set the ruleset).
+- CI check: `.github/workflows/branch-policy.yml` is a reusable workflow with the same branch rule (see `docs/branch-policy-setup.md` for how to call it and set the ruleset).
 - Hook: `git_guard.py` blocks commits on protected branches, pushes to them, plain `--force`, bad branch names and `gh pr merge`.
 - Optional. Without it the branch rules in the `branching` skill still apply as instructions, backed by GitHub branch protection.
 - Projects that already use `.botvaerk/config.json` keep working: the guard reads the same file.

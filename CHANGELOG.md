@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.6.2
+- Plugin directory fix: the CI check and ruleset setup (remote reusable workflow, `gh api` heredoc, test script command) moved from the `branching` skill to `docs/branch-policy-setup.md` at the repo root; the skill links to it.
+
 ## 0.6.1
 - Plugin directory fixes: sandbox Kubernetes templates moved out of the plugin to `examples/sandbox/` (the Helm `Chart.yaml` and the ApplicationSet token reference were refused inside a plugin); the skill and profile link to them. Branching skill states git steps in words and points to the README for installing `botvaerk-guard`. Skill descriptions are quoted YAML.
 

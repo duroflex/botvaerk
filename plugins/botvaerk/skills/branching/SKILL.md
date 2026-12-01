@@ -39,49 +39,8 @@ fresh main ──▶ claude/<type>-<issue>-<topic> ──PR (checks green)──
 
 The hook is optional: install the `botvaerk-guard` plugin from the Botværk marketplace (see the Botværk README). It reads optional `.botvaerk/config.json` (`protected_branches`, `branch_prefix`, `allowed_types`, `require_issue_types`; see `templates/config.json`). Without it the rules above still apply as instructions, backed by the CI check and rulesets. If the platform can't enforce rulesets, the owner merging only green PRs is the real guard.
 
-## Use the CI check
-Add `.github/workflows/branch-policy.yml` to your project. Pin by commit SHA, not by tag or branch:
-```yaml
-name: branch policy
-on:
-  pull_request:
-    types: [opened, edited, reopened, synchronize]
-permissions: {}
-jobs:
-  branch-policy:
-    permissions:
-      contents: read
-    uses: duroflex/botvaerk/.github/workflows/branch-policy.yml@<commit sha>
-    # optional: with: { prefix: "claude/", types: "feat,fix,chore,docs,eval,sec", require_issue_types: "feat,fix" }
-```
-The status check is named "branch policy" (the job name; some setups show it as "branch-policy / branch policy"; copy the exact name from a PR before you set the ruleset). Dependabot branches pass. The logic is in `.github/scripts/branch_policy.sh`; run its tests with `bash .github/scripts/test_branch_policy.sh`.
-
-## One-time ruleset (owner)
-For repos whose plan allows rulesets (public repos on Free do). Run once as a repo admin, after the check has run on one PR so the name exists. Replace `OWNER/REPO`:
-```bash
-gh api -X POST repos/OWNER/REPO/rulesets --input - <<'JSON'
-{
-  "name": "branch policy",
-  "target": "branch",
-  "enforcement": "active",
-  "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
-  "rules": [
-    { "type": "deletion" },
-    { "type": "non_fast_forward" },
-    { "type": "pull_request", "parameters": {
-        "required_approving_review_count": 0,
-        "dismiss_stale_reviews_on_push": false,
-        "require_code_owner_review": false,
-        "require_last_push_approval": false,
-        "required_review_thread_resolution": false,
-        "allowed_merge_methods": ["squash"] } },
-    { "type": "required_status_checks", "parameters": {
-        "strict_required_status_checks_policy": true,
-        "required_status_checks": [ { "context": "branch policy" } ] } }
-  ]
-}
-JSON
-```
+## Set up the CI check and ruleset
+The owner adds the reusable `branch-policy.yml` workflow (pinned by commit SHA, not by tag or branch) and, where the plan allows, a one-time ruleset that requires it. The steps are in [docs/branch-policy-setup.md](https://github.com/duroflex/botvaerk/blob/main/docs/branch-policy-setup.md) in the Botværk repo. The status check is named "branch policy"; Dependabot branches pass.
 
 ## One-time platform settings (owner)
 - Pull Requests: allow only squash merging; delete head branches automatically.
