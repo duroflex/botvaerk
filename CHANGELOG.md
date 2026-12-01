@@ -1,6 +1,12 @@
 # Changelog
 
 ## 0.3.0
+- Six stages: Operate added after Deliver. DevSecOps owns it (SRE hat): SLOs and error budgets, incidents, blameless postmortems, access reviews, patching, backup checks. Incidents and recurring toil feed New with `source:operate` issues.
+- Factory: roles per stage, exit checklists, hand-over artifacts on the issue, gate comments (PASS, CONCERNS, FAIL, WAIVED), WIP limits, new labels (`stage:deliver`, `stage:operate`, `source:operate`), principles (one agent many hats, shift-left, Lean with Kanban, left to right only, owner gates). `stage:delivered` is replaced by `stage:deliver`.
+- Factory references: `gate.md` and `artifacts.md`.
+- New skills: discovery, spec, ux, compliance, flow, reviewer, qa.
+- Deploy ends with a Release note and Ops hand-over; outcome-loop respects gates and WIP limits; architect also works in Ready.
+- Profile template: Operate gate, WIP limits, Compliance regimes, project skill slots for the new roles.
 - New `environments` skill: tiers (local, sandbox, test, staging, prod) with stability targets, data rules, parity, promotion by image digest and alerting.
 - Profile template: environments table gains "Stability target" and "Data" columns and a "not yet" line.
 

@@ -1,0 +1,27 @@
+# Gate comment
+
+A gate is a comment on the issue. The issue moves to the next `stage:` label only after a PASS
+(or a WAIVED by the owner). The checker is a different hat than the author.
+
+## Format
+```
+### Gate: <From> → <To>  (#<issue>)
+Verdict: PASS | CONCERNS | FAIL | WAIVED
+Checked by: <hat>  (author was: <hat>)
+- [x] <exit checklist item> (evidence: <link or output>)
+- [ ] <item not met> (why)
+Concerns / follow-ups: #<issue> ...
+Waiver: <reason>, approved by the owner on <date>   (WAIVED only)
+```
+
+## Verdicts
+- **PASS:** every exit checklist item is met, with evidence. The issue moves on. Where the profile names an owner gate, the owner still says yes.
+- **CONCERNS:** the items are met, but there are small open points. It may move on only if each concern has its own follow-up issue, and none touches security, compliance or personal data.
+- **FAIL:** an item is not met. The issue goes back to the stage that owns the fix, with the reason. Stop the line: do not start new work in that stage until it is handled.
+- **WAIVED:** an item is knowingly skipped. Only the owner can waive. The reason and the date go in the comment. A waiver for security, compliance or personal data needs a follow-up issue with a date.
+
+## Rules
+- One gate comment per move. Never edit an old one; post a new one.
+- Evidence is a link or pasted output, not "looks fine".
+- Never mark an item `[x]` that was not checked.
+- A gate defect found later (an escape) is logged by the Flow manager, and the check is added to the earliest stage that could have caught it.

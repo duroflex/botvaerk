@@ -25,6 +25,16 @@ PR ──merge──▶ main ──(scheduled, or "Run workflow")──▶ relea
 
 If checks fail, `release` does not move: the cluster keeps the last good batch.
 
+## Deliver ends with a hand-over
+Deliver is not done when the batch is green. Before the issue leaves Deliver, post on the issue:
+- **Release note:** what changed, for whom, and the one-step rollback.
+- **Ops hand-over:** what to watch, the SLO, the runbook link, and which data and compliance records were updated (`compliance` skill).
+Templates: `factory/references/artifacts.md`.
+
+**Deliver exit checklist:** release note written; rollback step named; ops hand-over complete; records updated; the owner authorised the release; live and healthy.
+
+**Deliver to Operate gate:** post a gate comment (`factory/references/gate.md`). It passes on PASS alone, no owner step. Then the issue closes and `devsecops` takes over in Operate (watch, SLOs, incidents).
+
 ## Tasks
 
 ### Ship a batch now

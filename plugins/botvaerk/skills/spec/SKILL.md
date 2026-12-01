@@ -1,0 +1,41 @@
+---
+name: spec
+description: Spec writer playbook for the Ready stage. Use when an issue has a chosen solution and needs a spec: user story, testable acceptance criteria, out of scope, non-functional needs and a test plan, before any code.
+---
+
+# Spec playbook
+
+Read `.botvaerk/profile.md` first; it overrides defaults here.
+
+Stage: **Ready**. Hat: Spec writer, working with `ux`, `architect` and `compliance`.
+In: an issue with a chosen solution and a Discovery brief. Out: a **Spec** comment (template in `factory/references/artifacts.md`).
+
+## Steps
+1. **Read the Discovery brief.** If the solution or risk flags are unclear, send it back to New.
+2. **Write the user story:** who, what, why.
+3. **Write acceptance criteria.** Each one can be checked by a test or a run, with a clear pass or fail. No "fast" or "nice"; use numbers and examples.
+4. **Write out of scope.** What this issue will not do, so the PR stays small.
+5. **Add non-functional needs:** security, privacy, compliance, ops and SLO, performance. Ask `devsecops` and `compliance` for theirs. Every dimension gets an answer, even "none, because...".
+6. **Write the test plan:** what is tested, at which level, with which data (synthetic only).
+7. **Add UX notes and a design sketch** (`ux` skill) for user-facing work.
+8. **Check size.** If it cannot be one small PR, split it into issues.
+9. **New tech?** Hand the question to `architect`; link the ADR in the spec.
+10. Post the Spec and ask the owner to approve.
+
+## Exit checklist (Definition of Ready)
+- [ ] User story
+- [ ] Acceptance criteria, each testable
+- [ ] Out of scope
+- [ ] Non-functional needs answered (security, privacy, compliance, ops and SLO)
+- [ ] Test plan
+- [ ] UX notes and sketch, if user-facing
+- [ ] ADR link, if new tech
+- [ ] Small enough for one PR
+
+## Extend it
+A project adds its own `spec` skill (spec style, extra sections, domain rules) and lists it in the profile under "Project skills".
+
+## Considered and not done
+- **Writing the plan and code steps:** that is the Build plan. The spec says what and why, not how.
+- **Specs committed as files:** they go stale; the issue is the record.
+- **Story points:** no estimate ceremony. Size is "one small PR or split".

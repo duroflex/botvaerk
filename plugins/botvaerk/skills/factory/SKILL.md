@@ -1,73 +1,106 @@
 ---
 name: factory
-description: The software factory pipeline (New, Ready, Build, Validate, Deliver). Use when planning how work moves from idea to shipped, picking the next stage or role, choosing a model for a task, or when asked how the factory works.
+description: The software factory pipeline (New, Ready, Build, Validate, Deliver, Operate). Use when planning how work moves from idea to shipped and running, picking the next stage, role or gate, choosing a model for a task, setting WIP limits, or when asked how the factory works.
 ---
 
 # Software factory pipeline
 
-How work moves from idea to shipped. **One agent runs every stage** and switches role by loading that
-stage's playbook. No multi-agent setup.
+How work moves from idea to shipped and running. **One agent runs every stage** and switches hat by
+loading that stage's playbook. No multi-agent setup.
 
-Read `.botvaerk/profile.md` first; it overrides defaults here (owner, merger, areas, gates, environments).
+Read `.botvaerk/profile.md` first; it overrides defaults here (owner, merger, areas, gates, WIP limits, environments).
+
+## Principles
+- **One agent, many hats.** A gate is checked by a different hat than the author. The pre-merge review is done by a fresh sub-agent.
+- **Shift left.** Security, compliance and privacy, testability, UX and operability questions are raised in New, answered in Ready, checked in Build. Finding one first in Validate or Operate is a process defect: the Flow manager (`flow` skill) logs it and adds the missing check to the earliest stage.
+- **Lean with Kanban.** Pull, not push. WIP limits per stage. Explicit policies (the exit checklists). Visible flow with `stage:` labels (a GitHub Project board is optional). Stop the line on FAIL. Measure cycle time. Improve a little, often (kaizen). No sprints.
+- **Left to right only.** An issue moves to the next `stage:` label only after a PASS gate comment ([gate.md](references/gate.md)). FAIL sends it back to the stage that owns the fix, with the reason.
+- **Owner gates** (default, the profile can change them): New to Ready (the owner picks the solution), Ready to Build (the owner approves the spec), Build to Validate (the owner merges), Deliver (the owner authorises each prod release). Validate to Deliver and Deliver to Operate pass on PASS alone.
 
 ## Ground rules
-- **The owner's gates:** architecture and tech choices need the owner; only the merger in the profile merges (squash); one task = one PR (`branching` skill).
-- **Model per role and task:** see [Models](#models).
-- **Code** runs in sub-agents. Set the model on each one.
+- **Architecture and tech choices need the owner;** only the merger in the profile merges (squash); one task = one PR (`branching` skill).
+- **Code** runs in sub-agents. Set the model on each one ([Models](#models)).
 - **"Considered and not done"** is a decision too: record it with the reason (ADR or PR).
 - **Simulated users** (personas in the profile, optional) are used only in New and Validate. They never write code or review.
 
 ## Work tracking: GitHub only
 No other tracker. **One GitHub Issue = one work item = one PR** (PR says `Closes #N`).
 Every issue gets: a clear title (what changes, for whom), the GitHub issue **Type** field (Feature, Bug or Task; not a label),
-one `area:<name>` label (areas are in the profile), its `stage:<new|ready|build|validate|delivered>` label,
-and, if part of an outcome, a sub-issue link to its `outcome` issue. PRs get the same `area:` label,
+one `area:<name>` label (areas are in the profile), and its `stage:` label.
+If part of an outcome, it links as a sub-issue to its `outcome` issue. PRs get the same `area:` label,
 `Closes #N`, and a branch named `claude/<type>-<issue>-<topic>` (`branching` skill).
 
+**Hand-over artifacts** live on the issue as a headed comment (templates in [artifacts.md](references/artifacts.md)).
+ADRs stay files. Nothing else is committed for hand-over.
+
+## Labels
+- `stage:new`, `stage:ready`, `stage:build`, `stage:validate`, `stage:deliver`, `stage:operate`
+- `blocked` (with the reason in a comment)
+- `source:operate` (a new issue born from an incident, alert or toil)
+
+## WIP limits
+Defaults, the profile overrides: New 3, Ready 3, Build 2, Validate 1, Deliver 1.
+Operate has no limit, but incidents pre-empt everything. Finish before you start: pull new work only when a stage is under its limit.
+
 ## Stages
-New → Ready → Build → Validate → Deliver
+New → Ready → Build → Validate → Deliver → Operate
 
 ### 1. New: problem and solution discovery
-- **Role:** TODO `discovery` playbook (project-specific, see profile).
+- **Roles:** Researcher (is the problem real, with evidence), Product owner (value; picks the solution with the owner). Shift-left: Compliance flags personal data, a regulated domain or AI use; DevSecOps flags ops and security risk.
 - **In:** an idea, pain point or assumption, as an issue labelled `stage:new`.
-- **Does:** checks the problem is real for the user, then tests solution ideas (value, willingness to pay).
-- **Out:** notes, and a chosen solution summarised on the issue.
+- **Does:** `discovery` skill. Checks the problem is real for the user, then tests solution ideas (value, willingness to pay).
+- **Hand-over:** Discovery brief.
+- **Exit checklist:** problem and evidence written; users named; 2 or more options compared; one chosen; early risk flags listed (security, privacy, compliance, ops, AI).
 - **Gate:** the owner agrees the problem is worth solving and picks the solution.
 
 ### 2. Ready: specced, ready for work
-- **Role:** TODO `spec` playbook.
+- **Roles:** Spec writer, UX, Architect, Compliance.
 - **In:** an issue with a chosen solution.
-- **Does:** writes the spec on the issue: user story, acceptance criteria, out of scope, and the questions Build must answer (UX, architecture, security, data).
-- **Out:** issue labelled `stage:ready`, small enough for one PR.
+- **Does:** `spec` and `ux` skills, plus `architect` and `compliance` for the questions they own.
+- **Hand-over:** Spec.
+- **Exit checklist (Definition of Ready):** user story; acceptance criteria that can be tested; out of scope; non-functional needs (security, privacy, compliance, ops and SLO); test plan; UX notes; design sketch if needed; ADR link for any new tech; small enough for one PR.
 - **Gate:** the owner approves the spec.
 
 ### 3. Build: make it, and prove it meets the bar
-- **Roles:** UX (TODO), `architect`, `devsecops`, reviewer (TODO).
+- **Roles:** Developer (sub-agent), Architect (plan check), DevSecOps (security check in the pipeline), Compliance (check against the spec), Reviewer (a fresh agent).
 - **In:** a `stage:ready` issue.
 - **Does:**
   1. *Plan:* a short plan on the issue (files, tests, risks). Architect checks it; any new component or tech gets an ADR and the owner's decision first.
-  2. *UX:* for user-facing work, check wording and flow against the spec and the profile's tone rules.
-  3. *Code:* a sub-agent on `claude/<type>-<issue>-<topic>`. Tests first: a bug fix starts with a failing test.
-  4. *Prove it:* run build, tests and lint, and paste the output in the PR. A green build alone is not proof; run the real thing where possible.
-  5. *Review:* a fresh agent (not the author) reviews the diff against the spec: bugs, security, personal data, the dimensions checklist incl. "considered and not done". Findings are advisory; the author fixes or explains each one.
-- **Out:** one small PR (`Closes #N`), CI green, review findings answered, label `stage:build`.
+  2. *Code:* a sub-agent on `claude/<type>-<issue>-<topic>`. Tests first: a bug fix starts with a failing test.
+  3. *Prove it:* run build, tests and lint, and paste the output in the PR. A green build alone is not proof; run the real thing where possible.
+  4. *Check:* `devsecops` security check, `compliance` check against the spec, UX check for user-facing work.
+  5. *Review:* `reviewer` skill, a fresh agent.
+- **Hand-over:** the PR, with plan, proof (pasted output) and review answers.
+- **Exit checklist (Definition of Done):** CI green; proof pasted; every acceptance criterion has a test or a run; security and compliance checks done; review findings answered; docs and ADR updated; operator steps listed.
 - **Gate:** the merger squash-merges, or not.
 
 ### 4. Validate: works end to end in test
-- **Role:** TODO `qa` playbook, with the simulated users if the profile has any.
+- **Roles:** QA, simulated users (if the profile has them).
 - **In:** an open PR (a test environment runs its head) or the merged PR on `main`.
-- **Does:** deploys to the test environment (profile), runs end-to-end checks of the acceptance criteria, records evidence (output, screenshots) on the issue. Every bug found becomes a failing test and a new issue.
-- **Out:** pass/fail per acceptance criterion on the issue, label `stage:validate`.
-- **Gate:** the owner accepts the feature.
+- **Does:** `qa` skill. Runs the acceptance criteria end to end in the test environment (profile) and records evidence. Every bug found becomes a failing test and a new issue.
+- **Hand-over:** QA report.
+- **Exit checklist:** a verdict per acceptance criterion with evidence; bugs filed; regression checks pass; no open FAIL.
+- **Gate:** passes on PASS. A FAIL goes back to Build.
 
 ### 5. Deliver: to prod, safely
-- **Roles:** `deploy` + `devsecops`.
+- **Role:** Release manager (`deploy` skill), with `devsecops` and `compliance` records.
 - **In:** validated work on `main`.
-- **Does:** the release batch moves `release`; the GitOps controller syncs. The agent prepares the release but holds no prod credentials. Rollback is one rehearsed step. Each incident adds a regression test.
-- **Out:** live in prod, issue closed, label `stage:delivered`.
-- **Gate:** the owner authorises each prod release and runs any cluster command.
+- **Does:** the release batch moves `release`; the GitOps controller syncs. The agent prepares the release but holds no prod credentials. Rollback is one rehearsed step.
+- **Hand-over:** Release note, rollback step, and Ops hand-over (what to watch, SLO, runbook link, data and compliance records updated).
+- **Exit checklist:** release note written; rollback step named; ops hand-over complete; records updated; the owner authorised the release; live and healthy.
+- **Gate:** the owner authorises each prod release and runs any cluster command. The issue closes when the Deliver to Operate gate passes.
+
+### 6. Operate: run it, learn from it
+- **Role:** DevSecOps in the SRE hat; Compliance for breach handling and access reviews.
+- **In:** a delivered release and its Ops hand-over.
+- **Does:** watches, alerts, incidents, SLOs and error budgets, blameless postmortems, access reviews, patching, backup checks. Operate works on its own issues (`stage:operate`). Every incident, and every recurring alert or toil, becomes a new `stage:new` issue labelled `source:operate`. Each incident adds a regression test.
+- **Hand-over:** Incident report or postmortem; SLO review.
+- **Exit checklist (per incident):** service restored; timeline written; cause and contributing factors named; regression test added; follow-up issues filed with `source:operate`.
+- **Gate:** none to leave. The loop closes by feeding New.
 
 Stages or gates the project does not use are listed in the profile.
+
+Where each stage runs (local, sandbox, test, staging, prod) and what stability each tier promises: `environments` skill.
 
 ## Models
 One rule: pick by the kind of task, not by role.
@@ -81,23 +114,33 @@ Start on the cheapest that fits. Step up one level when the task is ambiguous or
 |---|---|---|
 | Discovery (New) | Top | none |
 | Spec (Ready) | Top | none |
+| UX | Top | none |
 | Architect | Top | none |
-| DevSecOps | Mid (CI and chart work); Small for watching | Top for an unclear failure, a security trade-off, or anything that can't be undone |
+| Compliance | Top | none |
+| Flow manager | Small to collect the numbers | Top for the review conclusion |
+| DevSecOps (Build) | Mid (CI and chart work); Small for watching | Top for an unclear failure, a security trade-off, or anything that can't be undone |
 | Build (code) | Mid | Top when the spec is unclear or after 2 failed attempts |
 | Reviewer | Top for the review before merge | Mid is enough for a tiny docs-only PR |
 | QA (Validate) | Small to run tests and read results; Mid to compare with the baseline and write evidence | Top to judge pass/fail when borderline |
 | Deliver (deploy) | Small to watch the batch and the controller; Mid for release steps | Top for rollback decisions |
+| Operate (SRE) | Small to watch; Mid for routine fixes | Top for incidents and postmortems |
 
 ## Outcome loop
 For an owner-given outcome the agent loops through the stages alone and asks the owner only when a decision is uncertain. See the `outcome-loop` skill.
 
 ## Considered and not done
-- **Several agents, one per role:** more setup and hand-off loss; one agent switching playbooks is enough.
+- **Several agents, one per role:** more setup and hand-off loss; one agent switching hats is enough.
 - **Another tracker:** a second source of truth drifts; GitHub issues only.
 - **Auto-merge:** the merger stays human. Revisit when checks are enforced and trusted.
+- **Sprints and estimates:** Kanban pull with WIP limits gives flow without ceremony.
+- **Committing hand-over documents:** they go stale in the repo; the issue is the record. Only ADRs are files.
 
 ## Sources
 - Anthropic, [The AI-native SDLC playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook): each stage commits an artifact the next reads; human gates; tiered prod autonomy; rehearsed rollback.
+- [BMAD method](https://docs.bmad-method.org/): role chain, and the QA gate verdicts PASS, CONCERNS, FAIL, WAIVED.
+- [GitHub Spec Kit](https://github.github.com/spec-kit/): spec, then plan, then tasks, then code.
+- [Kanban Guide](https://kanban.university/kanban-guide/): pull, WIP limits, explicit policies, flow metrics.
+- Google [SRE book](https://sre.google/sre-book/table-of-contents/): SLOs, error budgets, blameless postmortems.
+- Shift-left (DevSecOps): find security and quality problems at the earliest stage.
 - pstack ([deep dive](https://flaviocopes.com/pstack), [playbooks as factories](https://alexop.dev/posts/pstack-playbooks-as-factories/)): one playbook per job, proof over green builds, separate verifier.
 - Outcome loops: [Yuval Yeret](https://yuvalyeret.com/blog/ai-agent-completion-goals-aim-at-outcomes/), [loop-driven development](https://ai-checker.webcoda.com.au/articles/loop-driven-development-claude-code-loops-goals-2026), [Ralph loop](https://leanware.co/insights/ralph-wiggum-ai-coding): state in git and issues, separate checker, turn caps, escalate on judgment calls.
-- [GitHub Spec Kit](https://github.github.com/spec-kit/): spec, then plan, then tasks, then code.
