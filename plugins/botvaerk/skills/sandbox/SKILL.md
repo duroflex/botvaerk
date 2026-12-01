@@ -69,6 +69,8 @@ Two Argo AppProjects, one per Application:
 2. Wait for the Application to be Synced and Healthy (read-only checks).
 3. Test.
 4. Push fixes (any role). Repeat from step 2.
+   - If a push seems ignored, the Application is probably stuck behind a failing sync: Argo keeps retrying the **original** commit of a failed sync. It sees the new push but does not use it until the retries end (limit 5 with backoff up to 10 min is about 25 min) or someone clicks Terminate in the Argo UI. `retry.refresh: true` does not change this. So give the sandbox work app a low retry limit (for example limit 2, backoff 1m, factor 2, max 3m) and keep Terminate as the fallback; the guard-rails app keeps its longer retry. Ask the operator to click Terminate; the agent never does.
+   - Read-only cluster checks: avoid jsonpath with inner quotes or escaped dots; use `-o custom-columns=` instead.
 5. When the work is finished: merge or close the PR, or remove the label.
 6. Verify it is gone, then post the proof.
 
