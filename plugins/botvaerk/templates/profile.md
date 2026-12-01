@@ -26,11 +26,15 @@ Personas for New and Validate. One line each: who they are, what they care about
 Rules every answer or UI text must follow.
 
 ## Environments
-| Env | Where | GitOps tool | Deploy trigger | Notes |
-|---|---|---|---|---|
-| local | | | | |
-| test | | | | |
-| prod | | | | |
+| Env | Where | GitOps tool | Deploy trigger | Stability target | Data | Notes |
+|---|---|---|---|---|---|---|
+| local | | | | best effort | synthetic or own | |
+| sandbox | | | | none, deleted after use | synthetic only | |
+| test | | | | may break, reset | synthetic only | |
+| staging | | | | 99% monthly | synthetic or anonymised | |
+| prod | | | | SLO (e.g. 99.5% monthly) | real | |
+
+Tiers not yet built ("not yet", with the reason; see the `environments` skill):
 
 Release workflow name and schedule:
 Branches: protected (default main, release), prefix (default claude/). Mirror them in `.botvaerk/config.json`.

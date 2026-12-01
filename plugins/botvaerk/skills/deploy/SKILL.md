@@ -66,3 +66,5 @@ The owner runs cluster commands and credential setup; the agent writes the exact
 
 ## Never
 Run cluster-changing commands, push `release` or `main`, hold prod credentials, or ship with a red check.
+
+Tiers, stability targets and the promotion path: see the `environments` skill.

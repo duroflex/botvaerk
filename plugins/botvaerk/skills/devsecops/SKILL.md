@@ -123,3 +123,5 @@ Exceptions (e.g. a database needing a writable data volume and a fixed user) are
 - Never disable a check, skip a test or add a broad ignore to get green. Narrow, dated exceptions only.
 - Never paste, echo or store a secret value, even in a scratch file.
 - Never test against production data or real personal data. Use synthetic data.
+
+Tier targets, data rules and who owns tier health: see the `environments` skill.
