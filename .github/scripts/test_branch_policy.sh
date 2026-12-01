@@ -31,5 +31,8 @@ t 1 "claude/feat-7-x" "Mentions #7 only"
 t 0 "bot/feat-a" "" PREFIX=bot/ TYPES=feat REQUIRE_ISSUE_TYPES=
 t 1 "bot/feat-a" "" PREFIX=bot/ TYPES=feat REQUIRE_ISSUE_TYPES=feat
 t 1 "bot/fix-1-a" "Closes #1" PREFIX=bot/ TYPES=feat
+# The workflow carries an inline copy of branch_policy.sh; it must match exactly.
+inline=$(python3 -c 'import yaml,sys;w=yaml.safe_load(open("../workflows/branch-policy.yml"));print(w["jobs"]["branch-policy"]["steps"][-1]["run"],end="")')
+if [ "$inline" = "$(cat ./branch_policy.sh)" ]; then pass=$((pass+1)); else bad=$((bad+1)); echo "FAIL: workflow inline copy differs from branch_policy.sh"; fi
 echo "passed $pass, failed $bad"
 [ "$bad" = 0 ]
