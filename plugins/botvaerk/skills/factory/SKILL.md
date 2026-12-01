@@ -100,6 +100,8 @@ New → Ready → Build → Validate → Deliver → Operate
 
 Stages or gates the project does not use are listed in the profile.
 
+Where each stage runs (local, sandbox, test, staging, prod) and what stability each tier promises: `environments` skill.
+
 ## Models
 One rule: pick by the kind of task, not by role.
 - **Small model (low effort) watches:** polling, reading logs and CI, status checks, copying results.
