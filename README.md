@@ -79,9 +79,6 @@ Or in the project's `.claude/settings.json`:
 
 Every generic skill reads `.botvaerk/profile.md` first; it overrides the defaults.
 
-## Author
-Built by a software architect with 15+ years in development and 7+ in engineering leadership, including security, compliance (ISAE 3000) and incident management for enterprise products.
-
 ## Improve it
 Open a PR to this repo (same branch rules as the `branching` skill). Bump `version` in the changed plugin's `.claude-plugin/plugin.json` and add an entry to `CHANGELOG.md`. Keep skills short and generic: project facts belong in a profile.
 
