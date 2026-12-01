@@ -14,12 +14,12 @@ fresh main ──▶ claude/<type>-<issue>-<topic> ──PR (checks green)──
 ```
 
 ## Rules
-1. **One task = one branch = one PR.** Start from a fresh `main`: fetch `origin/main`, then create the branch from it.
+1. **One task = one branch = one PR.** Start from the latest remote `main` and create the branch from it.
 2. **Names:** `claude/<type>-<issue>-<topic>`, lowercase, naming the GitHub issue the work closes, e.g. `claude/feat-57-split-parser`. No issue (small chores): `claude/<type>-<topic>`. Types: `feat`, `fix`, `chore`, `docs`, `eval`, `sec`. Never keep a tool-assigned name; push to a proper name before opening the PR. Dependabot keeps `dependabot/...`.
-3. **Short-lived:** hours, not days. Before opening or updating a PR, fetch `origin/main` and rebase onto it (or merge, if the branch is shared).
+3. **Short-lived:** hours, not days. Before opening or updating a PR, bring it up to date with the latest remote `main` by rebasing (or merging, if the branch is shared).
 4. **Small:** over about 400 changed lines (excluding generated files), split it.
 5. **Never** push to `main` or `release`, never plain `--force` (only `--force-with-lease` on your own branch), never merge a PR. **Only the merger in the profile merges**, always with **squash**.
-6. **Parallel agents** each use their own git worktree, in a sibling folder named `<repo>-<topic>` on its own `claude/<type>-<topic>` branch from `origin/main`, never two agents in one folder. Point each git command at that worktree's folder; the hook reads the branch of that worktree. Remove the worktree after merge.
+6. **Parallel agents** each use their own git worktree, in a sibling folder named `<repo>-<topic>` on its own `claude/<type>-<topic>` branch made from the latest remote `main`, never two agents in one folder. Point each git command at that worktree's folder; the hook reads the branch of that worktree. Remove the worktree after merge.
 7. **After merge** the branch is deleted. Follow-up work is a new branch from fresh `main`.
 
 ## Who owns what
@@ -37,12 +37,12 @@ fresh main ──▶ claude/<type>-<issue>-<topic> ──PR (checks green)──
 | Reviewer | checks name, one issue, `Closes #N`, size on every PR | every PR |
 | Merger | merges only green PRs, always squash | every PR |
 
-The hook is optional: install the `botvaerk-guard` plugin from the Botværk marketplace (see the Botværk README). It reads optional `.botvaerk/config.json` (`protected_branches`, `branch_prefix`, `allowed_types`, `require_issue_types`; see `templates/config.json`). Without it the rules above still apply as instructions, backed by the CI check and rulesets. If the platform can't enforce rulesets, the owner merging only green PRs is the real guard.
+The hook is optional and lives in the separate `botvaerk-guard` plugin; the Botværk README explains how to add it. It reads optional `.botvaerk/config.json` (`protected_branches`, `branch_prefix`, `allowed_types`, `require_issue_types`; see `templates/config.json`). Without it the rules above still apply as instructions, backed by the CI check and rulesets. If the platform can't enforce rulesets, the owner merging only green PRs is the real guard.
 
 ## Set up the CI check and ruleset
 The owner adds the branch policy check to the project's CI and, where the plan allows, a one-time ruleset that requires it. The setup steps are in `docs/branch-policy-setup.md` in the Botværk repository. The status check is named "branch policy"; Dependabot branches pass.
 
 ## One-time platform settings (owner)
-- Pull Requests: allow only squash merging; delete head branches automatically.
+- PR settings: allow only squash merging; delete head branches automatically.
 - Rule for `main`: require a PR, require the status checks, require up-to-date branches, block force pushes, no bypass.
 - Rule for `release`: only the release workflow may push; block force pushes.
