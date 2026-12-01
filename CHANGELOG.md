@@ -3,7 +3,7 @@
 ## 0.4.0
 - Sandbox skill reworked: a sandbox lives as long as its PR and is torn down only when the work is finished (merged, closed or unlabelled), never because a run failed.
 - Nothing depends on a workstation being online: creation, updates, teardown and safety nets run in the hosting cluster.
-- GitOps PR generator (Argo CD ApplicationSet `pullRequest` as the reference): a multi-source Application per labelled PR, guard rails from the default branch, an AppProject fence.
+- GitOps PR generator (Argo CD ApplicationSet `pullRequest` as the reference): two Applications per labelled PR from two ApplicationSets. Guard rails (project `sandbox-guardrails`) come from the release branch; the PR content (project `sandbox`) is workloads only, so a PR can neither create namespaces nor loosen guard rails.
 - Safety nets: the generator as source of truth, alerts for sandbox count and orphans, idle sandbox PRs listed in the flow review.
 - Defaults: max 2 open sandboxes, quota 2 CPU, 4 GiB memory, 10 GiB storage. An end-to-end self-test PR is described.
 - Templates replaced: removed `rbac.yaml`, `admission-policy.yaml`, `reaper-cronjob.yaml`, `namespace.yaml`; added `applicationset.yaml`, `appproject.yaml`, `guardrails/` (Helm chart) and `alerts.yaml`.

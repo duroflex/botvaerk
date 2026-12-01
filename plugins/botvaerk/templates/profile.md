@@ -63,7 +63,7 @@ Per-PR environments that live as long as the PR (`sandbox` skill). Templates are
 - Token secret name (read-only GitHub token for the generator):
 - Caps (defaults: 2 CPU, 4 GiB memory, 10 GiB storage per sandbox):
 - Max open sandboxes (default 2):
-- Guard-rails chart path (default branch):
+- Guard-rails chart path and release branch:
 - Tech: namespace per sandbox (default) / vcluster (needs its own ADR: link)
 - Where they run (cluster, which environment tier hosts them):
 - AppProject, ApplicationSet and alerts applied by whom, and when:

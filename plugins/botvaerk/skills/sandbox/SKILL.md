@@ -33,23 +33,22 @@ The reference is Argo CD, using the ApplicationSet `pullRequest` generator (part
 component and no new image). Flux or other GitOps tools can do the same with their own equivalent.
 
 1. Someone adds the label `sandbox` to a PR. The PR branch contains a `sandbox/` path (a kustomization or a small Helm wrapper) that lists **only the parts this work needs**, for example a values file for the project chart.
-2. The ApplicationSet (`applicationset.yaml`) polls GitHub every 5 minutes and creates one Application `sbx-<pr>` for each open PR with the label. The Application has two sources:
-   - **Guard rails** from the **default branch**, never from the PR, so a PR cannot loosen them: the `guardrails/` chart renders the Namespace `sbx-<pr>`, ResourceQuota, LimitRange and network policies. The Namespace is a real manifest, so pruning deletes it.
-   - **The PR's `sandbox/` path** at the PR head commit.
+2. Two ApplicationSets (`applicationset.yaml`) use the same generator. They poll GitHub every 5 minutes and make two Applications for each open PR with the label:
+   - `sbx-<pr>-guardrails` (project `sandbox-guardrails`): the `guardrails/` chart renders the Namespace, ResourceQuota, LimitRange and network policies. It comes from the **release branch** (the branch that ships, so it follows the release cadence), never from the PR. The Namespace is a real manifest, so pruning deletes it.
+   - `sbx-<pr>` (project `sandbox`): the PR's `sandbox/` path at the PR head commit. It does not create the namespace; it retries until the guard rails have.
+   The result: a PR can neither create namespaces nor loosen guard rails.
 3. Sync is automated with prune and self-heal, plus retry. Each new commit gives a new head commit, and Argo syncs it.
-4. When the PR is merged or closed, or the label is removed, the PR leaves the generator's set. The ApplicationSet deletes the Application, and its finalizer prunes everything, including the Namespace.
+4. When the PR is merged or closed, or the label is removed, the PR leaves the generator's set. Both Applications are deleted, and their finalizers prune everything, including the Namespace.
 5. The generator needs one read-only GitHub token (fine-grained: Pull requests read, Metadata read, only this repo). The operator creates it as a Secret; its name goes in the profile.
 
 Naming: namespace and Application are `sbx-<pr number>`. Labels `botvaerk.dev/sandbox=true` and `botvaerk.dev/pr=<n>` are set by the guard-rails chart.
 
 ## The fence (`appproject.yaml`)
-A dedicated Argo AppProject `sandbox` limits what any sandbox can do:
-- Destinations: only namespaces `sbx-*` on the in-cluster server.
-- Cluster-scoped kinds: only `Namespace`.
-- Namespaced kinds: common workload kinds only. No Role or RoleBinding, no ClusterRole, no CRDs, no webhooks.
-- Source repo: only the project repo.
+Two Argo AppProjects, one per Application:
+- `sandbox-guardrails`: cluster-scoped kinds only `Namespace`; namespaced kinds only ResourceQuota, LimitRange and NetworkPolicy.
+- `sandbox` (the PR's content): no cluster-scoped kinds at all (empty cluster whitelist); common workload kinds only. No ResourceQuota, LimitRange, NetworkPolicy, Role, RoleBinding, no CRDs, no webhooks.
+- Both: destinations only namespaces `sbx-*` on the in-cluster server, and only the project repo as source.
 - Only repo writers can label PRs, and a PR from a fork never matches the generator.
-- **Check, do not assume:** that Argo checks Namespace objects against the destinations. If it does not, record that in the ADR and let the e2e self-test prove the real behaviour.
 - Cluster-scoped tests (CRDs, operators, cluster RBAC) are refused by the fence. That is what vcluster would be for.
 
 ## Guard rails (`guardrails/`)
@@ -61,7 +60,7 @@ A dedicated Argo AppProject `sandbox` limits what any sandbox can do:
 
 ## Safety nets (all in the cluster)
 - **The generator is the source of truth.** If a PR is closed while the cluster is down, the next generator run after it starts removes the Application. Nothing depends on the agent being alive.
-- **Alerts** (`alerts.yaml`, Prometheus): `SandboxCountHigh` when more sandbox namespaces exist than the cap, and `SandboxOrphan` for a sandbox namespace older than an hour with no matching Argo Application. The orphan alert needs the Argo Application metric through kube-state-metrics custom resource state; if the project cannot provide that, use the count alert only and say so in the profile. Sandbox pods never page: other rules exclude `sbx-.*` namespaces.
+- **Alerts** (`alerts.yaml`, Prometheus): `SandboxCountHigh` when more sandbox namespaces exist than the cap, and `SandboxOrphan` for a sandbox namespace older than an hour with no matching Argo Application (either of the two names counts). The orphan alert needs the Argo Application metric through kube-state-metrics custom resource state; if the project cannot provide that, use the count alert only and say so in the profile. Sandbox pods never page: other rules exclude `sbx-.*` namespaces.
 - **Idle review.** The Flow manager's flow review lists open `sandbox` PRs with no commit for 7 days and asks the owner. Removing the label tears the sandbox down.
 
 ## Agent workflow
@@ -77,7 +76,7 @@ The agent never applies to the cluster itself and never deletes a sandbox becaus
 ## Prove clean
 Run each check with read-only commands and paste the output on the issue:
 - [ ] The namespace `sbx-<pr>` is gone (NotFound).
-- [ ] No Argo Application `sbx-<pr>` is left.
+- [ ] No Argo Application `sbx-<pr>` or `sbx-<pr>-guardrails` is left.
 - [ ] No PersistentVolumes bound to it, and no cluster-scoped leftovers with the sandbox label.
 
 Post it as an issue comment, exactly:
@@ -95,8 +94,8 @@ Leftovers are never ignored: they get a fix now, or an issue and a note to the o
 Run this after setting up or changing the generator, the fence or the guard rails. The agent can do it with `gh` and read-only cluster checks.
 1. Open a tiny draft PR that adds `sandbox/` with one ConfigMap. Add the label `sandbox`. Expect: Application Synced, namespace exists with the guard rails.
 2. Push a commit that changes the ConfigMap. Expect: the ConfigMap in the cluster is updated.
-3. Negative case: push a commit that adds a ClusterRole to `sandbox/`. Expect: Argo refuses it (the fence). Remove it again.
-4. Close the PR. Expect: Application, namespace and everything in it are gone. Post the proof.
+3. Negative cases, one at a time, each removed again afterwards: a ClusterRole in `sandbox/`, a NetworkPolicy in `sandbox/`, a Namespace in `sandbox/`. Expect: Argo refuses each (the fence).
+4. Close the PR. Expect: both Applications, the namespace and everything in it are gone. Post the proof.
 
 ## Considered and not done
 - Agent-driven create with a fixed 2 hour cap: dropped, because real work iterates and a timer tears down work in progress.
