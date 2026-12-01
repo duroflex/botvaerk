@@ -19,7 +19,7 @@ fresh main ──▶ claude/<type>-<issue>-<topic> ──PR (checks green)──
 3. **Short-lived:** hours, not days. Before opening or updating a PR, fetch `origin/main` and rebase onto it (or merge, if the branch is shared).
 4. **Small:** over about 400 changed lines (excluding generated files), split it.
 5. **Never** push to `main` or `release`, never plain `--force` (only `--force-with-lease` on your own branch), never merge a PR. **Only the merger in the profile merges**, always with **squash**.
-6. **Parallel agents** each use their own git worktree (`git worktree add ../<repo>-<topic> -b claude/<type>-<topic> origin/main`), never two agents in one folder. Run git there with `git -C <dir> ...` or `cd <dir> && git ...`; the hook reads the branch of that worktree. Remove it after merge: `git worktree remove ../<repo>-<topic>`.
+6. **Parallel agents** each use their own git worktree, in a sibling folder named `<repo>-<topic>` on its own `claude/<type>-<topic>` branch from `origin/main`, never two agents in one folder. Point each git command at that worktree's folder; the hook reads the branch of that worktree. Remove the worktree after merge.
 7. **After merge** the branch is deleted. Follow-up work is a new branch from fresh `main`.
 
 ## Who owns what
@@ -40,7 +40,7 @@ fresh main ──▶ claude/<type>-<issue>-<topic> ──PR (checks green)──
 The hook is optional: install the `botvaerk-guard` plugin from the Botværk marketplace (see the Botværk README). It reads optional `.botvaerk/config.json` (`protected_branches`, `branch_prefix`, `allowed_types`, `require_issue_types`; see `templates/config.json`). Without it the rules above still apply as instructions, backed by the CI check and rulesets. If the platform can't enforce rulesets, the owner merging only green PRs is the real guard.
 
 ## Set up the CI check and ruleset
-The owner adds the reusable `branch-policy.yml` workflow (pinned by commit SHA, not by tag or branch) and, where the plan allows, a one-time ruleset that requires it. The steps are in [docs/branch-policy-setup.md](https://github.com/duroflex/botvaerk/blob/main/docs/branch-policy-setup.md) in the Botværk repo. The status check is named "branch policy"; Dependabot branches pass.
+The owner adds the branch policy check to the project's CI and, where the plan allows, a one-time ruleset that requires it. The setup steps are in `docs/branch-policy-setup.md` in the Botværk repository. The status check is named "branch policy"; Dependabot branches pass.
 
 ## One-time platform settings (owner)
 - Pull Requests: allow only squash merging; delete head branches automatically.
