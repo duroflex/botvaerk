@@ -31,7 +31,7 @@ spec:
         # Guard rails come from the default branch, so a PR cannot loosen them.
         - repoURL: https://github.com/${OWNER}/${REPO}.git
           targetRevision: ${DEFAULT_BRANCH}
-          path: sandbox-guardrails # where you copied the guardrails/ chart
+          path: ${GUARDRAILS_PATH} # where you copied the guardrails/ chart
           helm:
             parameters:
               - name: namespace
