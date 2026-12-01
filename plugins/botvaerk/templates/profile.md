@@ -56,6 +56,15 @@ Tiers not yet built ("not yet", with the reason; see the `environments` skill):
 Release workflow name and schedule:
 Branches: protected (default main, release), prefix (default claude/). Mirror them in `.botvaerk/config.json`.
 
+## Sandboxes (optional)
+Throw-away environments (`sandbox` skill). Templates are in `templates/sandbox/`.
+- Enabled: yes / no (if no, say why)
+- Tech: namespace per sandbox (default) / vcluster (needs its own ADR: link)
+- Caps (defaults: 1 sandbox at a time, 2 h lifetime, 2 CPU, 4 GiB memory, 10 GiB storage):
+- Reaper image (project choice, pinned by digest, ADR link):
+- Where they run (cluster, which environment tier hosts them):
+- RBAC, admission policy and reaper applied by whom, and when:
+
 ## Decisions (ADRs)
 Directory (default `docs/adr/`):
 

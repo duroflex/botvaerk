@@ -9,6 +9,8 @@
 - Profile template: Operate gate, WIP limits, Compliance regimes, project skill slots for the new roles.
 - New `environments` skill: tiers (local, sandbox, test, staging, prod) with stability targets, data rules, parity, promotion by image digest and alerting.
 - Profile template: environments table gains "Stability target" and "Data" columns and a "not yet" line.
+- New `sandbox` skill: throw-away namespaces with caps, an expiry, a reaper and a "prove clean" proof on the issue. Templates in `templates/sandbox/` (RBAC, ValidatingAdmissionPolicy, namespace guard rails, reaper CronJob).
+- Profile template: optional "Sandboxes" section.
 
 ## 0.2.1
 - DevSecOps: "Read-only checks without a prompt", a pinned read-only wrapper as the one allow-listed door for ops checks.
