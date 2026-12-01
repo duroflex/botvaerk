@@ -11,7 +11,8 @@ metadata:
   labels:
     botvaerk.dev/sandbox: "true"
     botvaerk.dev/issue: "${ISSUE}"
-    pod-security.kubernetes.io/enforce: restricted # pods must run non-root, no privilege escalation
+    # Pods must run non-root, no privilege escalation
+    pod-security.kubernetes.io/enforce: restricted
   annotations:
     botvaerk.dev/expires-at: "${EXPIRES_AT}"
 ---
@@ -31,7 +32,8 @@ spec:
     persistentvolumeclaims: "5"
     pods: "20"
     services.loadbalancers: "0"
-    services.nodeports: "0" # nothing is exposed outside the cluster
+    # Nothing is exposed outside the cluster
+    services.nodeports: "0"
 ---
 # Defaults, so pods without their own sizes still fit under the quota.
 apiVersion: v1

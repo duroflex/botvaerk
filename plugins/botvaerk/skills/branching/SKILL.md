@@ -28,9 +28,9 @@ fresh main ──▶ claude/<type>-<issue>-<topic> ──PR (checks green)──
 |---|---|---|
 | Platform rulesets on `main` and `release` (if the plan allows) | PR required, checks green, no direct or force pushes, squash only | everyone, any tool |
 | PR check "Branch name" (optional workflow step) | branch must be `claude/...` or `dependabot/...` | every PR |
-| Plugin hook `git_guard.py` | refuses commits on protected branches, pushes to them, plain `--force`, wrong branch names, `gh pr merge`; checks the branch of the worktree the command runs in | every Claude Code session with the plugin |
+| Optional plugin `botvaerk-guard` (hook) | refuses commits on protected branches, pushes to them, plain `--force`, wrong branch names, `gh pr merge`; checks the branch of the worktree the command runs in | every Claude Code session with that plugin |
 
-The hook reads optional `.botvaerk/config.json` (`protected_branches`, `branch_prefix`, `allowed_types`; see `templates/config.json`). If the platform can't enforce rulesets, the hook plus the owner merging only green PRs is the real guard.
+Enforcement by hook is optional: install the `botvaerk-guard` plugin (`/plugin marketplace add duroflex/botvaerk`, then `/plugin install botvaerk-guard@botvaerk`). It reads optional `.botvaerk/config.json` (`protected_branches`, `branch_prefix`, `allowed_types`; see `templates/config.json`). Without it the rules above still apply as instructions, backed by GitHub branch protection. If the platform can't enforce rulesets, the owner merging only green PRs is the real guard.
 
 ## One-time platform settings (owner)
 - Pull Requests: allow only squash merging; delete head branches automatically.

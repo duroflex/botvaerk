@@ -53,7 +53,8 @@ metadata:
     app.kubernetes.io/part-of: botvaerk
 spec:
   schedule: "*/15 * * * *"
-  startingDeadlineSeconds: 600 # the machine may sleep; a run missed by under 10 minutes still starts
+  # The machine may sleep; a run missed by under 10 minutes still starts
+  startingDeadlineSeconds: 600
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 3
@@ -78,7 +79,8 @@ spec:
             - name: reaper
               image: ${REAPER_IMAGE}@sha256:${DIGEST}
               env:
-                - { name: HOME, value: /tmp } # kubectl writes a small cache here
+                # Kubectl writes a small cache here
+                - { name: HOME, value: /tmp }
               command: ["/bin/sh", "-c"]
               args:
                 - |

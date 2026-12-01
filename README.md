@@ -1,19 +1,28 @@
 # Botværk
 
-A Claude Code plugin marketplace with one plugin, `botvaerk`: a project-agnostic agentic SDLC.
+A Claude Code plugin marketplace with two plugins: `botvaerk`, a project-agnostic agentic SDLC, and `botvaerk-guard`, an optional git guard hook.
 One agent runs six stages (New, Ready, Build, Validate, Deliver, Operate), loads a playbook per role, and
-asks the owner at the gates. Includes a git guard hook that enforces the branch strategy.
+asks the owner at the gates. The guard plugin enforces the branch strategy with a hook.
 
 
 ## What is in `botvaerk`
 - Skills: `factory` (pipeline, with gate and artifact references), `outcome-loop`, `discovery`, `spec`, `ux`, `architect` (with ADR template and dimensions checklist), `compliance`, `devsecops` (Build security and Operate), `reviewer`, `qa`, `deploy`, `flow`, `branching`, `environments`, `sandbox` (throw-away environments with proven cleanup).
+- Templates: `plugins/botvaerk/templates/profile.md` and `config.json` (guard config); `plugins/botvaerk/templates/sandbox/` (RBAC, admission policy, namespace guard rails and reaper for sandboxes).
+
+## What is in `botvaerk-guard`
 - Hook: `git_guard.py` blocks commits on protected branches, pushes to them, plain `--force`, bad branch names and `gh pr merge`.
-- Templates: `plugins/botvaerk/templates/profile.md` and `config.json`; `plugins/botvaerk/templates/sandbox/` (RBAC, admission policy, namespace guard rails and reaper for sandboxes).
+- Optional. Without it the branch rules in the `branching` skill still apply as instructions, backed by GitHub branch protection.
+- Projects that already use `.botvaerk/config.json` keep working: the guard reads the same file.
 
 ## Install
-One step:
+`botvaerk` (from the plugin directory, or from this marketplace):
 ```
 /plugin install botvaerk --marketplace duroflex/botvaerk
+```
+`botvaerk-guard` (only from this marketplace, not the directory):
+```
+/plugin marketplace add duroflex/botvaerk
+/plugin install botvaerk-guard@botvaerk
 ```
 Or in the project's `.claude/settings.json`:
 ```json
@@ -24,22 +33,23 @@ Or in the project's `.claude/settings.json`:
     }
   },
   "enabledPlugins": {
-    "botvaerk@botvaerk": true
+    "botvaerk@botvaerk": true,
+    "botvaerk-guard@botvaerk": true
   }
 }
 ```
 
 ## Set up the profile
 1. Copy `plugins/botvaerk/templates/profile.md` to `.botvaerk/profile.md` in your project and fill it in (owner, merger, areas, gates, WIP limits, compliance regimes, environments, ADR location, project skills, standing defaults, cost rules).
-2. Optional: copy `plugins/botvaerk/templates/config.json` to `.botvaerk/config.json` to change protected branches, branch prefix or allowed types for the hook. Defaults: `["main","release"]`, `claude/`, `feat,fix,chore,docs,eval,sec`.
+2. Optional: copy `plugins/botvaerk/templates/config.json` to `.botvaerk/config.json` to change protected branches, branch prefix or allowed types for the guard (`botvaerk-guard`). Defaults: `["main","release"]`, `claude/`, `feat,fix,chore,docs,eval,sec`.
 3. Put project-specific things (threat model, cluster watch, test slot, discovery, spec, ux, compliance, flow, reviewer, qa) in the project's own skills and list them in the profile.
 
 Every generic skill reads `.botvaerk/profile.md` first; it overrides the defaults.
 
 ## Improve it
-Open a PR to this repo (same branch rules as the `branching` skill). Bump `version` in `plugins/botvaerk/.claude-plugin/plugin.json` and add an entry to `CHANGELOG.md`. Keep skills short and generic: project facts belong in a profile.
+Open a PR to this repo (same branch rules as the `branching` skill). Bump `version` in the changed plugin's `.claude-plugin/plugin.json` and add an entry to `CHANGELOG.md`. Keep skills short and generic: project facts belong in a profile.
 
-## Test the hook
-`cd plugins/botvaerk/hooks && python3 -m unittest test_git_guard`
+## Test the guard
+`cd plugins/botvaerk-guard/hooks && python3 -m unittest test_git_guard`
 
 Licence: Apache 2.0, see [LICENSE](LICENSE).
