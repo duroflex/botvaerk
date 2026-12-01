@@ -1,12 +1,21 @@
 {
   "name": "botvaerk",
-  "owner": { "name": "duroflex" },
-  "metadata": { "description": "Project-agnostic agentic SDLC: pipeline, playbooks and git guard." },
+  "owner": {
+    "name": "duroflex"
+  },
+  "metadata": {
+    "description": "Project-agnostic agentic SDLC: pipeline and playbooks, plus an optional git guard."
+  },
   "plugins": [
     {
       "name": "botvaerk",
       "source": "./plugins/botvaerk",
-      "description": "Botværk: pipeline stages, outcome loop, architect, devsecops, deploy and branching playbooks, plus a git guard hook."
+      "description": "Botværk: pipeline stages, outcome loop and role playbooks (architect, devsecops, deploy, branching and more)."
+    },
+    {
+      "name": "botvaerk-guard",
+      "source": "./plugins/botvaerk-guard",
+      "description": "Optional git guard hook for Botværk: blocks commits and pushes to protected branches, plain --force, badly named branches and PR merges by agents."
     }
   ]
 }

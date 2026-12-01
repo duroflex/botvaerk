@@ -19,13 +19,15 @@ metadata:
   labels:
     app.kubernetes.io/part-of: botvaerk
 spec:
-  failurePolicy: Fail # if the policy cannot be evaluated, refuse (safe side)
+  # If the policy cannot be evaluated, refuse (safe side)
+  failurePolicy: Fail
   matchConstraints:
     resourceRules:
       - apiGroups: ["*"]
         apiVersions: ["*"]
         operations: ["CREATE", "UPDATE", "DELETE"]
-        resources: ["*", "*/*"] # all resources and all subresources
+        # All resources and all subresources
+        resources: ["*", "*/*"]
   matchConditions:
     - name: only-sandbox-helpers
       expression: >-
@@ -91,4 +93,5 @@ metadata:
     app.kubernetes.io/part-of: botvaerk
 spec:
   policyName: botvaerk-sandbox-guard
-  validationActions: ["Deny", "Audit"] # refuse, and write the refusal to the audit log
+  # Refuse, and write the refusal to the audit log
+  validationActions: ["Deny", "Audit"]

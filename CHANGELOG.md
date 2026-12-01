@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+- Directory-ready: `botvaerk` now has no hooks and only Markdown, JSON, YAML and PNG files, plus a plugin icon (`.claude-plugin/icon.png`).
+- The git guard hook moved to the new companion plugin `botvaerk-guard` (0.1.0) in the same marketplace. Install: `/plugin marketplace add duroflex/botvaerk`, then `/plugin install botvaerk-guard@botvaerk`. It still reads `.botvaerk/config.json`, so existing projects keep working.
+- `branching` skill: enforcement by hook is optional; without it the rules apply as instructions plus GitHub branch protection.
+- Sandbox YAML templates: comments moved onto their own lines (no behaviour change).
+
 ## 0.3.0
 - Six stages: Operate added after Deliver. DevSecOps owns it (SRE hat): SLOs and error budgets, incidents, blameless postmortems, access reviews, patching, backup checks. Incidents and recurring toil feed New with `source:operate` issues.
 - Factory: roles per stage, exit checklists, hand-over artifacts on the issue, gate comments (PASS, CONCERNS, FAIL, WAIVED), WIP limits, new labels (`stage:deliver`, `stage:operate`, `source:operate`), principles (one agent many hats, shift-left, Lean with Kanban, left to right only, owner gates). `stage:delivered` is replaced by `stage:deliver`.
