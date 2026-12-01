@@ -1,6 +1,6 @@
 ---
 name: discovery
-description: Discovery playbook for the New stage. Use when an idea, pain point or assumption needs checking: is the problem real, who has it, which solution is worth building, and what risks to flag early.
+description: "Discovery playbook for the New stage. Use when an idea, pain point or assumption needs checking: is the problem real, who has it, which solution is worth building, and what risks to flag early."
 ---
 
 # Discovery playbook

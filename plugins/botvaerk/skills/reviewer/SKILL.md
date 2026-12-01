@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Reviewer playbook for the Build stage. Use for the pre-merge review of a PR by a fresh agent that did not write it: check the diff against the spec for bugs, security, personal data and the dimensions checklist.
+description: "Reviewer playbook for the Build stage. Use for the pre-merge review of a PR by a fresh agent that did not write it: check the diff against the spec for bugs, security, personal data and the dimensions checklist."
 ---
 
 # Reviewer playbook

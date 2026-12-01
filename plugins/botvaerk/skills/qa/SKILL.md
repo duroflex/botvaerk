@@ -1,6 +1,6 @@
 ---
 name: qa
-description: QA playbook for the Validate stage. Use to check that a change works end to end in the test environment against the acceptance criteria, record a verdict per criterion with evidence, and turn every bug into a failing test and an issue.
+description: "QA playbook for the Validate stage. Use to check that a change works end to end in the test environment against the acceptance criteria, record a verdict per criterion with evidence, and turn every bug into a failing test and an issue."
 ---
 
 # QA playbook

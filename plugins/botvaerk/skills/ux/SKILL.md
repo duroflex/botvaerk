@@ -1,6 +1,6 @@
 ---
 name: ux
-description: UX playbook for Ready and Build. Use when work touches what a user sees, reads or does: flows, wording, states, errors, accessibility, or any text the product shows.
+description: "UX playbook for Ready and Build. Use when work touches what a user sees, reads or does: flows, wording, states, errors, accessibility, or any text the product shows."
 ---
 
 # UX playbook

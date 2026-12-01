@@ -1,6 +1,6 @@
 ---
 name: factory
-description: The software factory pipeline (New, Ready, Build, Validate, Deliver, Operate). Use when planning how work moves from idea to shipped and running, picking the next stage, role or gate, choosing a model for a task, setting WIP limits, or when asked how the factory works.
+description: "The software factory pipeline (New, Ready, Build, Validate, Deliver, Operate). Use when planning how work moves from idea to shipped and running, picking the next stage, role or gate, choosing a model for a task, setting WIP limits, or when asked how the factory works."
 ---
 
 # Software factory pipeline

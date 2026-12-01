@@ -7,7 +7,7 @@ asks the owner at the gates. The guard plugin enforces the branch strategy with 
 
 ## What is in `botvaerk`
 - Skills: `factory` (pipeline, with gate and artifact references), `outcome-loop`, `discovery`, `spec`, `ux`, `architect` (with ADR template and dimensions checklist), `compliance`, `devsecops` (Build security and Operate), `reviewer`, `qa`, `deploy`, `flow`, `branching`, `environments`, `sandbox` (per-PR throw-away environments with proven cleanup).
-- Templates: `plugins/botvaerk/templates/profile.md` and `config.json`; `plugins/botvaerk/templates/sandbox/` (PR generator, project fence, guard-rails chart and alerts for sandboxes; copy the `guardrails/` folder into your repo and rename `Chart.yaml.example` to `Chart.yaml`).
+- Templates: `plugins/botvaerk/templates/profile.md` and `config.json`; `examples/sandbox/` (PR generator, project fence, guard-rails chart and alerts for sandboxes; kept outside the plugin folder so the plugin stays directory-clean; copy the `guardrails/` folder into your repo).
 
 ## What is in `botvaerk-guard`
 - CI check: `.github/workflows/branch-policy.yml` is a reusable workflow with the same branch rule (see the `branching` skill for how to call it and set the ruleset).

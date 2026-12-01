@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.6.1
+- Plugin directory fixes: sandbox Kubernetes templates moved out of the plugin to `examples/sandbox/` (the Helm `Chart.yaml` and the ApplicationSet token reference were refused inside a plugin); the skill and profile link to them. Branching skill states git steps in words and points to the README for installing `botvaerk-guard`. Skill descriptions are quoted YAML.
+
 ## 0.6.0
 - Branch policy has named owners (`branching` skill): the Flow manager owns the policy (an explicit Kanban policy; changes go through a Botværk PR), DevSecOps owns enforcement (guard hook, CI check, platform rulesets), the Reviewer checks every PR (name, one issue, `Closes #N`, size). One line each in the `factory`, `flow`, `devsecops` and `reviewer` skills.
 - New reusable workflow `.github/workflows/branch-policy.yml` (`workflow_call` with `prefix`, `types`, `require_issue_types`), with the logic in `.github/scripts/branch_policy.sh` and a test, `.github/scripts/test_branch_policy.sh`. It checks the branch name, that `feat` and `fix` name an issue, and that the PR body has `Closes #N` for the same issue.

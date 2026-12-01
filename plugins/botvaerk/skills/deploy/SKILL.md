@@ -1,6 +1,6 @@
 ---
 name: deploy
-description: Deployment playbook (GitOps release pattern). Use when shipping, checking, pausing or rolling back a release: PR checks, release batch to a `release` branch, GitOps controller sync.
+description: "Deployment playbook (GitOps release pattern). Use when shipping, checking, pausing or rolling back a release: PR checks, release batch to a `release` branch, GitOps controller sync."
 ---
 
 # Deploy playbook

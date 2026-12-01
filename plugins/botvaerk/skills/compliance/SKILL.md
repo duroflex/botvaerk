@@ -1,6 +1,6 @@
 ---
 name: compliance
-description: Compliance and InfoSec officer playbook. Use when work touches personal data, a regulated domain, AI use, licences, suppliers or processors, a breach, an access review, or when a stage needs a rules-and-evidence check (privacy by design, DPIA trigger, records of processing).
+description: "Compliance and InfoSec officer playbook. Use when work touches personal data, a regulated domain, AI use, licences, suppliers or processors, a breach, an access review, or when a stage needs a rules-and-evidence check (privacy by design, DPIA trigger, records of processing)."
 ---
 
 # Compliance and InfoSec playbook
