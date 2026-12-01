@@ -10,6 +10,22 @@ Botværk gives Claude Code a clear way of working: every piece of work is a GitH
 
 **The name:** *botværk* is northern Danish slang for "robot stuff", in the spirit of *gratværk* and *skiværk*. Here the robot stuff is agentic AI.
 
+## Why it works this way
+Each choice is there because the cheaper option fails in a predictable way once Claude does most of the work.
+
+- **One agent, many hats, not a swarm.** One agent loads the playbook for the role it is playing. That keeps one line of context and one point of accountability, and it saves the tokens multi-agent chatter burns. Independence comes where it matters: a fresh sub-agent that didn't write the code reviews it, and a different hat checks each gate.
+- **Human gates at the decisions that are expensive to undo.** Solution, spec, merge and prod release need you. Everything between runs on its own, so you decide without babysitting.
+- **Shift left.** Security, privacy, compliance, testability, UX and operability are raised in New, answered in Ready and checked in Build. A finding that only shows up in Validate or Operate counts as a process defect, and the missing check moves earlier.
+- **GitHub is the only tracker.** One issue is one work item and one PR, and the hand-over notes live on the issue. The next stage starts in a fresh context and reads only the issue, so nothing depends on chat memory.
+- **Lean and Kanban, not sprints.** Work is pulled, WIP is limited per stage, the policies are explicit exit checklists, and the line stops on FAIL. Agents finish work faster than people review it, so WIP limits stop half-done work from piling up.
+- **"Considered and not done" is a decision.** Every relevant dimension (security, RBAC, secrets, backups, scaling, observability, cost, GDPR) is answered, even when the answer is "not now, because ...". Silence is not allowed.
+- **Architecture through ADRs, with the owner.** Agents propose options and a recommendation. You decide, and the ADR records why.
+- **Pick the model by task.** A small model watches, a mid model does the work, a top model decides. It steps up when a task is ambiguous, can't be undone, or has already failed once. Quality goes where judgement is needed and cost goes down everywhere else.
+- **GitOps and least privilege in operations.** Changes reach a cluster only through a PR and the GitOps controller, and agents propose cluster commands instead of running them. Environments have stated stability targets. Sandboxes live exactly as long as their PR and are cleaned up provably.
+- **Generic core, project profile on top.** The playbooks stay project-agnostic and each project's `.botvaerk/profile.md` overrides them. Anything specific to one product stays in that product's repo.
+
+It draws on Anthropic's AI-native SDLC playbook, the BMAD method (gate verdicts), GitHub Spec Kit, the Kanban Guide, Google's SRE book and pstack. Sources are linked in the `factory` skill.
+
 ## Quick start
 1. Add the marketplace and install: `/plugin marketplace add duroflex/botvaerk`, then `/plugin install botvaerk@botvaerk` (or install `botvaerk` from the plugin directory).
 2. Run `/botvaerk:setup` in your project. Claude looks at the repo, asks a few questions (owner, gates, areas, environments, compliance, models) and writes `.botvaerk/profile.md`. Use `/botvaerk:setup full` for every section.
