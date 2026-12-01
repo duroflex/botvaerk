@@ -153,3 +153,5 @@ Exceptions (e.g. a database needing a writable data volume and a fixed user) are
 - **A separate SRE skill:** one security and ops owner avoids a hand-off gap; the hat is named inside this skill.
 - **Paging for every alert:** only actionable alerts page; the rest are toil to remove.
 - **Blaming a person in a postmortem:** it hides causes. Blameless only.
+
+Tier targets, data rules and who owns tier health: see the `environments` skill.

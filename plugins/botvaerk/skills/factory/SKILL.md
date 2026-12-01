@@ -100,6 +100,7 @@ New → Ready → Build → Validate → Deliver → Operate
 
 Stages or gates the project does not use are listed in the profile.
 
+Where each stage runs (local, sandbox, test, staging, prod) and what stability each tier promises: `environments` skill.
 A throw-away environment for a spike, an e2e run across parts, or a destructive test: `sandbox` skill.
 
 ## Models

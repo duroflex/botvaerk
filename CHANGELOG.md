@@ -7,6 +7,8 @@
 - New skills: discovery, spec, ux, compliance, flow, reviewer, qa.
 - Deploy ends with a Release note and Ops hand-over; outcome-loop respects gates and WIP limits; architect also works in Ready.
 - Profile template: Operate gate, WIP limits, Compliance regimes, project skill slots for the new roles.
+- New `environments` skill: tiers (local, sandbox, test, staging, prod) with stability targets, data rules, parity, promotion by image digest and alerting.
+- Profile template: environments table gains "Stability target" and "Data" columns and a "not yet" line.
 - New `sandbox` skill: throw-away namespaces with caps, an expiry, a reaper and a "prove clean" proof on the issue. Templates in `templates/sandbox/` (RBAC, ValidatingAdmissionPolicy, namespace guard rails, reaper CronJob).
 - Profile template: optional "Sandboxes" section.
 
