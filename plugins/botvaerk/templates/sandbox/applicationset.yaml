@@ -35,7 +35,7 @@ spec:
       source:
         repoURL: https://github.com/${OWNER}/${REPO}.git
         targetRevision: ${RELEASE_BRANCH}
-        path: sandbox-guardrails # where you copied the guardrails/ chart
+        path: ${GUARDRAILS_PATH} # where you copied the guardrails/ chart
         helm:
           parameters:
             - name: namespace
