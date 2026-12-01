@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+- New `sandbox` skill: throw-away namespaces with caps, an expiry, a reaper and a "prove clean" proof on the issue. Templates in `templates/sandbox/` (RBAC, ValidatingAdmissionPolicy, namespace guard rails, reaper CronJob).
+- Profile template: optional "Sandboxes" section.
+
 ## 0.2.1
 - DevSecOps: "Read-only checks without a prompt", a pinned read-only wrapper as the one allow-listed door for ops checks.
 

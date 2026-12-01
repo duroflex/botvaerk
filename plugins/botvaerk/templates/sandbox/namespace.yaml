@@ -1,0 +1,86 @@
+# Botværk sandbox namespace with its guard rails. The agent fills the placeholders and applies this
+# as the `sandboxer` ServiceAccount. Placeholders:
+#   ${SANDBOX}     full name, sbx-<issue>-<short>, e.g. sbx-42-redis-spike (max 63 chars)
+#   ${ISSUE}       the issue number, e.g. 42
+#   ${EXPIRES_AT}  RFC 3339 in UTC with a trailing Z, e.g. 2026-12-01T14:00:00Z (now + lifetime cap)
+# Sizes below are the default caps (2 CPU, 4 GiB memory, 10 GiB storage). The profile may change them.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ${SANDBOX}
+  labels:
+    botvaerk.dev/sandbox: "true"
+    botvaerk.dev/issue: "${ISSUE}"
+    pod-security.kubernetes.io/enforce: restricted # pods must run non-root, no privilege escalation
+  annotations:
+    botvaerk.dev/expires-at: "${EXPIRES_AT}"
+---
+# Hard ceiling for everything in the sandbox together.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: sandbox-quota
+  namespace: ${SANDBOX}
+spec:
+  hard:
+    requests.cpu: "2"
+    limits.cpu: "2"
+    requests.memory: 4Gi
+    limits.memory: 4Gi
+    requests.storage: 10Gi
+    persistentvolumeclaims: "5"
+    pods: "20"
+    services.loadbalancers: "0"
+    services.nodeports: "0" # nothing is exposed outside the cluster
+---
+# Defaults, so pods without their own sizes still fit under the quota.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: sandbox-limits
+  namespace: ${SANDBOX}
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+      default:
+        cpu: 500m
+        memory: 512Mi
+      max:
+        cpu: "1"
+        memory: 2Gi
+---
+# Nothing in, nothing out. Open only what the task needs, with extra policies (see the example below).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: ${SANDBOX}
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+---
+# Example, left out by default: let pods talk to each other and to cluster DNS. Copy it only if needed.
+# apiVersion: networking.k8s.io/v1
+# kind: NetworkPolicy
+# metadata:
+#   name: allow-same-namespace-and-dns
+#   namespace: ${SANDBOX}
+# spec:
+#   podSelector: {}
+#   policyTypes: ["Ingress", "Egress"]
+#   ingress:
+#     - from:
+#         - podSelector: {}
+#   egress:
+#     - to:
+#         - podSelector: {}
+#     - to:
+#         - namespaceSelector:
+#             matchLabels:
+#               kubernetes.io/metadata.name: kube-system
+#       ports:
+#         - { protocol: UDP, port: 53 }
+#         - { protocol: TCP, port: 53 }

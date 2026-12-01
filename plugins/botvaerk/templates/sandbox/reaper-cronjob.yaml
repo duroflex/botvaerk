@@ -1,0 +1,113 @@
+# Botværk sandbox reaper: every 15 minutes it deletes sandbox namespaces whose expiry has passed.
+# Safety net for sandboxes the agent forgot or could not delete. Ship by GitOps with rbac.yaml and
+# admission-policy.yaml. Placeholders: ${SYSTEM_NAMESPACE} (same as rbac.yaml), ${REAPER_IMAGE}, ${DIGEST}.
+#
+# ${REAPER_IMAGE}@sha256:${DIGEST}: any small image that has `kubectl` and a POSIX `sh`. The project
+# picks it under the architect rules (owner decides, ADR) and pins it by digest. Not chosen here.
+#
+# The admission policy also covers this ServiceAccount: it may only DELETE sbx-* namespaces that carry the label.
+# The script checks the label and name again (belt and braces).
+# Expiry is compared as text, which works because RFC 3339 UTC times sort in time order.
+# A sandbox with a missing or odd-looking expiry counts as expired.
+# If your cluster uses default-deny network policies in ${SYSTEM_NAMESPACE}, allow this pod to reach the API server.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reaper
+  namespace: ${SYSTEM_NAMESPACE}
+  labels:
+    app.kubernetes.io/part-of: botvaerk
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: botvaerk-reaper
+  labels:
+    app.kubernetes.io/part-of: botvaerk
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: botvaerk-reaper
+  labels:
+    app.kubernetes.io/part-of: botvaerk
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: botvaerk-reaper
+subjects:
+  - kind: ServiceAccount
+    name: reaper
+    namespace: ${SYSTEM_NAMESPACE}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sandbox-reaper
+  namespace: ${SYSTEM_NAMESPACE}
+  labels:
+    app.kubernetes.io/part-of: botvaerk
+spec:
+  schedule: "*/15 * * * *"
+  startingDeadlineSeconds: 600 # the machine may sleep; a run missed by under 10 minutes still starts
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 300
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: sandbox-reaper
+        spec:
+          serviceAccountName: reaper
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: reaper
+              image: ${REAPER_IMAGE}@sha256:${DIGEST}
+              env:
+                - { name: HOME, value: /tmp } # kubectl writes a small cache here
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+                  kubectl get namespaces -l botvaerk.dev/sandbox=true \
+                    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.annotations.botvaerk\.dev/expires-at}{"\n"}{end}' |
+                  while read -r name expires; do
+                    case "$name" in sbx-*) ;; *) continue ;; esac
+                    case "$expires" in
+                      [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z)
+                        expired=$(expr "$expires" "<" "$now" || true) ;;
+                      *) expired=1 ;; # missing or odd expiry counts as expired
+                    esac
+                    if [ "$expired" = "1" ]; then
+                      echo "deleting expired sandbox $name (expires-at '$expires', now $now)"
+                      kubectl delete namespace "$name" --wait=false
+                    fi
+                  done
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests: { cpu: 10m, memory: 32Mi }
+                limits: { cpu: 100m, memory: 64Mi }
+              volumeMounts:
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            - name: tmp
+              emptyDir: { sizeLimit: 16Mi }

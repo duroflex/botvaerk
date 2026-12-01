@@ -1,0 +1,94 @@
+# Botværk sandbox guard: a ValidatingAdmissionPolicy (built into Kubernetes 1.30 and later, no extra component).
+# It narrows what the `sandboxer` and `reaper` ServiceAccounts may WRITE, because RBAC alone cannot.
+# Replace ${SYSTEM_NAMESPACE} with the same namespace as in rbac.yaml. Ship by GitOps with rbac.yaml.
+#
+# Rules, in plain words:
+#  1. Only these two ServiceAccounts are checked. Everyone else is untouched.
+#  2. The reaper may only DELETE sandbox namespaces. Nothing else.
+#  3. A Namespace may only be created, changed or deleted if it is named sbx-* and has the label
+#     botvaerk.dev/sandbox=true. On create and update it must also have the annotation
+#     botvaerk.dev/expires-at and keep pod security "restricted".
+#  4. Anything else must be inside a namespace that is named sbx-* and carries the sandbox label.
+#     So cluster-scoped writes (ClusterRoles, CRDs, webhooks, PVs) are refused.
+#  5. The quota, limit ranges and the default-deny network policy cannot be changed or removed in a sandbox.
+# Reads are not covered by admission (it only sees writes); RBAC keeps them small.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: botvaerk-sandbox-guard
+  labels:
+    app.kubernetes.io/part-of: botvaerk
+spec:
+  failurePolicy: Fail # if the policy cannot be evaluated, refuse (safe side)
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["*", "*/*"] # all resources and all subresources
+  matchConditions:
+    - name: only-sandbox-helpers
+      expression: >-
+        request.userInfo.username in [
+          'system:serviceaccount:${SYSTEM_NAMESPACE}:sandboxer',
+          'system:serviceaccount:${SYSTEM_NAMESPACE}:reaper'
+        ]
+  variables:
+    - name: isReaper
+      expression: "request.userInfo.username == 'system:serviceaccount:${SYSTEM_NAMESPACE}:reaper'"
+    - name: isNamespace
+      expression: "request.resource.group == '' && request.resource.resource == 'namespaces'"
+    # On DELETE there is no `object`, only `oldObject`. Look at whichever exists.
+    - name: subject
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+    - name: subjectName
+      expression: "variables.subject.metadata.name"
+    - name: subjectIsSandbox
+      expression: >-
+        variables.subject.metadata.name.startsWith('sbx-') &&
+        has(variables.subject.metadata.labels) &&
+        'botvaerk.dev/sandbox' in variables.subject.metadata.labels &&
+        variables.subject.metadata.labels['botvaerk.dev/sandbox'] == 'true'
+    # For objects inside a namespace: the namespace itself must be a sandbox (name and label).
+    - name: inSandboxNamespace
+      expression: >-
+        request.namespace.startsWith('sbx-') &&
+        has(namespaceObject.metadata.labels) &&
+        'botvaerk.dev/sandbox' in namespaceObject.metadata.labels &&
+        namespaceObject.metadata.labels['botvaerk.dev/sandbox'] == 'true'
+  validations:
+    - expression: "!variables.isReaper || (variables.isNamespace && request.operation == 'DELETE')"
+      message: "The reaper may only delete sandbox namespaces."
+    - expression: "!variables.isNamespace || variables.subjectIsSandbox"
+      message: "Namespaces must be named sbx-* and carry the label botvaerk.dev/sandbox=true."
+    - expression: >-
+        !variables.isNamespace || request.operation == 'DELETE' ||
+        (has(object.metadata.annotations) && 'botvaerk.dev/expires-at' in object.metadata.annotations &&
+         object.metadata.annotations['botvaerk.dev/expires-at'] != '')
+      message: "A sandbox namespace must set the annotation botvaerk.dev/expires-at (RFC 3339, UTC)."
+    - expression: >-
+        !variables.isNamespace || request.operation == 'DELETE' ||
+        (has(object.metadata.labels) && 'pod-security.kubernetes.io/enforce' in object.metadata.labels &&
+         object.metadata.labels['pod-security.kubernetes.io/enforce'] == 'restricted')
+      message: "A sandbox namespace must keep the label pod-security.kubernetes.io/enforce=restricted."
+    - expression: "variables.isNamespace || variables.inSandboxNamespace"
+      message: "Writes are only allowed inside namespaces named sbx-* that carry the sandbox label."
+    - expression: >-
+        variables.isNamespace || request.operation == 'CREATE' ||
+        !(request.resource.group == '' && request.resource.resource in ['resourcequotas', 'limitranges'])
+      message: "The quota and limit range of a sandbox cannot be changed or removed."
+    - expression: >-
+        variables.isNamespace || request.operation == 'CREATE' ||
+        !(request.resource.group == 'networking.k8s.io' && request.resource.resource == 'networkpolicies' &&
+          variables.subjectName == 'default-deny')
+      message: "The default-deny network policy of a sandbox cannot be changed or removed."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: botvaerk-sandbox-guard
+  labels:
+    app.kubernetes.io/part-of: botvaerk
+spec:
+  policyName: botvaerk-sandbox-guard
+  validationActions: ["Deny", "Audit"] # refuse, and write the refusal to the audit log

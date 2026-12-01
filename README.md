@@ -7,9 +7,9 @@ asks the owner at the gates. Includes a git guard hook that enforces the branch 
 Extracted from the voresborn repo.
 
 ## What is in `botvaerk`
-- Skills: `factory` (pipeline), `outcome-loop`, `architect` (with ADR template and dimensions checklist), `devsecops`, `deploy`, `branching`.
+- Skills: `factory` (pipeline), `outcome-loop`, `architect` (with ADR template and dimensions checklist), `devsecops`, `deploy`, `branching`, `sandbox` (throw-away environments with proven cleanup).
 - Hook: `git_guard.py` blocks commits on protected branches, pushes to them, plain `--force`, bad branch names and `gh pr merge`.
-- Templates: `plugins/botvaerk/templates/profile.md` and `config.json`.
+- Templates: `plugins/botvaerk/templates/profile.md` and `config.json`; `plugins/botvaerk/templates/sandbox/` (RBAC, admission policy, namespace guard rails and reaper for sandboxes).
 
 ## Install
 One step:
