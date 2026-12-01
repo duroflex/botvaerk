@@ -79,14 +79,8 @@ Or in the project's `.claude/settings.json`:
 
 Every generic skill reads `.botvaerk/profile.md` first; it overrides the defaults.
 
-## About the author
-I'm a software architect and engineering leader with 15+ years of hands-on development and 7+ years in engineering leadership. I've owned the application architecture for device-management and event-processing systems in transport and logistics. I've also been responsible for security, compliance and incident management for a product used by enterprise customers, and I helped shape how a 60-person department of five teams worked with Agile. Botværk is my attempt to bring those practices to teams where AI agents write much of the code.
-
-- I ran pentests, vulnerability scanning, risk management and the technical side of ISAE 3000 assurance. That's why security and compliance are gates in the pipeline and not a review at the end. Evidence is produced as the work happens, so nobody has to reconstruct it at audit time.
-- I owned the incident process for a production product: assembling the task force, briefing management, keeping customers updated and running post-mortems. That's why there's a dedicated DevSecOps/SRE playbook, and why operability is a concern from the first stage, not after go-live.
-- I owned the architecture for two core systems and set up their monitoring across hosts and containers. That's why every architecture decision gets a written record with the owner's sign-off, and why non-functional requirements are checked on every change.
-- I worked with dependency-risk and vulnerability scanning, including SBOMs, at three companies. That's why supply-chain checks (pinning, dependency audits, SBOMs) are part of shift-left and not optional.
-- I helped lead how a five-team department worked. That's why flow has a role of its own (the flow manager), and why the process is written down as explicit playbooks rather than tribal knowledge.
+## Author
+Built by a software architect with 15+ years in development and 7+ in engineering leadership, including security, compliance (ISAE 3000) and incident management for enterprise products.
 
 ## Improve it
 Open a PR to this repo (same branch rules as the `branching` skill). Bump `version` in the changed plugin's `.claude-plugin/plugin.json` and add an entry to `CHANGELOG.md`. Keep skills short and generic: project facts belong in a profile.
