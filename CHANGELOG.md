@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.0
+- New stage is stricter (`discovery` skill): look in the repo, profile and ADRs before asking; attack the premise (build at all, reframe, hidden scope, non-code fix, narrowest version) with a verdict; interview the owner one question at a time, each with a recommended answer from the repo, until problem, non-goals, success signal and shift-left points are closed; compare 2 or 3 real approaches plus do nothing.
+- The Discovery brief is now the **Problem & Premise Brief**: premise findings, non-goals, success signal, shift-left flags, approaches and recommendation, interview decisions. It stands alone so Ready can start in a fresh context. `spec`, `ux` and `compliance` use the new name; `spec` sends a brief back if it would need to ask.
+- `factory`: New stage roles, exit checklist and gate updated; new ground rule "look before you ask"; gstack office hours added to sources. `gate.md`: owner gates quote the owner's yes; New → Ready checks the brief stands alone.
+
 ## 0.7.0
 - New command `/botvaerk:setup` (`quick` or `full`): reads the repo, interviews the owner and writes `.botvaerk/profile.md` (and `.botvaerk/config.json` when branch rules differ). No shell commands in the command body.
 - README: audience is near-enterprise-grade building, not prototypes; the name explained; quick start uses the setup command; new "Why it works this way" section.

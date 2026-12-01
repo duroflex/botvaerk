@@ -2,16 +2,32 @@
 
 Each is a headed comment on the issue. Keep each short. Link, don't copy. ADRs stay files.
 
-## Discovery brief (New)
+## Problem & Premise Brief (New)
+Self-contained: the Ready stage starts in a fresh context and reads only the issue. Copy the facts it needs; link the sources.
 ```
-### Discovery brief (#<issue>)
-Problem: <one or two sentences>
-Evidence: <what shows it is real: quotes, data, links>
-Users: <who, how often>
-Options: <2 or more, with pros and cons>
-Chosen solution: <one, and why>
-Early risk flags: security / privacy / compliance / AI / ops: <none or short note>
-Open questions:
+### Problem & Premise Brief (#<issue>)
+Status: awaiting owner approval | approved by <owner>, <link to their comment>
+Problem (user's side): <one or two sentences>
+Users: <who, how often, what they do today>
+Evidence: <behaviour, data, quotes, links>. Missing: <gaps>
+Known from the repo: <fact (source)>, ...
+Attack the premise:
+- Build it at all? <answer, with evidence>
+- Reframed problem: <same, or the root problem>
+- Hidden scope: <data, permissions, ops, other features>
+- Non-code fix: <what exists or could work, or "none, because ...">
+- Verdict: build | reframe | non-code fix | don't build | get evidence first
+Non-goals: <what this will not do>
+Success signal: <how we will know it worked>
+Shift-left flags: (each a note and its owning skill, or "none, because ...")
+- Security: / Privacy: / Compliance: / AI: / Ops and cost:
+Approaches:
+1. <name>: what; value; cost; risk; reversible?; cheapest test
+2. ...
+0. Do nothing: <what happens>
+Recommendation: <number>, because <why>
+Interview decisions: <question → answer (owner | accepted default)>
+Open for Ready: <none, or each point and who answers it>
 ```
 
 ## Spec (Ready)

@@ -20,6 +20,7 @@ Read `.botvaerk/profile.md` first; it overrides defaults here (owner, merger, ar
 ## Ground rules
 - **Architecture and tech choices need the owner;** only the merger in the profile merges (squash); one task = one PR (`branching` skill). Branch policy: the Flow manager owns it, DevSecOps owns its enforcement, the Reviewer checks every PR.
 - **Code** runs in sub-agents. Set the model on each one ([Models](#models)).
+- **Look before you ask.** Every hat reads the repo, the profile and the ADRs before asking the owner, and never asks what they already answer. Questions to the owner go one at a time, each with a recommended answer.
 - **"Considered and not done"** is a decision too: record it with the reason (ADR or PR).
 - **Simulated users** (personas in the profile, optional) are used only in New and Validate. They never write code or review.
 
@@ -46,12 +47,12 @@ Operate has no limit, but incidents pre-empt everything. Finish before you start
 New → Ready → Build → Validate → Deliver → Operate
 
 ### 1. New: problem and solution discovery
-- **Roles:** Researcher (is the problem real, with evidence), Product owner (value; picks the solution with the owner). Shift-left: Compliance flags personal data, a regulated domain or AI use; DevSecOps flags ops and security risk.
+- **Roles:** Researcher (repo and evidence), Skeptic (should it be built at all), Product owner (value; picks the approach with the owner). Shift-left: Compliance flags personal data, a regulated domain or AI use; DevSecOps flags ops and security risk.
 - **In:** an idea, pain point or assumption, as an issue labelled `stage:new`.
-- **Does:** `discovery` skill. Checks the problem is real for the user, then tests solution ideas (value, willingness to pay).
-- **Hand-over:** Discovery brief.
-- **Exit checklist:** problem and evidence written; users named; 2 or more options compared; one chosen; early risk flags listed (security, privacy, compliance, ops, AI).
-- **Gate:** the owner agrees the problem is worth solving and picks the solution.
+- **Does:** `discovery` skill. Looks in the repo before asking, attacks the premise, interviews the owner one question at a time (each with a recommended answer), then compares 2 or 3 approaches.
+- **Hand-over:** Problem & Premise Brief.
+- **Exit checklist:** repo checked first; premise attacked with a verdict; problem, users and evidence written; non-goals and success signal; no open interview points; shift-left flags answered (security, privacy, compliance, AI, ops); 2 or 3 approaches plus do nothing, one recommended; brief approved by the owner.
+- **Gate:** the owner approves the brief and picks the approach.
 
 ### 2. Ready: specced, ready for work
 - **Roles:** Spec writer, UX, Architect, Compliance.
@@ -143,5 +144,6 @@ For an owner-given outcome the agent loops through the stages alone and asks the
 - [Kanban Guide](https://kanban.university/kanban-guide/): pull, WIP limits, explicit policies, flow metrics.
 - Google [SRE book](https://sre.google/sre-book/table-of-contents/): SLOs, error budgets, blameless postmortems.
 - Shift-left (DevSecOps): find security and quality problems at the earliest stage.
-- pstack ([deep dive](https://flaviocopes.com/pstack), [playbooks as factories](https://alexop.dev/posts/pstack-playbooks-as-factories/)): one playbook per job, proof over green builds, separate verifier.
+- gstack ([office hours](https://github.com/garrytan/gstack)): forcing questions about demand and the status quo, premise challenge, one question at a time, alternatives before a plan.
+- pstack ([deep dive](https://flaviocopes.com/pstack), [playbooks as factories](https://alexop.dev/posts/pstack-playbooks-as-factories/)): one playbook per job, attack the premise before building, proof over green builds, separate verifier.
 - Outcome loops: [Yuval Yeret](https://yuvalyeret.com/blog/ai-agent-completion-goals-aim-at-outcomes/), [loop-driven development](https://ai-checker.webcoda.com.au/articles/loop-driven-development-claude-code-loops-goals-2026), [Ralph loop](https://leanware.co/insights/ralph-wiggum-ai-coding): state in git and issues, separate checker, turn caps, escalate on judgment calls.

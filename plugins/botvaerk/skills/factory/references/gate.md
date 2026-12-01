@@ -20,6 +20,9 @@ Waiver: <reason>, approved by the owner on <date>   (WAIVED only)
 - **FAIL:** an item is not met. The issue goes back to the stage that owns the fix, with the reason. Stop the line: do not start new work in that stage until it is handled.
 - **WAIVED:** an item is knowingly skipped. Only the owner can waive. The reason and the date go in the comment. A waiver for security, compliance or personal data needs a follow-up issue with a date.
 
+## Owner gates
+Where the profile names an owner gate, quote the owner's yes as evidence (a link to their comment or decision). For New → Ready, the checker also confirms the Problem & Premise Brief stands alone: a fresh agent could write the spec from the issue without asking.
+
 ## Rules
 - One gate comment per move. Never edit an old one; post a new one.
 - Evidence is a link or pasted output, not "looks fine".
