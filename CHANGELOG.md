@@ -2,7 +2,7 @@
 
 ## 0.7.0
 - New command `/botvaerk:setup` (`quick` or `full`): reads the repo, interviews the owner and writes `.botvaerk/profile.md` (and `.botvaerk/config.json` when branch rules differ). No shell commands in the command body.
-- README: audience is near-enterprise-grade building, not prototypes; the name explained; quick start uses the setup command; new "Why it works this way" section.
+- README: audience is near-enterprise-grade building, not prototypes; the name explained; quick start uses the setup command; new "Why it works this way" and "About the author" sections.
 
 ## 0.6.5
 - Listing polish: plugin.json gains homepage, repository, documentation, support and privacy links and keywords, and a plain-language description. README opens with what Botværk is for, who it's for, what it needs and a quick start; install command fixed; the CI check is no longer listed under the guard plugin. New `PRIVACY.md` (no data collected).
