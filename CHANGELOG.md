@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.6.3
+- Plugin directory: `branching` skill states the worktree steps and the CI check setup in words (no git one-liners, no link to the remote workflow) to clear the download-and-run warning.
+
 ## 0.6.2
 - Plugin directory fix: the CI check and ruleset setup (remote reusable workflow, `gh api` heredoc, test script command) moved from the `branching` skill to `docs/branch-policy-setup.md` at the repo root; the skill links to it.
 
