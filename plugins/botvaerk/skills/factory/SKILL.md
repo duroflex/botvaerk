@@ -18,7 +18,7 @@ Read `.botvaerk/profile.md` first; it overrides defaults here (owner, merger, ar
 - **Owner gates** (default, the profile can change them): New to Ready (the owner picks the solution), Ready to Build (the owner approves the spec), Build to Validate (the owner merges), Deliver (the owner authorises each prod release). Validate to Deliver and Deliver to Operate pass on PASS alone.
 
 ## Ground rules
-- **Architecture and tech choices need the owner;** only the merger in the profile merges (squash); one task = one PR (`branching` skill).
+- **Architecture and tech choices need the owner;** only the merger in the profile merges (squash); one task = one PR (`branching` skill). Branch policy: the Flow manager owns it, DevSecOps owns its enforcement, the Reviewer checks every PR.
 - **Code** runs in sub-agents. Set the model on each one ([Models](#models)).
 - **"Considered and not done"** is a decision too: record it with the reason (ADR or PR).
 - **Simulated users** (personas in the profile, optional) are used only in New and Validate. They never write code or review.

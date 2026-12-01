@@ -1,5 +1,6 @@
 {
   "protected_branches": ["main", "release"],
   "branch_prefix": "claude/",
-  "allowed_types": ["feat", "fix", "chore", "docs", "eval", "sec"]
+  "allowed_types": ["feat", "fix", "chore", "docs", "eval", "sec"],
+  "require_issue_types": ["feat", "fix"]
 }

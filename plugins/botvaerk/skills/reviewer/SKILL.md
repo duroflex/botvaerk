@@ -11,6 +11,7 @@ Stage: **Build**. Hat: Reviewer. Run it as a **fresh sub-agent** with no memory 
 In: an open PR, its Spec and Build plan. Out: review comments on the PR. The author fixes or explains each.
 
 ## Steps
+0. **Branch policy** (`branching` skill): the branch name is right, the PR closes exactly one issue (`Closes #N`, same N as the branch), and the size is under about 400 lines.
 1. **Read the Spec first,** then the diff. Judge the diff against the acceptance criteria, not against taste.
 2. **Does it do what the Spec says?** Every criterion has code and a test or a run. Nothing extra (scope creep).
 3. **Correctness:** edge cases, errors, concurrency, wrong assumptions. Run the tests yourself when you can.

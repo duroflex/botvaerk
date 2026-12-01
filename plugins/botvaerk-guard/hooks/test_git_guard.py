@@ -84,20 +84,37 @@ class GitGuard(unittest.TestCase):
         self.assertBlocked(f"git -C {self.wt} push --force")
         self.assertBlocked("gh pr merge 1 --squash")
         self.assertBlocked("git switch -c feature/x")
-        self.assertAllowed("git switch -c claude/fix-y origin/main")
+        self.assertAllowed("git switch -c claude/fix-12-y origin/main")
 
     def test_branch_type_must_be_allowed(self):
         self.assertBlocked("git switch -c claude/wip-y origin/main")
+
+    def test_issue_number_rules(self):
+        self.assertAllowed("git switch -c claude/feat-57-split-parser origin/main")
+        self.assertAllowed("git switch -c claude/chore-bump-deps origin/main")
+        self.assertAllowed("git switch -c claude/docs-3-readme origin/main")
+        self.assertBlocked("git switch -c claude/feat-split-parser origin/main")
+        self.assertBlocked("git switch -c claude/fix-typo origin/main")
+        self.assertBlocked("git switch -c claude/feat-1-Bad_Topic origin/main")
+        self.assertBlocked("git switch -c claude/feat-1-a--b origin/main")
+        self.assertBlocked("git switch -c claude/feat-1-a/b origin/main")
 
     def test_config_overrides_defaults(self):
         with tempfile.TemporaryDirectory() as proj:
             os.makedirs(os.path.join(proj, ".botvaerk"))
             with open(os.path.join(proj, ".botvaerk", "config.json"), "w") as f:
                 json.dump({"protected_branches": ["main", "trunk"], "branch_prefix": "bot/",
-                           "allowed_types": ["feat"]}, f)
+                           "allowed_types": ["feat"], "require_issue_types": []}, f)
             self.assertEqual(self.run_hook("git switch -c bot/feat-a", project_dir=proj), 0)
             self.assertEqual(self.run_hook("git switch -c claude/feat-a", project_dir=proj), 2)
             self.assertEqual(self.run_hook("git switch -c bot/fix-a", project_dir=proj), 2)
+            with open(os.path.join(proj, ".botvaerk", "config.json"), "w") as f:
+                json.dump({"allowed_types": ["feat", "chore"], "require_issue_types": ["chore"]}, f)
+            self.assertEqual(self.run_hook("git switch -c claude/feat-a", project_dir=proj), 0)
+            self.assertEqual(self.run_hook("git switch -c claude/chore-a", project_dir=proj), 2)
+            self.assertEqual(self.run_hook("git switch -c claude/chore-4-a", project_dir=proj), 0)
+            with open(os.path.join(proj, ".botvaerk", "config.json"), "w") as f:
+                json.dump({"protected_branches": ["main", "trunk"]}, f)
             self.assertEqual(self.run_hook(f"git -C {self.wt} push origin trunk", project_dir=proj), 2)
             self.assertEqual(self.run_hook(f"git -C {self.wt} push origin release", project_dir=proj), 0)
 
