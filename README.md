@@ -1,24 +1,37 @@
 # Botværk
 
-A Claude Code plugin marketplace with two plugins: `botvaerk`, a project-agnostic agentic SDLC, and `botvaerk-guard`, an optional git guard hook.
-One agent runs six stages (New, Ready, Build, Validate, Deliver, Operate), loads a playbook per role, and
-asks the owner at the gates. The guard plugin enforces the branch strategy with a hook.
+**Run your project like a small software factory, with Claude doing the work and you keeping the decisions.**
 
+Botværk gives Claude Code a clear way of working: every piece of work is a GitHub issue that moves through six stages (New, Ready, Build, Validate, Deliver, Operate). At each stage Claude loads a short playbook for the role it is playing (spec writer, architect, reviewer, QA, DevSecOps and more), leaves a hand-over note on the issue, and stops at the gates where you decide: which solution, which spec, what merges, what ships.
+
+**Who it's for:** solo builders and small teams who let Claude do most of the work and want it done the same disciplined way every time: specs before code, small PRs, security and privacy checked early, nothing merged or shipped without you.
+
+**What you need:** a GitHub repository and the `gh` CLI. Kubernetes and GitOps are only needed for the `deploy`, `environments` and `sandbox` playbooks.
+
+## Quick start
+1. Add the marketplace and install: `/plugin marketplace add duroflex/botvaerk`, then `/plugin install botvaerk@botvaerk` (or install `botvaerk` from the plugin directory).
+2. Copy [`templates/profile.md`](plugins/botvaerk/templates/profile.md) to `.botvaerk/profile.md` in your project and fill in the owner, gates and areas.
+3. Ask Claude: *"How does the factory work?"* or *"Take issue #12 through the factory."*
+
+Optional: install `botvaerk-guard` (below) so agents are hard-blocked from breaking the branch rules.
 
 ## What is in `botvaerk`
 - Skills: `factory` (pipeline, with gate and artifact references), `outcome-loop`, `discovery`, `spec`, `ux`, `architect` (with ADR template and dimensions checklist), `compliance`, `devsecops` (Build security and Operate), `reviewer`, `qa`, `deploy`, `flow`, `branching`, `environments`, `sandbox` (per-PR throw-away environments with proven cleanup).
 - Templates: `plugins/botvaerk/templates/profile.md` and `config.json`; `examples/sandbox/` (PR generator, project fence, guard-rails chart and alerts for sandboxes; kept outside the plugin folder so the plugin stays directory-clean; copy the `guardrails/` folder into your repo).
 
 ## What is in `botvaerk-guard`
-- CI check: `.github/workflows/branch-policy.yml` is a reusable workflow with the same branch rule (see `docs/branch-policy-setup.md` for how to call it and set the ruleset).
 - Hook: `git_guard.py` blocks commits on protected branches, pushes to them, plain `--force`, bad branch names and `gh pr merge`.
 - Optional. Without it the branch rules in the `branching` skill still apply as instructions, backed by GitHub branch protection.
 - Projects that already use `.botvaerk/config.json` keep working: the guard reads the same file.
 
+## CI check (any project)
+`.github/workflows/branch-policy.yml` is a reusable workflow with the same branch rule as the guard. See [`docs/branch-policy-setup.md`](docs/branch-policy-setup.md) for how to call it and set the ruleset.
+
 ## Install
 `botvaerk` (from the plugin directory, or from this marketplace):
 ```
-/plugin install botvaerk --marketplace duroflex/botvaerk
+/plugin marketplace add duroflex/botvaerk
+/plugin install botvaerk@botvaerk
 ```
 `botvaerk-guard` (only from this marketplace, not the directory):
 ```
@@ -53,4 +66,4 @@ Open a PR to this repo (same branch rules as the `branching` skill). Bump `versi
 ## Test the guard
 `cd plugins/botvaerk-guard/hooks && python3 -m unittest test_git_guard`
 
-Licence: Apache 2.0, see [LICENSE](LICENSE).
+Licence: Apache 2.0, see [LICENSE](LICENSE). Privacy: see [PRIVACY.md](PRIVACY.md). Questions and ideas: [issues](https://github.com/duroflex/botvaerk/issues).

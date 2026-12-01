@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.6.5
+- Listing polish: plugin.json gains homepage, repository, documentation, support and privacy links and keywords, and a plain-language description. README opens with what Botværk is for, who it's for, what it needs and a quick start; install command fixed; the CI check is no longer listed under the guard plugin. New `PRIVACY.md` (no data collected).
+
 ## 0.6.4
 - Plugin directory: `branching` skill avoids the words fetch, install and pull next to commands (download-and-run lint still matched).
 

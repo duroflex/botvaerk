@@ -1,9 +1,25 @@
 {
   "name": "botvaerk",
-  "version": "0.6.4",
-  "description": "Botværk: agentic SDLC for any project: one agent, six stages, human gates and playbooks per role.",
+  "version": "0.6.5",
+  "description": "Run your project like a small software factory: Claude moves each piece of work from idea to production through six stages, with a playbook per role and your approval at every gate.",
   "author": {
     "name": "duroflex"
   },
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/duroflex/botvaerk",
+  "repository": "https://github.com/duroflex/botvaerk",
+  "documentationUrl": "https://github.com/duroflex/botvaerk#readme",
+  "supportUrl": "https://github.com/duroflex/botvaerk/issues",
+  "privacyPolicyUrl": "https://github.com/duroflex/botvaerk/blob/main/PRIVACY.md",
+  "keywords": [
+    "sdlc",
+    "workflow",
+    "kanban",
+    "code-review",
+    "devsecops",
+    "architecture",
+    "adr",
+    "github",
+    "gitops"
+  ]
 }
