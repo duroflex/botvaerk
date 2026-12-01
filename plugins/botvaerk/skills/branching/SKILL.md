@@ -1,6 +1,6 @@
 ---
 name: branching
-description: Branch strategy for agents and humans. Use when creating a branch, naming one, opening or updating a PR, working with parallel agents or worktrees, or when a git command was blocked by the git guard.
+description: "Branch strategy for agents and humans. Use when creating a branch, naming one, opening or updating a PR, working with parallel agents or worktrees, or when a git command was blocked by the git guard."
 ---
 
 # Branch strategy
@@ -14,10 +14,9 @@ fresh main ──▶ claude/<type>-<issue>-<topic> ──PR (checks green)──
 ```
 
 ## Rules
-1. **One task = one branch = one PR.** Start from a fresh `main`:
-   `git fetch origin main && git switch -c claude/<type>-<topic> origin/main`
+1. **One task = one branch = one PR.** Start from a fresh `main`: fetch `origin/main`, then create the branch from it.
 2. **Names:** `claude/<type>-<issue>-<topic>`, lowercase, naming the GitHub issue the work closes, e.g. `claude/feat-57-split-parser`. No issue (small chores): `claude/<type>-<topic>`. Types: `feat`, `fix`, `chore`, `docs`, `eval`, `sec`. Never keep a tool-assigned name; push to a proper name before opening the PR. Dependabot keeps `dependabot/...`.
-3. **Short-lived:** hours, not days. Before opening or updating a PR: `git fetch origin main && git rebase origin/main` (or merge, if the branch is shared).
+3. **Short-lived:** hours, not days. Before opening or updating a PR, fetch `origin/main` and rebase onto it (or merge, if the branch is shared).
 4. **Small:** over about 400 changed lines (excluding generated files), split it.
 5. **Never** push to `main` or `release`, never plain `--force` (only `--force-with-lease` on your own branch), never merge a PR. **Only the merger in the profile merges**, always with **squash**.
 6. **Parallel agents** each use their own git worktree (`git worktree add ../<repo>-<topic> -b claude/<type>-<topic> origin/main`), never two agents in one folder. Run git there with `git -C <dir> ...` or `cd <dir> && git ...`; the hook reads the branch of that worktree. Remove it after merge: `git worktree remove ../<repo>-<topic>`.
@@ -38,7 +37,7 @@ fresh main ──▶ claude/<type>-<issue>-<topic> ──PR (checks green)──
 | Reviewer | checks name, one issue, `Closes #N`, size on every PR | every PR |
 | Merger | merges only green PRs, always squash | every PR |
 
-The hook is optional: install `botvaerk-guard` (`/plugin marketplace add duroflex/botvaerk`, then `/plugin install botvaerk-guard@botvaerk`). It reads optional `.botvaerk/config.json` (`protected_branches`, `branch_prefix`, `allowed_types`, `require_issue_types`; see `templates/config.json`). Without it the rules above still apply as instructions, backed by the CI check and rulesets. If the platform can't enforce rulesets, the owner merging only green PRs is the real guard.
+The hook is optional: install the `botvaerk-guard` plugin from the Botværk marketplace (see the Botværk README). It reads optional `.botvaerk/config.json` (`protected_branches`, `branch_prefix`, `allowed_types`, `require_issue_types`; see `templates/config.json`). Without it the rules above still apply as instructions, backed by the CI check and rulesets. If the platform can't enforce rulesets, the owner merging only green PRs is the real guard.
 
 ## Use the CI check
 Add `.github/workflows/branch-policy.yml` to your project. Pin by commit SHA, not by tag or branch:

@@ -1,6 +1,6 @@
 ---
 name: flow
-description: Flow manager playbook (Lean and Kanban). Use to pick the next work item, enforce WIP limits and gate policies, spot blocked or ageing items, or run a short flow review of cycle time, rework and shift-left escapes.
+description: "Flow manager playbook (Lean and Kanban). Use to pick the next work item, enforce WIP limits and gate policies, spot blocked or ageing items, or run a short flow review of cycle time, rework and shift-left escapes."
 ---
 
 # Flow manager playbook

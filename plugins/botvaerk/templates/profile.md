@@ -57,7 +57,7 @@ Release workflow name and schedule:
 Branches: protected (default main, release), prefix (default claude/). Mirror them in `.botvaerk/config.json`.
 
 ## Sandboxes (optional)
-Per-PR environments that live as long as the PR (`sandbox` skill). Templates are in `templates/sandbox/`.
+Per-PR environments that live as long as the PR (`sandbox` skill). Templates: [`examples/sandbox/`](https://github.com/duroflex/botvaerk/tree/main/examples/sandbox) in the Botværk repo.
 - Enabled: yes / no (if no, say why)
 - Generator (default: Argo CD ApplicationSet `pullRequest`; or the Flux or other equivalent):
 - Token secret name (read-only GitHub token for the generator):

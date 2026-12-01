@@ -1,6 +1,6 @@
 ---
 name: devsecops
-description: DevSecOps playbook (Build security checks and the Operate stage, SRE hat). Use when reviewing a PR or change for security, auditing the pipeline (CI workflows, images, charts, GitOps), handling a vulnerability or Dependabot alert, responding to a leaked secret, checking secrets and personal data handling, hardening pods and images, or running things: SLOs and error budgets, incidents and postmortems, access reviews, patching and backup checks.
+description: "DevSecOps playbook (Build security checks and the Operate stage, SRE hat). Use when reviewing a PR or change for security, auditing the pipeline (CI workflows, images, charts, GitOps), handling a vulnerability or Dependabot alert, responding to a leaked secret, checking secrets and personal data handling, hardening pods and images, or running things: SLOs and error budgets, incidents and postmortems, access reviews, patching and backup checks."
 ---
 
 # DevSecOps playbook

@@ -1,6 +1,6 @@
 ---
 name: sandbox
-description: Throw-away environment playbook. Use when work needs a place to try things for the life of a PR: a spike, trying a component before its ADR is decided, a multi-part end-to-end test, a destructive or chaos test, or reproducing an incident.
+description: "Throw-away environment playbook. Use when work needs a place to try things for the life of a PR: a spike, trying a component before its ADR is decided, a multi-part end-to-end test, a destructive or chaos test, or reproducing an incident."
 ---
 
 # Sandbox playbook
@@ -10,9 +10,9 @@ not enabled there, stop and tell the owner.
 
 A sandbox is a small, named place with hard limits. **It lives as long as its PR.** It stays up while
 the work iterates, and it is removed when the work is finished. You **prove** it is gone.
-Templates (plain YAML, copy into your own GitOps repo) are in `templates/sandbox/`:
+Templates (plain YAML, copy into your own GitOps repo) are in the Botværk repo under [`examples/sandbox/`](https://github.com/duroflex/botvaerk/tree/main/examples/sandbox), not in the plugin:
 `applicationset.yaml`, `appproject.yaml`, `guardrails/` (a tiny Helm chart) and `alerts.yaml`.
-Copy the `guardrails/` folder into your repo and rename `Chart.yaml.example` to `Chart.yaml`.
+Copy the `guardrails/` folder into your repo as it is.
 
 ## Rules
 - **Lifetime is the PR.** New commits from any role on the PR branch update the sandbox. That is the iteration loop.

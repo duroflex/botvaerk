@@ -1,6 +1,6 @@
 ---
 name: environments
-description: Environment tiers playbook. Use when deciding where something runs, what stability a tier promises, promoting a change between tiers, or adding a tier.
+description: "Environment tiers playbook. Use when deciding where something runs, what stability a tier promises, promoting a change between tiers, or adding a tier."
 ---
 
 # Environment tiers

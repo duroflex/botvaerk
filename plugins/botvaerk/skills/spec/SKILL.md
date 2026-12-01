@@ -1,6 +1,6 @@
 ---
 name: spec
-description: Spec writer playbook for the Ready stage. Use when an issue has a chosen solution and needs a spec: user story, testable acceptance criteria, out of scope, non-functional needs and a test plan, before any code.
+description: "Spec writer playbook for the Ready stage. Use when an issue has a chosen solution and needs a spec: user story, testable acceptance criteria, out of scope, non-functional needs and a test plan, before any code."
 ---
 
 # Spec playbook

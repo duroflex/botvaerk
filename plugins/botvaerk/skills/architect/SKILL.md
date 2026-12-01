@@ -1,6 +1,6 @@
 ---
 name: architect
-description: Application Architect playbook. Use before adding or swapping any component, service, database, storage, cache, queue, framework, major dependency or hosted tool (including what a chart or installer pulls in), and when writing or reviewing an architecture decision record (ADR).
+description: "Application Architect playbook. Use before adding or swapping any component, service, database, storage, cache, queue, framework, major dependency or hosted tool (including what a chart or installer pulls in), and when writing or reviewing an architecture decision record (ADR)."
 ---
 
 # Application Architect playbook

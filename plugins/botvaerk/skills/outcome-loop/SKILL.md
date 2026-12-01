@@ -1,6 +1,6 @@
 ---
 name: outcome-loop
-description: Outcome loop playbook. Use when the owner gives an outcome to work toward (an issue labelled `outcome`), to drive it through the factory stages turn by turn and ask the owner only when a decision is uncertain.
+description: "Outcome loop playbook. Use when the owner gives an outcome to work toward (an issue labelled `outcome`), to drive it through the factory stages turn by turn and ask the owner only when a decision is uncertain."
 ---
 
 # Outcome loop playbook
