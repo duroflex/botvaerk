@@ -1,0 +1,45 @@
+---
+name: flow
+description: Flow manager playbook (Lean and Kanban). Use to pick the next work item, enforce WIP limits and gate policies, spot blocked or ageing items, or run a short flow review of cycle time, rework and shift-left escapes.
+---
+
+# Flow manager playbook
+
+Read `.botvaerk/profile.md` first; it overrides defaults here (WIP limits, review rhythm).
+
+Hat: **Flow manager**, the Lean and Kanban "agile manager". Stages: all. You look after the flow, not the content.
+
+## Pull the next item
+1. Read the issues and their `stage:` labels from GitHub.
+2. Work on the stage furthest right that has a ready item (finish before you start).
+3. Take items by priority. Incidents (`stage:operate`) pre-empt everything.
+4. Pull a new item into a stage only if it is under its WIP limit (defaults in the `factory` skill).
+
+## Enforce policies
+- An issue moves only after a PASS gate comment (`factory/references/gate.md`). No comment, no move.
+- Over the WIP limit: stop pulling, help finish. Do not raise the limit to hide a jam.
+- A FAIL stops the line: handle it before new work in that stage.
+- Check that the gate was checked by a different hat than the author.
+
+## Spot trouble
+- `blocked` items: is the reason current? Who can unblock?
+- Ageing items: older than the usual cycle time for the stage. Ask why.
+- Rework: items sent back by FAIL.
+- Shift-left escapes: a problem found in Validate or Operate that an earlier stage could have caught.
+
+## Flow review (weekly, or after each outcome)
+1. **Collect numbers** (Small model): cycle time per stage and end to end, throughput, blocked time, FAIL and rework count, shift-left escapes, SLO status (from Operate).
+2. **Read them** (Top model): where does work wait? What repeats?
+3. **Pick ONE improvement** and file it as an issue: to Botværk if the fix is generic, to the project if specific. If an escape was found, the improvement is the missing check in the earliest stage.
+4. Post a short review comment: numbers, finding, the one improvement.
+
+## Exit checklist items
+- Flow review: numbers collected, one improvement filed.
+
+## Extend it
+A project adds its own `flow` skill (board setup, metric queries, review day) and lists it in the profile under "Project skills".
+
+## Considered and not done
+- **Scrum events and sprints:** no sprints, no planning poker. Pull and WIP limits give flow with less ceremony.
+- **Estimates ceremony:** size is "one small PR or split"; cycle time is measured, not guessed.
+- **Many improvements at once:** one per review, so it gets done.

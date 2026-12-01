@@ -1,0 +1,41 @@
+---
+name: reviewer
+description: Reviewer playbook for the Build stage. Use for the pre-merge review of a PR by a fresh agent that did not write it: check the diff against the spec for bugs, security, personal data and the dimensions checklist.
+---
+
+# Reviewer playbook
+
+Read `.botvaerk/profile.md` first; it overrides defaults here.
+
+Stage: **Build**. Hat: Reviewer. Run it as a **fresh sub-agent** with no memory of writing the code.
+In: an open PR, its Spec and Build plan. Out: review comments on the PR. The author fixes or explains each.
+
+## Steps
+1. **Read the Spec first,** then the diff. Judge the diff against the acceptance criteria, not against taste.
+2. **Does it do what the Spec says?** Every criterion has code and a test or a run. Nothing extra (scope creep).
+3. **Correctness:** edge cases, errors, concurrency, wrong assumptions. Run the tests yourself when you can.
+4. **Tests:** would they fail if the code were wrong? A bug fix has a test that failed first.
+5. **Security:** secrets, input handling, access, new dependencies (`devsecops` has the detail).
+6. **Personal data and compliance:** new data, logs, retention, the Spec's compliance answers.
+7. **Dimensions checklist:** new volume, namespace, secret, component? An accepted ADR must exist. See the `architect` skill.
+8. **"Considered and not done":** is it written down for what was skipped?
+9. **Proof:** is pasted output in the PR, not just a green build?
+10. **Operator steps** listed, if the change needs any.
+11. Post findings ranked high, medium, low, each with file and line and what to do. Say "no findings" if there are none.
+
+## Rules
+- Findings are advisory. The author answers each: fixed, or why not.
+- The reviewer does not edit the code.
+- Be specific and short. Praise nothing, explain every finding.
+
+## Exit checklist items (Build)
+- [ ] Review done by a fresh agent
+- [ ] Every finding answered by the author
+
+## Extend it
+A project adds its own `reviewer` skill (house style, extra checks) and lists it in the profile under "Project skills".
+
+## Considered and not done
+- **The author reviewing their own work:** blind to own mistakes. A fresh agent is the check.
+- **Blocking on style:** use linters; review is for meaning.
+- **Reviewer fixes the code:** it breaks the separation of hats.

@@ -1,6 +1,6 @@
 ---
 name: devsecops
-description: DevSecOps playbook. Use when reviewing a PR or change for security, auditing the pipeline (CI workflows, images, charts, GitOps), handling a vulnerability or Dependabot alert, responding to a leaked secret, checking secrets and personal data handling, or hardening pods and images.
+description: DevSecOps playbook (Build security checks and the Operate stage, SRE hat). Use when reviewing a PR or change for security, auditing the pipeline (CI workflows, images, charts, GitOps), handling a vulnerability or Dependabot alert, responding to a leaked secret, checking secrets and personal data handling, hardening pods and images, or running things: SLOs and error budgets, incidents and postmortems, access reviews, patching and backup checks.
 ---
 
 # DevSecOps playbook
@@ -86,6 +86,31 @@ After any merge, or when preparing a PR, work out which manual steps the change 
 3. **If no steps are needed, say so explicitly.**
 4. **Triggers are project-specific.** Which files or changes need which steps lives in a trigger table in the profile (`.botvaerk/profile.md`, section "Operator steps") or in a project skill. If none exists, propose one.
 
+## Operate (SRE hat)
+DevSecOps owns the **Operate** stage (see the `factory` skill). Operate works on its own issues, labelled `stage:operate`. Incidents pre-empt everything. Compliance (`compliance` skill) handles breach duties and evidence; you handle the technical response.
+
+### SLOs and error budget
+- Each service has an SLO in its Ops hand-over (what to measure, target, window). Without one, ask for it at Deliver.
+- Error budget = 100% minus the SLO. Review it regularly and post an **SLO review** (template in `factory/references/artifacts.md`).
+- Budget spent: freeze changes except fixes until it recovers. The owner can override.
+- Tell the Flow manager the SLO status for the flow review.
+
+### Incidents
+1. **Severity:** SEV1 (users cannot use it, or data at risk), SEV2 (big part degraded), SEV3 (minor, a workaround exists). The profile can change the scale.
+2. **First response:** acknowledge, tell the owner for SEV1 and SEV2, stop the damage first (roll back, pause, switch off), find the cause second. Write the timeline as you go on the issue.
+3. **Fix forward through Git,** and keep rollback as one step. Cluster-changing commands stay with the owner.
+4. **Personal data or a leaked secret involved?** Tell `compliance` at once (the breach clock may be running) and follow "Respond to a leaked secret".
+5. **Blameless postmortem** within a few days: impact, timeline, cause and contributing factors (about the system, not people), what went well and badly. Use the Incident report template.
+6. **Regression test:** every incident adds a test or check that would have caught it.
+7. **Feedback loop:** each follow-up, and every recurring alert or toil, becomes a new issue labelled `stage:new` and `source:operate`.
+
+### Routine checks
+- **Access review:** who and what has access (people, tokens, service accounts); remove what is not needed; record the date. Compliance keeps the evidence.
+- **Patching:** base images, dependencies and nodes on the cadence from the risk rating table; track what is overdue.
+- **Backup checks:** backups exist, are recent and a restore has been tried recently. A backup never restored is a hope.
+- **Alerts:** each alert is actionable, has an owner and a runbook. Noisy alerts are toil: file an issue.
+- Sandbox and test failures never page anyone; staging and prod alerts do.
+
 ## Baseline checks
 | Area | Check |
 |---|---|
@@ -123,3 +148,8 @@ Exceptions (e.g. a database needing a writable data volume and a fixed user) are
 - Never disable a check, skip a test or add a broad ignore to get green. Narrow, dated exceptions only.
 - Never paste, echo or store a secret value, even in a scratch file.
 - Never test against production data or real personal data. Use synthetic data.
+
+## Considered and not done (Operate)
+- **A separate SRE skill:** one security and ops owner avoids a hand-off gap; the hat is named inside this skill.
+- **Paging for every alert:** only actionable alerts page; the rest are toil to remove.
+- **Blaming a person in a postmortem:** it hides causes. Blameless only.
