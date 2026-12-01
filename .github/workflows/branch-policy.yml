@@ -1,0 +1,50 @@
+# Reusable branch policy check. Callers pin this file by commit SHA:
+#   uses: duroflex/botvaerk/.github/workflows/branch-policy.yml@<commit sha>
+# Rules: plugins/botvaerk/skills/branching/SKILL.md
+name: branch policy
+
+on:
+  workflow_call:
+    inputs:
+      prefix:
+        description: Branch prefix
+        type: string
+        default: "claude/"
+      types:
+        description: Allowed types, comma separated
+        type: string
+        default: "feat,fix,chore,docs,eval,sec"
+      require_issue_types:
+        description: Types that must name an issue, comma separated
+        type: string
+        default: "feat,fix"
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  branch-policy:
+    name: branch policy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      # Reusable workflows cannot see their own repo's files, so the logic is read from the
+      # Botvaerk repo at the same commit the caller pinned (job_workflow_sha). No third-party action.
+      - name: Check branch name and PR description
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PREFIX: ${{ inputs.prefix || 'claude/' }}
+          TYPES: ${{ inputs.types || 'feat,fix,chore,docs,eval,sec' }}
+          REQUIRE_ISSUE_TYPES: ${{ inputs.require_issue_types || 'feat,fix' }}
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_SHA: ${{ github.job_workflow_sha }}
+        run: |
+          set -euo pipefail
+          sha="${WORKFLOW_SHA}"
+          curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github.raw" \
+            "https://api.github.com/repos/duroflex/botvaerk/contents/.github/scripts/branch_policy.sh?ref=${sha}" \
+            -o "${RUNNER_TEMP}/branch_policy.sh"
+          bash "${RUNNER_TEMP}/branch_policy.sh"

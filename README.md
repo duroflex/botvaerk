@@ -10,6 +10,7 @@ asks the owner at the gates. The guard plugin enforces the branch strategy with 
 - Templates: `plugins/botvaerk/templates/profile.md` and `config.json`; `plugins/botvaerk/templates/sandbox/` (PR generator, project fence, guard-rails chart and alerts for sandboxes; copy the `guardrails/` folder into your repo and rename `Chart.yaml.example` to `Chart.yaml`).
 
 ## What is in `botvaerk-guard`
+- CI check: `.github/workflows/branch-policy.yml` is a reusable workflow with the same branch rule (see the `branching` skill for how to call it and set the ruleset).
 - Hook: `git_guard.py` blocks commits on protected branches, pushes to them, plain `--force`, bad branch names and `gh pr merge`.
 - Optional. Without it the branch rules in the `branching` skill still apply as instructions, backed by GitHub branch protection.
 - Projects that already use `.botvaerk/config.json` keep working: the guard reads the same file.
@@ -41,7 +42,7 @@ Or in the project's `.claude/settings.json`:
 
 ## Set up the profile
 1. Copy `plugins/botvaerk/templates/profile.md` to `.botvaerk/profile.md` in your project and fill it in (owner, merger, areas, gates, WIP limits, compliance regimes, environments, ADR location, project skills, standing defaults, cost rules).
-2. Optional: copy `plugins/botvaerk/templates/config.json` to `.botvaerk/config.json` to change protected branches, branch prefix or allowed types for the guard (`botvaerk-guard`). Defaults: `["main","release"]`, `claude/`, `feat,fix,chore,docs,eval,sec`.
+2. Optional: copy `plugins/botvaerk/templates/config.json` to `.botvaerk/config.json` to change protected branches, branch prefix, allowed types or `require_issue_types` for the guard (`botvaerk-guard`). Defaults: `["main","release"]`, `claude/`, `feat,fix,chore,docs,eval,sec`; issue number required for `feat,fix`.
 3. Put project-specific things (threat model, cluster watch, test slot, discovery, spec, ux, compliance, flow, reviewer, qa) in the project's own skills and list them in the profile.
 
 Every generic skill reads `.botvaerk/profile.md` first; it overrides the defaults.

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0
+- Branch policy has named owners (`branching` skill): the Flow manager owns the policy (an explicit Kanban policy; changes go through a Botværk PR), DevSecOps owns enforcement (guard hook, CI check, platform rulesets), the Reviewer checks every PR (name, one issue, `Closes #N`, size). One line each in the `factory`, `flow`, `devsecops` and `reviewer` skills.
+- New reusable workflow `.github/workflows/branch-policy.yml` (`workflow_call` with `prefix`, `types`, `require_issue_types`), with the logic in `.github/scripts/branch_policy.sh` and a test, `.github/scripts/test_branch_policy.sh`. It checks the branch name, that `feat` and `fix` name an issue, and that the PR body has `Closes #N` for the same issue.
+- `branching` skill: how to call the check (pinned by commit SHA) and the one-time `gh api` ruleset command for owners. The "How it's enforced" table is updated.
+- `templates/config.json` gains `require_issue_types`.
+- `botvaerk-guard` 0.2.0: the branch name check is the same rule as the CI check (type list from config, issue number required for `require_issue_types`, default `feat,fix`; topic is lowercase letters, digits and single dashes).
+
+
 ## 0.5.0
 - Sandbox skill reworked: a sandbox lives as long as its PR and is torn down only when the work is finished (merged, closed or unlabelled), never because a run failed.
 - Nothing depends on a workstation being online: creation, updates, teardown and safety nets run in the hosting cluster.

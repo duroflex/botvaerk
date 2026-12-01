@@ -3,14 +3,15 @@
 Blocks (exit 2, reason on stderr, which Claude sees):
   - committing or merging while on a protected branch (default main, release)
   - pushing to a protected branch, and plain --force (use --force-with-lease on your own branch)
-  - creating a branch not named <prefix><type>-<topic> (lowercase, digits, - . /)
+  - creating a branch not named <prefix><type>-<issue>-<topic> or <prefix><type>-<topic> (lowercase, digits, -);
+    types in require_issue_types (default feat, fix) must name the issue number
   - merging a pull request (only the owner merges)
 The branch is read from the working tree each git command actually runs in: its own -C path, or the
 directory an earlier `cd`/`pushd` in the same command line moved to (so a worktree on a claude/ branch
 can commit while the main checkout sits on main). If that directory can't be worked out, it falls back
 to the session's directory.
 Optional config: $CLAUDE_PROJECT_DIR/.botvaerk/config.json with protected_branches, branch_prefix,
-allowed_types. Everything else passes. The owner's own terminal is not affected; GitHub branch
+allowed_types, require_issue_types. Everything else passes. The owner's own terminal is not affected; GitHub branch
 protection covers that.
 """
 
@@ -25,6 +26,7 @@ DEFAULTS = {
     "protected_branches": ["main", "release"],
     "branch_prefix": "claude/",
     "allowed_types": ["feat", "fix", "chore", "docs", "eval", "sec"],
+    "require_issue_types": ["feat", "fix"],
 }
 
 
@@ -35,8 +37,9 @@ def load_config() -> dict:
         with open(path, encoding="utf-8") as f:
             user = json.load(f)
         for key in DEFAULTS:
-            if isinstance(user.get(key), type(DEFAULTS[key])) and user[key]:
-                cfg[key] = user[key]
+            value = user.get(key)
+            if isinstance(value, type(DEFAULTS[key])) and (value or key == "require_issue_types"):
+                cfg[key] = value  # an empty require_issue_types list is allowed: no type needs an issue
     except Exception:
         pass
     return cfg
@@ -46,9 +49,20 @@ CFG = load_config()
 PROTECTED = set(CFG["protected_branches"])
 PREFIX = CFG["branch_prefix"]
 TYPES = CFG["allowed_types"]
-NAME = re.compile(
-    "^" + re.escape(PREFIX) + "(" + "|".join(re.escape(t) for t in TYPES) + r")-[a-z0-9][a-z0-9.-]*(/[a-z0-9][a-z0-9.-]*)*$"
-)
+ISSUE_TYPES = CFG["require_issue_types"]
+TOPIC = r"[a-z0-9]+(-[a-z0-9]+)*"
+NAME = re.compile("^" + re.escape(PREFIX) + "(" + "|".join(re.escape(t) for t in TYPES) + r")-(?:([0-9]+)-)?(" + TOPIC + ")$")
+
+
+def name_problem(name: str) -> str | None:
+    """None when the branch name follows the policy, else a reason (same rule as the CI check)."""
+    m = NAME.match(name)
+    if not m:
+        return (f"should be {PREFIX}<type>-<issue>-<topic> or {PREFIX}<type>-<topic>, e.g. "
+                f"{PREFIX}{TYPES[0]}-12-netcheck (types: {', '.join(TYPES)}; lowercase letters, digits, single dashes).")
+    if m.group(1) in ISSUE_TYPES and not m.group(2):
+        return f"type '{m.group(1)}' needs the issue number: {PREFIX}{m.group(1)}-<issue>-<topic>."
+    return None
 
 
 def block(why: str) -> None:
@@ -129,9 +143,10 @@ def check(cmd: str, cwd: str | None = None) -> None:
             new = rest[0]
         elif sub == "worktree" and "-b" in rest and rest.index("-b") + 1 < len(rest):
             new = rest[rest.index("-b") + 1]
-        if new and not NAME.match(new.strip("'\"")):
-            block(f"branch name '{new}' should be {PREFIX}<type>-<topic>, e.g. {PREFIX}{TYPES[0]}-netcheck "
-                  f"(types: {', '.join(TYPES)}).")
+        if new:
+            why = name_problem(new.strip("'\""))
+            if why:
+                block(f"branch name '{new}' {why}")
 
 
 def main() -> int:
