@@ -12,12 +12,29 @@ Delete what you don't use.
 `area:` labels used on issues and PRs (e.g. app, platform, factory, discovery):
 
 ## Stages and gates
-Which of New, Ready, Build, Validate, Deliver apply, and the gate at each (who approves):
+Which of New, Ready, Build, Validate, Deliver, Operate apply, and the gate at each (who approves):
 - New:
 - Ready:
 - Build:
 - Validate:
 - Deliver:
+- Operate:
+
+Defaults: owner gates at New to Ready, Ready to Build, Build to Validate (merge) and Deliver (prod release). Validate to Deliver and Deliver to Operate pass on PASS alone. Change them here.
+
+## WIP limits
+Defaults: New 3, Ready 3, Build 2, Validate 1, Deliver 1. Operate: none, incidents pre-empt everything.
+- New: 
+- Ready: 
+- Build: 
+- Validate: 
+- Deliver: 
+
+## Compliance regimes
+Which rules apply, and where the evidence lives (e.g. GDPR, ISO 27001-shaped ISMS, EU AI Act, NIS2, sector rules, licence policy). Also who the DPO or lawyer is:
+- Regimes:
+- Records (processing, risk register, access reviews):
+- Breach contact:
 
 ## Simulated users (optional)
 Personas for New and Validate. One line each: who they are, what they care about.
@@ -39,9 +56,16 @@ Branches: protected (default main, release), prefix (default claude/). Mirror th
 Directory (default `docs/adr/`):
 
 ## Project skills
-Skills that extend the generic ones (threat model, cluster watch, test slot, discovery, spec, qa):
+Skills that extend the generic ones (threat model, cluster watch, test slot, discovery, spec, ux, compliance, flow, reviewer, qa):
 - `devsecops`: 
 - `deploy`: 
+- `discovery`: 
+- `spec`: 
+- `ux`: 
+- `compliance`: 
+- `flow`: 
+- `reviewer`: 
+- `qa`: 
 
 ## Standing defaults
 Rules the architect applies (e.g. preferred image base, free and local only, data residency):
