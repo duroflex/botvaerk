@@ -47,6 +47,12 @@ an expiry (max 90 days), approved by the owner. No expiry, not allowed.
 - Where required checks can't be enforced by the platform, the release batch re-runs them and won't ship on red.
 - Periodically: read the scheduled run, write an audit note (findings rated as above, compared with the last one), open fix PRs.
 
+### Read-only checks without a prompt
+- Read-only ops checks (cluster, cloud, CI status) should run unattended. Give them one allow-listed door: a wrapper script that pins a read-only identity (e.g. a read-only ServiceAccount kubeconfig), allows only read verbs, and refuses flags that change identity or target (`--kubeconfig`, `--context`, `--as`, `--token`, `--server`, file inputs, watch/follow). Allow-list the wrapper in the permission settings; keep the raw CLI (`kubectl`, cloud CLIs) under "ask".
+- RBAC is the real boundary; the wrapper only keeps the identity pinned. A Forbidden is the answer, not a reason to ask for a stronger credential.
+- Run the wrapper from a reviewed copy (e.g. a worktree detached at the default branch), not the editable working copy, so a session can't edit what it runs unprompted.
+- Not done, by default: allow rules on the raw CLI with a wildcard (a later identity flag would win), broad shell or bypass modes (removes prompts for writes too), CLIs that only have the owner's admin session.
+
 ## Tasks
 
 ### Review a PR for security

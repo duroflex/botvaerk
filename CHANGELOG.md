@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.1
+- DevSecOps: "Read-only checks without a prompt", a pinned read-only wrapper as the one allow-listed door for ops checks.
+
 ## 0.2.0
 - DevSecOps lists operator steps after a merge, in the PR and the reply, and follows up until the owner confirms each one.
 - Profile template: optional "Operator steps" trigger table.
