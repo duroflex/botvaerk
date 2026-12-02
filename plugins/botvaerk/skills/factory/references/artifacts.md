@@ -34,7 +34,7 @@ Open for Ready: <none, or each point and who answers it>
 ```
 ### Spec (#<issue>)
 User story: As <who>, I want <what>, so that <why>.
-Acceptance criteria: (each one names the test or metric and the threshold, so a program gives pass or fail)
+Acceptance criteria: (each one names the test or metric and the threshold, so a program gives pass or fail; each is proven by real run evidence)
 - [ ] ...
 Out of scope:
 Non-functional: security | privacy | compliance | ops and SLO | performance
@@ -58,7 +58,7 @@ Checks planned: security | compliance | UX
 ```
 ### QA report (#<issue>)
 Environment and version:
-| Acceptance criterion | Verdict (PASS / FAIL) | Evidence |
+| Acceptance criterion | Verdict (PASS / FAIL) | Evidence (pasted real output, metric, log) |
 |---|---|---|
 Bugs filed: #...
 Regression checks:
