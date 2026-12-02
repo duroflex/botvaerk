@@ -38,7 +38,7 @@ Acceptance criteria: (each can be tested)
 - [ ] ...
 Out of scope:
 Non-functional: security | privacy | compliance | ops and SLO | performance
-Test plan: <what is tested how>
+Test plan: <per acceptance criterion: level (unit, integration, e2e), what is checked, synthetic data>
 UX notes: <wording, flow, states>
 Design sketch: <short text or link>
 ADR: <link, if new tech>
