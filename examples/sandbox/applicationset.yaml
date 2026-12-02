@@ -49,12 +49,14 @@ spec:
         automated:
           prune: true
           selfHeal: true
+        # Low limit on purpose: a failed sync keeps retrying its ORIGINAL commit, so a new
+        # push waits until retries end (or Terminate in the Argo UI). retry.refresh does not help.
         retry:
-          limit: 5
+          limit: 2
           backoff:
-            duration: 30s
+            duration: 1m
             factor: 2
-            maxDuration: 10m
+            maxDuration: 3m
         syncOptions:
           - CreateNamespace=false
 ---

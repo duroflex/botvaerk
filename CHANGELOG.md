@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.8.1
+- `sandbox` skill: what to do when a push waits behind a failing sync (Argo retries the original commit until retries end or Terminate); low retry limit recommended for the sandbox work app (example updated), guard-rails app keeps its longer retry. Read-only cluster checks use custom-columns, not jsonpath with inner quotes.
+
 ## 0.8.0
 - New stage is stricter (`discovery` skill): look in the repo, profile and ADRs before asking; attack the premise (build at all, reframe, hidden scope, non-code fix, narrowest version) with a verdict; interview the owner one question at a time, each with a recommended answer from the repo, until problem, non-goals, success signal and shift-left points are closed; compare 2 or 3 real approaches plus do nothing.
 - The Discovery brief is now the **Problem & Premise Brief**: premise findings, non-goals, success signal, shift-left flags, approaches and recommendation, interview decisions. It stands alone so Ready can start in a fresh context. `spec`, `ux` and `compliance` use the new name; `spec` sends a brief back if it would need to ask.
