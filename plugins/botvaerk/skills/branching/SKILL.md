@@ -22,9 +22,13 @@ fresh main ──▶ claude/<type>-<issue>-<topic> ──PR (checks green)──
 6. **Parallel agents** each use their own git worktree, in a sibling folder named `<repo>-<topic>` on its own `claude/<type>-<topic>` branch made from the latest remote `main`, never two agents in one folder. Point each git command at that worktree's folder; the hook reads the branch of that worktree. Remove the worktree after merge.
 7. **After merge** the branch is deleted. Follow-up work is a new branch from fresh `main`.
 
+## Pre-PR self-check (default)
+The PR is one instance of the `self-check` skill. Before pushing or opening or updating a PR, run it with the **Pull request** checklist in `self-check` `references/checklists.md`. It does not replace the Reviewer, QA or CI; the CI check and the guard hook remain the enforcement.
+
 ## Who owns what
 - **Flow manager owns the policy.** It is an explicit Kanban policy. A change to it goes through a Botværk PR.
 - **DevSecOps owns enforcement:** the guard hook, the CI check, and the platform rulesets. It keeps them working.
+- **Developer runs the pre-PR self-check;** the Flow manager owns the Pull request checklist.
 - **Reviewer checks every PR:** name, one issue, `Closes #N`, size.
 - **Merger** only merges green PRs.
 
@@ -34,6 +38,7 @@ fresh main ──▶ claude/<type>-<issue>-<topic> ──PR (checks green)──
 | Platform rulesets on the default branch (if the plan allows) | PR required, check "branch policy" green, no force push or deletion, squash only | everyone, any tool |
 | Reusable CI check `branch-policy.yml` | branch name, issue number for `feat`/`fix`, `Closes #N` in the PR body matching the branch | every PR |
 | Optional plugin `botvaerk-guard` (hook) | refuses commits on protected branches, pushes to them, plain `--force`, wrong branch names (same rule as the CI check), `gh pr merge`; reads the branch of the worktree the command runs in | every Claude Code session with that plugin |
+| Pre-PR self-check | throw-away Small-model subagent checks name, `Closes #N`, attribution, title, size, version and CHANGELOG, secret file names before the push | every PR by an agent; advisory, not enforcement |
 | Reviewer | checks name, one issue, `Closes #N`, size on every PR | every PR |
 | Merger | merges only green PRs, always squash | every PR |
 

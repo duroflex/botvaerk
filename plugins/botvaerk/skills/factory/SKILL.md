@@ -14,7 +14,8 @@ Read `.botvaerk/profile.md` first; it overrides defaults here (owner, merger, ar
 - **One agent, many hats.** A gate is checked by a different hat than the author. The pre-merge review is done by a fresh sub-agent.
 - **Shift left.** Security, compliance and privacy, testability, UX and operability questions are raised in New, answered in Ready, checked in Build. Finding one first in Validate or Operate is a process defect: the Flow manager (`flow` skill) logs it and adds the missing check to the earliest stage.
 - **Lean with Kanban.** Pull, not push. WIP limits per stage. Explicit policies (the exit checklists). Visible flow with `stage:` labels (a GitHub Project board is optional). Stop the line on FAIL. Measure cycle time. Improve a little, often (kaizen). No sprints.
-- **Left to right only, without pausing.** An issue moves to the next `stage:` label only after a PASS gate comment ([gate.md](references/gate.md)). FAIL sends it back to the stage that owns the fix, with the reason.
+- **Left to right only, without pausing.** An issue moves to the next `stage:` label only after a PASS gate comment ([gate.md](references/gate.md)). FAIL sends it back to the stage that owns the fix, with the reason. Each hand-over, gate comment and owner question first passes the self-check.
+- **Self-check every handoff.** Before any hand-over, gate comment, owner question or outward step, a throw-away small-model subagent checks it against a short checklist and the agent fixes the findings. See the `self-check` skill.
 - **Owner gates** (default, the profile can change them): New to Ready (the owner picks the solution), Ready to Build (the owner approves the spec), Build to Validate (the owner merges), Deliver (the owner authorises each prod release). Validate to Deliver and Deliver to Operate pass on PASS alone.
 
 ## Auto-continue (the owner is in the loop only for real decisions)
@@ -82,9 +83,10 @@ New → Ready → Build → Validate → Deliver → Operate
   2. *Code:* a sub-agent on `claude/<type>-<issue>-<topic>`. Tests first: a bug fix starts with a failing test.
   3. *Prove it:* run build, tests and lint, and paste the output in the PR. A green build alone is not proof; run the real thing where possible.
   4. *Check:* `devsecops` security check, `compliance` check against the spec, UX check for user-facing work.
-  5. *Review:* `reviewer` skill, a fresh agent.
+  5. *Self-check:* before pushing, run the `self-check` skill on the PR (and on any other hand-over, such as a gate comment or owner question).
+  6. *Review:* `reviewer` skill, a fresh agent.
 - **Hand-over:** the PR, with plan, proof (pasted output) and review answers.
-- **Exit checklist (Definition of Done):** CI green (the named test jobs for each level in the plan pass); proof pasted per criterion as real run output (never assertion or code reading); every acceptance criterion has a test or a run; security and compliance checks done; review findings answered; docs and ADR updated; operator steps listed.
+- **Exit checklist (Definition of Done):** CI green (the named test jobs for each level in the plan pass); proof pasted per criterion as real run output (never assertion or code reading); every acceptance criterion has a test or a run; security and compliance checks done; review findings answered; pre-PR self-check passed; docs and ADR updated; operator steps listed.
 - **Gate:** the merger squash-merges, or not.
 
 ### 4. Validate: works end to end in test
@@ -134,6 +136,7 @@ Start on the cheapest that fits. Step up one level when the task is ambiguous or
 | Flow manager | Small to collect the numbers | Top for the review conclusion |
 | DevSecOps (Build) | Mid (CI and chart work); Small for watching | Top for an unclear failure, a security trade-off, or anything that can't be undone |
 | Build (code) | Mid | Top when the spec is unclear or after 2 failed attempts |
+| Self-check (any handoff) | Small | Mid for spec/ACs |
 | Reviewer | Top for the review before merge | Mid is enough for a tiny docs-only PR |
 | QA (Validate) | Small to run tests and read results; Mid to compare with the baseline and write evidence | Top to judge pass/fail when borderline |
 | Deliver (deploy) | Small to watch the batch and the controller; Mid for release steps | Top for rollback decisions |
