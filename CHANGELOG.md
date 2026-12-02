@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.10.0
+- Pre-PR self-check by default (`branching`): before pushing or opening a PR, the agent has a throw-away Small-model (Haiku) subagent check branch name and type, `Closes #N`, attribution lines, conventional title, size, version and CHANGELOG, and secret file names, read-only, PASS or findings. One fix and re-run, else report. Cheap and mechanical; does not replace Reviewer, QA, CI or the guard hook. `factory` Build gains a self-check step, an exit checklist item and a Models row; `reviewer` may assume it ran but still checks name, `Closes #N` and size.
+
 ## 0.9.1
 - Auto-continue: a passed gate no longer ends the run. `factory` gains an "Auto-continue" section: after a gate passes (and the owner's yes where the profile names an owner gate) the same run starts the next stage, and stops only for owner gates still waiting for a yes, real decisions (architecture/ADR, low confidence, repeated failures), irreversible or outward-facing steps, and the merge. `gate.md`, `discovery`, `spec` and `outcome-loop` say the same: ask once at an owner gate, then carry on.
 

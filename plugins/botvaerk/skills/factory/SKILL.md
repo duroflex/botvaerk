@@ -82,9 +82,10 @@ New → Ready → Build → Validate → Deliver → Operate
   2. *Code:* a sub-agent on `claude/<type>-<issue>-<topic>`. Tests first: a bug fix starts with a failing test.
   3. *Prove it:* run build, tests and lint, and paste the output in the PR. A green build alone is not proof; run the real thing where possible.
   4. *Check:* `devsecops` security check, `compliance` check against the spec, UX check for user-facing work.
-  5. *Review:* `reviewer` skill, a fresh agent.
+  5. *Self-check:* before pushing, the pre-PR self-check from the `branching` skill (throw-away Small-model subagent).
+  6. *Review:* `reviewer` skill, a fresh agent.
 - **Hand-over:** the PR, with plan, proof (pasted output) and review answers.
-- **Exit checklist (Definition of Done):** CI green (the named test jobs for each level in the plan pass); proof pasted per criterion as real run output (never assertion or code reading); every acceptance criterion has a test or a run; security and compliance checks done; review findings answered; docs and ADR updated; operator steps listed.
+- **Exit checklist (Definition of Done):** CI green (the named test jobs for each level in the plan pass); proof pasted per criterion as real run output (never assertion or code reading); every acceptance criterion has a test or a run; security and compliance checks done; review findings answered; pre-PR self-check passed; docs and ADR updated; operator steps listed.
 - **Gate:** the merger squash-merges, or not.
 
 ### 4. Validate: works end to end in test
@@ -134,6 +135,7 @@ Start on the cheapest that fits. Step up one level when the task is ambiguous or
 | Flow manager | Small to collect the numbers | Top for the review conclusion |
 | DevSecOps (Build) | Mid (CI and chart work); Small for watching | Top for an unclear failure, a security trade-off, or anything that can't be undone |
 | Build (code) | Mid | Top when the spec is unclear or after 2 failed attempts |
+| Pre-PR self-check | Small | none (it is mechanical) |
 | Reviewer | Top for the review before merge | Mid is enough for a tiny docs-only PR |
 | QA (Validate) | Small to run tests and read results; Mid to compare with the baseline and write evidence | Top to judge pass/fail when borderline |
 | Deliver (deploy) | Small to watch the batch and the controller; Mid for release steps | Top for rollback decisions |
