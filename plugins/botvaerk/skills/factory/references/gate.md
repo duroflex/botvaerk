@@ -27,6 +27,7 @@ Where the profile names an owner gate, quote the owner's yes as evidence (a link
 PASS (and the owner's yes where the profile names an owner gate) means: move the label, then start the next stage's work in the same run (see Auto-continue in the `factory` skill). Do not stop to ask whether to continue. Stop only where that section lists a stop.
 
 ## Rules
+- The gate comment itself passes the `self-check` (Issue or gate comment checklist) before it is posted.
 - One gate comment per move. Never edit an old one; post a new one.
 - Evidence is a link or pasted output, not "looks fine".
 - Never mark an item `[x]` that was not checked.

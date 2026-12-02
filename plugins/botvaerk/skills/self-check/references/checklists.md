@@ -1,0 +1,71 @@
+# Self-check checklists
+
+One checklist per output kind. Mechanical items only; the subagent answers each with yes or no and a one-line reason for a no. Add the profile's standing rules and the owner's rules for the run.
+
+## Pull request
+Input: branch name, PR title, PR body, `git diff --stat`.
+- (a) The branch matches `claude/<type>-<issue>-<topic>` and the type is in `allowed_types` (default `feat`, `fix`, `chore`, `docs`, `eval`, `sec`; `test` is not allowed).
+- (b) A `feat` or `fix` branch names an issue, and the PR body has `Closes #N` with the same N.
+- (c) The PR body starts with the attribution lines the profile or session requires.
+- (d) The title is conventional, `<type>: ...`, with an allowed type.
+- (e) Size is under about 400 changed lines.
+- (f) Where the repo uses them, the version bump and the CHANGELOG entry are present.
+- (g) No secret or personal-data patterns in the file names of the diff stat (`.env`, keys, dumps).
+
+## Issue or gate comment
+Input: the comment text and the stage's exit checklist.
+- It uses the format in the `factory` skill's `references/gate.md`.
+- One comment per move; an old comment is not edited.
+- Every exit item has evidence (a link or pasted output) or is marked WAIVED by the owner.
+- Where the gate is an owner gate, the owner's yes is quoted.
+- No item is marked `[x]` without evidence.
+- The next `stage:` label named is the right one for the verdict.
+
+## Spec or acceptance criteria (Mid model)
+Input: the spec.
+- Every criterion can be measured by a program and names its test, or its metric and threshold.
+- Every criterion can be proven by a real run (output, metric value, log), not by assertion or code reading.
+- The test plan names the level (unit, integration, e2e) per criterion.
+- An "out of scope" section is present.
+- It is small enough for one PR.
+- Subjective points are a measurable proxy or a non-criterion note.
+
+## Decision card or question to the owner
+Input: the question and its options.
+- It asks one question.
+- It has 2 to 4 options, one recommended, with the reason.
+- It is not already answered in the repo, the profile or the ADRs.
+- Irreversible steps are flagged as such.
+- The words are plain; no jargon the owner has not used.
+
+## ADR or architecture choice
+Input: the ADR.
+- Alternatives are listed, including do nothing.
+- The "considered and not done" dimensions are recorded.
+- The owner's decision is recorded, with date.
+- No new technology is introduced without the owner's decision.
+- The consequences and the way back are stated.
+
+## Deploy or release
+Input: the release note, the check results, the plan.
+- Checks are green, shown with links or output.
+- A rollback step is named.
+- For prod, the owner's authorisation is quoted.
+- Nothing is started by the agent where the profile says the owner starts it.
+- The steps run only what the profile allows for the environment.
+
+## New third-party artifact, model or network change
+Input: the proposal and the profile's supply-chain rules.
+- The owner's approval is quoted.
+- The exact revision and its hash are pinned.
+- The artifact is mirrored or stored where the profile requires, not pulled live from a model hub or registry.
+- The network change names host, port and reason, and nothing broader.
+- The licence and data handling are stated.
+
+## Message to the owner
+Input: the message.
+- The answer or the ask comes first.
+- It is short.
+- Each claim is backed by evidence, or marked as a guess.
+- No secrets or personal data.
+- No raw internal ids (use titles or links).

@@ -23,23 +23,12 @@ fresh main ──▶ claude/<type>-<issue>-<topic> ──PR (checks green)──
 7. **After merge** the branch is deleted. Follow-up work is a new branch from fresh `main`.
 
 ## Pre-PR self-check (default)
-Before pushing or opening or updating a PR, the agent spawns a throw-away subagent on the smallest model (Haiku; the profile may name another). It gets only the branch name, the PR title, the PR body and `git diff --stat`, plus this checklist:
-- (a) The branch matches `claude/<type>-<issue>-<topic>` and the type is in `allowed_types` (default `feat`, `fix`, `chore`, `docs`, `eval`, `sec`; `test` is not allowed).
-- (b) A `feat` or `fix` branch names an issue, and the PR body has `Closes #N` with the same N.
-- (c) The PR body starts with the attribution lines the profile or session requires.
-- (d) The title is conventional, `<type>: ...`, with an allowed type.
-- (e) Size is under about 400 changed lines.
-- (f) Where the repo uses them, the version bump and the CHANGELOG entry are present.
-- (g) No secret or personal-data patterns in the file names of the diff stat (`.env`, keys, dumps).
-
-The subagent is read-only: no edits, no tool use beyond reading. It returns `PASS` or a list of findings, one line each. The agent fixes the findings and re-runs the check once before pushing; if it still fails, the agent reports instead of pushing.
-
-This is cheap and mechanical. It does not replace the Reviewer, QA or CI; the CI check and the guard hook remain the enforcement.
+The PR is one instance of the `self-check` skill. Before pushing or opening or updating a PR, run it with the **Pull request** checklist in `self-check` `references/checklists.md`. It does not replace the Reviewer, QA or CI; the CI check and the guard hook remain the enforcement.
 
 ## Who owns what
 - **Flow manager owns the policy.** It is an explicit Kanban policy. A change to it goes through a Botværk PR.
 - **DevSecOps owns enforcement:** the guard hook, the CI check, and the platform rulesets. It keeps them working.
-- **Developer runs the pre-PR self-check;** the Flow manager owns its checklist.
+- **Developer runs the pre-PR self-check;** the Flow manager owns the Pull request checklist.
 - **Reviewer checks every PR:** name, one issue, `Closes #N`, size.
 - **Merger** only merges green PRs.
 
