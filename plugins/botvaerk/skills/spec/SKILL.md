@@ -13,7 +13,7 @@ In: an issue with an approved Problem & Premise Brief. Out: a **Spec** comment (
 ## Steps
 1. **Read the Problem & Premise Brief** and the issue, nothing else from New. Keep its non-goals in Out of scope and answer its shift-left flags in Non-functional. If it is not approved, or you would need to ask what New should have answered, send it back to New.
 2. **Write the user story:** who, what, why.
-3. **Write acceptance criteria.** Each one can be checked by a test or a run, with a clear pass or fail. No "fast" or "nice"; use numbers and examples.
+3. **Write acceptance criteria.** Each one must be **measurable by a program**: an automated test, or a metric with a number and threshold, with a pass or fail result. Name the test or metric in the criterion. No "fast" or "nice"; use numbers and examples. For UX or other subjective points, write a measurable proxy (task completes in N steps, a11y check passes, p95 under N ms), or move the human-judgment part to a note outside the criteria. A criterion no program can check is rewritten, or the Spec is not Ready.
 4. **Write out of scope.** What this issue will not do, so the PR stays small.
 5. **Add non-functional needs:** security, privacy, compliance, ops and SLO, performance. Ask `devsecops` and `compliance` for theirs. Every dimension gets an answer, even "none, because...".
 6. **Write the test plan:** what is tested, at which level, with which data (synthetic only).
@@ -24,7 +24,7 @@ In: an issue with an approved Problem & Premise Brief. Out: a **Spec** comment (
 
 ## Exit checklist (Definition of Ready)
 - [ ] User story
-- [ ] Acceptance criteria, each testable
+- [ ] Acceptance criteria, each measurable by a program (named test or metric, threshold, pass/fail)
 - [ ] Out of scope
 - [ ] Non-functional needs answered (security, privacy, compliance, ops and SLO)
 - [ ] Test plan

@@ -14,6 +14,8 @@ Read `.botvaerk/profile.md` first; it overrides defaults here (test commands, CI
 | **Integration** | Two or more real parts work together (code and database, service and queue, API and client). | every PR, in CI | Developer |
 | **End to end (e2e)** | The whole system does what a user needs, in the test environment, against an acceptance criterion. | in Build as scripts, in Validate by QA | QA |
 
+Every acceptance criterion must be measurable by a program: a test, or a metric with a threshold and a pass or fail. Express UX or subjective points as a measurable proxy (task completes in N steps, a11y check passes), or keep the human-judgment part as a note outside the criteria.
+
 Pick the lowest level that can fail for the reason you care about. Data is synthetic only, at every level.
 
 ## Who does what
@@ -28,6 +30,7 @@ Pick the lowest level that can fail for the reason you care about. Data is synth
 QA runs in a **separate agent or thread** from the one that wrote the code, and on **a different model where the project has more than one**. Whoever wrote the code shares its blind spots. See the `qa` skill.
 
 ## Exit checks
+- [ ] Each acceptance criterion is program-measurable (test or metric with threshold)
 - [ ] Test plan names a level and data per acceptance criterion
 - [ ] Tests at each level named in the plan pass in CI
 - [ ] Bug fix has a test that failed first

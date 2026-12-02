@@ -34,7 +34,7 @@ Open for Ready: <none, or each point and who answers it>
 ```
 ### Spec (#<issue>)
 User story: As <who>, I want <what>, so that <why>.
-Acceptance criteria: (each can be tested)
+Acceptance criteria: (each one names the test or metric and the threshold, so a program gives pass or fail)
 - [ ] ...
 Out of scope:
 Non-functional: security | privacy | compliance | ops and SLO | performance

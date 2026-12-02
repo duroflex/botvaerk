@@ -15,7 +15,7 @@ Out: a **QA report** comment (template in `factory/references/artifacts.md`).
 0. **Check independence.** You are not the agent or thread that wrote this code. If you are, stop and ask for a fresh one; use another model if the project has several.
 1. **Read the Spec.** The acceptance criteria and the test plan's levels are the test list. Reuse the Build e2e scripts rather than testing by hand.
 2. **Deploy** to the test environment from the profile. Note the version.
-3. **Run each criterion** end to end, the way a user would. Use synthetic data only.
+3. **Run each criterion** as an automated check, end to end, the way a user would. Use synthetic data only. The verdict comes from the program output, not from feel. A criterion with no test or metric is sent back to Ready, not judged by hand.
 4. **Record a verdict per criterion:** PASS or FAIL, with evidence (output, screenshot, log line).
 5. **Try the edges:** empty, wrong input, slow, repeat, no access.
 6. **Run the regression checks** for the area.
@@ -26,7 +26,7 @@ Out: a **QA report** comment (template in `factory/references/artifacts.md`).
 
 ## Exit checklist (Validate)
 - [ ] Run by a separate agent or thread than the developer, on a different model where there is more than one
-- [ ] Verdict per acceptance criterion, with evidence
+- [ ] Verdict per acceptance criterion, from program output as evidence
 - [ ] Bugs filed, each with a failing test
 - [ ] Regression checks pass
 - [ ] No open FAIL
