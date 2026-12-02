@@ -35,7 +35,7 @@ Optional: install `botvaerk-guard` (below) so agents are hard-blocked from break
 
 ## What is in `botvaerk`
 - Command: `/botvaerk:setup` writes the project profile by interviewing you.
-- Skills: `factory` (pipeline, with gate and artifact references), `outcome-loop`, `discovery`, `spec`, `ux`, `architect` (with ADR template and dimensions checklist), `compliance`, `devsecops` (Build security and Operate), `reviewer`, `qa`, `deploy`, `flow`, `branching`, `environments`, `sandbox` (per-PR throw-away environments with proven cleanup).
+- Skills: `factory` (pipeline, with gate and artifact references), `outcome-loop`, `discovery`, `spec`, `ux`, `architect` (with ADR template and dimensions checklist), `compliance`, `devsecops` (Build security and Operate), `reviewer`, `testing`, `qa`, `deploy`, `flow`, `branching`, `environments`, `sandbox` (per-PR throw-away environments with proven cleanup).
 - Templates: `plugins/botvaerk/templates/profile.md` and `config.json`; `examples/sandbox/` (PR generator, project fence, guard-rails chart and alerts for sandboxes; kept outside the plugin folder so the plugin stays directory-clean; copy the `guardrails/` folder into your repo).
 
 ## What is in `botvaerk-guard`

@@ -13,7 +13,7 @@ In: an open PR, its Spec and Build plan. Out: review comments on the PR. The aut
 ## Steps
 0. **Branch policy** (`branching` skill): the branch name is right, the PR closes exactly one issue (`Closes #N`, same N as the branch), and the size is under about 400 lines.
 1. **Read the Spec first,** then the diff. Judge the diff against the acceptance criteria, not against taste.
-2. **Does it do what the Spec says?** Every criterion has code and a test or a run. Nothing extra (scope creep).
+2. **Does it do what the Spec says?** Every criterion is machine-measurable and its test or metric exists; flag any that is not. Reject any claim of "works" or "done" with no pasted run evidence (output, metric, log); assertion or code reading is not proof. Every criterion has code and that test or run. Nothing extra (scope creep).
 3. **Correctness:** edge cases, errors, concurrency, wrong assumptions. Run the tests yourself when you can.
 4. **Tests:** would they fail if the code were wrong? A bug fix has a test that failed first.
 5. **Security:** secrets, input handling, access, new dependencies (`devsecops` has the detail).

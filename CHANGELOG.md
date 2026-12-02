@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0
+- New `testing` skill: unit, integration and e2e levels; who owns each (Developer unit and integration, tests first; Spec test plan names the level per criterion; Reviewer checks tests would fail if the code were wrong; QA owns e2e and reuses Build scripts; DevSecOps owns the CI job per level; Operate adds a regression test per incident).
+- New rule: QA runs in a separate agent or thread from the developer, on a different model where the project has more than one (`qa`, `factory` Validate, `testing`).
+- `factory` Ready and Build exit checklists reference the testing skill; `templates/profile.md` gains "Test jobs in CI"; the Spec template's test plan names the level.
+- New rule (owner): every acceptance criterion must be measurable by a program (automated test, or metric with threshold and pass/fail) and provable empirically (evidence from a real run: pasted output, metric value, log; never assertion or code reading), else it fails Definition of Ready. `spec`, `factory`, `reviewer`, `qa`, `testing` and the Spec template updated; QA sends non-measurable criteria back to Ready, and the reviewer and QA reject claims without run evidence.
+
 ## 0.8.1
 - `sandbox` skill: what to do when a push waits behind a failing sync (Argo retries the original commit until retries end or Terminate); low retry limit recommended for the sandbox work app (example updated), guard-rails app keeps its longer retry. Read-only cluster checks use custom-columns, not jsonpath with inner quotes.
 

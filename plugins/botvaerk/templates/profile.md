@@ -68,6 +68,12 @@ Per-PR environments that live as long as the PR (`sandbox` skill). Templates: [`
 - Where they run (cluster, which environment tier hosts them):
 - AppProject, ApplicationSet and alerts applied by whom, and when:
 
+## Test jobs in CI
+The named CI jobs that must be green (`testing` skill). Command or job name per level, or "none yet" with the reason:
+- Unit:
+- Integration:
+- End to end (test environment):
+
 ## Decisions (ADRs)
 Directory (default `docs/adr/`):
 
@@ -82,6 +88,7 @@ Skills that extend the generic ones (threat model, cluster watch, test slot, dis
 - `flow`: 
 - `reviewer`: 
 - `qa`: 
+- `testing`: 
 
 ## Standing defaults
 Rules the architect applies (e.g. preferred image base, free and local only, data residency):

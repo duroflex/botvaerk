@@ -59,7 +59,7 @@ New → Ready → Build → Validate → Deliver → Operate
 - **In:** an issue with a chosen solution.
 - **Does:** `spec` and `ux` skills, plus `architect` and `compliance` for the questions they own.
 - **Hand-over:** Spec.
-- **Exit checklist (Definition of Ready):** user story; acceptance criteria that can be tested; out of scope; non-functional needs (security, privacy, compliance, ops and SLO); test plan; UX notes; design sketch if needed; ADR link for any new tech; small enough for one PR.
+- **Exit checklist (Definition of Ready):** user story; acceptance criteria that a program can measure (each names its test or metric and threshold; one that cannot, or cannot be proven by real run evidence, fails Ready; subjective points become a measurable proxy or a non-criterion note); out of scope; non-functional needs (security, privacy, compliance, ops and SLO); test plan that names the level per criterion (`testing` skill); UX notes; design sketch if needed; ADR link for any new tech; small enough for one PR.
 - **Gate:** the owner approves the spec.
 
 ### 3. Build: make it, and prove it meets the bar
@@ -72,15 +72,15 @@ New → Ready → Build → Validate → Deliver → Operate
   4. *Check:* `devsecops` security check, `compliance` check against the spec, UX check for user-facing work.
   5. *Review:* `reviewer` skill, a fresh agent.
 - **Hand-over:** the PR, with plan, proof (pasted output) and review answers.
-- **Exit checklist (Definition of Done):** CI green; proof pasted; every acceptance criterion has a test or a run; security and compliance checks done; review findings answered; docs and ADR updated; operator steps listed.
+- **Exit checklist (Definition of Done):** CI green (the named test jobs for each level in the plan pass); proof pasted per criterion as real run output (never assertion or code reading); every acceptance criterion has a test or a run; security and compliance checks done; review findings answered; docs and ADR updated; operator steps listed.
 - **Gate:** the merger squash-merges, or not.
 
 ### 4. Validate: works end to end in test
-- **Roles:** QA, simulated users (if the profile has them).
+- **Roles:** QA, simulated users (if the profile has them). QA runs in a **separate agent or thread** from the developer, on a **different model where the project has more than one**.
 - **In:** an open PR (a test environment runs its head) or the merged PR on `main`.
 - **Does:** `qa` skill. Runs the acceptance criteria end to end in the test environment (profile) and records evidence. Every bug found becomes a failing test and a new issue.
 - **Hand-over:** QA report.
-- **Exit checklist:** a verdict per acceptance criterion with evidence; bugs filed; regression checks pass; no open FAIL.
+- **Exit checklist:** run independently of the developer (separate agent or thread, other model if there is one); a verdict per acceptance criterion with observed run output pasted as evidence; bugs filed; regression checks pass; no open FAIL.
 - **Gate:** passes on PASS. A FAIL goes back to Build.
 
 ### 5. Deliver: to prod, safely

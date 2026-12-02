@@ -7,15 +7,16 @@ description: "QA playbook for the Validate stage. Use to check that a change wor
 
 Read `.botvaerk/profile.md` first; it overrides defaults here (test environment, simulated users).
 
-Stage: **Validate**. Hat: QA. A different hat than the developer.
+Stage: **Validate**. Hat: QA. A different hat than the developer, and **a separate agent or thread** from the one that wrote the code, on **a different model where the project has more than one** (`testing` skill).
 In: an open PR running in the test environment, or the merged PR on `main`, and its Spec.
 Out: a **QA report** comment (template in `factory/references/artifacts.md`).
 
 ## Steps
-1. **Read the Spec.** The acceptance criteria are the test list.
+0. **Check independence.** You are not the agent or thread that wrote this code. If you are, stop and ask for a fresh one; use another model if the project has several.
+1. **Read the Spec.** The acceptance criteria and the test plan's levels are the test list. Reuse the Build e2e scripts rather than testing by hand.
 2. **Deploy** to the test environment from the profile. Note the version.
-3. **Run each criterion** end to end, the way a user would. Use synthetic data only.
-4. **Record a verdict per criterion:** PASS or FAIL, with evidence (output, screenshot, log line).
+3. **Run each criterion** as an automated check, end to end, the way a user would. Use synthetic data only. The verdict comes only from observed output of a real run, not from feel, assertion or reading the code. A criterion with no test or metric is sent back to Ready, not judged by hand.
+4. **Record a verdict per criterion:** PASS or FAIL, with the evidence pasted (real output, metric value, log line, screenshot); no evidence means no PASS.
 5. **Try the edges:** empty, wrong input, slow, repeat, no access.
 6. **Run the regression checks** for the area.
 7. **Simulated users** (if the profile has them) may walk the flow to find confusing spots. Their findings are leads, not proof.
@@ -24,7 +25,8 @@ Out: a **QA report** comment (template in `factory/references/artifacts.md`).
 10. Post the QA report and the gate comment.
 
 ## Exit checklist (Validate)
-- [ ] Verdict per acceptance criterion, with evidence
+- [ ] Run by a separate agent or thread than the developer, on a different model where there is more than one
+- [ ] Verdict per acceptance criterion, from observed program output, pasted per criterion
 - [ ] Bugs filed, each with a failing test
 - [ ] Regression checks pass
 - [ ] No open FAIL
