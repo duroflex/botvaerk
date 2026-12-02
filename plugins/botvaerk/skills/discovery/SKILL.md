@@ -35,7 +35,7 @@ Scale it to the issue: a bug with a clear repro may close every point from the r
    - personal data, a regulated domain or AI use: `compliance`;
    - security, running cost or ops burden: `devsecops`;
    - a new component or tech: `architect`.
-7. **Post the brief** and ask the owner to approve it and pick an approach. The brief must stand alone: the Ready stage starts in a fresh context and reads only the issue.
+7. **Post the brief** and ask the owner to approve it and pick an approach (one decision card, with a recommendation). On the owner's yes, post the gate comment, move to `stage:ready` and start the `spec` skill in the same run; do not ask again. The brief must stand alone: the Ready stage starts in a fresh context and reads only the issue.
 
 ## Exit checklist (New)
 - [ ] Repo checked first; facts listed with sources

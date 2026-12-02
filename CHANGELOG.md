@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.9.1
+- Auto-continue: a passed gate no longer ends the run. `factory` gains an "Auto-continue" section: after a gate passes (and the owner's yes where the profile names an owner gate) the same run starts the next stage, and stops only for owner gates still waiting for a yes, real decisions (architecture/ADR, low confidence, repeated failures), irreversible or outward-facing steps, and the merge. `gate.md`, `discovery`, `spec` and `outcome-loop` say the same: ask once at an owner gate, then carry on.
+
 ## 0.9.0
 - New `testing` skill: unit, integration and e2e levels; who owns each (Developer unit and integration, tests first; Spec test plan names the level per criterion; Reviewer checks tests would fail if the code were wrong; QA owns e2e and reuses Build scripts; DevSecOps owns the CI job per level; Operate adds a regression test per incident).
 - New rule: QA runs in a separate agent or thread from the developer, on a different model where the project has more than one (`qa`, `factory` Validate, `testing`).
