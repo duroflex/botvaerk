@@ -14,8 +14,20 @@ Read `.botvaerk/profile.md` first; it overrides defaults here (owner, merger, ar
 - **One agent, many hats.** A gate is checked by a different hat than the author. The pre-merge review is done by a fresh sub-agent.
 - **Shift left.** Security, compliance and privacy, testability, UX and operability questions are raised in New, answered in Ready, checked in Build. Finding one first in Validate or Operate is a process defect: the Flow manager (`flow` skill) logs it and adds the missing check to the earliest stage.
 - **Lean with Kanban.** Pull, not push. WIP limits per stage. Explicit policies (the exit checklists). Visible flow with `stage:` labels (a GitHub Project board is optional). Stop the line on FAIL. Measure cycle time. Improve a little, often (kaizen). No sprints.
-- **Left to right only.** An issue moves to the next `stage:` label only after a PASS gate comment ([gate.md](references/gate.md)). FAIL sends it back to the stage that owns the fix, with the reason.
+- **Left to right only, without pausing.** An issue moves to the next `stage:` label only after a PASS gate comment ([gate.md](references/gate.md)). FAIL sends it back to the stage that owns the fix, with the reason.
 - **Owner gates** (default, the profile can change them): New to Ready (the owner picks the solution), Ready to Build (the owner approves the spec), Build to Validate (the owner merges), Deliver (the owner authorises each prod release). Validate to Deliver and Deliver to Operate pass on PASS alone.
+
+## Auto-continue (the owner is in the loop only for real decisions)
+A passed gate is not a stopping point. **When an issue moves to the next stage, the same run starts that stage's work straight away** (New → Ready → Build → Validate → ...), with that stage's playbook, until it reaches a real decision. Never end a run, or ask "shall I continue?", just because a gate passed. Do not wait for the next scheduled or manual run either.
+
+Stop only when one of these is true:
+- **An owner gate with no yes yet.** Ask once (decision card, or the question on the issue if the owner is away) with a recommendation. When the owner's yes arrives, quote it in the gate comment, move the label and carry on at once in the same run. The yes covers the move and the next stage's routine work; do not ask again.
+- **A real decision:** an architecture or tech choice or ADR, a "considered and not done" call, low confidence (ambiguous requirement, legal or personal-data guess), the same check failing 3 times, or two playbooks disagreeing.
+- **An irreversible or outward-facing step:** prod, deletes, spending money, messages or posts outside the project.
+- **The merge.** Only the merger in the profile merges. After the PR is ready, say so and go on to what does not need the merge (for example Validate on the PR's test environment); do not idle on it.
+- **A FAIL** that the same run cannot fix by going back to the owning stage, or the outcome's budget or stop rule.
+
+Everything else (writing the spec, planning, coding, proving, checks, review, QA, filing follow-ups) is routine: do it, record it on the issue, and continue. Report at the end of the run or at a stop, not between stages.
 
 ## Ground rules
 - **Architecture and tech choices need the owner;** only the merger in the profile merges (squash); one task = one PR (`branching` skill). Branch policy: the Flow manager owns it, DevSecOps owns its enforcement, the Reviewer checks every PR.

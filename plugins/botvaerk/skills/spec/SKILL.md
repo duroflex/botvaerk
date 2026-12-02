@@ -20,7 +20,7 @@ In: an issue with an approved Problem & Premise Brief. Out: a **Spec** comment (
 7. **Add UX notes and a design sketch** (`ux` skill) for user-facing work.
 8. **Check size.** If it cannot be one small PR, split it into issues.
 9. **New tech?** Hand the question to `architect`; link the ADR in the spec.
-10. Post the Spec and ask the owner to approve.
+10. Post the Spec and ask the owner to approve (one decision card). On the owner's yes, post the gate comment, move to `stage:build` and start the Build plan in the same run; do not ask again.
 
 ## Exit checklist (Definition of Ready)
 - [ ] User story

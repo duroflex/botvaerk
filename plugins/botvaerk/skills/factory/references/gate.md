@@ -23,6 +23,9 @@ Waiver: <reason>, approved by the owner on <date>   (WAIVED only)
 ## Owner gates
 Where the profile names an owner gate, quote the owner's yes as evidence (a link to their comment or decision). For New → Ready, the checker also confirms the Problem & Premise Brief stands alone: a fresh agent could write the spec from the issue without asking.
 
+## After the gate
+PASS (and the owner's yes where the profile names an owner gate) means: move the label, then start the next stage's work in the same run (see Auto-continue in the `factory` skill). Do not stop to ask whether to continue. Stop only where that section lists a stop.
+
 ## Rules
 - One gate comment per move. Never edit an old one; post a new one.
 - Evidence is a link or pasted output, not "looks fine".

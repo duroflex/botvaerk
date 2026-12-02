@@ -42,7 +42,7 @@ Open: <questions, risks, "considered and not done">
 Next: <what the next stage must do first>
 ```
 Post the gate comment (`factory/references/gate.md`), then change the `stage:` label only on PASS (or WAIVED by the owner). Where the stage has an owner gate, also only after the owner says yes. FAIL goes back to the stage that owns the fix. The artifact for the stage (`factory/references/artifacts.md`) goes on the issue first. The next
-stage starts in a fresh context and reads only the issue and its links. If that isn't enough, fix the
+stage starts straight after, in the same run (never stop to ask whether to continue), in a fresh context and reads only the issue and its links. If that isn't enough, fix the
 hand-off; don't guess.
 
 ## 4. Ask the owner (decision card) when
