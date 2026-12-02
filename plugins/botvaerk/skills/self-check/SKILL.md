@@ -11,7 +11,7 @@ Before anything leaves your hands for another hat, a reviewer, a system or the o
 
 ## The pattern
 1. Pick the checklist for the output kind in [references/checklists.md](references/checklists.md).
-2. Spawn a throw-away subagent on the smallest model (Haiku by default; the profile may name another). Step up one level only if the check needs judgement (the spec and acceptance criteria checklist uses Mid).
+2. Spawn a throw-away subagent on the small-tier model (the profile maps the tier to a concrete model, e.g. a Haiku-class one). Step up one level only if the check needs judgement (the spec and acceptance criteria checklist uses Mid).
 3. It gets **only the artifact and the checklist**, never the whole conversation. Read-only: no edits, no tool use beyond reading.
 4. It returns `PASS` or findings, one line each.
 5. Fix the findings and re-run once. Still failing: report to the owner instead of proceeding.
