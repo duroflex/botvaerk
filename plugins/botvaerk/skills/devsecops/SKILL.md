@@ -73,6 +73,8 @@ Comment findings ranked high, medium, low, in this order:
 8. **Tenant isolation:** user ID from the verified token only; every query scoped to it; row-level security as backstop; non-guessable IDs; cross-user authorization tests exist.
 9. **AI features:** the guardrail record (`guardrails` skill) is complete; limits, logs and alerts exist and logs hold no personal data.
 
+For the area-by-area questions (authn/authz, input, secrets, data lifecycle, supply chain, cloud, AI use) and the finding format (severity, where, evidence, fix, proof required), use `references/security-review.md`. A finding without evidence is marked "needs checking", not "confirmed".
+
 ### Audit the pipeline
 Run the baseline checks, walk the dimensions per environment, compare with the last audit, write the new one with findings, owner and status. One PR per fix.
 
