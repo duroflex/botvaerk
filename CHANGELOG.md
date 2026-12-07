@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- `testing`: mutation and property tests as a Build gate (threshold from the profile or owner, never invented); an invariant hunt step (list implicit invariants, encode each as a property test or assertion, a counterexample is a bug, formal proofs only for small critical pieces); both added to the Reviewer checks and Exit checks.
+- `testing`, `qa`: platform to e2e tool table (Playwright for web and PWA; Maestro, Appium, XCUITest and Espresso for native mobile; iOS needs macOS runners); no single default, the profile picks.
+
 ## 0.11.1
 - Rule 9 refined (owner): only unrequested reports and docs are banned; any step with a deterministic expected result is a script, and a script the owner has agreed to may be added by the agent (`factory`, `self-check` PR checklist).
 
