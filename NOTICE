@@ -1,2 +1,4 @@
 Botværk
 Copyright 2026 duroflex
+
+Review checklist ideas in plugins/botvaerk/skills/devsecops/references/security-review.md were learned from MIT-licensed affaan-m/ecc (security-review) and cloudflare/security-audit-skill; nothing is vendored. See CHANGELOG.

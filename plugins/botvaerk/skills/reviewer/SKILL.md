@@ -16,7 +16,7 @@ In: an open PR, its Spec and Build plan. Out: review comments on the PR. The aut
 2. **Does it do what the Spec says?** Every criterion is machine-measurable and its test or metric exists; flag any that is not. Reject any claim of "works" or "done" with no pasted run evidence (output, metric, log); assertion or code reading is not proof. Every criterion has code and that test or run. Nothing extra (scope creep).
 3. **Correctness:** edge cases, errors, concurrency, wrong assumptions. Run the tests yourself when you can.
 4. **Tests:** would they fail if the code were wrong? A bug fix has a test that failed first.
-5. **Security:** secrets, input handling, access, new dependencies (`devsecops` has the detail).
+5. **Security:** secrets, input handling, access, new dependencies (`devsecops` has the detail; its `references/security-review.md` has the checklist by area). Each security finding gives severity, evidence, fix and the proof that would close it; "confirmed" only with pasted output.
 6. **Personal data and compliance:** new data, logs, retention, the Spec's compliance answers.
 7. **Dimensions checklist:** new volume, namespace, secret, component? An accepted ADR must exist. See the `architect` skill.
 8. **"Considered and not done":** is it written down for what was skipped?

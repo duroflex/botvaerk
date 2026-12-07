@@ -69,6 +69,8 @@ Comment findings ranked high, medium, low, in this order:
 6. **Chart:** new objects keep the pod hardening below; each touched dimension has a decision.
 7. **SQL:** parameters only, never string-built queries.
 
+For the area-by-area questions (authn/authz, input, secrets, data lifecycle, supply chain, cloud, AI use) and the finding format (severity, where, evidence, fix, proof required), use `references/security-review.md`. A finding without evidence is marked "needs checking", not "confirmed".
+
 ### Audit the pipeline
 Run the baseline checks, walk the dimensions per environment, compare with the last audit, write the new one with findings, owner and status. One PR per fix.
 
