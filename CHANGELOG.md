@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.11.0
+- New **Learn** mechanism in `factory`: every escaped bug and every owner correction becomes a rule, script or blocking hook in the step where it happened, plus a regression test for bugs; context-agnostic rules go to Botværk, project-specific ones stay in the project repo. Principles added: generalise a correction as broadly as it logically extends; do what was asked, no unrequested reports or scripts (a script the owner agreed to is fine); any step with a deterministic expected result is a script, not agent reasoning.
+- `factory` Models: hand decide-work that turns into do-work to a new session on the lower tier.
+- `spec`, `testing`: an owner-set threshold or target is used exactly; any change goes back to the owner.
+- `branching`: mergeable before "ready" (no conflicts with `main` or open PRs); new-repo setup checklist (default branch, auto-delete branches, rulesets). `setup` command checks the platform settings.
+- `devsecops`: pin-and-mirror third-party artifacts with the owner's OK; automation tokens get the narrowest scope and never ask for root-equivalent rights; events over polling.
+- `reviewer` and `self-check`: announce any new CI check, scan or gate; evidence block, mergeable and owner-number checks on the PR checklist; owner messages say the exact action and give a plain verdict against the target.
+- `discovery`: read pasted or external input in project context; ask what it is for when unsure.
+
 ## 0.10.0
 - New `self-check` skill: before any handoff or outward step (PR, issue or gate comment, spec or acceptance criteria, decision card, ADR, deploy or release, new third-party artifact or network change, message to the owner), the agent spawns a throw-away subagent on the small-tier model (mid tier for spec and acceptance criteria; the profile maps tiers to concrete models). It gets only the artifact and a checklist for that kind of output, is read-only, and returns PASS or one-line findings. The agent fixes them and re-runs once, else reports instead of proceeding. Cheap, mechanical, advisory; a PASS is not proof, and it does not replace the Reviewer, QA, CI, the guard hook, the gates or the owner. One checklist per output kind in `references/checklists.md`; the profile's standing rules are added. The pre-PR check in `branching` is now the Pull request checklist of this skill. `factory` gains the principle "Self-check every handoff", a generic Build step, and a Models row; `gate.md` says the gate comment passes it before posting.
 

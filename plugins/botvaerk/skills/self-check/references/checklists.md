@@ -11,6 +11,10 @@ Input: branch name, PR title, PR body, `git diff --stat`.
 - (e) Size is under about 400 changed lines.
 - (f) Where the repo uses them, the version bump and the CHANGELOG entry are present.
 - (g) No secret or personal-data patterns in the file names of the diff stat (`.env`, keys, dumps).
+- (h) Mergeable: no conflicts with the latest `main`, and no overlap with other open PRs (given the list of their files).
+- (i) If the PR adds a CI check, scan or gate, the body says so plainly and why.
+- (j) The body has a "how it was verified" evidence block with real run output.
+- (k) Any threshold or target the owner stated is used exactly, not changed.
 
 ## Issue or gate comment
 Input: the comment text and the stage's exit checklist.
@@ -69,3 +73,5 @@ Input: the message.
 - Each claim is backed by evidence, or marked as a guess.
 - No secrets or personal data.
 - No raw internal ids (use titles or links).
+- A proposed action says exactly what will be done and to what (for example "close #113 with comment X"), not just "close them?".
+- A result is judged against its target with a plain verdict (good, bad, not enough), not only numbers.

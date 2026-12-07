@@ -32,6 +32,8 @@ Full mode adds the remaining sections of the template: WIP limits, simulated use
 - If the protected branches, branch prefix or branch types differ from the defaults, also write `.botvaerk/config.json` following `${CLAUDE_PLUGIN_ROOT}/templates/config.json`.
 - Show the owner a short summary of what you wrote. Do not commit or push unless they ask; if they do, follow the `branching` skill.
 
+Also check the repo's platform settings (default branch correct, auto-delete head branches on merge, squash only, rulesets where the plan allows) against the `branching` skill's new-repo checklist, and list the gaps as steps for the owner.
+
 ## 4. Next steps
 End with three short pointers, no more:
 - Create the `stage:` labels (`stage:new` to `stage:operate`), `blocked` and `source:operate` on GitHub, and offer to do it.

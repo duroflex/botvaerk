@@ -16,6 +16,8 @@ Read `.botvaerk/profile.md` first; it overrides defaults here (test commands, CI
 
 Every acceptance criterion must be measurable by a program: a test, or a metric with a threshold and a pass or fail. Each is proven by evidence from a real run (pasted output, metric value, log), never by assertion or reading the code. Express UX or subjective points as a measurable proxy (task completes in N steps, a11y check passes), or keep the human-judgment part as a note outside the criteria.
 
+A threshold or target the owner set is used exactly as stated in tests and metrics. Changing it (even by a few points to make a run pass) goes back to the owner, who decides.
+
 Pick the lowest level that can fail for the reason you care about. Data is synthetic only, at every level.
 
 ## Who does what
