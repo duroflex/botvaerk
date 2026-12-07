@@ -1,7 +1,7 @@
 # Changelog
 
 ## 0.11.0
-- New **Learn** mechanism in `factory`: every escaped bug and every owner correction becomes a rule, script or blocking hook in the step where it happened, plus a regression test for bugs; context-agnostic rules go to Botværk, project-specific ones stay in the project repo. Principles added: generalise a correction as broadly as it logically extends; do what was asked, no unrequested reports or scripts (a script the owner agreed to is fine); any step with a deterministic expected result is a script, not agent reasoning.
+- New **Learn** mechanism in `factory`: every escaped bug and every owner correction becomes a rule, script or blocking hook in the step where it happened, plus a regression test for bugs; context-agnostic rules go to Botværk, project-specific ones stay in the project repo. Principles added: generalise a correction as broadly as it logically extends; do what was asked, no unrequested reports or docs; any step with a deterministic expected result is a script, not agent reasoning.
 - `factory` Models: hand decide-work that turns into do-work to a new session on the lower tier.
 - `spec`, `testing`: an owner-set threshold or target is used exactly; any change goes back to the owner.
 - `branching`: mergeable before "ready" (no conflicts with `main` or open PRs); new-repo setup checklist (default branch, auto-delete branches, rulesets). `setup` command checks the platform settings.
