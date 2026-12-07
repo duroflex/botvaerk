@@ -2,6 +2,8 @@
 
 ## Unreleased
 - `devsecops/references/security-review.md` (new) plus pointers in `devsecops` and `reviewer`: a defensive security-review checklist by area and a finding format (severity, where, evidence, fix, proof required). Ideas learned from two MIT-licensed public skills: affaan-m/ecc `security-review` at commit 4adeee6732a12d1540f49a4d50a38ce8c97f9a53 and cloudflare/security-audit-skill at commit c1c8a8c1471069fb0e188eeaff69b8e8db6564a8. Nothing is vendored or copied; only defensive review ideas were taken, offensive and hunting content deliberately left out.
+- `testing`: mutation and property tests as a Build gate (threshold from the profile or owner, never invented); an invariant hunt step (list implicit invariants, encode each as a property test or assertion, a counterexample is a bug, formal proofs only for small critical pieces); both added to the Reviewer checks and Exit checks.
+- `testing`, `qa`: platform to e2e tool table (Playwright for web and PWA; Maestro, Appium, XCUITest and Espresso for native mobile; iOS needs macOS runners); no single default, the profile picks.
 
 ## 0.11.1
 - Rule 9 refined (owner): only unrequested reports and docs are banned; any step with a deterministic expected result is a script, and a script the owner has agreed to may be added by the agent (`factory`, `self-check` PR checklist).
