@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- New `guardrails` skill: six layers every AI feature walks item by item (input guards, tool gate, limits, output guards, human approval, evals and monitoring), each marked done or considered-and-not-done with a reason; zero trust on user input and LLM output; a guardrail record template. Wired into `architect`, `spec`, `reviewer`, `compliance`, `self-check`, `devsecops` and `factory`.
+- `architect` dimensions: tenant isolation is mandatory for multi-user systems (user ID from the token only, every query scoped, row-level security as backstop, non-guessable IDs, cross-user authorization tests); single-user systems record why not. `qa`, `testing`, `devsecops` and `spec` carry the matching checks. Defensive only.
+
 ## 0.11.1
 - Rule 9 refined (owner): only unrequested reports and docs are banned; any step with a deterministic expected result is a script, and a script the owner has agreed to may be added by the agent (`factory`, `self-check` PR checklist).
 

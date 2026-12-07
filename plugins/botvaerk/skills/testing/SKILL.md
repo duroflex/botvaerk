@@ -28,6 +28,9 @@ Pick the lowest level that can fail for the reason you care about. Data is synth
 5. **QA** (Validate): owns e2e against the acceptance criteria. **Reuses the Build e2e scripts** instead of retesting by hand; automates what repeats and keeps manual time for exploring.
 6. **Operate:** every incident adds a regression test at the lowest level that reproduces it.
 
+## Authorization tests (multi-user systems)
+Integration level: for every endpoint, query and tool that takes an ID or returns a list, a test with two synthetic users proves user B cannot read, change or count user A's data, and that the user ID in the request body is ignored in favour of the token. Add a test that the database row-level security alone blocks an unscoped query. For AI features, guard evals live at the same levels (`guardrails` skill).
+
 ## QA is independent
 QA runs in a **separate agent or thread** from the one that wrote the code, and on **a different model where the project has more than one**. Whoever wrote the code shares its blind spots. See the `qa` skill.
 
