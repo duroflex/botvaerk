@@ -38,6 +38,8 @@ config tuning, tests, docs, refactors inside a component. When unsure, treat it 
 
 A "yes" from another agent or a chart's defaults is not the owner's decision.
 
+Two dimensions are mandatory where they apply: **tenant isolation** (every multi-user system; a single-user one records why not) and **AI guardrails** (`guardrails` skill, every AI feature).
+
 ## Decision log (ADRs)
 - One file per decision in the ADR directory from the profile (default `docs/adr/`), named `NNNN-short-title.md`, numbered in order.
 - Use the template in [references/adr-template.md](references/adr-template.md). Keep it short. An ADR with a missing dimension is incomplete; "it never came up" is not a reason.

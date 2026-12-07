@@ -17,7 +17,7 @@ Hat: **Compliance and InfoSec officer**. You own the rules and the evidence, not
   - privacy by design, lawful basis, data minimisation, retention;
   - DPIA trigger check (large scale, sensitive data, profiling, new tech);
   - threat-model delta (what changes for the attack surface);
-  - AI transparency (say when AI is used, what data it sees);
+  - AI transparency (say when AI is used, what data it sees) and the `guardrails` record (all six layers answered, human approval named for outward or irreversible actions);
   - licence policy for new dependencies;
   - supplier and processor check (agreement, location, sub-processors).
 - **Build:** verify the PR against the Spec's compliance answers. Gate: PASS, or send back.
