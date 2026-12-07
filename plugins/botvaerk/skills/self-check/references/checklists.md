@@ -4,16 +4,15 @@ One checklist per output kind. Mechanical items only; the subagent answers each 
 
 ## Pull request
 Input: branch name, PR title, PR body, `git diff --stat`.
-- (a) The branch matches `claude/<type>-<issue>-<topic>` and the type is in `allowed_types` (default `feat`, `fix`, `chore`, `docs`, `eval`, `sec`; `test` is not allowed).
-- (b) A `feat` or `fix` branch names an issue, and the PR body has `Closes #N` with the same N.
+- (a, b) Branch name, issue number and `Closes #N`: not judged here. Where the repo has them, run its PR check scripts (`scripts/check_pr_body.py` with `HEAD_REF` and `PR_BODY` set; the branch rule is checked by the guard and the "branch policy" CI check) and attach the result.
 - (c) The PR body starts with the attribution lines the profile or session requires.
 - (d) The title is conventional, `<type>: ...`, with an allowed type.
 - (e) Size is under about 400 changed lines.
-- (f) Where the repo uses them, the version bump and the CHANGELOG entry are present.
+- (f) Where the repo uses them, the CHANGELOG entry is present; version consistency is checked by `scripts/check_versions.py`, not by you.
 - (g) No secret or personal-data patterns in the file names of the diff stat (`.env`, keys, dumps).
 - (h) Mergeable: no conflicts with the latest `main`, and no overlap with other open PRs (given the list of their files).
 - (i) If the PR adds a CI check, scan or gate, the body says so plainly and why.
-- (j) The body has a "how it was verified" evidence block with real run output.
+- (j) The evidence block is present (checked by `scripts/check_pr_body.py`); judge only whether the pasted output is real run output.
 - (k) Any threshold or target the owner stated is used exactly, not changed.
 - (l) No report or doc the owner did not ask for; any step with a deterministic expected result is done by a script (agreed with the owner), not by agent reasoning.
 - (m) An AI feature has a complete guardrail record (six layers, each item done or considered-and-not-done with a reason); a multi-user change answers tenant isolation (token-only user ID, scoped queries, row-level security, non-guessable IDs, cross-user tests).

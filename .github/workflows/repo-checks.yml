@@ -1,0 +1,34 @@
+# Deterministic repo checks (scripts in scripts/, tests included). No third-party action besides checkout.
+name: repo checks
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  checks:
+    name: repo checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Script tests
+        run: python3 -m unittest discover -s scripts
+      - name: Plugin directory is free of scripts, hooks, build files and command blocks
+        run: python3 scripts/check_plugin_dir.py plugins/botvaerk
+      - name: Plugin version matches CHANGELOG
+        run: python3 scripts/check_versions.py
+      - name: PR description (Closes #N, verification evidence)
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: python3 scripts/check_pr_body.py
