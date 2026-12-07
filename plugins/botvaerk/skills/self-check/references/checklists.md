@@ -15,6 +15,7 @@ Input: branch name, PR title, PR body, `git diff --stat`.
 - (j) The evidence block is present (checked by `scripts/check_pr_body.py`); judge only whether the pasted output is real run output.
 - (k) Any threshold or target the owner stated is used exactly, not changed.
 - (l) No report or doc the owner did not ask for; any step with a deterministic expected result is done by a script (agreed with the owner), not by agent reasoning.
+- (m) An AI feature has a complete guardrail record (six layers, each item done or considered-and-not-done with a reason); a multi-user change answers tenant isolation (token-only user ID, scoped queries, row-level security, non-guessable IDs, cross-user tests).
 
 ## Issue or gate comment
 Input: the comment text and the stage's exit checklist.
@@ -32,6 +33,7 @@ Input: the spec.
 - The test plan names the level (unit, integration, e2e) per criterion.
 - An "out of scope" section is present.
 - It is small enough for one PR.
+- An AI feature has the guardrail record; a multi-user system has the tenant isolation answer and a cross-user criterion.
 - Subjective points are a measurable proxy or a non-criterion note.
 
 ## Decision card or question to the owner
@@ -48,6 +50,7 @@ Input: the ADR.
 - The "considered and not done" dimensions are recorded.
 - The owner's decision is recorded, with date.
 - No new technology is introduced without the owner's decision.
+- Tenant isolation is answered (or considered and not done, with reason); an AI feature carries its guardrail record.
 - The consequences and the way back are stated.
 
 ## Deploy or release

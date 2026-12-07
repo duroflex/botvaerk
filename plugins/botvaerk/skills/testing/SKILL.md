@@ -37,6 +37,9 @@ Pick the lowest level that can fail for the reason you care about. Data is synth
 5. **QA** (Validate): owns e2e against the acceptance criteria. **Reuses the Build e2e scripts** instead of retesting by hand; automates what repeats and keeps manual time for exploring.
 6. **Operate:** every incident adds a regression test at the lowest level that reproduces it.
 
+## Authorization tests (multi-user systems)
+Integration level: for every endpoint, query and tool that takes an ID or returns a list, a test with two synthetic users proves user B cannot read, change or count user A's data, and that the user ID in the request body is ignored in favour of the token. Add a test that the database row-level security alone blocks an unscoped query. For AI features, guard evals live at the same levels (`guardrails` skill).
+
 ## Mutation and property tests (Build gate)
 - **Mutation tests:** a tool changes the code in small ways; each change a test run fails to catch is a surviving mutant, which is a weak test. Run on the changed code. Fix the test, not the threshold.
 - **Property tests:** a tool generates many inputs and checks a rule that must hold for all of them. Use where the input space is large (parsing, money, dates, permissions).
