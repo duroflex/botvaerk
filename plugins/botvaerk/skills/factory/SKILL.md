@@ -18,7 +18,7 @@ Read `.botvaerk/profile.md` first; it overrides defaults here (owner, merger, ar
 - **Self-check every handoff.** Before any hand-over, gate comment, owner question or outward step, a throw-away small-model subagent checks it against a short checklist and the agent fixes the findings. See the `self-check` skill.
 - **Learn from every miss.** Every escaped bug and every time the owner has to correct your approach becomes a rule or hook in the step where it happened, plus a regression test for a bug. See [Learn](#learn-every-miss-becomes-a-rule).
 - **Generalise a correction.** Apply an owner's rule as broadly as it logically extends, not only to the case in front of you. Ask yourself where else the same mistake could happen, and fix those places too.
-- **Do what was asked, no extras.** Do not produce reports, docs or helper scripts the owner did not ask for; just do the task. A write-up or script is made only on request, or when a skill names it as a hand-over artifact.
+- **Do what was asked, no extras.** Do not produce reports, docs or helper scripts the owner did not ask for; just do the task. A write-up or script is made only on request, when a skill names it, or when Learn calls for a check or hook, as a hand-over artifact.
 - **Owner gates** (default, the profile can change them): New to Ready (the owner picks the solution), Ready to Build (the owner approves the spec), Build to Validate (the owner merges), Deliver (the owner authorises each prod release). Validate to Deliver and Deliver to Operate pass on PASS alone.
 
 ## Auto-continue (the owner is in the loop only for real decisions)

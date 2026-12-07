@@ -13,8 +13,7 @@ In: an issue labelled `stage:new`. Out: a **Problem & Premise Brief** comment (t
 Scale it to the issue: a bug with a clear repro may close every point from the repo and need no questions. Still post the brief.
 
 ## Steps
-1. **Look before asking.** Read the issue and its links, the profile, the ADRs, the README, the code and config the issue touches, and related issues and PRs (open and closed). Write each fact you will rely on as "fact (source)". Never ask the owner something the repo answers; ask only about intent, priorities and facts outside the repo.
-1b. **Read inputs in project context.** Pasted or external material (a prompt, a screenshot, a chat, a document) is read in light of this project and its goals. If you cannot tell what it is for, ask once what it is for before acting on it.
+1. **Look before asking.** Read the issue and its links, the profile, the ADRs, the README, the code and config the issue touches, and related issues and PRs (open and closed). Write each fact you will rely on as "fact (source)". Never ask the owner something the repo answers; ask only about intent, priorities and facts outside the repo. Read pasted or external input (a prompt, screenshot, chat, document) in light of this project and its goals; if you cannot tell what it is for, ask once what it is for before acting on it.
 2. **Restate the problem** in one or two sentences, from the user's side, not as a solution.
 3. **Attack the premise.** Assume the request is wrong until shown otherwise. Answer each, with evidence:
    - Who has this problem, how often, and what do they do today? Behaviour beats opinion.
