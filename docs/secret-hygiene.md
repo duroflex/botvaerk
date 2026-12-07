@@ -32,12 +32,12 @@ kubeconfig.*
 Files that are already tracked stay tracked after you edit `.gitignore`. Check with `git ls-files` and, if one is listed, remove it from the index with `git rm --cached <file>`, then treat its contents as leaked and rotate them.
 
 ## Pre-commit Gitleaks hook
-Add to `.pre-commit-config.yaml` in the repo root. The tag is a real Gitleaks release (v8.30.1 at the time of writing); let Dependabot or `pre-commit autoupdate` move it through a reviewed PR, and prefer pinning the commit SHA of the tag if your policy requires it.
+Add to `.pre-commit-config.yaml` in the repo root. Botværk pins nothing: your project chooses and pins an exact Gitleaks release tag (or commit SHA) itself, looks up the current release when it adds the hook, and moves the pin through a reviewed PR (for example Dependabot or `pre-commit autoupdate`).
 
 ```yaml
 repos:
   - repo: https://github.com/gitleaks/gitleaks
-    rev: v8.30.1
+    rev: <exact Gitleaks release tag, chosen and pinned by your project>
     hooks:
       - id: gitleaks
 ```
