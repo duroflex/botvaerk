@@ -1,6 +1,6 @@
 {
   "name": "botvaerk",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "description": "Run your project like a small software factory: Claude moves each piece of work from idea to production through six stages, with a playbook per role and your approval at every gate.",
   "author": {
     "name": "duroflex"
