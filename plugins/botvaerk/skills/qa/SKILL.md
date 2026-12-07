@@ -13,7 +13,7 @@ Out: a **QA report** comment (template in `factory/references/artifacts.md`).
 
 ## Steps
 0. **Check independence.** You are not the agent or thread that wrote this code. If you are, stop and ask for a fresh one; use another model if the project has several.
-1. **Read the Spec.** The acceptance criteria and the test plan's levels are the test list. Reuse the Build e2e scripts rather than testing by hand.
+1. **Read the Spec.** The acceptance criteria and the test plan's levels are the test list. Reuse the Build e2e scripts rather than testing by hand. The e2e tool per platform is in the `testing` skill; the profile picks it, there is no default.
 2. **Deploy** to the test environment from the profile. Note the version.
 3. **Run each criterion** as an automated check, end to end, the way a user would. Use synthetic data only. The verdict comes only from observed output of a real run, not from feel, assertion or reading the code. A criterion with no test or metric is sent back to Ready, not judged by hand.
 4. **Record a verdict per criterion:** PASS or FAIL, with the evidence pasted (real output, metric value, log line, screenshot); no evidence means no PASS.
