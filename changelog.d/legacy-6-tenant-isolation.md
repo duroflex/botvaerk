@@ -1,0 +1,1 @@
+- `architect` dimensions: tenant isolation is mandatory for multi-user systems (user ID from the token only, every query scoped, row-level security as backstop, non-guessable IDs, cross-user authorization tests); single-user systems record why not. `qa`, `testing`, `devsecops` and `spec` carry the matching checks. Defensive only.

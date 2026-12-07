@@ -8,9 +8,10 @@ Input: branch name, PR title, PR body, `git diff --stat`.
 - (c) The PR body starts with the attribution lines the profile or session requires.
 - (d) The title is conventional, `<type>: ...`, with an allowed type.
 - (e) Size is under about 400 changed lines.
-- (f) Where the repo uses them, the CHANGELOG entry is present; version consistency is checked by `scripts/check_versions.py`, not by you.
+- (f) Where the repo uses changelog fragments, the PR adds its own fragment file and does not edit `CHANGELOG.md` (checked by `scripts/check_fragments.py`); else the CHANGELOG entry is present. Version consistency is checked by `scripts/check_versions.py`, not by you.
 - (g) No secret or personal-data patterns in the file names of the diff stat (`.env`, keys, dumps).
 - (h) Mergeable: no conflicts with the latest `main`, and no overlap with other open PRs (given the list of their files).
+- (n) No new shared append-point: the PR adds its own file (fragment, workflow, item file) instead of editing a shared list, index, table or workflow that other PRs also edit, and a new CI check is in its own workflow file.
 - (i) If the PR adds a CI check, scan or gate, the body says so plainly and why.
 - (j) The evidence block is present (checked by `scripts/check_pr_body.py`); judge only whether the pasted output is real run output.
 - (k) Any threshold or target the owner stated is used exactly, not changed.

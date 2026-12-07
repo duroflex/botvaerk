@@ -1,0 +1,1 @@
+- `setup` gains a secret-hygiene step: recommends gitignore entries (`settings.local.json`, `CLAUDE.local.md`, `.env`, secret-bearing `.mcp.json`, kubeconfigs, `*.pem`) and a pre-commit Gitleaks hook, lists gaps and offers to apply. Copy-paste snippets live in the new `docs/secret-hygiene.md` (outside the plugin folder). `devsecops` gains a secret-hygiene default.

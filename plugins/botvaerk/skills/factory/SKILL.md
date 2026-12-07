@@ -126,6 +126,8 @@ Runs after any escaped bug, incident or owner correction, in the step where the 
 5. **Place it:** a context-agnostic rule goes to Botværk (a PR to this repo); a rule specific to the project or its domain stays in the project's repo (its own skill or the profile). Anything that can live in Botværk should; project specifics never leave the project.
 6. **Say so** in the PR or issue: one line naming the miss and the rule that now covers it.
 
+Worked example: parallel PRs kept conflicting because each appended to the same `## Unreleased` changelog section. The rule that now covers it: avoid shared append-points across parallel PRs. Each PR adds its own changelog fragment file, a new CI check gets its own workflow file, one file per item replaces a shared list, and indexes are generated or replaced by a pointer to the folder. When planning several PRs at once, list the files each will touch and check the overlap first (`branching` rule 8). The fix for the changelog itself is a script and a CI check, not prose.
+
 Stages or gates the project does not use are listed in the profile.
 
 AI features walk six guardrail layers and multi-user systems answer tenant isolation: `guardrails` skill and the `architect` dimensions.
