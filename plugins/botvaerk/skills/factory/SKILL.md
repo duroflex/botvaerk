@@ -128,6 +128,7 @@ Runs after any escaped bug, incident or owner correction, in the step where the 
 
 Stages or gates the project does not use are listed in the profile.
 
+AI features walk six guardrail layers and multi-user systems answer tenant isolation: `guardrails` skill and the `architect` dimensions.
 Where each stage runs (local, sandbox, test, staging, prod) and what stability each tier promises: `environments` skill.
 A throw-away environment for a spike, an e2e run across parts, or a destructive test: `sandbox` skill.
 

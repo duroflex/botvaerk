@@ -19,6 +19,7 @@ In: an open PR, its Spec and Build plan. Out: review comments on the PR. The aut
 5. **Security:** secrets, input handling, access, new dependencies (`devsecops` has the detail; its `references/security-review.md` has the checklist by area). Each security finding gives severity, evidence, fix and the proof that would close it; "confirmed" only with pasted output.
 6. **Personal data and compliance:** new data, logs, retention, the Spec's compliance answers.
 7. **Dimensions checklist:** new volume, namespace, secret, component? An accepted ADR must exist. See the `architect` skill.
+7a. **AI and tenants:** for an AI feature, the diff matches the Spec's guardrail record (`guardrails` skill) and no item is missing; for multi-user data, user ID comes from the token only, every query is scoped, and cross-user tests exist.
 8. **"Considered and not done":** is it written down for what was skipped?
 9. **Proof:** is pasted output in the PR, not just a green build?
 10. **New checks and gates:** if the PR adds a CI check, scan or gate, the description says so plainly and why it is there. Flag it if not; a gate nobody was told about reads as an unexplained change.
