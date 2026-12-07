@@ -119,5 +119,73 @@ class Versions(unittest.TestCase):
                              os.path.join(root, "CHANGELOG.md"))[0], 0)
 
 
+class Fragments(unittest.TestCase):
+    def check(self, files, head_ref="", changed="", labels=""):
+        with tempfile.TemporaryDirectory() as d:
+            for rel, text in files.items():
+                write(d, rel, text)
+            return run("check_fragments.py", env={"FRAGMENTS_DIR": os.path.join(d, "changelog.d"), "HEAD_REF": head_ref,
+                                                  "PR_LABELS": labels, "CHANGED_FILES": changed})[0]
+
+    def test_clean(self):
+        self.assertEqual(self.check({"changelog.d/49-x.md": "- a\n", "changelog.d/README.md": ""}), 0)
+
+    def test_bad_name(self):
+        self.assertEqual(self.check({"changelog.d/Foo.md": "- a\n"}), 1)
+        self.assertEqual(self.check({"changelog.d/legacy-1-a.md": "- a\n"}), 0)
+
+    def test_empty(self):
+        self.assertEqual(self.check({"changelog.d/49-x.md": "  \n"}), 1)
+
+    def test_pr_needs_fragment(self):
+        self.assertEqual(self.check({}, "claude/feat-49-x", "scripts/a.py"), 1)
+        self.assertEqual(self.check({}, "claude/feat-49-x", "changelog.d/49-x.md"), 0)
+        self.assertEqual(self.check({}, "claude/feat-49-x", "changelog.d/4-x.md"), 1)
+
+    def test_exemptions(self):
+        self.assertEqual(self.check({}, "claude/docs-49-x", "docs/a.md"), 0)
+        self.assertEqual(self.check({}, "claude/feat-49-x", "docs/a.md", labels="no-changelog"), 0)
+        self.assertEqual(self.check({}, "claude/chore-tidy", "a"), 0)
+        self.assertEqual(self.check({}, "dependabot/pip/x", "a"), 0)
+
+    def test_changelog_edit(self):
+        self.assertEqual(self.check({}, "claude/feat-49-x", "CHANGELOG.md\nchangelog.d/49-x.md"), 1)
+        self.assertEqual(self.check({}, "claude/chore-release-0-12-0", "CHANGELOG.md"), 0)
+        self.assertEqual(self.check({}, "claude/chore-50-release-0-12-0", "CHANGELOG.md"), 0)
+        self.assertEqual(self.check({}, "claude/feat-49-x", "CHANGELOG.md\nchangelog.d/49-x.md", labels="changelog-edit"), 0)
+
+
+class Assemble(unittest.TestCase):
+    def setup(self, d, fragments, changelog="# Changelog\n\n<!-- note -->\n\n## 0.1.0\n- old\n"):
+        for rel, text in fragments.items():
+            write(d, "changelog.d/" + rel, text)
+        write(d, "CHANGELOG.md", changelog)
+        return os.path.join(d, "changelog.d"), os.path.join(d, "CHANGELOG.md")
+
+    def test_assemble(self):
+        with tempfile.TemporaryDirectory() as d:
+            frag, log = self.setup(d, {"7-b.md": "- b\n", "10-a.md": "a\n", "README.md": "rule\n"})
+            self.assertEqual(run("assemble_changelog.py", "0.2.0", frag, log)[0], 0)
+            text = open(log).read()
+            self.assertEqual(text, "# Changelog\n\n<!-- note -->\n\n## 0.2.0\n- a\n- b\n\n## 0.1.0\n- old\n")
+            self.assertEqual(sorted(os.listdir(frag)), ["README.md"])
+
+    def test_no_fragments_or_duplicate_version(self):
+        with tempfile.TemporaryDirectory() as d:
+            frag, log = self.setup(d, {"README.md": "x\n"})
+            self.assertEqual(run("assemble_changelog.py", "0.2.0", frag, log)[0], 1)
+        with tempfile.TemporaryDirectory() as d:
+            frag, log = self.setup(d, {"1-a.md": "- a\n"})
+            self.assertEqual(run("assemble_changelog.py", "0.1.0", frag, log)[0], 1)
+            self.assertEqual(run("assemble_changelog.py", "x", frag, log)[0], 1)
+            self.assertTrue(os.path.exists(os.path.join(frag, "1-a.md")))
+
+    def test_versions_ignores_note_and_unreleased(self):
+        with tempfile.TemporaryDirectory() as d:
+            write(d, "p.json", json.dumps({"version": "0.1.0"}))
+            write(d, "CHANGELOG.md", "# C\n\n<!-- note -->\n\n## Unreleased\n- x\n\n## 0.1.0\n- y\n")
+            self.assertEqual(run("check_versions.py", os.path.join(d, "p.json"), os.path.join(d, "CHANGELOG.md"))[0], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

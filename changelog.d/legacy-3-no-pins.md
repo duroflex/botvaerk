@@ -1,0 +1,1 @@
+- New rule (owner): Botværk never pins a concrete version, tag, SHA or digest in what projects inherit; it says the project pins an exact version. `devsecops` states it; the Gitleaks example in `docs/secret-hygiene.md` is a placeholder.

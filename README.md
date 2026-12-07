@@ -35,7 +35,7 @@ Optional: install `botvaerk-guard` (below) so agents are hard-blocked from break
 
 ## What is in `botvaerk`
 - Command: `/botvaerk:setup` writes the project profile by interviewing you.
-- Skills: `factory` (pipeline, with gate and artifact references), `outcome-loop`, `discovery`, `spec`, `ux`, `architect` (with ADR template and dimensions checklist), `compliance`, `devsecops` (Build security and Operate), `reviewer`, `testing`, `qa`, `deploy`, `flow`, `branching`, `self-check` (throw-away small-model check before any handoff), `environments`, `sandbox` (per-PR throw-away environments with proven cleanup).
+- Skills: one folder per skill in `plugins/botvaerk/skills/`, each with a `SKILL.md` whose description says when it applies. Start with `factory` (the pipeline); the folder is the list, so new skills do not need a README edit.
 - Templates: `plugins/botvaerk/templates/profile.md` and `config.json`; `examples/sandbox/` (PR generator, project fence, guard-rails chart and alerts for sandboxes; kept outside the plugin folder so the plugin stays directory-clean; copy the `guardrails/` folder into your repo).
 
 ## What is in `botvaerk-guard`
@@ -83,7 +83,7 @@ Or in the project's `.claude/settings.json`:
 Every generic skill reads `.botvaerk/profile.md` first; it overrides the defaults.
 
 ## Improve it
-Open a PR to this repo (same branch rules as the `branching` skill). Bump `version` in the changed plugin's `.claude-plugin/plugin.json` and add an entry to `CHANGELOG.md`. Keep skills short and generic: project facts belong in a profile.
+Open a PR to this repo (same branch rules as the `branching` skill). Add one changelog fragment `changelog.d/<issue>-<topic>.md` (see `changelog.d/README.md`); never edit `CHANGELOG.md` or bump `version` in a feature PR, because parallel PRs would conflict. The release PR assembles the fragments with `scripts/assemble_changelog.py` and bumps `version` in the changed plugin's `.claude-plugin/plugin.json`. Keep skills short and generic: project facts belong in a profile.
 
 ## Keep CLAUDE.md slim
 A step with a deterministic expected result (a name pattern, a version match, "file X exists") belongs in a script or a blocking hook, not in CLAUDE.md or a skill: it costs tokens every session and the agent can still get it wrong. Keep CLAUDE.md for judgement and project facts, and write "run script X" where a check exists. This repo's scripts live in `scripts/` (audit: [`docs/scripts-audit.md`](docs/scripts-audit.md)); the plugin folder `plugins/botvaerk` must stay free of scripts, hooks, build files and command code blocks, which `scripts/check_plugin_dir.py` enforces in CI.

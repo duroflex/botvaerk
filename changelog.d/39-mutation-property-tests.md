@@ -1,0 +1,1 @@
+- `testing`: mutation and property tests as a Build gate (threshold from the profile or owner, never invented); an invariant hunt step (list implicit invariants, encode each as a property test or assertion, a counterexample is a bug, formal proofs only for small critical pieces); both added to the Reviewer checks and Exit checks.
