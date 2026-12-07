@@ -2,6 +2,8 @@
 
 ## Unreleased
 - `setup` gains a secret-hygiene step: recommends gitignore entries (`settings.local.json`, `CLAUDE.local.md`, `.env`, secret-bearing `.mcp.json`, kubeconfigs, `*.pem`) and a pre-commit Gitleaks hook, lists gaps and offers to apply. Copy-paste snippets live in the new `docs/secret-hygiene.md` (outside the plugin folder). `devsecops` gains a secret-hygiene default.
+- New `guardrails` skill: six layers every AI feature walks item by item (input guards, tool gate, limits, output guards, human approval, evals and monitoring), each marked done or considered-and-not-done with a reason; zero trust on user input and LLM output; a guardrail record template. Wired into `architect`, `spec`, `reviewer`, `compliance`, `self-check`, `devsecops` and `factory`.
+- `architect` dimensions: tenant isolation is mandatory for multi-user systems (user ID from the token only, every query scoped, row-level security as backstop, non-guessable IDs, cross-user authorization tests); single-user systems record why not. `qa`, `testing`, `devsecops` and `spec` carry the matching checks. Defensive only.
 - `testing`: mutation and property tests as a Build gate (threshold from the profile or owner, never invented); an invariant hunt step (list implicit invariants, encode each as a property test or assertion, a counterexample is a bug, formal proofs only for small critical pieces); both added to the Reviewer checks and Exit checks.
 - `testing`, `qa`: platform to e2e tool table (Playwright for web and PWA; Maestro, Appium, XCUITest and Espresso for native mobile; iOS needs macOS runners); no single default, the profile picks.
 

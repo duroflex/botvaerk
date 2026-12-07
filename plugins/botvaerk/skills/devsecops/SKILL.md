@@ -69,6 +69,8 @@ Comment findings ranked high, medium, low, in this order:
 5. **Images:** base pinned by digest, non-root, no build secrets in layers.
 6. **Chart:** new objects keep the pod hardening below; each touched dimension has a decision.
 7. **SQL:** parameters only, never string-built queries.
+8. **Tenant isolation:** user ID from the verified token only; every query scoped to it; row-level security as backstop; non-guessable IDs; cross-user authorization tests exist.
+9. **AI features:** the guardrail record (`guardrails` skill) is complete; limits, logs and alerts exist and logs hold no personal data.
 
 ### Audit the pipeline
 Run the baseline checks, walk the dimensions per environment, compare with the last audit, write the new one with findings, owner and status. One PR per fix.

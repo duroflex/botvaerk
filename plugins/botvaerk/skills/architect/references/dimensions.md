@@ -15,4 +15,6 @@ that truly doesn't apply gets "n/a" plus a few words. Drop rows the profile mark
 | Scaling | autoscaling (horizontal, vertical, to zero) or fixed size |
 | Images | base image (profile default), pinned by digest, scanned in CI, who bumps them |
 | Operations | metrics and alerts, logs and their retention, upgrade and undo path |
+| Tenant isolation | multi-user system, mandatory: user ID taken from the verified token only, never from the request body or model output; every query scoped to that user; database row-level security as backstop; non-guessable IDs (random, not sequential); cross-user authorization tests in QA. Single-user system: "considered and not done" with the reason |
+| AI guardrails | any AI feature: walk the six layers of the `guardrails` skill; the record is part of the ADR or Spec |
 | Cost | compute, money, upkeep, lock-in |
