@@ -82,6 +82,12 @@ Every generic skill reads `.botvaerk/profile.md` first; it overrides the default
 ## Improve it
 Open a PR to this repo (same branch rules as the `branching` skill). Bump `version` in the changed plugin's `.claude-plugin/plugin.json` and add an entry to `CHANGELOG.md`. Keep skills short and generic: project facts belong in a profile.
 
+## Keep CLAUDE.md slim
+A step with a deterministic expected result (a name pattern, a version match, "file X exists") belongs in a script or a blocking hook, not in CLAUDE.md or a skill: it costs tokens every session and the agent can still get it wrong. Keep CLAUDE.md for judgement and project facts, and write "run script X" where a check exists. This repo's scripts live in `scripts/` (audit: [`docs/scripts-audit.md`](docs/scripts-audit.md)); the plugin folder `plugins/botvaerk` must stay free of scripts, hooks, build files and command code blocks, which `scripts/check_plugin_dir.py` enforces in CI.
+
+## Test the scripts and the guard
+`python3 -m unittest discover -s scripts`
+
 ## Test the guard
 `cd plugins/botvaerk-guard/hooks && python3 -m unittest test_git_guard`
 

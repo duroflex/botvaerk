@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Scripts and hooks audit (#42): `docs/scripts-audit.md` lists which playbook steps are deterministic. New `scripts/` (stdlib python3, with tests): `check_plugin_dir.py` (no scripts, hooks, shebangs, build files or command code blocks in `plugins/botvaerk`), `check_pr_body.py` (`Closes #N` against the branch, verification block present), `check_versions.py` (`plugin.json` against the newest CHANGELOG heading). New workflow `.github/workflows/repo-checks.yml` runs them on every PR. `branching`, `reviewer` and `self-check` now say "run the script" instead of describing the manual check. README notes how to keep CLAUDE.md slim.
+
 ## 0.11.1
 - Rule 9 refined (owner): only unrequested reports and docs are banned; any step with a deterministic expected result is a script, and a script the owner has agreed to may be added by the agent (`factory`, `self-check` PR checklist).
 

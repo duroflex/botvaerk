@@ -20,11 +20,11 @@ fresh main ──▶ claude/<type>-<issue>-<topic> ──PR (checks green)──
 4. **Small:** over about 400 changed lines (excluding generated files), split it.
 5. **Never** push to `main` or `release`, never plain `--force` (only `--force-with-lease` on your own branch), never merge a PR. **Only the merger in the profile merges**, always with **squash**.
 6. **Parallel agents** each use their own git worktree, in a sibling folder named `<repo>-<topic>` on its own `claude/<type>-<topic>` branch made from the latest remote `main`, never two agents in one folder. Point each git command at that worktree's folder; the hook reads the branch of that worktree. Remove the worktree after merge.
-7. **Mergeable before "ready".** Before calling a PR ready, check it has no conflicts with the latest `main` and no overlap with other open PRs (same files or hunks). Resolve or coordinate first; never report it ready with conflicts.
+7. **Mergeable before "ready".** Before calling a PR ready, read GitHub's mergeable state and the list of other open PRs' files: no conflicts with the latest `main`, no overlap. Resolve or coordinate first; never report it ready with conflicts.
 8. **After merge** the branch is deleted. Follow-up work is a new branch from fresh `main`.
 
 ## Pre-PR self-check (default)
-The PR is one instance of the `self-check` skill. Before pushing or opening or updating a PR, run it with the **Pull request** checklist in `self-check` `references/checklists.md`. It does not replace the Reviewer, QA or CI; the CI check and the guard hook remain the enforcement.
+The PR is one instance of the `self-check` skill. Before pushing or opening or updating a PR, where the repo has them, run its check scripts (`scripts/check_pr_body.py`, `scripts/check_versions.py`) and then the **Pull request** checklist in `self-check` `references/checklists.md` for the judgement items. It does not replace the Reviewer, QA or CI; the CI check and the guard hook remain the enforcement.
 
 ## Who owns what
 - **Flow manager owns the policy.** It is an explicit Kanban policy. A change to it goes through a Botværk PR.
@@ -38,6 +38,7 @@ The PR is one instance of the `self-check` skill. Before pushing or opening or u
 |---|---|---|
 | Platform rulesets on the default branch (if the plan allows) | PR required, check "branch policy" green, no force push or deletion, squash only | everyone, any tool |
 | Reusable CI check `branch-policy.yml` | branch name, issue number for `feat`/`fix`, `Closes #N` in the PR body matching the branch | every PR |
+| Botværk repo CI `repo-checks.yml` (this repo only) | script tests, plugin folder free of scripts and command blocks, plugin version equals CHANGELOG, PR body evidence block | every PR to Botværk |
 | Optional plugin `botvaerk-guard` (hook) | refuses commits on protected branches, pushes to them, plain `--force`, wrong branch names (same rule as the CI check), `gh pr merge`; reads the branch of the worktree the command runs in | every Claude Code session with that plugin |
 | Pre-PR self-check | throw-away Small-model subagent checks name, `Closes #N`, attribution, title, size, version and CHANGELOG, secret file names before the push | every PR by an agent; advisory, not enforcement |
 | Reviewer | checks name, one issue, `Closes #N`, size on every PR | every PR |
