@@ -46,6 +46,9 @@ Optional: install `botvaerk-guard` (below) so agents are hard-blocked from break
 ## CI check (any project)
 `.github/workflows/branch-policy.yml` is a reusable workflow with the same branch rule as the guard. See [`docs/branch-policy-setup.md`](docs/branch-policy-setup.md) for how to call it and set the ruleset.
 
+## Secret hygiene defaults
+`/botvaerk:setup` recommends gitignore entries for local settings, `.env`, secret-bearing `.mcp.json`, kubeconfigs and `*.pem`, plus a pre-commit Gitleaks hook. Copy-paste snippets and install commands: [`docs/secret-hygiene.md`](docs/secret-hygiene.md).
+
 ## Install
 `botvaerk` (from the plugin directory, or from this marketplace):
 ```
