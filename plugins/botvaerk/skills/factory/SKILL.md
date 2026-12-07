@@ -18,8 +18,8 @@ Read `.botvaerk/profile.md` first; it overrides defaults here (owner, merger, ar
 - **Self-check every handoff.** Before any hand-over, gate comment, owner question or outward step, a throw-away small-model subagent checks it against a short checklist and the agent fixes the findings. See the `self-check` skill.
 - **Learn from every miss.** Every escaped bug and every time the owner has to correct your approach becomes a rule or hook in the step where it happened, plus a regression test for a bug. See [Learn](#learn-every-miss-becomes-a-rule).
 - **Generalise a correction.** Apply an owner's rule as broadly as it logically extends, not only to the case in front of you. Ask yourself where else the same mistake could happen, and fix those places too.
-- **Do what was asked, no extras.** Do not produce reports, docs or helper scripts the owner did not ask for; just do the task. Exceptions: a hand-over artifact a skill names, and a script the owner has agreed to (propose it first, add it only after the owner's yes).
-- **Deterministic steps are scripts.** Anything whose expected result is deterministic (a check, a format, a count, a lookup, a repeated command sequence) is a script, not agent reasoning, to save tokens and reduce variance. The agent runs the script and reads its result. Propose a new script to the owner before adding it.
+- **Do what was asked, no extras.** Do not produce reports or docs the owner did not ask for; just do the task. A hand-over artifact a skill names is not an extra.
+- **Deterministic steps are scripts.** Anything whose expected result is deterministic (a check, a format, a count, a lookup, a repeated command sequence) is a script, not agent reasoning, to save tokens and reduce variance. The agent runs the script and reads its result. Agree a new script with the owner first; once they have agreed, add it yourself.
 - **Owner gates** (default, the profile can change them): New to Ready (the owner picks the solution), Ready to Build (the owner approves the spec), Build to Validate (the owner merges), Deliver (the owner authorises each prod release). Validate to Deliver and Deliver to Operate pass on PASS alone.
 
 ## Auto-continue (the owner is in the loop only for real decisions)
@@ -120,7 +120,7 @@ New → Ready → Build → Validate → Deliver → Operate
 ### Learn: every miss becomes a rule
 Runs after any escaped bug, incident or owner correction, in the step where the miss happened (not only in Operate).
 1. **Name the miss:** what went wrong, which step should have caught it, and why it did not.
-2. **Add the rule** to that step's skill, or better a script, CI check or blocking hook, so it cannot be skipped. Prose is the weakest form; where the check is deterministic it must be a script or hook (propose it to the owner first).
+2. **Add the rule** to that step's skill, or better a script, CI check or blocking hook, so it cannot be skipped. Prose is the weakest form; where the check is deterministic it must be a script or hook (agree it with the owner first).
 3. **Bug? Add a regression test** at the lowest level that reproduces it (`testing` skill).
 4. **Generalise** (see the principle above): look for the same miss in sibling steps and skills.
 5. **Place it:** a context-agnostic rule goes to Botværk (a PR to this repo); a rule specific to the project or its domain stays in the project's repo (its own skill or the profile). Anything that can live in Botværk should; project specifics never leave the project.

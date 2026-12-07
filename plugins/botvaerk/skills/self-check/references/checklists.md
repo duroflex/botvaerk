@@ -15,6 +15,7 @@ Input: branch name, PR title, PR body, `git diff --stat`.
 - (i) If the PR adds a CI check, scan or gate, the body says so plainly and why.
 - (j) The body has a "how it was verified" evidence block with real run output.
 - (k) Any threshold or target the owner stated is used exactly, not changed.
+- (l) No report or doc the owner did not ask for; any step with a deterministic expected result is done by a script (agreed with the owner), not by agent reasoning.
 
 ## Issue or gate comment
 Input: the comment text and the stage's exit checklist.
