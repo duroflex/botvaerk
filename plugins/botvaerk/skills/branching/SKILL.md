@@ -20,7 +20,8 @@ fresh main ──▶ claude/<type>-<issue>-<topic> ──PR (checks green)──
 4. **Small:** over about 400 changed lines (excluding generated files), split it.
 5. **Never** push to `main` or `release`, never plain `--force` (only `--force-with-lease` on your own branch), never merge a PR. **Only the merger in the profile merges**, always with **squash**.
 6. **Parallel agents** each use their own git worktree, in a sibling folder named `<repo>-<topic>` on its own `claude/<type>-<topic>` branch made from the latest remote `main`, never two agents in one folder. Point each git command at that worktree's folder; the hook reads the branch of that worktree. Remove the worktree after merge.
-7. **After merge** the branch is deleted. Follow-up work is a new branch from fresh `main`.
+7. **Mergeable before "ready".** Before calling a PR ready, check it has no conflicts with the latest `main` and no overlap with other open PRs (same files or hunks). Resolve or coordinate first; never report it ready with conflicts.
+8. **After merge** the branch is deleted. Follow-up work is a new branch from fresh `main`.
 
 ## Pre-PR self-check (default)
 The PR is one instance of the `self-check` skill. Before pushing or opening or updating a PR, run it with the **Pull request** checklist in `self-check` `references/checklists.md`. It does not replace the Reviewer, QA or CI; the CI check and the guard hook remain the enforcement.
@@ -46,6 +47,13 @@ The hook is optional and lives in the separate `botvaerk-guard` plugin; the Botv
 
 ## Set up the CI check and ruleset
 The owner adds the branch policy check to the project's CI and, where the plan allows, a one-time ruleset that requires it. The setup steps are in `docs/branch-policy-setup.md` in the Botværk repository. The status check is named "branch policy"; Dependabot branches pass.
+
+## New-repo setup checklist
+When a repo is created or adopted, check once (and list what the owner must do):
+- The default branch is the intended one (usually `main`) and is the one the rules and CI target.
+- Delete head branches automatically on merge; squash merging only.
+- Rulesets on `main` and `release` where the plan allows; else say plainly that the owner merging only green PRs is the guard.
+- The branch policy check is added and required; the `stage:` labels exist.
 
 ## One-time platform settings (owner)
 - PR settings: allow only squash merging; delete head branches automatically.

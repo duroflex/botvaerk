@@ -16,6 +16,9 @@ Read `.botvaerk/profile.md` first; it overrides defaults here (owner, merger, ar
 - **Lean with Kanban.** Pull, not push. WIP limits per stage. Explicit policies (the exit checklists). Visible flow with `stage:` labels (a GitHub Project board is optional). Stop the line on FAIL. Measure cycle time. Improve a little, often (kaizen). No sprints.
 - **Left to right only, without pausing.** An issue moves to the next `stage:` label only after a PASS gate comment ([gate.md](references/gate.md)). FAIL sends it back to the stage that owns the fix, with the reason. Each hand-over, gate comment and owner question first passes the self-check.
 - **Self-check every handoff.** Before any hand-over, gate comment, owner question or outward step, a throw-away small-model subagent checks it against a short checklist and the agent fixes the findings. See the `self-check` skill.
+- **Learn from every miss.** Every escaped bug and every time the owner has to correct your approach becomes a rule or hook in the step where it happened, plus a regression test for a bug. See [Learn](#learn-every-miss-becomes-a-rule).
+- **Generalise a correction.** Apply an owner's rule as broadly as it logically extends, not only to the case in front of you. Ask yourself where else the same mistake could happen, and fix those places too.
+- **Do what was asked, no extras.** Do not produce reports, docs or helper scripts the owner did not ask for; just do the task. A write-up or script is made only on request, or when a skill names it as a hand-over artifact.
 - **Owner gates** (default, the profile can change them): New to Ready (the owner picks the solution), Ready to Build (the owner approves the spec), Build to Validate (the owner merges), Deliver (the owner authorises each prod release). Validate to Deliver and Deliver to Operate pass on PASS alone.
 
 ## Auto-continue (the owner is in the loop only for real decisions)
@@ -113,6 +116,15 @@ New → Ready → Build → Validate → Deliver → Operate
 - **Exit checklist (per incident):** service restored; timeline written; cause and contributing factors named; regression test added; follow-up issues filed with `source:operate`.
 - **Gate:** none to leave. The loop closes by feeding New.
 
+### Learn: every miss becomes a rule
+Runs after any escaped bug, incident or owner correction, in the step where the miss happened (not only in Operate).
+1. **Name the miss:** what went wrong, which step should have caught it, and why it did not.
+2. **Add the rule** to that step's skill, or better a script, CI check or blocking hook, so it cannot be skipped. Prose is the weakest form; prefer enforcement where the check is deterministic.
+3. **Bug? Add a regression test** at the lowest level that reproduces it (`testing` skill).
+4. **Generalise** (see the principle above): look for the same miss in sibling steps and skills.
+5. **Place it:** a context-agnostic rule goes to Botværk (a PR to this repo); a rule specific to the project or its domain stays in the project's repo (its own skill or the profile). Anything that can live in Botværk should; project specifics never leave the project.
+6. **Say so** in the PR or issue: one line naming the miss and the rule that now covers it.
+
 Stages or gates the project does not use are listed in the profile.
 
 Where each stage runs (local, sandbox, test, staging, prod) and what stability each tier promises: `environments` skill.
@@ -124,7 +136,7 @@ One rule: pick by the kind of task, not by role.
 - **Mid model does:** code, chart and playbook edits, routine ops, applying a known fix.
 - **Top model decides:** design and ADRs, security trade-offs, diagnosing unclear failures, the review before merge, and talking with the owner.
 
-Start on the cheapest that fits. Step up one level when the task is ambiguous or can't be undone, or after a failed attempt. Set the model on every sub-agent and Remote Control session. Model names and cost rules are in the profile.
+Start on the cheapest that fits. When decide-work (design, ADR, diagnosis) turns into do-work (code, chart or routine edits), hand the do-work to a new session or sub-agent on the lower tier; a running session cannot switch model. Step up one level when the task is ambiguous or can't be undone, or after a failed attempt. Set the model on every sub-agent and Remote Control session. Model names and cost rules are in the profile.
 
 | Role | Default | Step up to ... when |
 |---|---|---|

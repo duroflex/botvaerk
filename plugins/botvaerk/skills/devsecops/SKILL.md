@@ -17,6 +17,8 @@ Project-specific threat model, environments and ops tasks live in the project's 
 - **Shift left, but block for real.** A check that only warns gets ignored. Fail the PR for secrets, critical or high vulnerabilities with a fix available, and misconfigurations you can name.
 - **Least privilege everywhere.** Every token, workflow job, service account and pod gets only what it needs, for as long as it needs it.
 - **Pin and verify.** Actions by commit SHA, images by digest, packages by exact version, models by revision. Dependabot keeps them fresh; a reviewed PR moves them.
+- **Pin and mirror third-party artifacts.** The first retrieval of any third-party model, dataset, package source or artifact needs the owner's explicit OK, including how it will be fetched. Then pin the exact revision and its SHA-256, store a copy where the project owns it (for example a release in its own repo), and load only from there. Prefer formats that cannot run code (safetensors, not pickle). Never widen a network allowlist for it; any allowlist change needs the owner's OK too.
+- **Automation tokens get the narrowest scope.** A watch, alert or bot token must not be able to push code or touch release branches; give it only what its job needs (for example issues only). Never ask the owner to grant a root-equivalent right (such as adding a user to the docker group) to make something work; find a least-privilege way.
 - **Secrets never live in Git**, logs, chat or a PR. If one leaks: revoke first, then rotate, then clean history. Deleting the commit is not enough.
 - **Fix forward through Git.** A security fix is a PR with a test or check that would have caught it.
 - **Rank by real risk** (likelihood times impact), not scanner severity alone. Say what an attacker could actually do.
@@ -46,6 +48,7 @@ an expiry (max 90 days), approved by the owner. No expiry, not allowed.
 - The release batch scans every image it builds before pushing; a fixable critical or high CVE stops the deploy.
 - Every scan blocks. A warn-only scan is a gap to list, not a control.
 - Where required checks can't be enforced by the platform, the release batch re-runs them and won't ship on red.
+- **Events over polling.** Prefer an alert, webhook or hook to a scheduled check. A schedule needs a stated reason for its interval (what is the worst delay we accept, and why); if the delay is too long to accept, make it event-driven.
 - Periodically: read the scheduled run, write an audit note (findings rated as above, compared with the last one), open fix PRs.
 
 ### Read-only checks without a prompt
