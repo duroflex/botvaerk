@@ -34,7 +34,15 @@ Full mode adds the remaining sections of the template: WIP limits, simulated use
 
 Also check the repo's platform settings (default branch correct, auto-delete head branches on merge, squash only, rulesets where the plan allows) against the `branching` skill's new-repo checklist, and list the gaps as steps for the owner.
 
-## 4. Next steps
+## 4. Secret hygiene defaults
+Recommend these defaults and check which already exist in the repository:
+- `.gitignore` entries for `.claude/settings.local.json`, `CLAUDE.local.md`, `.env` files, a `.mcp.json` that carries secrets, kubeconfigs and `*.pem` keys.
+- A pre-commit Gitleaks hook (`.pre-commit-config.yaml`), as a local check before the commit exists; the CI secret scan stays the backstop.
+- Also look for any of those files already tracked by Git. If one is, tell the owner to treat its contents as leaked: revoke, rotate, then clean history.
+
+List the gaps as steps for the owner and offer to apply them. Do not change anything without a yes, and do not commit or push unless they ask. Never read or print the contents of secret files. The ready-to-copy gitignore snippet, pre-commit config with a pinned Gitleaks release and install commands are in `docs/secret-hygiene.md` in the Botværk repository (https://github.com/duroflex/botvaerk/blob/main/docs/secret-hygiene.md).
+
+## 5. Next steps
 End with three short pointers, no more:
 - Create the `stage:` labels (`stage:new` to `stage:operate`), `blocked` and `source:operate` on GitHub, and offer to do it.
 - Optional hard enforcement: the `botvaerk-guard` plugin and the branch policy CI check (see the Botværk README).

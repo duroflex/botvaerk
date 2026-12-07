@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- `setup` gains a secret-hygiene step: recommends gitignore entries (`settings.local.json`, `CLAUDE.local.md`, `.env`, secret-bearing `.mcp.json`, kubeconfigs, `*.pem`) and a pre-commit Gitleaks hook, lists gaps and offers to apply. Copy-paste snippets live in the new `docs/secret-hygiene.md` (outside the plugin folder). `devsecops` gains a secret-hygiene default.
+
 ## 0.11.1
 - Rule 9 refined (owner): only unrequested reports and docs are banned; any step with a deterministic expected result is a script, and a script the owner has agreed to may be added by the agent (`factory`, `self-check` PR checklist).
 
