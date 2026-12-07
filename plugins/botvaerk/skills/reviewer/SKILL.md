@@ -22,8 +22,8 @@ In: an open PR, its Spec and Build plan. Out: review comments on the PR. The aut
 8. **"Considered and not done":** is it written down for what was skipped?
 9. **Proof:** is pasted output in the PR, not just a green build?
 10. **New checks and gates:** if the PR adds a CI check, scan or gate, the description says so plainly and why it is there. Flag it if not; a gate nobody was told about reads as an unexplained change.
-10b. **Operator steps** listed, if the change needs any.
-11. Post findings ranked high, medium, low, each with file and line and what to do. Say "no findings" if there are none.
+11. **Operator steps** listed, if the change needs any.
+12. Post findings ranked high, medium, low, each with file and line and what to do. Say "no findings" if there are none.
 
 ## Rules
 - Findings are advisory. The author answers each: fixed, or why not.
