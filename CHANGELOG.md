@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.11.1
+- Rule 9 refined (owner): only unrequested reports and docs are banned; any step with a deterministic expected result is a script, and a script the owner has agreed to may be added by the agent (`factory`, `self-check` PR checklist).
+
 ## 0.11.0
 - New **Learn** mechanism in `factory`: every escaped bug and every owner correction becomes a rule, script or blocking hook in the step where it happened, plus a regression test for bugs; context-agnostic rules go to Botværk, project-specific ones stay in the project repo. Principles added: generalise a correction as broadly as it logically extends; do what was asked, no unrequested reports or docs; any step with a deterministic expected result is a script, not agent reasoning.
 - `factory` Models: hand decide-work that turns into do-work to a new session on the lower tier.
