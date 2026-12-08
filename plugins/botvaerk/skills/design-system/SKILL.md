@@ -38,6 +38,7 @@ Skip it for a product with no visible UI.
 
 ## Reuse by other skills
 - `ux` designs journeys and wireframes only from the components and tokens in this system; a missing piece comes back here first.
+- A design-review skill (for example impeccable), if the project has installed one, may generate or critique UI, but only inside this system's tokens: it never adds its own palette, fonts or sizes. Absent is fine.
 - `a11y` gates the result against WCAG 2.2 AA (contrast, focus, target size, keyboard).
 
 ## Exit checklist
@@ -56,4 +57,5 @@ A project adds its own `design-system` skill (palette, voice, product-specific c
 - **A design tool (Figma, Penpot) as source of truth:** not by default. Code is the source of truth, so the page and product cannot disagree. A project may add a tool later with the owner's OK.
 - **High-fidelity mockups per feature:** slow and drift from the code. Wireframes in `ux`, then real components.
 - **Generating a UI without a system:** gives screens that look alike and break on the next change. Tokens and components come first.
+- **Naming or pinning a design-review skill here:** Botværk stays generic; the project chooses, installs and pins it (supply-chain approval applies).
 - **A specific UI library:** left to `architect` and an ADR.

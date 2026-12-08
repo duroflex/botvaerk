@@ -1,0 +1,1 @@
+- `ux` and `design-system` skills now point generically to "a design-review skill (e.g. impeccable) if installed", always within the project tokens. No pins, no dependency.
