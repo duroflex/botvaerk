@@ -1,0 +1,30 @@
+# Template: copy to .github/workflows/a11y-check.yml and fill in the placeholder steps.
+name: a11y check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  a11y:
+    name: a11y check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      # PLACEHOLDER: install dependencies, build and serve the app, then run your
+      # axe-style scanner so it writes a11y-results.json (all listed pages and states).
+      - name: Scan pages (replace with your scanner)
+        run: echo "replace this step with the scan that writes a11y-results.json"
+      - name: Gate on serious and critical violations
+        run: python3 scripts/check_a11y_report.py a11y-results.json
+      - name: Keep the results
+        if: always()
+        run: echo "optionally upload a11y-results.json as an artifact (pin the action by SHA)"
