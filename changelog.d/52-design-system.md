@@ -1,0 +1,1 @@
+- New generic `design-system` skill: palette options as rendered tokens, W3C design tokens, component inventory, a living style-guide page, a raw-value check and a change process. Template script, tests, example tokens and example CI workflow in `docs/design-system/` for projects to copy (not a Botværk CI check).

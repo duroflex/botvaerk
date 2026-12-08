@@ -1,0 +1,25 @@
+# Template: copy to .github/workflows/design-system-check.yml in YOUR project and adapt the paths.
+name: design-system-check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  raw-values:
+    name: raw-value check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@<full-commit-sha> # pin to a full commit SHA in your project
+        with:
+          persist-credentials: false
+      - name: Check unit tests
+        run: python3 -m unittest discover -s design-system
+      - name: No raw colours, font sizes, fonts or shadows in source styles
+        run: python3 design-system/check_raw_values.py src --tokens design-system/tokens.json

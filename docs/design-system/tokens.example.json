@@ -1,0 +1,50 @@
+{
+  "color": {
+    "$type": "color",
+    "primitive": {
+      "blue-600": { "$value": "#2457c5", "$description": "Brand blue, example only" },
+      "grey-050": { "$value": "#f6f7f9", "$description": "Lightest neutral" },
+      "grey-900": { "$value": "#14181f", "$description": "Darkest neutral" },
+      "red-600": { "$value": "#b3261e", "$description": "Error red" }
+    },
+    "semantic": {
+      "text-default": { "$value": "{color.primitive.grey-900}", "$description": "Body text on the default surface" },
+      "surface-default": { "$value": "{color.primitive.grey-050}", "$description": "Page background" },
+      "action-primary": { "$value": "{color.primitive.blue-600}", "$description": "Primary buttons and links" },
+      "feedback-danger": { "$value": "{color.primitive.red-600}", "$description": "Errors and destructive actions" }
+    }
+  },
+  "font": {
+    "family": {
+      "$type": "fontFamily",
+      "body": { "$value": ["Inter", "system-ui", "sans-serif"], "$description": "Body and interface text" }
+    },
+    "size": {
+      "$type": "dimension",
+      "base": { "$value": "1rem", "$description": "Body text size" },
+      "large": { "$value": "1.25rem", "$description": "Lead text" }
+    }
+  },
+  "space": {
+    "$type": "dimension",
+    "2": { "$value": "0.5rem", "$description": "Small gap" },
+    "4": { "$value": "1rem", "$description": "Default gap" }
+  },
+  "radius": {
+    "$type": "dimension",
+    "medium": { "$value": "0.5rem", "$description": "Buttons and inputs" }
+  },
+  "elevation": {
+    "card": {
+      "$type": "shadow",
+      "$value": { "color": "#00000033", "offsetX": "0px", "offsetY": "2px", "blur": "6px", "spread": "0px" },
+      "$description": "Raised card"
+    }
+  },
+  "motion": {
+    "duration": {
+      "$type": "duration",
+      "fast": { "$value": "150ms", "$description": "Small state changes" }
+    }
+  }
+}
