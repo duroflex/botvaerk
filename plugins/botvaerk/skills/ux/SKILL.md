@@ -32,7 +32,8 @@ Design and build only from the project's design system: its tokens (colour, type
 1. Compare the real result (run it, look at it) with the wireframes and the profile's tone rules.
 2. Check that only design-system tokens and components are used; flag any raw colour, size or font.
 3. Check each state from the list above.
-4. Record the check in the PR: pass, or what to fix.
+4. If a design-review skill is installed in the project (for example impeccable), run its critique and audit before Validate and fix what it finds, within the project's tokens. Not installed: skip; nothing depends on it.
+5. Record the check in the PR: pass, or what to fix.
 
 ## Steps in Validate
 1. **Plan a task-based usability test** from the key tasks in the journey map. Each task is a goal ("find and send X"), not instructions; do not lead the user.
@@ -56,4 +57,5 @@ A project adds its own `ux` skill (tone examples, voice rules, extra personas) a
 - **UX only in Validate:** too late; a wrong flow costs a rebuild. Shift left: journeys and wireframes in Ready, test in Validate.
 - **Simulated users as final judge:** they can find problems and give hypotheses, but a real user decides.
 - **Defining the accessibility gate here:** owned by skill `a11y`; this skill only points to it.
+- **Requiring a design-review skill:** an optional aid, never a dependency or a pinned version here; a project installs and pins its own.
 - **Defining tokens and components here:** owned by skill `design-system`.
