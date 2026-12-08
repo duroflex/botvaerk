@@ -16,7 +16,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@<full-commit-sha> # pin to a full commit SHA in your project
         with:
           persist-credentials: false
       # PLACEHOLDER: install dependencies, build and serve the app, then run your
