@@ -30,6 +30,7 @@ Out: a **QA report** comment (template in `factory/references/artifacts.md`).
 - [ ] Verdict per acceptance criterion, from observed program output, pasted per criterion
 - [ ] Bugs filed, each with a failing test
 - [ ] Regression checks pass
+- [ ] User-facing work: `a11y` scan of the running app and the manual checks pass (`a11y` skill)
 - [ ] No open FAIL
 
 A FAIL goes back to Build with the reason. PASS moves to Deliver on its own.
