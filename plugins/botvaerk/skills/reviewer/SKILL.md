@@ -34,6 +34,7 @@ In: an open PR, its Spec and Build plan. Out: review comments on the PR. The aut
 ## Exit checklist items (Build)
 - [ ] Review done by a fresh agent
 - [ ] Every finding answered by the author
+- [ ] User-facing change: the `a11y` automated check is present and green (`a11y` skill)
 
 ## Extend it
 A project adds its own `reviewer` skill (house style, extra checks) and lists it in the profile under "Project skills".
