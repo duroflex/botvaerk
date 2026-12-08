@@ -1,0 +1,1 @@
+- Discovery skill adds a UX research step for user-facing work: personas and journeys are hypotheses with a source or "assumed", synthetic users never count as evidence, research with real people needs `compliance` and the owner's OK, and the brief gets a "User research" line.
