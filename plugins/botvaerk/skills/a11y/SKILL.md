@@ -12,7 +12,7 @@ Hats: **UX** at design time (contrast, target size, focus and reading order are 
 Stages: **Build** (automated check in CI on every user-facing PR) and **Validate** (automated scan of the running app plus the manual checks).
 
 ## What a program can and cannot judge
-Automation finds only part of the issues, often around a third to a half. A green scan is not a compliance claim.
+Automation finds only part of the issues. A green scan is not a compliance claim.
 
 | Automated check covers | A human must check |
 |---|---|
