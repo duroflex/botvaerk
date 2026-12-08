@@ -90,7 +90,7 @@ New → Ready → Build → Validate → Deliver → Operate
   5. *Self-check:* before pushing, run the `self-check` skill on the PR (and on any other hand-over, such as a gate comment or owner question).
   6. *Review:* `reviewer` skill, a fresh agent.
 - **Hand-over:** the PR, with plan, proof (pasted output) and review answers.
-- **Exit checklist (Definition of Done):** CI green (the named test jobs for each level in the plan pass); proof pasted per criterion as real run output (never assertion or code reading); every acceptance criterion has a test or a run; security and compliance checks done; review findings answered; pre-PR self-check passed; docs and ADR updated; operator steps listed.
+- **Exit checklist (Definition of Done):** CI green (the named test jobs for each level in the plan pass); proof pasted per criterion as real run output (never assertion or code reading); every acceptance criterion has a test or a run; security and compliance checks done; review findings answered; pre-PR self-check passed; for user-facing work the `a11y` automated check is green (0 serious or critical violations); docs and ADR updated; operator steps listed.
 - **Gate:** the merger squash-merges, or not.
 
 ### 4. Validate: works end to end in test
@@ -98,7 +98,7 @@ New → Ready → Build → Validate → Deliver → Operate
 - **In:** an open PR (a test environment runs its head) or the merged PR on `main`.
 - **Does:** `qa` skill. Runs the acceptance criteria end to end in the test environment (profile) and records evidence. Every bug found becomes a failing test and a new issue.
 - **Hand-over:** QA report.
-- **Exit checklist:** run independently of the developer (separate agent or thread, other model if there is one); a verdict per acceptance criterion with observed run output pasted as evidence; bugs filed; regression checks pass; no open FAIL.
+- **Exit checklist:** run independently of the developer (separate agent or thread, other model if there is one); a verdict per acceptance criterion with observed run output pasted as evidence; bugs filed; regression checks pass; for user-facing work the `a11y` running-app scan and manual checks pass; no open FAIL.
 - **Gate:** passes on PASS. A FAIL goes back to Build.
 
 ### 5. Deliver: to prod, safely
