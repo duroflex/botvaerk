@@ -349,6 +349,29 @@ class WorkflowDedupe(unittest.TestCase):
         c["check_runs"] = runs
         return status(c)[0]["ci"]
 
+    def test_self_check_name_is_exact(self):
+        self.assertEqual(self.ci([cr(1, "stage-gates", "failure"), cr(2, "Stage Gates", "failure")]), "PASS")
+        self.assertEqual(self.ci([cr(1, "stage-gates-evil", "failure")]), "FAIL")
+        self.assertEqual(self.ci([cr(1, "my stage-gates test", "failure")]), "FAIL")
+        self.assertEqual(self.ci([cr(1, "stage gates 2", "failure", workflow="x")]), "FAIL")
+
+    def test_self_check_name_override(self):
+        old = sg.SELF_CHECK_NAMES
+        try:
+            sg.SELF_CHECK_NAMES = ("gate",)
+            self.assertEqual(self.ci([cr(1, "gate", "failure")]), "PASS")
+            self.assertEqual(self.ci([cr(1, "stage-gates", "failure")]), "FAIL")
+        finally:
+            sg.SELF_CHECK_NAMES = old
+
+    def test_incomplete_newest_run_without_checks_is_pending(self):
+        wf = [{"id": 10, "workflow_id": 7, "check_suite_id": 100, "status": "completed"},
+              {"id": 11, "workflow_id": 7, "check_suite_id": 101, "status": "queued", "name": "CI"}]
+        scoped = sg.scope_check_runs([cr(1, "check", "failure", suite=100)], wf)
+        self.assertEqual(self.ci(scoped), "FAIL")
+        self.assertIn("not finished", sg.check_ci(scoped)[0])
+        self.assertEqual(len(scoped), 1)
+
     def test_failure_in_other_workflow_is_kept(self):
         self.assertEqual(self.ci([cr(1, "check", "failure", suite=100), cr(2, "check", "success", suite=200)]), "FAIL")
         self.assertEqual(self.ci([cr(2, "check", "success", suite=200), cr(1, "check", "failure", suite=100)]), "FAIL")

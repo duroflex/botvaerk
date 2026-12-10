@@ -41,6 +41,9 @@ OVERALL = re.compile(r"^[\s>*\-]*\**Overall:\**[ \t]*(.*?)[ \t]*$", re.I | re.M)
 ONE_LINE_PLAN = re.compile(r"^[\s>*\-]*\**Test\s*plan:\**[ \t]*(.*)$", re.I)
 INLINE_AC = re.compile(r"\bAC\s?\d+\b", re.I)
 KEY_LINE = re.compile(r"^[\s>*\-]*\**[A-Za-z][A-Za-z ]{1,30}:")
+# The gate's own check run (the job name in the stage-gates workflow); matched exactly, case-insensitively, never by substring.
+# Override with --self-check-name.
+SELF_CHECK_NAMES = ("stage-gates", "stage gates")
 PENDING = ("queued", "in_progress", "waiting", "pending", "requested")
 PLAN_HEAD = re.compile(r"test\s*plan", re.I)
 AC_HEAD = re.compile(r"acceptance\s*criteria", re.I)
@@ -293,6 +296,7 @@ def scope_check_runs(check_runs, workflow_runs):
     by_id = {r.get("id"): r for r in workflow_runs}
     newest = {workflow_key(r): r.get("id") for r in latest_runs_per_workflow(workflow_runs)}
     out = []
+    seen = set()
     for c in check_runs:
         suite = workflow_of(c)
         run = by_suite.get(suite[1]) if suite and suite[0] == "suite" else None
@@ -305,15 +309,23 @@ def scope_check_runs(check_runs, workflow_runs):
         k = workflow_key(run)
         if newest[k] != run.get("id"):
             continue
+        seen.add(run.get("id"))
         out.append(dict(c, workflow=k))
+    # A newest run that is still queued/in progress and has no check runs yet must not let the older (failed) run
+    # disappear silently: report it as pending.
+    for r in latest_runs_per_workflow(workflow_runs):
+        if r.get("status") in PENDING and r.get("id") not in seen:
+            out.append({"id": 0, "name": r.get("name") or f"workflow {workflow_key(r)}", "status": r.get("status"),
+                        "conclusion": None, "workflow": workflow_key(r)})
     return out
 
 
-def check_ci(check_runs, skip=("stage-gates", "stage gates")):
+def check_ci(check_runs, skip=None):
+    skip = {n.lower() for n in (SELF_CHECK_NAMES if skip is None else skip)}
     errs = []
     for r in latest_per_name(check_runs):
         name = r.get("name") or "?"
-        if any(s in name.lower() for s in skip):
+        if name.lower() in skip:
             continue
         if r.get("status") in PENDING:
             errs.append(f"check run not finished on the head commit: {name} ({r.get('status')}); re-run the gate when it is done")
@@ -423,7 +435,12 @@ def main(argv=None):
     ap.add_argument("--repo", help="OWNER/NAME")
     ap.add_argument("--pr", type=int, help="pull request number")
     ap.add_argument("--fixture", help="JSON file with the PR context (offline)")
+    ap.add_argument("--self-check-name", action="append",
+                    help="name of the gate's own check run, ignored by the ci gate (exact, case-insensitive; repeatable)")
     a = ap.parse_args(argv)
+    if a.self_check_name:
+        global SELF_CHECK_NAMES
+        SELF_CHECK_NAMES = tuple(a.self_check_name)
     if a.fixture:
         with open(a.fixture) as f:
             ctx = json.load(f)
