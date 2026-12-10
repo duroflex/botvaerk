@@ -538,7 +538,9 @@ class ImmutableReleaseTest(unittest.TestCase):
     def test_rc_build_has_a_concurrency_group_per_ref(self):
         wf = open(os.path.join(os.path.dirname(__file__), "..", "..", ".github", "workflows", "rc-build.yml"), encoding="utf-8").read()
         block = wf[wf.index("\nconcurrency:"):wf.index("\njobs:")]
-        self.assertIn("inputs.ref || github.ref", block)
+        self.assertIn("startsWith(inputs.ref, 'refs/heads/') && substring(inputs.ref, 11)", block)
+        self.assertIn("github.ref_name", block)
+        self.assertNotIn("github.ref }}", block)
         self.assertIn("cancel-in-progress: false", block)
 
     def test_uploading_to_a_published_release_is_what_the_fake_refuses(self):

@@ -252,7 +252,7 @@ If `rc-<date>` is already **published and immutable** (the rc branch was built a
 
 ## Known gaps in the flow itself
 
-- The `rc/<date> -> main` PR is opened by `rc_publish` with the Actions token, so it gets no `pull_request` checks and nothing dispatches them: the `publish` job deliberately holds only `contents: write`, `pull-requests: write` and `actions: read`, never `actions: write`, so that the job that publishes cannot start arbitrary workflows. The evidence for the owner is the pre-release report (every part's result, read from the Actions API). A follow-up can add an opt-in `check_workflows` input to `rc-build.yml` (needs `actions: write` on publish).
+- The `rc/<date> -> main` PR is opened by `rc_publish` with the Actions token, so it gets no `pull_request` checks, and unlike the batch PRs (which `cut_rc` and the refresh dispatch `check_workflows` on) nothing dispatches them for it: the `publish` job deliberately holds only `contents: write`, `pull-requests: write` and `actions: read`, never `actions: write`, so that the job that publishes cannot start arbitrary workflows. The evidence for the owner is the pre-release report (every part's result, read from the Actions API). A follow-up can add an opt-in `check_workflows` input to `rc-build.yml` (needs `actions: write` on publish).
 
 ## Limits
 

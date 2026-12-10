@@ -278,6 +278,21 @@ class Scope(unittest.TestCase):
             self.assertEqual(decide(FakeApi(runs=[d]), cfg=on)[0], "wait", kw)
         self.assertFalse(bot.in_scope(run_(1, prs=(), branch="", event="workflow_dispatch")[0], REPO, 7, "", True))
 
+    def test_replacing_dispatch_judged_after_older_pr_run_and_cancelled_newest(self):
+        on = dict(CFG, accept_dispatch_runs=True)
+        D = dict(event="workflow_dispatch", prs=())
+
+        def canc(i, **kw):
+            r, j = run_(i, conclusion="cancelled", **kw)
+            r["conclusion"] = "cancelled"
+            return r, j
+        for first, last, want in (("success", "success", "merge"), ("failure", "success", "merge"),
+                                  ("success", "failure", "refuse")):
+            runs = [run_(1, conclusion=first), canc(2), run_(3, conclusion=last, **D)]
+            self.assertEqual(decide(FakeApi(runs=runs), cfg=on)[0], want, (first, last))
+        # dispatch run that is itself unfinished: still a wait
+        self.assertEqual(decide(FakeApi(runs=[run_(1), canc(2), run_(3, status="in_progress", **D)]), cfg=on)[0], "wait")
+
     def test_push_event_rejected_even_with_flag(self):
         push = run_(1, prs=(), event="push")
         self.assertEqual(decide(FakeApi(runs=[push]), cfg=dict(CFG, accept_dispatch_runs=True))[0], "wait")
@@ -707,6 +722,7 @@ class CloseIssues(unittest.TestCase):
             self.assertEqual(bot.closing_issues(body), [], body)
         self.assertEqual(bot.closing_issues("```\nx\n```\nCloses #8, `code`\n> Fixes #9"), [8])
         self.assertEqual(bot.closing_issues("unfixes #4, Closes#4"), [])
+        self.assertEqual(bot.closing_issues("Example:\n\n    Closes #5\n\twith tab Fixes #6\nCloses #7"), [7])
 
     def test_closes_named_issues_with_a_comment_linking_the_pr(self):
         api = self.api("Closes #5\n\nResolves #6")

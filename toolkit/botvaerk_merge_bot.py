@@ -174,11 +174,19 @@ def latest_runs(runs, repo, number, head_ref, accept_dispatch=False):
     supersedes (hides) a pull_request run, whatever its run number."""
     scoped = [r for r in runs if in_scope(r, repo, number, head_ref, accept_dispatch)]
     dispatched = [r for r in scoped if r.get("event") == "workflow_dispatch"]
-    # a pull_request run that was CANCELLED and replaced by a newer in-scope dispatch run of the same workflow (the
-    # dispatch cancelled it through the shared concurrency group) does not hold the dispatch run back: that run decides
-    replaced = lambda r: (r.get("conclusion") == "cancelled" and any(
-        d.get("workflow_id") == r.get("workflow_id") and run_rank(d) > run_rank(r) for d in dispatched))
-    has_pr_run = {r.get("workflow_id") for r in scoped if r.get("event") != "workflow_dispatch" and not replaced(r)}
+    # decided on the NEWEST in-scope pull_request run per workflow: when that run was CANCELLED and a newer in-scope
+    # dispatch run of the same workflow exists (the dispatch cancelled it through the shared concurrency group), the
+    # pull_request runs of that workflow no longer hold the dispatch run back: the dispatch run decides
+    newest_pr = {}
+    for r in scoped:
+        if r.get("event") != "workflow_dispatch":
+            w = r.get("workflow_id")
+            if w not in newest_pr or run_rank(r) > run_rank(newest_pr[w]):
+                newest_pr[w] = r
+    replaced = {w for w, r in newest_pr.items() if r.get("conclusion") == "cancelled" and any(
+        d.get("workflow_id") == w and run_rank(d) > run_rank(r) for d in dispatched)}
+    has_pr_run = set(newest_pr) - replaced
+    scoped = [r for r in scoped if r.get("event") == "workflow_dispatch" or r.get("workflow_id") not in replaced]
     best = {}
     for r in scoped:
         if r.get("event") == "workflow_dispatch" and r.get("workflow_id") in has_pr_run:
@@ -205,6 +213,7 @@ CLOSING_RE = re.compile(r"(?<![\w/#-])(?:close|closes|closed|fix|fixes|fixed|res
                         re.IGNORECASE)
 COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1[`~]*[ \t]*$|^[ \t]*(`{3,}|~{3,}).*\Z", re.DOTALL | re.MULTILINE)
+INDENTED_CODE_RE = re.compile(r"^(?: {4}|\t).*$", re.MULTILINE)
 INLINE_CODE_RE = re.compile(r"(`+).+?\1", re.DOTALL)
 QUOTE_RE = re.compile(r"^[ \t]*>.*$", re.MULTILINE)
 
@@ -215,6 +224,7 @@ def closing_issues(body):
     and `#N` must be on the same line; `owner/repo#N` (another repository) is not matched."""
     text = COMMENT_RE.sub("", body or "")
     text = FENCE_RE.sub("", text)
+    text = INDENTED_CODE_RE.sub("", text)
     text = INLINE_CODE_RE.sub("", text)
     text = QUOTE_RE.sub("", text)
     seen = []
