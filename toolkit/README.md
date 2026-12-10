@@ -14,7 +14,11 @@ Exit code 1 if any check FAILs (a WARN is shown in the table and never fails). T
 
 ## Add a check
 
-Create `botvaerk_checks/checks/<name>.py` (or `.botvaerk/checks/<name>.py` in a child repo) with a class that has `id`, `stage`, `events`, `requires` and `run(ctx) -> Result`, and expose `CHECKS = [MyCheck()]`. A check never fetches data or prints. Return SKIP only when the facet does not apply, and give the reason as a finding. Add `tests/test_<name>.py` with PASS, FAIL and SKIP fixtures; `test_contract.py` runs every check against an empty fixture.
+Create `botvaerk_checks/checks/<name>.py` (or `.botvaerk/checks/<name>.py` in a child repo) with a class that has `id`, `stage`, `owner`, `events`, `requires` and `run(ctx) -> Result`, and expose `CHECKS = [MyCheck()]`. A check never fetches data or prints. Return SKIP only when the facet does not apply, and give the reason as a finding. Add `tests/test_<name>.py` with PASS, FAIL and SKIP fixtures; `test_contract.py` runs every check against an empty fixture.
+
+## Owner rule
+
+Every check, built-in or project, has exactly one `owner`: the role that owns the rule and answers for it when it fails. It must be one of the roles in `botvaerk_checks/roles.py`: product-owner, ux, developer, sre, architect, compliance, qa, flow (each with a one-line domain description there). `test_contract.py` fails a check with a missing or unknown owner, so project checks in `.botvaerk/checks/` need an owner too. The report, `list` and `explain` show the owner.
 
 ## Params
 

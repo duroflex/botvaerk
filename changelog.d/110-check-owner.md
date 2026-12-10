@@ -1,0 +1,1 @@
+- Add rule: every engine check names an `owner` role (product-owner, ux, developer, sre, architect, compliance, qa or flow) from the new `roles.py`; the contract test fails a missing or unknown owner and the report shows it.
