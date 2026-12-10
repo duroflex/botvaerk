@@ -65,7 +65,7 @@ an expiry (max 90 days), approved by the owner. No expiry, not allowed.
 Comment findings ranked high, medium, low, in this order:
 1. **Secrets:** any token, key, password or `.env` in the diff or test fixtures.
 2. **Personal data:** does it log, store, send or prompt with personal data? Purpose and retention?
-3. **Workflows:** minimal `permissions` per job; Actions pinned by SHA; no `pull_request_target` checking out PR code; no untrusted input (titles, branch names) interpolated into `run:`, use an `env:` variable.
+3. **Workflows:** minimal `permissions` per job; Actions pinned by SHA; no `pull_request_target` at all (GitHub blocks it by default in public repos since 2026-12-02, and checking out PR code under it is the classic hole): use `pull_request` with a trusted-base checkout, or `workflow_run`/`push`; no untrusted input (titles, branch names) interpolated into `run:`, use an `env:` variable.
 4. **Dependencies:** pinned, maintained, licence OK, no known CVEs.
 5. **Images:** base pinned by digest, non-root, no build secrets in layers.
 6. **Chart:** new objects keep the pod hardening below; each touched dimension has a decision.

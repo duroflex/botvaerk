@@ -22,6 +22,8 @@ class Fake:
         self.writes = []
 
     def get(self, path):
+        if path.startswith("commits/"):
+            return getattr(self, "commit_pulls", [])
         return self.issues[int(path.split("/")[1])]
 
     def paginate(self, path):
@@ -105,6 +107,34 @@ class MergedPr(unittest.TestCase):
         f = Fake([issue(5, ["stage:build", "area:x"], state="closed", reason="completed")])
         sb.handle(f, "pull_request", merged_pr("Closes #5"), OWNERS, "deliver", "main")
         self.assertEqual(f.issues[5]["state"], "open")
+
+
+class PushToDefault(unittest.TestCase):
+    """pull_request_target is blocked in public repos (2026-12-02): the stage bot reads the merged PR from the push."""
+
+    def push(self, sha="abc1234def", ref="refs/heads/main"):
+        return {"after": sha, "ref": ref, "repository": {"default_branch": "main"}}
+
+    def pr(self, body="Closes #5", base="main", merged=True, sha="abc1234def"):
+        return {"number": 70, "body": body, "base": {"ref": base}, "merged_at": "2026-12-10T22:00:00Z" if merged else None,
+                "merge_commit_sha": sha}
+
+    def test_push_moves_closed_issue_to_validate(self):
+        f = Fake([issue(5, ["stage:build", "area:x"])])
+        f.commit_pulls = [self.pr()]
+        self.assertEqual(sb.handle(f, "push", self.push(), OWNERS, "deliver", "main"), 0)
+        self.assertIn("stage:validate", [l["name"] for l in f.issues[5]["labels"]])
+        self.assertEqual(len([c for c in f.comments[5] if sb.STUB_MARK in c["body"]]), 1)
+
+    def test_push_to_other_branch_or_unmerged_pr_is_ignored(self):
+        f = Fake([issue(5, ["stage:build"])])
+        f.commit_pulls = [self.pr()]
+        sb.handle(f, "push", self.push(ref="refs/heads/batch/x"), OWNERS, "deliver", "main")
+        f.commit_pulls = [self.pr(merged=False)]
+        sb.handle(f, "push", self.push(), OWNERS, "deliver", "main")
+        f.commit_pulls = [self.pr(sha="other")]  # a PR merged earlier that merely contains this commit
+        sb.handle(f, "push", self.push(), OWNERS, "deliver", "main")
+        self.assertEqual(f.writes, [])
 
 
 class CloseGuard(unittest.TestCase):

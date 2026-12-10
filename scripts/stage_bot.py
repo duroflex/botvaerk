@@ -2,6 +2,7 @@
 """Stage bot: keeps issue stage, gates and metadata honest. Standard library only.
 
 Events (GITHUB_EVENT_NAME + GITHUB_EVENT_PATH), or `--issue N` to reconcile one issue by hand:
+  push to the default branch  -> the merged PR(s) of that commit (GitHub API), then as below
   pull_request closed+merged  -> each issue it closes ("Closes #N") moves to stage:validate and gets
                                  one gate stub comment (Verdict: PENDING). Never moves an issue back
                                  from deliver/operate.
@@ -183,12 +184,22 @@ def guard_close(api, issue, owners, min_stage):
 def handle(api, event_name, event, owners, min_stage, default_branch=None):
     """Returns the number of issues that failed (each failure is reported, the rest still run)."""
     action, failed = event.get("action"), 0
+    prs = []
     if event_name == "pull_request" and action == "closed":
-        pr = event.get("pull_request") or {}
+        prs = [event.get("pull_request") or {}]
+    elif event_name == "push":
+        # A push to the default branch carries no PR. Find the merged PR(s) of the pushed commit (pull_request_target,
+        # which used to deliver the closed event, is blocked by default in public repos since 2026-12-02).
+        sha, ref = event.get("after") or "", event.get("ref") or ""
+        if sha and default_branch and ref == f"refs/heads/{default_branch}":
+            for p in api.get(f"commits/{sha}/pulls") or []:
+                if p.get("merged_at") and (p.get("merge_commit_sha") or sha) == sha:
+                    prs.append(dict(p, merged=True))
+    for pr in prs:
         if not pr.get("merged"):
-            return 0
+            continue
         if default_branch and (pr.get("base") or {}).get("ref") != default_branch:
-            return 0
+            continue
         for n in closed_issues(pr.get("body")):
             try:
                 issue = api.get(f"issues/{n}")
@@ -200,7 +211,7 @@ def handle(api, event_name, event, owners, min_stage, default_branch=None):
             except Exception as e:  # keep going with the other issues
                 failed += 1
                 print(f"::error::stage bot failed on #{n}: {e}")
-    elif event_name == "issues" and (event.get("issue") or {}).get("number"):
+    if event_name == "issues" and (event.get("issue") or {}).get("number"):
         issue = api.get(f"issues/{event['issue']['number']}")
         if action == "closed":
             guard_close(api, issue, owners, min_stage)

@@ -1,0 +1,9 @@
+{
+  "id": "build.no-pull-request-target",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.no-pull-request-target",
+  "stamp": null,
+  "planned": false,
+  "step": "No workflow uses pull_request_target (blocked by default in public repos since 2026-12-02) (WARN)"
+}
