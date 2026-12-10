@@ -1,6 +1,7 @@
 # Botvaerk's own merge bot caller (toolkit/docs/rc-flow.md), modelled on examples/merge-bot/merge-bot-caller.yml.
-# workflow_run and pull_request_target always run the copy of this file on the default branch, so a PR cannot change the
-# bot that judges it. The bot never merges main or the default branch, nor a PR touching workflows, .botvaerk/ or toolkit/
+# workflow_run always runs the copy of this file on the default branch, so a PR cannot change the bot that judges it.
+# Adding the label merge:ready runs `merge request` (merge-request.yml, on pull_request: labeled) and its completion wakes the bot
+# (pull_request_target is blocked by default in public repos since 2026-12-02). The bot never merges main or the default branch, nor a PR touching workflows, .botvaerk/ or toolkit/
 # (those PRs target main directly, as the owner's own PRs: build.base-allowed allows claude/* -> main only for those paths). The repo calls its own reusable workflow by relative path and takes the
 # script from `main` (toolkit_ref), so there is no pin to keep in step.
 # Required checks are the real job names of this repo's PR workflows:
@@ -15,16 +16,14 @@ name: botvaerk merge bot
 
 on:
   workflow_run:   # zizmor: ignore[dangerous-triggers] runs the default-branch copy, never checks out PR code
-    workflows: ["repo checks", "changelog fragments", "secret scan", "merge gate"]
+    workflows: ["repo checks", "changelog fragments", "secret scan", "merge gate", "merge request"]
     types: [completed]
-  pull_request_target:   # zizmor: ignore[dangerous-triggers] no PR checkout, only reads PR metadata via the bot
-    types: [labeled]
 
 permissions: {}
 
 jobs:
   merge:
-    if: github.event_name == 'workflow_run' || github.event.label.name == 'merge:ready'
+    if: github.event_name == 'workflow_run'
     permissions:
       contents: write
       pull-requests: write
