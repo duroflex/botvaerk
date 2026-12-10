@@ -20,7 +20,7 @@ Read `.botvaerk/profile.md` first; it overrides defaults here (owner, merger, ar
 - **Generalise a correction.** Apply an owner's rule as broadly as it logically extends, not only to the case in front of you. Ask yourself where else the same mistake could happen, and fix those places too.
 - **Do what was asked, no extras.** Do not produce reports or docs the owner did not ask for; just do the task. A hand-over artifact a skill names is not an extra.
 - **Deterministic steps are scripts.** Anything whose expected result is deterministic (a check, a format, a count, a lookup, a repeated command sequence) is a script, not agent reasoning, to save tokens and reduce variance. The agent runs the script and reads its result. Agree a new script with the owner first; once they have agreed, add it yourself.
-- **Every role's exit artifact is checked by a script.** Not left to prose. A role with a playbook but nothing checking its artifact is a miss (see Learn): add the script, and a CI check where it can run on a PR. Today: `scripts/check_pr_body.py` (PR evidence), `scripts/stage_gates.py` (test plan per criterion, evidence, independent QA report; `gate:waived` set by the owner is the only escape), `scripts/test_report.py` (per release: tests per level, and per merged PR the plan, evidence and QA verdict; gaps listed).
+- **Every role's exit artifact is checked by a script.** Not left to prose. A role with a playbook but nothing checking its artifact is a miss (see Learn): add the script, and a CI check where it can run on a PR. Today these are engine checks (`python3 -m botvaerk_checks list`): `build.pr-evidence`, `ready.test-plan` (test plan per criterion), `validate.qa-report` (independent QA report), `build.ci-green`; `gate:waived` set by the owner is the only escape. Per release, `scripts/test_report.py` (per release: tests per level, and per merged PR the plan, evidence and QA verdict; gaps listed).
 - **Owner gates** (default, the profile can change them): New to Ready (the owner picks the solution), Ready to Build (the owner approves the spec), Build to Validate (the owner merges), Deliver (the owner authorises each prod release). Validate to Deliver and Deliver to Operate pass on PASS alone.
 
 ## Auto-continue (the owner is in the loop only for real decisions)
@@ -98,7 +98,7 @@ New → Ready → Build → Validate → Deliver → Operate
 - **Roles:** QA, simulated users (if the profile has them). QA runs in a **separate agent or thread** from the developer, on a **different model where the project has more than one**.
 - **In:** an open PR (a test environment runs its head) or the merged PR on `main`.
 - **Does:** `qa` skill. Runs the acceptance criteria end to end in the test environment (profile) and records evidence. Every bug found becomes a failing test and a new issue.
-- **Hand-over:** QA report (`Built by:` and `QA by:` lines; the `stage-gates` script checks it and independence).
+- **Hand-over:** QA report (`Built by:` and `QA by:` lines; the `validate.qa-report` check verifies it and independence).
 - **Exit checklist:** run independently of the developer (separate agent or thread, other model if there is one); a verdict per acceptance criterion with observed run output pasted as evidence; bugs filed; regression checks pass; for user-facing work the `a11y` running-app scan and manual checks pass; no open FAIL.
 - **Gate:** passes on PASS. A FAIL goes back to Build.
 

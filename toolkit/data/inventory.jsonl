@@ -13,8 +13,8 @@
 {"id": "build.adr-sections", "stage": "build", "kind": "D", "check": "build.adr-sections", "stamp": null, "planned": true, "step": "ADR has all required sections"}
 {"id": "build.base-allowed", "stage": "build", "kind": "D", "check": "build.base-allowed", "stamp": null, "planned": false, "step": "Base branch allowed for the head (no stacked PRs)"}
 {"id": "build.base-is-main", "stage": "build", "kind": "D", "check": "build.base-is-main", "stamp": null, "planned": false, "step": "Alias of build.base-allowed, kept one minor version"}
-{"id": "build.branch-name", "stage": "build", "kind": "D", "check": "build.branch-name", "stamp": null, "planned": true, "step": "Branch claude/<type>-<N>-<topic>, allowed type"}
-{"id": "build.changelog-fragment", "stage": "build", "kind": "D", "check": "build.changelog-fragment", "stamp": null, "planned": true, "step": "Changelog fragment, no CHANGELOG edit"}
+{"id": "build.branch-name", "stage": "build", "kind": "D", "check": "build.branch-name", "stamp": null, "planned": false, "step": "Branch claude/<type>-<N>-<topic>, allowed type"}
+{"id": "build.changelog-fragment", "stage": "build", "kind": "D", "check": "build.changelog-fragment", "stamp": null, "planned": false, "step": "Changelog fragment, no CHANGELOG edit"}
 {"id": "build.ci-green", "stage": "build", "kind": "D", "check": "build.ci-green", "stamp": null, "planned": false, "step": "CI green"}
 {"id": "build.considered-not-done", "stage": "build", "kind": "D", "check": "build.adr-sections", "stamp": null, "planned": true, "step": "Considered-and-not-done recorded for each dimension"}
 {"id": "build.evidence-real", "stage": "build", "kind": "J", "check": null, "stamp": "any.self-check-stamp", "planned": true, "step": "Evidence is real output"}
@@ -25,7 +25,7 @@
 {"id": "build.pr-area", "stage": "build", "kind": "D", "check": "build.pr-area", "stamp": null, "planned": false, "step": "PR carries same area: label as issue"}
 {"id": "build.pr-attribution", "stage": "build", "kind": "D", "check": "build.pr-attribution", "stamp": null, "planned": false, "step": "PR attribution lines first"}
 {"id": "build.pr-closes", "stage": "build", "kind": "D", "check": "build.pr-closes", "stamp": null, "planned": false, "step": "PR body Closes #N equals branch issue, only one"}
-{"id": "build.pr-evidence", "stage": "build", "kind": "D", "check": "build.pr-evidence", "stamp": null, "planned": true, "step": "Evidence block with real output present"}
+{"id": "build.pr-evidence", "stage": "build", "kind": "D", "check": "build.pr-evidence", "stamp": null, "planned": false, "step": "Evidence block with real output present"}
 {"id": "build.pr-size", "stage": "build", "kind": "D", "check": "build.pr-size", "stamp": null, "planned": false, "step": "PR under 400 changed lines, generated paths excluded"}
 {"id": "build.pr-title", "stage": "build", "kind": "D", "check": "build.pr-title", "stamp": null, "planned": false, "step": "PR title <type>: ..."}
 {"id": "build.protected-path-pure", "stage": "build", "kind": "D", "check": "build.protected-path-pure", "stamp": null, "planned": false, "step": "Protected-path rules are evaluated by a pure function"}
@@ -38,7 +38,7 @@
 {"id": "build.supply-chain-pin", "stage": "build", "kind": "D", "check": "build.supply-chain-pin", "stamp": null, "planned": false, "step": "Third-party artifact: owner yes, exact revision and SHA-256, mirrored"}
 {"id": "build.test-jobs-map", "stage": "build", "kind": "D", "check": "build.test-jobs-map", "stamp": null, "planned": false, "step": "Named test jobs per level ran"}
 {"id": "build.toolkit-change-reason", "stage": "build", "kind": "D", "check": "build.toolkit-change-reason", "stamp": null, "planned": false, "step": "A PR that changes toolkit/ states why the toolkit must change"}
-{"id": "build.versions", "stage": "build", "kind": "D", "check": "build.versions", "stamp": null, "planned": true, "step": "Versions match"}
+{"id": "build.versions", "stage": "build", "kind": "D", "check": "build.versions", "stamp": null, "planned": false, "step": "Versions match"}
 {"id": "deliver.ops-handover", "stage": "deliver", "kind": "D", "check": "deliver.ops-handover", "stamp": null, "planned": false, "step": "Ops hand-over: watch, SLO, runbook, records"}
 {"id": "deliver.owner-yes", "stage": "deliver", "kind": "D", "check": "deliver.owner-yes", "stamp": null, "planned": false, "step": "Owner authorised the release"}
 {"id": "deliver.release-note", "stage": "deliver", "kind": "D", "check": "deliver.release-note", "stamp": null, "planned": false, "step": "Release note present"}

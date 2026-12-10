@@ -4,16 +4,16 @@ One checklist per output kind. Mechanical items only; the subagent answers each 
 
 ## Pull request
 Input: branch name, PR title, PR body, `git diff --stat`.
-- (a, b) Branch name, issue number and `Closes #N`: not judged here. Where the repo has them, run its PR check scripts (`scripts/check_pr_body.py` with `HEAD_REF` and `PR_BODY` set; the branch rule is checked by the guard and the "branch policy" CI check) and attach the result.
+- (a, b) Branch name, issue number and `Closes #N`: not judged here. Where the repo has them, run the engine's local checks (`python3 -m botvaerk_checks run --event local --context local`: `build.pr-closes`, `build.branch-name`; the branch rule is also checked by the guard and CI) and attach the result.
 - (c) The PR body starts with the attribution lines the profile or session requires.
 - (d) The title is conventional, `<type>: ...`, with an allowed type.
 - (e) Size is under about 400 changed lines.
-- (f) Where the repo uses changelog fragments, the PR adds its own fragment file and does not edit `CHANGELOG.md` (checked by `scripts/check_fragments.py`); else the CHANGELOG entry is present. Version consistency is checked by `scripts/check_versions.py`, not by you.
+- (f) Where the repo uses changelog fragments, the PR adds its own fragment file and does not edit `CHANGELOG.md` (checked by `build.changelog-fragment`); else the CHANGELOG entry is present. Version consistency is checked by `build.versions`, not by you.
 - (g) No secret or personal-data patterns in the file names of the diff stat (`.env`, keys, dumps).
 - (h) Mergeable: no conflicts with the latest `main`, and no overlap with other open PRs (given the list of their files).
 - (n) No new shared append-point: the PR adds its own file (fragment, workflow, item file) instead of editing a shared list, index, table or workflow that other PRs also edit, and a new CI check is in its own workflow file.
 - (i) If the PR adds a CI check, scan or gate, the body says so plainly and why.
-- (j) The evidence block is present (checked by `scripts/check_pr_body.py`); judge only whether the pasted output is real run output.
+- (j) The evidence block is present (checked by `build.pr-evidence`); judge only whether the pasted output is real run output.
 - (k) Any threshold or target the owner stated is used exactly, not changed.
 - (l) No report or doc the owner did not ask for; any step with a deterministic expected result is done by a script (agreed with the owner), not by agent reasoning.
 - (m) An AI feature has a complete guardrail record (six layers, each item done or considered-and-not-done with a reason); a multi-user change answers tenant isolation (token-only user ID, scoped queries, row-level security, non-guessable IDs, cross-user tests).
