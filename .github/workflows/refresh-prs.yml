@@ -9,7 +9,7 @@ on:
   workflow_run:  # a check finished on a PR head: a PR that went red by itself goes back to draft
     workflows: ["repo checks", "changelog fragments"]
     types: [completed]
-  pull_request_target:  # a PR marked ready again (or pushed) is judged at once; nothing from the PR is checked out
+  pull_request:  # a PR marked ready again (or pushed) is judged at once (the target variant ends in startup_failure here, #144)
     types: [ready_for_review, synchronize]
   workflow_dispatch:
 
@@ -23,5 +23,5 @@ jobs:
       actions: write
     uses: ./.github/workflows/refresh-open-prs.yml
     with:
-      toolkit_ref: ${{ github.sha }}
+      toolkit_ref: ${{ github.event.pull_request.base.sha || github.sha }}  # on a PR event the script comes from the base, never from the PR
       dispatch_workflows: repo-checks.yml
