@@ -1,0 +1,1 @@
+- Reusable workflow `toolkit-pr.yml`: checks out the toolkit at a pinned `toolkit_ref` and runs the check engine on a PR (`--context github`); its exit code fails the job.
