@@ -6,6 +6,7 @@ from ..lib import gates
 class ReadyTestPlan:
     id = "ready.test-plan"
     stage = "ready"
+    owner = "qa"
     events = frozenset({"pr"})
     requires = frozenset({"issue", "comments"})
 

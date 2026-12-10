@@ -10,6 +10,7 @@ from ..lib import gates
 class CiGreen:
     id = "build.ci-green"
     stage = "build"
+    owner = "developer"
     events = frozenset({"pr", "local"})
     requires = frozenset({"check_runs", "workflow_runs"})
 
