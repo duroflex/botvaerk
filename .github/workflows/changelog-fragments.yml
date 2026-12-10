@@ -1,9 +1,18 @@
 # Changelog fragment rules (scripts/check_fragments.py). Its own workflow file so parallel PRs never share it.
 name: changelog fragments
 
+# run-name names the PR: the dispatch helper of the RC flow matches runs by `#<N>` (bot-opened PRs get no pull_request run).
+run-name: "changelog fragments${{ (inputs.pr || github.event.pull_request.number) && format(' #{0}', inputs.pr || github.event.pull_request.number) || '' }}"
+
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize, labeled, unlabeled]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Number of the PR to judge (digits only)"
+        type: string
+        required: true
 
 permissions: {}
 
@@ -14,14 +23,62 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      pull-requests: read   # dispatch: reads the PR
     steps:
+      # workflow_dispatch with input pr only: the bot opened this PR with GITHUB_TOKEN, so no pull_request run exists.
+      # Read the PR through the API (the number comes through env, digits only, never interpolated into the script) and
+      # refuse a stale dispatch (head sha != this run's sha) or a PR that is not open. Rules and scripts of the checks
+      # below come from the PR's BASE sha (checkout `trusted-base`), never from the dispatched head branch.
+      - name: Read the PR (dispatch)
+        id: pr
+        if: github.event_name == 'workflow_dispatch' && inputs.pr != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_SHA: ${{ github.sha }}
+          PR: ${{ inputs.pr }}
+        run: |
+          if ! [[ "$PR" =~ ^[0-9]+$ ]]; then echo "::error::input pr must be digits only"; exit 1; fi
+          info=$(gh api "repos/$REPO/pulls/$PR" --jq '[.state, .base.sha, .head.sha, .head.ref, .base.ref, ([.labels[].name] | join(","))] | @tsv')
+          IFS=$'\t' read -r state base head head_ref base_ref labels <<< "$info"
+          if [ "$state" != "open" ]; then echo "::error::PR #$PR is not open ($state)"; exit 1; fi
+          if [ "$head" != "$RUN_SHA" ]; then
+            echo "::error::stale dispatch: PR #$PR head is $head but this run is on $RUN_SHA"; exit 1
+          fi
+          {
+            echo "base=$base"
+            echo "head_ref=$head_ref"
+            echo "base_ref=$base_ref"
+            echo "labels=$labels"
+          } >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      # dispatch: the rules (script) come from the BASE sha, the changed files from base...head of the dispatched branch
+      - name: Checkout base commit (trusted script, dispatch)
+        if: steps.pr.outcome == 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.pr.outputs.base }}
+          path: trusted-base
+          persist-credentials: false
       - name: Fragments are well-formed, PR adds one, CHANGELOG.md only edited on release branches
+        if: github.event_name == 'pull_request'
         env:
           HEAD_REF: ${{ github.head_ref }}
           BASE_REF: ${{ github.base_ref }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: python3 scripts/check_fragments.py
+      - name: Fragments are well-formed, PR adds one (dispatch, script from the base sha)
+        if: steps.pr.outcome == 'success'
+        env:
+          HEAD_REF: ${{ steps.pr.outputs.head_ref }}
+          BASE_REF: ${{ steps.pr.outputs.base_ref }}
+          PR_LABELS: ${{ steps.pr.outputs.labels }}
+          BASE_SHA: ${{ steps.pr.outputs.base }}
+        run: |
+          CHANGED_FILES=$(git diff --name-only "$BASE_SHA...HEAD")
+          export CHANGED_FILES
+          python3 trusted-base/scripts/check_fragments.py

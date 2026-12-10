@@ -1,0 +1,37 @@
+# Release candidate workflow for Botvaerk (toolkit/docs/rc-flow.md). Dispatched by botvaerk-post-merge.yml after each merge
+# into rc/*, or by hand on an rc/* branch. Calls the reusable rc-build.yml of this repo: the parts below run on the rc
+# commit with a read-only token, then the publish job creates the pre-release rc-<date> and the rc/<date> -> main PR.
+name: rc
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "rc branch to build, rc/yyyy-mm-dd (empty = the branch this run was dispatched on)"
+        type: string
+        default: ""
+
+concurrency:
+  group: rc-${{ inputs.ref || github.ref_name }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  rc:
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: read
+    uses: ./.github/workflows/rc-build.yml
+    with:
+      toolkit_ref: main
+      ref: ${{ inputs.ref }}
+      attribution_login: duroflex
+      parts: |
+        [
+          {"name": "repo-tests", "label": "Script and check engine tests", "required": true,
+           "command": "python3 -m unittest discover -s scripts && python3 -m unittest discover -s toolkit/tests -t toolkit"},
+          {"name": "plugin-checks", "label": "Plugin folder and version checks", "required": true,
+           "command": "python3 scripts/check_plugin_dir.py plugins/botvaerk && python3 scripts/check_versions.py"}
+        ]

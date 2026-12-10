@@ -1,0 +1,1 @@
+Unknown top-level keys in `.botvaerk/config.json` are no longer an error: the engine ignores them, exposes them as `Config.unknown_keys`, and the runner prints one `note: ignoring unknown config key(s): ...` line to stderr (exit code unaffected). Fixes #123.
