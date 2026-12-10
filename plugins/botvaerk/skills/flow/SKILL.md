@@ -21,6 +21,7 @@ Hat: **Flow manager**, the Lean and Kanban "agile manager". Stages: all. You loo
 - Over the WIP limit: stop pulling, help finish. Do not raise the limit to hide a jam.
 - A FAIL stops the line: handle it before new work in that stage.
 - Check that the gate was checked by a different hat than the author.
+- **The stage bot enforces three of these as a script** (`docs/stage-bot/` in the Botværk repo): a merged PR moves its issue to `stage:validate` with a gate stub; closing an issue below Deliver needs a PASS gate or an owner waiver, else the bot reopens it; an issue without Type, `area:` label or assignee is flagged. Do not move labels by hand to get around it.
 
 ## Spot trouble
 - `blocked` items: is the reason current? Who can unblock?
