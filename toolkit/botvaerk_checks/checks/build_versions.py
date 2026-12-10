@@ -22,6 +22,7 @@ def newest_version(text):
 class Versions:
     id = "build.versions"
     stage = "build"
+    owner = "developer"
     events = frozenset({"pr", "local", "release"})
     requires = frozenset({"repo_files"})
 

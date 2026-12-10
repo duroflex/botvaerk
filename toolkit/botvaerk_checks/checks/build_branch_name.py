@@ -22,6 +22,7 @@ def _list(value, default):
 class BranchName:
     id = "build.branch-name"
     stage = "build"
+    owner = "developer"
     events = frozenset({"pr", "local"})
     requires = frozenset({"pr"})
 

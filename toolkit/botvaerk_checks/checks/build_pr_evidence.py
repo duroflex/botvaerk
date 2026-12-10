@@ -28,6 +28,7 @@ def evidence_ok(body):
 class PrEvidence:
     id = "build.pr-evidence"
     stage = "build"
+    owner = "developer"
     events = frozenset({"pr", "local"})
     requires = frozenset({"pr"})
 

@@ -18,6 +18,7 @@ RELEASE = re.compile(r"^claude/[a-z]+-(?:\d+-)?release(?:-|$)")
 class ChangelogFragment:
     id = "build.changelog-fragment"
     stage = "build"
+    owner = "developer"
     events = frozenset({"pr", "local"})
     requires = frozenset({"pr", "files", "labels"})
 
