@@ -35,3 +35,10 @@ class TenantTest(unittest.TestCase):
     def test_params_label(self):
         cfg = {"params": {"ready.tenant": {"tenant_label": "mt"}}}
         self.assertEqual(run(labels=["mt"], config=cfg).status, Status.FAIL)
+
+    def test_fail_placeholders(self):
+        for body in ["Tenant isolation: TBD", "Tenant isolation: TODO", "## Tenant isolation\n\nTBD\n",
+                     "Tenant isolation: <!-- say how -->", "## Tenant isolation\n<!-- explain -->\n\n## Next\nx",
+                     "Tenant isolation: n/a"]:
+            with self.subTest(body=body):
+                self.assertEqual(run(body).status, Status.FAIL)

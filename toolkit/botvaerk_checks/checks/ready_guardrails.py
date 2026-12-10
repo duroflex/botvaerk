@@ -8,8 +8,17 @@ import re
 from ..api import Result, Status
 
 LAYERS = ["input guards", "tool gate", "limits", "output guards", "human approval", "evals"]
-NOT_DONE = re.compile(r"considered and not done\W*(?P<why>.*)$", re.I)
-DONE = re.compile(r"(?<![\w-])done\b", re.I)
+PLACEHOLDER = re.compile(r"^(?:tbd|todo|tba|fixme|n/?a|none|later|xxx)\b|^[\W_]*$", re.I)
+SEP = r"[\s:\-\u2013\u2014*_`.)]*"
+
+
+def _head(layer):
+    return re.compile(r"^\s*(?:[-*+]|\d+[.)])?\s*[*_`]*" + re.escape(layer) + r"\b" + SEP + r"(?P<rest>.*)$", re.I)
+
+
+HEADS = {layer: _head(layer) for layer in LAYERS}
+NOT_DONE = re.compile(r"^considered and not done\b" + SEP + r"(?P<why>.*)$", re.I)
+DONE = re.compile(r"^done\b", re.I)
 
 
 class Guardrails:
@@ -31,7 +40,7 @@ class Guardrails:
         lines = text.splitlines()
         errs = []
         for layer in LAYERS:
-            found = [ln for ln in lines if layer in ln.lower()]
+            found = [m.group("rest").strip() for m in map(HEADS[layer].match, lines) if m]
             if not found:
                 errs.append(f"guardrail record is missing the layer '{layer}'")
                 continue
@@ -40,11 +49,11 @@ class Guardrails:
         return Result(self.id, Status.FAIL if errs else Status.PASS, tuple(errs), ev)
 
     @staticmethod
-    def _ok(line):
-        m = NOT_DONE.search(line)
+    def _ok(rest):
+        m = NOT_DONE.match(rest)
         if m:
-            return bool(m.group("why").strip())
-        return bool(DONE.search(line))
+            return not PLACEHOLDER.search(m.group("why").strip())
+        return bool(DONE.match(rest))
 
 
 CHECKS = [Guardrails()]

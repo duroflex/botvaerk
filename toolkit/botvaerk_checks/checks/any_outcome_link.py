@@ -6,7 +6,7 @@ import re
 
 from ..api import Result, Status
 
-LINE = re.compile(r"^\s*Outcome:\s*#(\d+)\s*$", re.I | re.M)
+LINE = re.compile(r"^\s*Outcome:\s*#(\d+)\b", re.I | re.M)
 
 
 class OutcomeLink:

@@ -32,3 +32,11 @@ class OutcomeLinkTest(unittest.TestCase):
 
     def test_skip_no_issue(self):
         self.assertEqual(run(issue=False).status, Status.SKIP)
+
+
+class OutcomeTrailingTextTest(unittest.TestCase):
+    def test_pass_trailing_text(self):
+        self.assertEqual(run("Outcome: #5 (retention)", parent=5).status, Status.PASS)
+
+    def test_fail_trailing_text_wrong_parent(self):
+        self.assertEqual(run("Outcome: #5 (retention)", parent=2).status, Status.FAIL)

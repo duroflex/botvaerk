@@ -7,6 +7,8 @@ import re
 
 from ..api import Result, Status
 
+COMMENT = re.compile(r"<!--.*?(?:-->|$)", re.S)
+PLACEHOLDER = re.compile(r"^(?:tbd|todo|tba|fixme|n/?a|none|xxx)\b|^[\W_]*$", re.I)
 START = re.compile(r"^\s*(?:#+\s*)?Tenant isolation\b[\s:\-–—*]*(?P<rest>.*)$", re.I)
 
 
@@ -24,17 +26,17 @@ class Tenant:
         ev = f"issue #{i.get('number')}"
         if label not in (i.get("labels") or []):
             return Result(self.id, Status.SKIP, (f"issue does not have the label {label}",), ev)
-        lines = (i.get("body") or "").splitlines()
+        lines = COMMENT.sub("", i.get("body") or "").splitlines()
         for n, ln in enumerate(lines):
             m = START.match(ln)
             if not m:
                 continue
-            if m.group("rest").strip():
+            if not PLACEHOLDER.search(m.group("rest").strip()):
                 return Result(self.id, Status.PASS, evidence=ev)
             for nxt in lines[n + 1:]:
                 if nxt.lstrip().startswith("#"):
                     break
-                if nxt.strip():
+                if not PLACEHOLDER.search(nxt.strip()):
                     return Result(self.id, Status.PASS, evidence=ev)
             return Result(self.id, Status.FAIL, ("answer 'Tenant isolation': say how one tenant is kept from another's data",), ev)
         return Result(self.id, Status.FAIL, (f"issue has {label} but no 'Tenant isolation' heading or line; add it with an answer",), ev)

@@ -47,3 +47,16 @@ class GuardrailsTest(unittest.TestCase):
         cfg = {"params": {"ready.guardrails": {"ai_areas": ["area:ml"]}}}
         self.assertEqual(run(labels=["area:ai"], config=cfg).status, Status.SKIP)
         self.assertEqual(run(labels=["area:ml"], config=cfg).status, Status.FAIL)
+
+    def test_fail_not_done_alone(self):
+        self.assertEqual(run(FULL.replace("considered and not done: no tools yet", "not done")).status, Status.FAIL)
+
+    def test_fail_one_line_names_all_six(self):
+        r = run("input guards, tool gate, limits, output guards, human approval, evals: done")
+        self.assertEqual(r.status, Status.FAIL)
+
+    def test_fail_to_be_done_later(self):
+        self.assertEqual(run(FULL.replace("- limits: done", "- limits: to be done later")).status, Status.FAIL)
+
+    def test_fail_placeholder_reason(self):
+        self.assertEqual(run(FULL.replace("no tools yet", "TBD")).status, Status.FAIL)
