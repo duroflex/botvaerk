@@ -1,0 +1,33 @@
+# After an rc/* landed on main: delete the batches that went into it and re-sync the open ones (toolkit/docs/rc-flow.md).
+# Calls the reusable rc-sync-batches.yml of this repo. Any other push to main does nothing (the script checks).
+name: sync batches
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "main commit that landed an rc (empty = main's head)"
+        type: string
+        default: ""
+
+concurrency:
+  group: sync-batches
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  sync:
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: write
+    uses: ./.github/workflows/rc-sync-batches.yml
+    with:
+      toolkit_ref: main
+      sha: ${{ inputs.sha || github.sha }}
+      check_workflows: botvaerk-merge-gate.yml
+      pr_input_workflows: botvaerk-merge-gate.yml

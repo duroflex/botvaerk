@@ -1,0 +1,14 @@
+{
+  "owner": "duroflex",
+  "protected_branches": ["main", "batch/*", "rc/*"],
+  "params": {
+    "build.base-allowed": {
+      "allowed_bases": [
+        {"head": "claude/*", "bases": ["batch/*"]},
+        {"head": "batch/*", "bases": ["rc/*"]},
+        {"head": "rc/*", "bases": ["main"]},
+        {"head": "dependabot/*", "bases": ["main"], "author": "dependabot[bot]"}
+      ]
+    }
+  }
+}
