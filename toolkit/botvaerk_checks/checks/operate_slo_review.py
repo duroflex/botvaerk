@@ -14,6 +14,7 @@ REVIEW = re.compile(r"^#{1,6}\s*SLO review\b", re.I | re.M)
 class SloReview:
     id = "operate.slo-review"
     stage = "operate"
+    owner = "sre"
     events = frozenset({"weekly", "local"})
     requires = frozenset({"comments", "profile"})
 

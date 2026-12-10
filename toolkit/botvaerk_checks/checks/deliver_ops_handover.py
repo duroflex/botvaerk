@@ -22,6 +22,7 @@ def has(body, key):
 class OpsHandover:
     id = "deliver.ops-handover"
     stage = "deliver"
+    owner = "sre"
     events = frozenset({"pr", "release", "local"})
     requires = frozenset()
 

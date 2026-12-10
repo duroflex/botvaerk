@@ -27,6 +27,7 @@ def section(text):
 class ReleaseNote:
     id = "deliver.release-note"
     stage = "deliver"
+    owner = "sre"
     events = frozenset({"pr", "release", "local"})
     requires = frozenset()
 

@@ -26,6 +26,7 @@ def field(text, *names):
 class Incident:
     id = "operate.incident"
     stage = "operate"
+    owner = "sre"
     events = frozenset({"pr", "stage-move", "local"})
     requires = frozenset({"issue"})
 

@@ -28,6 +28,7 @@ def entries(text):
 class BugsLinked:
     id = "validate.bugs-linked"
     stage = "validate"
+    owner = "qa"
     events = frozenset({"pr", "stage-move", "local"})
     requires = frozenset({"comments"})
 
