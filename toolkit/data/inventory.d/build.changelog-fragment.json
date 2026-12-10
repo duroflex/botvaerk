@@ -1,9 +1,9 @@
 {
-  "id": "build.changelog-fragment",
-  "stage": "build",
-  "kind": "D",
   "check": "build.changelog-fragment",
+  "id": "build.changelog-fragment",
+  "kind": "D",
+  "planned": false,
+  "stage": "build",
   "stamp": null,
-  "planned": true,
   "step": "Changelog fragment, no CHANGELOG edit"
 }

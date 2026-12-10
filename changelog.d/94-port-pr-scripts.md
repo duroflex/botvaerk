@@ -1,0 +1,1 @@
+- Four PR-time script checks are now engine checks in `toolkit/botvaerk_checks/checks/` (#94): `build.branch-name`, `build.changelog-fragment`, `build.versions` and `build.pr-evidence`, each with PASS, FAIL and SKIP tests ported from `scripts/test_scripts.py` and `.github/scripts/test_branch_policy.sh`. The old scripts stay until their shims land.

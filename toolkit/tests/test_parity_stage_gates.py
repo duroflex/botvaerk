@@ -60,6 +60,8 @@ CASES = [
     case("no qa report", qa=None),
     case("qa overall fail", qa=QA.replace("Overall: PASS", "Overall: FAIL")),
     case("qa same thread", qa=QA.replace("thread-qa", "Thread-Dev")),
+    case("qa thread name contains build thread", qa=QA.replace("thread-qa", "thread-dev-2")),
+    case("qa two overall lines", qa=QA.replace("Overall: PASS\n", "Overall: FAIL\nOverall: PASS\n")),
     case("qa concerns", qa=QA.replace("Overall: PASS", "Overall: CONCERNS")),
     case("ci failed, other workflow, same name", runs=[done(1, "check", "failure", "2026-01-01T10:00:00Z", wf=1),
                                                        done(2, "check", "success", "2026-01-01T11:00:00Z", wf=2)]),

@@ -1,9 +1,9 @@
 {
-  "id": "build.branch-name",
-  "stage": "build",
-  "kind": "D",
   "check": "build.branch-name",
+  "id": "build.branch-name",
+  "kind": "D",
+  "planned": false,
+  "stage": "build",
   "stamp": null,
-  "planned": true,
   "step": "Branch claude/<type>-<N>-<topic>, allowed type"
 }

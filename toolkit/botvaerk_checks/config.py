@@ -1,8 +1,9 @@
 """Project configuration (.botvaerk/config.json) and profile (.botvaerk/profile.md)."""
 import fnmatch
-import json
 import os
 import re
+
+from . import strict_json
 
 # allowed_types/branch_prefix/protected_branches belong to the git guard hook; the engine ignores them.
 KEYS = {"owner", "params", "waivers", "allowed_types", "branch_prefix", "protected_branches"}
@@ -10,6 +11,15 @@ KEYS = {"owner", "params", "waivers", "allowed_types", "branch_prefix", "protect
 
 class ConfigError(ValueError):
     pass
+
+
+def _contain(path, root):
+    """Refuse a path (symlinks followed) that resolves outside root."""
+    if root is None:
+        return
+    real, base = os.path.realpath(path), os.path.realpath(root)
+    if real != base and not real.startswith(base + os.sep):
+        raise ConfigError(f"'{path}' resolves outside the project root ({real}); remove the symlink or put the file inside the project")
 
 
 class Config:
@@ -31,11 +41,17 @@ class Config:
         return value
 
     @classmethod
-    def load(cls, path=".botvaerk/config.json"):
+    def load(cls, path=".botvaerk/config.json", root=None):
+        _contain(path, root)
         if not os.path.isfile(path):
             return cls()
         with open(path, encoding="utf-8") as f:
-            return cls(json.load(f))
+            try:
+                return cls(strict_json.loads(f.read()))
+            except ValueError as e:
+                if isinstance(e, ConfigError):
+                    raise
+                raise ConfigError(f"{path}: {e}") from e
 
     def params(self, check_id):
         return dict(self._params.get(check_id, {}))
@@ -60,7 +76,8 @@ class Profile:
             self._sections.setdefault(title, "\n".join(lines[i + 1:end]).strip())
 
     @classmethod
-    def load(cls, path=".botvaerk/profile.md"):
+    def load(cls, path=".botvaerk/profile.md", root=None):
+        _contain(path, root)
         if not os.path.isfile(path):
             return cls()
         with open(path, encoding="utf-8") as f:

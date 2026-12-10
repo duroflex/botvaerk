@@ -1,0 +1,46 @@
+# Tags a toolkit release: merging a change to toolkit/VERSION on main creates the tag toolkit-v<version> at that commit.
+# Never moves or deletes a tag. Children pin the tag's full commit SHA, not the tag name.
+name: toolkit tag
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - toolkit/VERSION
+
+permissions: {}
+
+jobs:
+  tag:
+    name: tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Create the tag toolkit-v<version>
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          version="$(tr -d '[:space:]' < toolkit/VERSION)"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::toolkit/VERSION must be MAJOR.MINOR.PATCH, got: $version"
+            exit 1
+          fi
+          tag="toolkit-v$version"
+          existing="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha' 2>/dev/null || true)"
+          if [ -n "$existing" ]; then
+            if [ "$existing" = "$GITHUB_SHA" ]; then
+              echo "Tag $tag already points at $GITHUB_SHA; nothing to do."
+              exit 0
+            fi
+            echo "::error::Tag $tag already exists at $existing, not $GITHUB_SHA. Tags are never moved; bump toolkit/VERSION to a new version."
+            exit 1
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA"
+          echo "Created $tag at $GITHUB_SHA"
