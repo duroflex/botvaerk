@@ -1,9 +1,6 @@
----
-name: sandbox
-description: "Throw-away environment playbook. Use when work needs a place to try things for the life of a PR: a spike, trying a component before its ADR is decided, a multi-part end-to-end test, a destructive or chaos test, or reproducing an incident."
----
-
 # Sandbox playbook
+
+_Sandboxes are a knowledge domain, not a role. The Architect owns the environment pattern ([environments](../../architect/references/environments.md)); DevSecOps/SRE runs environments and sandboxes._
 
 Read `.botvaerk/profile.md` first (section "Sandboxes"); it overrides defaults here. If sandboxes are
 not enabled there, stop and tell the owner.

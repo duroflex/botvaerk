@@ -6,7 +6,7 @@ Botværk gives Claude Code a clear way of working: every piece of work is a GitH
 
 **Who it's for:** builders who want to ship something close to enterprise grade with Claude doing most of the work, not vibe-code a prototype. It is deliberately thorough: specs before code, small PRs, ADRs, security, privacy and compliance checked early, tested releases, SLOs in operation, and nothing merged or shipped without you.
 
-**What you need:** a GitHub repository and the `gh` CLI. Kubernetes and GitOps are only needed for the `deploy`, `environments` and `sandbox` playbooks.
+**What you need:** a GitHub repository and the `gh` CLI. Kubernetes and GitOps are only needed for the `deploy` playbook and the environments and sandbox references of `architect` and `devsecops`.
 
 **The name:** *botværk* is northern Danish slang for "robot stuff", in the spirit of *gratværk* and *skiværk*. Here the robot stuff is agentic AI.
 
