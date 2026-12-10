@@ -10,7 +10,7 @@ from .helpers import cli, cli3, fixture_file, pr
 CHECK = '''
 from botvaerk_checks.api import Result, Status
 class C:
-    id = "%s"; stage = "any"; events = frozenset({"pr", "local"}); requires = frozenset()
+    id = "%s"; owner = %s; stage = "any"; events = frozenset({"pr", "local"}); requires = frozenset()
     def run(self, ctx): %s
 CHECKS = [C()]
 '''
@@ -21,11 +21,11 @@ class RunnerTest(unittest.TestCase):
         self.d = tempfile.mkdtemp()
         self.none = os.path.join(self.d, "none")  # nonexistent project dir
 
-    def project(self, cid, body="return Result(self.id, Status.PASS)", name="p.py"):
+    def project(self, cid, body="return Result(self.id, Status.PASS)", name="p.py", owner='"qa"'):
         pd = os.path.join(self.d, "proj")
         os.makedirs(pd, exist_ok=True)
         with open(os.path.join(pd, name), "w") as f:
-            f.write(CHECK % (cid, body))
+            f.write(CHECK % (cid, owner, body))
         return pd
 
     def test_list_and_explain(self):
@@ -74,6 +74,31 @@ class RunnerTest(unittest.TestCase):
         rc, out = cli("--project-checks", self.project("project.mine"), "list")
         self.assertEqual(rc, 0)
         self.assertIn("project.mine", out)
+
+    def test_project_check_owner_is_enforced(self):
+        for owner in ("None", '""', '"wizard"'):
+            rc, _, err = cli3("--project-checks", self.project("project.mine", owner=owner), "list")
+            self.assertEqual(rc, 2, owner)
+            self.assertIn("owner", err)
+            self.assertIn("project.mine", err)
+        rc, out = cli("--project-checks", self.project("project.mine", owner='"architect"'), "list")
+        self.assertEqual(rc, 0)
+        self.assertIn("project.mine\tany\tarchitect", out)
+
+    def test_project_check_without_owner_attribute_is_error(self):
+        pd = self.project("project.mine")
+        with open(os.path.join(pd, "p.py")) as f:
+            src = f.read().replace('owner = "qa"; ', "")
+        with open(os.path.join(pd, "p.py"), "w") as f:
+            f.write(src)
+        rc, _, err = cli3("--project-checks", pd, "list")
+        self.assertEqual(rc, 2)
+        self.assertIn("owner", err)
+
+    def test_builtin_checks_all_have_valid_owner(self):
+        from botvaerk_checks import roles
+        for c in runner.discover(self.none):
+            self.assertIn(c.owner, roles.ROLE_IDS, c.id)
 
     def test_crash_becomes_fail(self):
         pd = self.project("project.boom", "raise ValueError('x')")
@@ -177,11 +202,11 @@ class HardeningTest(unittest.TestCase):
         r = self.run_one("return Result(self.id, 'PASS')")
         self.assertEqual(r.status.value, "FAIL")
         self.assertIn("status", r.findings[0])
-        report.markdown([r]); report.as_json([r])
+        report.markdown([r], {r.check_id: 'qa'}); report.as_json([r], {r.check_id: 'qa'})
 
     def test_report_survives_malformed_results(self):
         from botvaerk_checks import report
         from botvaerk_checks.api import Result
         bad = Result("a.b", "PASS", ("x",), None)
-        report.markdown([bad]); report.as_json([bad])
+        report.markdown([bad], {'a.b': 'qa'}); report.as_json([bad], {'a.b': 'qa'})
 

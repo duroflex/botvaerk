@@ -9,7 +9,7 @@ PROJ = '''
 %s
 from botvaerk_checks.api import Result, Status
 class C:
-    id = "project.x"; stage = "any"; events = frozenset({"pr"}); requires = frozenset()
+    id = "project.x"; owner = "qa"; stage = "any"; events = frozenset({"pr"}); requires = frozenset()
     def run(self, ctx): return Result(self.id, Status.%s, %s)
 CHECKS = [C()]
 '''
