@@ -164,4 +164,4 @@ Context shapes (github): `check_runs` are the raw GitHub check-run dicts (id, na
 
 ## Releasing the toolkit
 
-Bump `toolkit/VERSION` (`MAJOR.MINOR.PATCH`) in your PR. When it merges to `main`, `.github/workflows/toolkit-tag.yml` creates the tag `toolkit-vX.Y.Z` at the merge commit. It never moves an existing tag and fails if the tag exists at another commit. Child projects pin the tag's full commit SHA (`uses: duroflex/botvaerk/.github/workflows/toolkit-doctor.yml@<sha>`), not the tag name.
+Bump `toolkit/VERSION` (`MAJOR.MINOR.PATCH`) in your PR. When it merges to `main`, `.github/workflows/toolkit-tag.yml` creates the tag `toolkit-vX.Y.Z` at the last commit that changed `toolkit/VERSION` (logic and tests: `scripts/toolkit_tag.py`). If the run failed or was skipped, start the workflow by hand (Actions, "toolkit tag", Run workflow on `main`) to back-fill the tag. It never moves an existing tag and fails if the tag exists at another commit. Child projects pin the tag's full commit SHA (`uses: duroflex/botvaerk/.github/workflows/toolkit-doctor.yml@<sha>`), not the tag name.
