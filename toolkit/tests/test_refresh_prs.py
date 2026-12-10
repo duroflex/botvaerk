@@ -26,9 +26,12 @@ class FakeApi:
         self.behind = behind if behind is not None else {p["number"]: 1 for p in prs}
         self.update_errors = update_errors or {}
         self.lag, self.polls = lag, {}
-        self.writes, self.runs, self.judge = [], [], judge
+        self.writes, self.runs, self.judge, self.old_runs = [], [], judge, {}
 
     def paged(self, path, key=None):
+        if "/actions/runs?head_sha=" in path:
+            sha = rf.urllib.parse.unquote(path.split("head_sha=")[1])
+            return [{"path": f".github/workflows/{r['workflow']}"} for r in self.runs if r["sha"] == sha] + self.old_runs.get(sha, [])
         assert path.startswith(f"/repos/{REPO}/pulls?state=open&base="), path
         base = rf.urllib.parse.unquote(path.split("base=")[1])
         return [p for p in self.prs.values() if p["base"]["ref"] == base]
@@ -95,10 +98,30 @@ class Refresh(unittest.TestCase):
         self.assertEqual(go(api, dict(CFG))[5]["decision"], "error")
         self.assertEqual(api.runs, [])
 
+    def test_not_behind_but_checks_never_started_redispatches(self):
+        api = FakeApi([make_pr(5)], behind={5: 0})
+        self.assertEqual(go(api)[5]["decision"], "redispatched")
+        self.assertEqual([w[0] for w in api.writes], ["POST"])
+        self.assertEqual(api.runs[0]["ref"], "claude/feat-5-x")
+
     def test_not_behind_sends_nothing(self):
         api = FakeApi([make_pr(5)], behind={5: 0})
+        api.old_runs["sha5"] = [{"path": ".github/workflows/repo-checks.yml"}]
         self.assertEqual(go(api)[5]["decision"], "up-to-date")
         self.assertEqual(api.writes, [])
+
+    def test_comment_before_label(self):
+        err = mb.ApiError(422, "merge conflict")
+        api = FakeApi([make_pr(5)], update_errors={5: err})
+        go(api)
+        kinds = [w[1].rsplit("/", 1)[1] for w in api.writes if w[0] == "POST"]
+        self.assertEqual(kinds, ["comments", "labels"])
+
+    def test_skipped_prs_do_not_use_cap_slots(self):
+        api = FakeApi([make_pr(1, draft=True), make_pr(2, repo="x/f"), make_pr(3), make_pr(4)])
+        out = go(api, dict(CFG, max_prs=1))
+        self.assertEqual([out[n]["decision"] for n in (1, 2, 3, 4)], ["skip", "skip", "updated", "skip"])
+        self.assertIn("max_prs", out[4]["reasons"][0])
 
     def test_conflict_labels_and_comments_once(self):
         err = mb.ApiError(422, "merge conflict between base and head")
@@ -170,12 +193,19 @@ class Refresh(unittest.TestCase):
 
     def test_regression_pr122_breaks_open_114(self):
         """PR 122 merged a check without an owner into main while #114 (every check needs an owner) was open.
-        After the base push the open PR must be updated, its checks dispatched, and the result must be red."""
-        base_checks = {"build.new-check": None}  # added by 122, no owner
+        The PR branch alone is green; only the merged head (base + PR) is red. After the base push the open PR must
+        be updated and its checks dispatched on the merged head, where the owner rule now fails."""
+        base = {"checks": ["a", "new-from-122"]}       # main after PR 122
+        pr_owners = {"a"}                              # #114 knows owners only for what existed before
+        merged = {}
 
-        def judge(pr):  # the repo check run on the merged head: red when a check on the base has no owner
-            return "failure" if any(v is None for v in base_checks.values()) else "success"
+        def judge(pr):  # repo checks on the sha the dispatch ran on
+            if pr["head"]["sha"].startswith("merged"):
+                merged.update(owners=pr_owners, checks=base["checks"])
+            missing = [c for c in merged.get("checks", []) if c not in merged.get("owners", pr_owners)]
+            return "failure" if missing else "success"
         api = FakeApi([make_pr(114, ref="claude/feat-110-check-owner")], judge=judge)
+        self.assertEqual(judge(api.prs[114]), "success")  # before the refresh nothing shows red
         r = go(api)[114]
         self.assertEqual(r["decision"], "updated")
         self.assertEqual(len(api.runs), 1)

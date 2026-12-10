@@ -13,7 +13,7 @@ Options (or env INPUT_BRANCH, INPUT_DISPATCH_WORKFLOWS, INPUT_MAX_PRS):
   --max-prs             cap per run, default 20 (lowest PR numbers first, the rest is reported as skipped)
   --dry-run             print the decisions as JSON, send no writes (GETs only)
 Per open PR whose base is the branch (same repo only, drafts and heads named `main` skipped; main-to-batch syncs stay with sync-batches):
-  not behind the base        -> up-to-date, nothing sent
+  not behind the base        -> up-to-date (a workflow with no run on the head, e.g. after a cancelled refresh, is dispatched: redispatched)
   update-branch (merge commit, expected_head_sha) accepted -> updated, then the workflows are dispatched on the PR branch
   conflict, or a token may not write the base's workflow files -> conflict: label needs:base-merge + one comment; the
                               owning thread merges the base itself (a conflict never goes to a person)
@@ -74,12 +74,13 @@ def mark_conflict(api, pr, base, reason):
     n = pr["number"]
     if any(lb.get("name") == LABEL for lb in pr.get("labels") or []):
         return  # already flagged: no second comment per push
-    api.request("POST", f"/repos/{api.repo}/issues/{n}/labels", {"labels": [LABEL]})
     tip = (api.get(f"/repos/{api.repo}/branches/{q(base)}").get("commit") or {}).get("sha", "")[:12]
     body = (f"`{mb.code(base)}` moved to {tip or 'a new commit'} and this PR could not be brought up to date "
             f"automatically ({reason}). Owner: merge `{mb.code(base)}` into this branch yourself, fix the conflicts and "
             f"push, then the label `{LABEL}` is removed on the next refresh.{FOOTER}")
+    # comment first: the label suppresses later comments, so a failed comment must not leave a label behind
     api.request("POST", f"/repos/{api.repo}/issues/{n}/comments", {"body": body})
+    api.request("POST", f"/repos/{api.repo}/issues/{n}/labels", {"labels": [LABEL]})
 
 
 def clear_conflict(api, pr):
@@ -91,6 +92,22 @@ def clear_conflict(api, pr):
                 raise
 
 
+def dispatch(api, head, workflows):
+    problems = []
+    for wf in workflows:
+        try:
+            api.request("POST", f"/repos/{api.repo}/actions/workflows/{q(wf)}/dispatches", {"ref": head["ref"]})
+        except mb.ApiError as e:
+            problems.append(f"dispatch of {mb.code(wf)} failed: {mb.code(e)}")
+    return problems
+
+
+def missing_runs(api, head, workflows):
+    """Workflows with no run at all on the head sha (an earlier refresh was cancelled or its dispatch failed)."""
+    have = {(r.get("path") or "").split("/")[-1] for r in api.paged(f"/repos/{api.repo}/actions/runs?head_sha={q(head['sha'])}", "workflow_runs")}
+    return [wf for wf in workflows if wf not in have]
+
+
 def refresh_one(api, pr, base, cfg):
     n, head = pr["number"], pr["head"]
     ok, why = eligible(pr, api.repo)
@@ -98,9 +115,14 @@ def refresh_one(api, pr, base, cfg):
         return "skip", [why]
     cmp_ = api.get(f"/repos/{api.repo}/compare/{q(base)}...{q(head['sha'])}")
     if not cmp_.get("behind_by"):
-        if not api.dry_run:
-            clear_conflict(api, pr)
-        return "up-to-date", []
+        if api.dry_run:
+            return "up-to-date", []
+        clear_conflict(api, pr)
+        todo = missing_runs(api, head, cfg["dispatch_workflows"])
+        if not todo:
+            return "up-to-date", []
+        problems = dispatch(api, head, todo)  # heal: updated earlier but the checks never started
+        return ("error", problems) if problems else ("redispatched", [f"no run for {', '.join(todo)} on {head['sha'][:12]}"])
     if api.dry_run:
         return "would-update", [f"behind by {cmp_['behind_by']}"]
     try:
@@ -116,12 +138,7 @@ def refresh_one(api, pr, base, cfg):
     new = wait_new_head(api, n, head["sha"], cfg.get("sleep", time.sleep))
     if not new:
         return "error", ["update-branch accepted but the PR head did not move"]
-    problems = []
-    for wf in cfg["dispatch_workflows"]:
-        try:
-            api.request("POST", f"/repos/{api.repo}/actions/workflows/{q(wf)}/dispatches", {"ref": head["ref"]})
-        except mb.ApiError as e:
-            problems.append(f"dispatch of {mb.code(wf)} failed: {mb.code(e)}")
+    problems = dispatch(api, head, cfg["dispatch_workflows"])
     return ("error" if problems else "updated"), problems or [f"merged {base} into the PR, checks dispatched on {new[:12]}"]
 
 
@@ -129,13 +146,20 @@ def run(api, branch, cfg):
     prs = api.paged(f"/repos/{api.repo}/pulls?state=open&base={q(branch)}")
     prs.sort(key=lambda p: p["number"])
     results = []
-    for pr in prs[:cfg["max_prs"]]:
+    todo = []
+    for pr in prs:
+        ok, why = eligible(pr, api.repo)  # skipped PRs never use a cap slot
+        if ok:
+            todo.append(pr)
+        else:
+            results.append({"pr": pr.get("number"), "decision": "skip", "reasons": [why]})
+    for pr in todo[:cfg["max_prs"]]:
         try:
             decision, reasons = refresh_one(api, pr, branch, cfg)
         except Exception as e:  # isolate every failure to this PR
             decision, reasons = "error", [f"{type(e).__name__}: {e}"]
         results.append({"pr": pr.get("number"), "decision": decision, "reasons": reasons})
-    for pr in prs[cfg["max_prs"]:]:
+    for pr in todo[cfg["max_prs"]:]:
         results.append({"pr": pr.get("number"), "decision": "skip", "reasons": [f"over max_prs {cfg['max_prs']}"]})
     return results
 
