@@ -37,7 +37,9 @@ Create `botvaerk_checks/checks/<name>.py` (or `.botvaerk/checks/<name>.py` in a 
 
 ## Params
 
-- `build.base-is-main`: `{"default_branch": "main"}` is the branch a PR must target (default `main`); any other base, including a `claude/...` parent branch or a dependabot PR, fails.
+- `build.base-allowed`: `{"allowed_bases": [{"head": "claude/*", "bases": ["batch/*"]}, {"head": "dependabot/*", "bases": ["main"], "author": "dependabot[bot]"}]}`. An ordered list of rules; each has a `head` glob, a list of `bases` globs and an optional `author` (the PR author's login, so a rule cannot be claimed by someone else). The first rule whose head matches (and whose author matches, if given) decides: the base must match one of its `bases`, else FAIL. No matching rule = FAIL. Hard-coded, not configurable: a `claude/*` head never targets a `claude/*` base (no stacked PRs), even if a rule allows it. Default without `allowed_bases`: every head may target only `main` (legacy param `default_branch`, default `main`, still honoured). Config is read from the trusted root only, so a PR cannot widen its own bases. A leading `origin/` on the base (local context, `--base origin/main`) is ignored.
+- `build.base-is-main`: alias of `build.base-allowed`; it follows the same params including `allowed_bases` (so it does not fail integration PRs when those are configured), kept for one minor version (remove after the next minor).
+- `build.base-is-main` params: `{"default_branch": "main"}` is the branch a PR must target (default `main`); any other base, including a `claude/...` parent branch or a dependabot PR, fails.
 
 ## Waivers
 
