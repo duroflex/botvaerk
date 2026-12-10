@@ -5,8 +5,11 @@ from botvaerk_checks.checks.build_pr_title import PrTitle
 from botvaerk_checks.context.fixture import FixtureContext
 
 
-def run(title, head_ref="claude/feat-71-x", config=None):
-    return PrTitle().run(FixtureContext({"pr": {"title": title, "head_ref": head_ref}, "config": config}))
+def run(title, head_ref="claude/feat-71-x", config=None, user=None):
+    pr = {"title": title, "head_ref": head_ref}
+    if user:
+        pr["user"] = user
+    return PrTitle().run(FixtureContext({"pr": pr, "config": config}))
 
 
 class PrTitleTest(unittest.TestCase):
@@ -14,7 +17,14 @@ class PrTitleTest(unittest.TestCase):
         self.assertEqual(run("feat: add checks").status, Status.PASS)
 
     def test_pass_dependabot(self):
-        self.assertEqual(run("Bump x", "dependabot/pip/x").status, Status.PASS)
+        self.assertEqual(run("Bump x", "dependabot/pip/x", user="dependabot[bot]").status, Status.PASS)
+
+    def test_fail_dependabot_branch_human_author(self):
+        self.assertEqual(run("Bump x", "dependabot/pip/x", user="alice").status, Status.FAIL)
+        self.assertEqual(run("Bump x", "dependabot/pip/x").status, Status.FAIL)
+
+    def test_fail_bot_author_other_branch(self):
+        self.assertEqual(run("Bump x", "claude/feat-1-x", user="dependabot[bot]").status, Status.FAIL)
 
     def test_fail_no_prefix(self):
         self.assertEqual(run("add checks").status, Status.FAIL)

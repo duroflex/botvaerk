@@ -1,6 +1,6 @@
 """The PR title is '<type>: ...' and the type matches the branch claude/<type>-....
 
-Allowed types come from params {"allowed_types": [...]}. Dependabot branches pass.
+Allowed types come from params {"allowed_types": [...]}. Dependabot PRs pass (author dependabot[bot] and branch dependabot/...).
 """
 import re
 
@@ -20,7 +20,7 @@ class PrTitle:
         if not ctx.pr:
             return Result(self.id, Status.SKIP, ("no pull request in context",))
         ref, title = ctx.pr.get("head_ref", ""), ctx.pr.get("title") or ""
-        if ref.startswith("dependabot/"):
+        if (ctx.pr.get("user") or "").endswith("[bot]") and ctx.pr["user"].startswith("dependabot") and ref.startswith("dependabot/"):
             return Result(self.id, Status.PASS, evidence=f"branch {ref}")
         allowed = ctx.config.params(self.id).get("allowed_types", TYPES)
         m = re.match(r"^([a-z]+): \S", title)

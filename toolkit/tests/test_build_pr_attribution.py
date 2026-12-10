@@ -28,6 +28,12 @@ class PrAttributionTest(unittest.TestCase):
     def test_fail_empty(self):
         self.assertEqual(len(run("").findings), 2)
 
+    def test_fail_empty_patterns(self):
+        cfg = {"params": {"build.pr-attribution": {"patterns": []}}}
+        r = run("anything", cfg)
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertTrue(r.findings[0])
+
     def test_skip_no_pr(self):
         r = PrAttribution().run(FixtureContext())
         self.assertEqual(r.status, Status.SKIP)

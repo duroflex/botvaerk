@@ -20,6 +20,8 @@ class PrAttribution:
             return Result(self.id, Status.SKIP, ("no pull request in context",))
         patterns = ctx.config.params(self.id).get("patterns", DEFAULT)
         lines = [l.strip() for l in (ctx.pr.get("body") or "").splitlines() if l.strip()]
+        if not patterns:
+            return Result(self.id, Status.FAIL, ("params patterns is empty; the check would accept any description",), "no patterns configured")
         errs = []
         for i, pattern in enumerate(patterns):
             line = lines[i] if i < len(lines) else ""

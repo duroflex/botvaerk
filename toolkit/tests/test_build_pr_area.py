@@ -21,6 +21,11 @@ class PrAreaTest(unittest.TestCase):
         self.assertEqual(r.status, Status.FAIL)
         self.assertIn("area:toolkit", r.findings[0])
 
+    def test_fail_multiple_area_labels(self):
+        r = run(["area:toolkit", "area:docs"], ["area:toolkit"])
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("area:docs", r.findings[0])
+
     def test_skip_no_issue(self):
         r = run([], [], issue=False)
         self.assertEqual(r.status, Status.SKIP)

@@ -28,6 +28,11 @@ class PrSizeTest(unittest.TestCase):
         cfg = {"params": {"build.pr-size": {"max_lines": 10}}}
         self.assertEqual(run({"additions": 10}, config=cfg).status, Status.FAIL)
 
+    def test_skip_no_size_data(self):
+        r = run({"title": "x"})
+        self.assertEqual(r.status, Status.SKIP)
+        self.assertTrue(r.findings[0])
+
     def test_skip_no_pr(self):
         r = PrSize().run(FixtureContext())
         self.assertEqual(r.status, Status.SKIP)

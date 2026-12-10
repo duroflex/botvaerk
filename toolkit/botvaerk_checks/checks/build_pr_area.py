@@ -21,6 +21,8 @@ class PrArea:
         if not want:
             return Result(self.id, Status.SKIP, (f"issue #{ctx.issue.get('number')} has no area label",))
         have = areas(ctx.pr.get("labels"))
+        if len(have) > 1:
+            return Result(self.id, Status.FAIL, (f"the PR carries several area labels ({', '.join(sorted(have))}); keep exactly one",), f"PR labels {sorted(have)}")
         if want <= have:
             return Result(self.id, Status.PASS, evidence=f"labels {sorted(have)}")
         missing = ", ".join(sorted(want - have))

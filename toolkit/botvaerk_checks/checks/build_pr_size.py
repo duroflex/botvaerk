@@ -23,6 +23,8 @@ class PrSize:
         if files:
             total = sum(s.get("additions", 0) + s.get("deletions", 0)
                         for path, s in files.items() if not any(fnmatch.fnmatch(path, g) for g in globs))
+        elif "additions" not in ctx.pr and "deletions" not in ctx.pr:
+            return Result(self.id, Status.SKIP, ("no additions/deletions or diff_stat available to measure PR size",))
         else:
             total = ctx.pr.get("additions", 0) + ctx.pr.get("deletions", 0)
         if total >= limit:
