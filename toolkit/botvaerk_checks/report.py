@@ -23,7 +23,8 @@ def markdown(results, owners):
         rows.append(f"| {_cell(r.check_id)} | {_cell(owners[r.check_id])} | {_cell(_status(r))} | {_cell('; '.join(_findings(r)))} | {_cell(r.evidence)} |")
     failed = sum(_status(r) == Status.FAIL.value for r in results)
     rows.append("")
-    rows.append(f"{len(results)} checks, {failed} failed")
+    warned = sum(_status(r) == Status.WARN.value for r in results)
+    rows.append(f"{len(results)} checks, {failed} failed" + (f", {warned} warnings" if warned else ""))
     return "\n".join(rows) + "\n"
 
 
