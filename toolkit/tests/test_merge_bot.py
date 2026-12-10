@@ -295,6 +295,21 @@ class Scope(unittest.TestCase):
         anon[0].pop("actor"), anon[0].pop("triggering_actor")
         self.assertEqual(decide(FakeApi(runs=[anon]), cfg=on)[0], "wait")
 
+    def test_dispatch_human_actor_with_bot_triggering_actor_ignored(self):
+        d = run_(1, prs=(), event="workflow_dispatch")
+        d[0]["actor"] = {"login": "mallory"}
+        d[0]["triggering_actor"] = {"login": "github-actions[bot]"}
+        self.assertEqual(decide(FakeApi(runs=[d]), cfg=dict(CFG, accept_dispatch_runs=True))[0], "wait")
+
+    def test_out_of_scope_pull_request_run_does_not_suppress_bot_dispatch(self):
+        on = dict(CFG, accept_dispatch_runs=True)
+        d = run_(1, wf=1, prs=(), event="workflow_dispatch", number=1)
+        for kw in (dict(repo="fork/r"), dict(branch="other", prs=()), dict(prs=(8,), branch="other"),
+                   dict(event="push", prs=())):
+            bad = run_(2, wf=1, conclusion="failure", number=99, **kw)
+            self.assertEqual(decide(FakeApi(runs=[bad, d]), cfg=on)[0], "merge", kw)
+            self.assertEqual([r["id"] for r in bot.latest_runs([bad[0], d[0]], REPO, 7, "feat", True)], [1], kw)
+
     def test_dispatch_by_bot_counted_when_no_pull_request_run(self):
         d = run_(1, prs=(), event="workflow_dispatch", actor="github-actions[bot]")
         self.assertEqual(decide(FakeApi(runs=[d]), cfg=dict(CFG, accept_dispatch_runs=True))[0], "merge")
