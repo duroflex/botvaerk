@@ -44,7 +44,7 @@ jobs:
       - name: Base branch allowed (no stacked PRs)
         if: github.event_name == 'pull_request'
         env:
-          PYTHONPATH: toolkit
+          PYTHONPATH: trusted-base/toolkit
           BASE_REF: ${{ github.base_ref }}
           HEAD_REF: ${{ github.head_ref }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
