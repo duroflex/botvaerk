@@ -29,6 +29,15 @@ class NoPullRequestTargetTest(unittest.TestCase):
         text = "# pull_request_target: blocked, so we use workflow_run\non:\n  workflow_run:  # not pull_request_target: here\n"
         self.assertEqual(run({W + "a.yml": text}).status, Status.PASS)
 
+    def test_other_valid_forms(self):
+        for text in ("on: pull_request_target\n", "on: [push, pull_request_target]\n",
+                     "on:\n  - push\n  - pull_request_target\n"):
+            self.assertEqual(run({W + "a.yml": text}).status, Status.WARN, text)
+
+    def test_prose_in_a_description_is_not_a_trigger(self):
+        text = "on:\n  workflow_call:\n    inputs:\n      x:\n        description: runs on pull_request_target events\n"
+        self.assertEqual(run({W + "a.yml": text}).status, Status.PASS)
+
     def test_allow_param(self):
         cfg = {"params": {"build.no-pull-request-target": {"allow": ["a.yml"]}}}
         self.assertEqual(run({W + "a.yml": "on:\n  pull_request_target:\n"}, cfg).status, Status.PASS)

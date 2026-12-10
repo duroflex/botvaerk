@@ -11,7 +11,8 @@ import re
 
 from ..api import Result, Status
 
-TRIGGER = re.compile(r"^\s*(?:-\s*)?pull_request_target\s*:", re.M)
+# map form, list item, and the inline forms `on: pull_request_target` / `on: [push, pull_request_target]`
+TRIGGER = re.compile(r"^\s*(?:-\s*)?pull_request_target\s*(?::|$)|^\s*['\"]?on['\"]?\s*:[^\n]*\bpull_request_target\b", re.M)
 LINK = "https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2"
 
 
