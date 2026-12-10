@@ -132,9 +132,13 @@ class GitHubContext:
         out = []
         for n in self._issue_numbers():
             for e in self._pages(f"repos/{self.repo}/issues/{n}/events"):
-                if e.get("event") == "labeled":
+                if e.get("event") in ("labeled", "unlabeled"):
                     out.append({"label": (e.get("label") or {}).get("name", ""),
-                                "actor": (e.get("actor") or {}).get("login", "")})
+                                "actor": (e.get("actor") or {}).get("login", ""),
+                                "action": e["event"], "_at": e.get("created_at", "")})
+        out.sort(key=lambda x: x["_at"])  # chronological across PR and issue
+        for x in out:
+            del x["_at"]
         return out
 
     def read(self, path):

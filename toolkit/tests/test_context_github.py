@@ -58,7 +58,7 @@ class GitHubContextTest(unittest.TestCase):
         self.assertEqual(c.check_runs, [{"name": "ci", "status": "completed", "conclusion": "success"}])
         self.assertEqual(c.changed_files, ["a.py", "b.py"])
         self.assertEqual(c.diff_stat, {"additions": 3, "deletions": 1, "files": 2})
-        self.assertEqual(c.label_events, [{"label": "gate:waived", "actor": "own"}])
+        self.assertEqual(c.label_events, [{"label": "gate:waived", "actor": "own", "action": "labeled"}])
         self.assertEqual(c.read("f.txt"), "hello")
         self.assertIsNone(c.read("nope"))
         self.assertEqual(c.config.owner, "own")
