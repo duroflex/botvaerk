@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""Stage bot: keeps issue stage, gates and metadata honest. Standard library only.
+
+Events (GITHUB_EVENT_NAME + GITHUB_EVENT_PATH), or `--issue N` to reconcile one issue by hand:
+  pull_request closed+merged  -> each issue it closes ("Closes #N") moves to stage:validate and gets
+                                 one gate stub comment (Verdict: PENDING). Never moves an issue back
+                                 from deliver/operate.
+  issues closed               -> closing below the minimum stage (default deliver) needs a PASS or
+                                 WAIVED gate comment, or an owner-set `gate:waived` label, or state
+                                 reason "not planned"/duplicate. Otherwise the bot reopens it and says why.
+  issues opened/reopened      -> metadata check.
+  Every path also checks metadata: GitHub Type, an `area:` label, an assignee. One comment lists
+  what is missing (edited in place when the list changes).
+
+Environment: GITHUB_REPOSITORY, GITHUB_TOKEN, optional STAGE_BOT_OWNERS (comma list of logins allowed
+to waive; default: repository owner), STAGE_BOT_CLOSE_MIN_STAGE (default deliver).
+Exit 0 when every issue was handled, 1 if one failed (the others are still processed), 2 on bad input.
+Trust: the bot only recognises its own marker comments when GitHub's Actions bot wrote them
+(STAGE_BOT_LOGIN, default github-actions[bot]); a marker pasted by anyone else is ignored.
+"""
+import argparse
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from botvaerk_gh import Api  # noqa: E402
+
+STAGES = ["new", "ready", "build", "validate", "deliver", "operate"]
+CLOSE = re.compile(r"\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?):?\s+#(\d+)", re.I)
+VERDICT = re.compile(r"^[*_ ]*Verdict:?[*_ ]*(PASS|CONCERNS|FAIL|WAIVED)[*_ ]*(?:[(—-].*)?$", re.M)
+TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
+HEADER = re.compile(r"^### Gate:\s*([A-Za-z]+)\s*(?:→|->)\s*([A-Za-z]+)", re.M)
+FENCE = re.compile(r"```.*?```|~~~.*?~~~", re.S)
+BOT_LOGIN = os.environ.get("STAGE_BOT_LOGIN", "github-actions[bot]")
+STUB_MARK = "<!-- botvaerk:gate-stub:validate -->"
+META_MARK = "<!-- botvaerk:metadata-flag -->"
+GUARD_MARK = "<!-- botvaerk:close-guard -->"
+
+
+def closed_issues(body):
+    return sorted({int(n) for n in CLOSE.findall(body or "")})
+
+
+def stage_of(issue):
+    found = [l["name"][6:] for l in issue.get("labels", []) if l["name"].startswith("stage:")]
+    known = [s for s in found if s in STAGES]
+    return max(known, key=STAGES.index) if known else None
+
+
+def missing_metadata(issue):
+    out = []
+    if not issue.get("type"):
+        out.append("GitHub Type (Feature, Bug or Task)")
+    if not any(l["name"].startswith("area:") for l in issue.get("labels", [])):
+        out.append("an `area:` label")
+    if not issue.get("assignees"):
+        out.append("an assignee")
+    return out
+
+
+def gate_events(comments, owners):
+    """Real gate comments in order as (to_stage, verdict). Skips bot comments, code fences, and WAIVED not by an owner."""
+    out = []
+    for c in comments:
+        if c.get("author_association") not in TRUSTED:
+            continue  # gates from outsiders never count (public repos)
+        raw = c.get("body") or ""
+        if STUB_MARK in raw or META_MARK in raw or GUARD_MARK in raw:
+            continue
+        body = FENCE.sub("", raw)
+        h, v = HEADER.search(body), VERDICT.search(body)
+        if not (h and v) or h.group(2).lower() not in STAGES:
+            continue
+        if v.group(1) == "WAIVED" and (c.get("user") or {}).get("login", "").lower() not in owners:
+            continue
+        out.append((h.group(2).lower(), v.group(1)))
+    return out
+
+
+def has_pass_gate(comments, owners, min_stage):
+    """The LATEST real gate passed (PASS, or WAIVED by an owner) and leads to at least min_stage.
+    An earlier gate (Ready to Build) or an old PASS followed by a FAIL does not count."""
+    g = gate_events(comments, owners)
+    return bool(g) and g[-1][1] in ("PASS", "CONCERNS", "WAIVED") and STAGES.index(g[-1][0]) >= STAGES.index(min_stage)
+
+
+def owner_waived(api, issue, owners):
+    """`gate:waived` is on the issue now, and its latest labeled/unlabeled event is a `labeled` by an owner."""
+    if not any(l["name"] == "gate:waived" for l in issue.get("labels", [])):
+        return False
+    ev = [e for e in api.paginate(f"issues/{issue['number']}/events")
+          if (e.get("label") or {}).get("name") == "gate:waived" and e.get("event") in ("labeled", "unlabeled")]
+    return bool(ev) and ev[-1]["event"] == "labeled" and (ev[-1].get("actor") or {}).get("login", "").lower() in owners
+
+
+def find_comment(comments, marker):
+    """A marker counts only in a comment written by the bot itself, never in one a user pasted."""
+    return next((c for c in comments if marker in (c.get("body") or "") and (c.get("user") or {}).get("login") == BOT_LOGIN), None)
+
+
+def ensure_label(api, name, color="ededed"):
+    api.post("labels", {"name": name, "color": color})  # 422 (exists) is swallowed
+
+
+def gate_stub(n, pr_number, sha):  # pr_number may be None when found via the closing commit
+    return f"""{STUB_MARK}
+### Gate: Build → Validate  (#{n})
+Verdict: PENDING (stub opened by the stage bot; it is not a gate result)
+Merged: {"#" + str(pr_number) + " " if pr_number else ""}({sha[:7]})
+Checked by: <QA hat: a separate agent or thread from the developer, other model if there is one>  (author was: <hat>)
+- [ ] QA ran independently of the developer (QA by: <thread | model>)
+- [ ] a verdict per acceptance criterion, with observed run output pasted as evidence
+- [ ] bugs filed (each with a failing test)
+- [ ] regression checks pass
+- [ ] no open FAIL
+
+Post the real gate as a new comment (`Verdict: PASS | CONCERNS | FAIL | WAIVED`). Do not edit this one."""
+
+
+def check_metadata(api, issue):
+    miss = missing_metadata(issue)
+    n = issue["number"]
+    if "pull_request" in issue:
+        return
+    existing = find_comment(api.paginate(f"issues/{n}/comments"), META_MARK)
+    if miss:
+        text = f"{META_MARK}\nStage bot: this issue is missing " + ", ".join(miss) + \
+            ". Set them so the flow report and the gates can find it."
+    elif existing is not None:
+        text = f"{META_MARK}\nStage bot: Type, `area:` label and assignee are all set now."
+    else:
+        return
+    if existing is None:
+        api.post(f"issues/{n}/comments", {"body": text})
+    elif existing["body"].strip() != text.strip():
+        api.patch(f"issues/comments/{existing['id']}", {"body": text})
+
+
+def move_to_validate(api, issue, pr_number, sha):
+    """Idempotent. Returns True if the issue is at validate or later afterwards."""
+    n = issue["number"]
+    stage = stage_of(issue)
+    if stage in ("deliver", "operate"):
+        return True
+    ensure_label(api, "stage:validate", "1d76db")
+    for l in issue.get("labels", []):
+        if l["name"].startswith("stage:") and l["name"] != "stage:validate":
+            api.delete(f"issues/{n}/labels/{l['name'].replace(':', '%3A')}")
+    if not any(l["name"] == "stage:validate" for l in issue.get("labels", [])):
+        api.post(f"issues/{n}/labels", {"labels": ["stage:validate"]})
+    if find_comment(api.paginate(f"issues/{n}/comments"), STUB_MARK) is None:
+        api.post(f"issues/{n}/comments", {"body": gate_stub(n, pr_number, sha)})
+    return True
+
+
+def guard_close(api, issue, owners, min_stage):
+    n = issue["number"]
+    if issue.get("state") != "closed" or issue.get("state_reason") in ("not_planned", "duplicate") or "pull_request" in issue:
+        return
+    stage = stage_of(issue)
+    # Race: a PR merge closes the issue and fires both this event and the PR event. If a merge closed it,
+    # do the PR path's move first, so the two jobs never disagree about the stage.
+    if (stage is None or STAGES.index(stage) < STAGES.index("validate")):
+        closing = [e for e in api.paginate(f"issues/{n}/events") if e.get("event") == "closed"]
+        if closing and closing[-1].get("commit_id"):
+            move_to_validate(api, issue, None, closing[-1]["commit_id"])
+            stage = "validate"
+    if stage is not None and STAGES.index(stage) >= STAGES.index(min_stage):
+        return
+    if owner_waived(api, issue, owners) or has_pass_gate(api.paginate(f"issues/{n}/comments"), owners, min_stage):
+        return
+    api.patch(f"issues/{n}", {"state": "open"})
+    if find_comment(api.paginate(f"issues/{n}/comments"), GUARD_MARK) is None:
+        api.post(f"issues/{n}/comments", {"body": (
+            f"{GUARD_MARK}\nStage bot: reopened. This issue closed at `stage:{stage or 'none'}`, below "
+            f"`stage:{min_stage}`, with no latest gate comment that passed into `{min_stage}` or later "
+            "(`### Gate: <From> → <To>` with `Verdict: PASS`) and no owner waiver. Post the gate "
+            "or ask the owner to set the `gate:waived` label, then close it.")})
+
+
+def handle(api, event_name, event, owners, min_stage, default_branch=None):
+    """Returns the number of issues that failed (each failure is reported, the rest still run)."""
+    action, failed = event.get("action"), 0
+    if event_name == "pull_request" and action == "closed":
+        pr = event.get("pull_request") or {}
+        if not pr.get("merged"):
+            return 0
+        if default_branch and (pr.get("base") or {}).get("ref") != default_branch:
+            return 0
+        for n in closed_issues(pr.get("body")):
+            try:
+                issue = api.get(f"issues/{n}")
+                if issue.get("pull_request"):
+                    continue
+                move_to_validate(api, issue, pr.get("number"), pr.get("merge_commit_sha") or "0000000")
+                check_metadata(api, api.get(f"issues/{n}"))
+                guard_close(api, api.get(f"issues/{n}"), owners, min_stage)
+            except Exception as e:  # keep going with the other issues
+                failed += 1
+                print(f"::error::stage bot failed on #{n}: {e}")
+    elif event_name == "issues" and (event.get("issue") or {}).get("number"):
+        issue = api.get(f"issues/{event['issue']['number']}")
+        if action == "closed":
+            guard_close(api, issue, owners, min_stage)
+        if action in ("opened", "reopened", "closed"):
+            check_metadata(api, api.get(f"issues/{issue['number']}"))
+    return failed
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--issue", type=int, help="reconcile one issue by hand (metadata + close guard)")
+    ap.add_argument("--dry-run", action="store_true", help="print writes instead of sending them")
+    a = ap.parse_args(argv)
+    repo, token = os.environ.get("GITHUB_REPOSITORY"), os.environ.get("GITHUB_TOKEN")
+    if not repo or not token:
+        print("::error::GITHUB_REPOSITORY and GITHUB_TOKEN are required")
+        return 2
+    owners = {o.strip().lower() for o in os.environ.get("STAGE_BOT_OWNERS", repo.split("/")[0]).split(",") if o.strip()}
+    min_stage = os.environ.get("STAGE_BOT_CLOSE_MIN_STAGE", "deliver")
+    if min_stage not in STAGES:
+        print(f"::error::STAGE_BOT_CLOSE_MIN_STAGE must be one of {STAGES}")
+        return 2
+    api = Api(repo, token, dry_run=a.dry_run)
+    if a.issue:
+        issue = api.get(f"issues/{a.issue}")
+        check_metadata(api, issue)
+        guard_close(api, issue, owners, min_stage)
+        return 0
+    name, path = os.environ.get("GITHUB_EVENT_NAME"), os.environ.get("GITHUB_EVENT_PATH")
+    if not name or not path:
+        print("::error::GITHUB_EVENT_NAME and GITHUB_EVENT_PATH are required (or use --issue N)")
+        return 2
+    with open(path) as f:
+        event = json.load(f)
+    failed = handle(api, name, event, owners, min_stage, (event.get("repository") or {}).get("default_branch"))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
