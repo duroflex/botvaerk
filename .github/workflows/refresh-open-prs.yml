@@ -78,7 +78,7 @@ jobs:
       - name: Update open PRs and dispatch checks
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          INPUT_MODE: ${{ (github.event_name == 'workflow_run' || github.event_name == 'pull_request_target') && 'guard' || 'refresh' }}
+          INPUT_MODE: ${{ (github.event_name == 'workflow_run' || github.event_name == 'pull_request') && 'guard' || 'refresh' }}
           INPUT_IGNORE_WORKFLOWS: ${{ inputs.ignore_workflows }}
           INPUT_PROTECTED_PATHS: ${{ inputs.protected_paths }}
           INPUT_QA_GATES: ${{ inputs.qa_gates }}
