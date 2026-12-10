@@ -1,0 +1,310 @@
+#!/usr/bin/env python3
+"""Stage gates for a pull request: test plan, evidence, independent QA report.
+
+Usage:
+  python3 scripts/stage_gates.py --repo OWNER/NAME --pr N      (uses `gh api`, token from GH_TOKEN)
+  python3 scripts/stage_gates.py --fixture file.json           (offline, no network)
+Exit 0 = every gate passes (or is waived by the repo owner), 1 = a gate failed.
+
+Gates:
+  test-plan  the issue closed by the PR ('Closes #N') has a 'Test plan' section and every AC line
+             (AC1: ...) names a level: unit, integration or e2e.
+  evidence   the PR body has a verification block with pasted output (same logic as check_pr_body.py).
+  qa-report  the issue has a comment starting '### QA report' with 'Overall: PASS', a PASS or FAIL
+             verdict plus non-empty evidence for every AC, and a 'QA by: <thread> | <model>' line where
+             both thread and model differ from the 'Built by: <thread> | <model>' line (issue body or a
+             '### Build plan' comment).
+  ci         no check run on the head commit failed.
+Only escape: the label 'gate:waived', set by the repo owner. Anyone else's waiver is ignored.
+Fixture keys: repo_owner, pr, issue, comments (issue), pr_comments, events, check_runs.
+"""
+import argparse
+import json
+import re
+import subprocess
+import sys
+
+from check_pr_body import CLOSE, evidence_ok
+
+LEVELS = ("unit", "integration", "e2e")
+WAIVE_LABEL = "gate:waived"
+AC_LINE = re.compile(r"^[\s>*\-+|]*\**(AC\s?\d+)\**\s*[:.)\-–—|]", re.I)
+HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
+LEVEL_WORD = re.compile(r"\b(unit|integration|e2e|end[- ]to[- ]end)\b", re.I)
+BUILT_BY = re.compile(r"^[\s>*\-]*\**Built by:\**\s*(.+?)\s*\|\s*(.+?)\s*$", re.I | re.M)
+QA_BY = re.compile(r"^[\s>*\-]*\**QA by:\**\s*(.+?)\s*\|\s*(.+?)\s*$", re.I | re.M)
+OVERALL = re.compile(r"^[\s>*\-]*\**Overall:\**\s*(PASS|FAIL)\b", re.I | re.M)
+PLAN_HEAD = re.compile(r"test\s*plan", re.I)
+AC_HEAD = re.compile(r"acceptance\s*criteria", re.I)
+
+
+def norm_ac(s):
+    return re.sub(r"\s", "", s).upper()
+
+
+def section(text, head_re):
+    """Lines under the first heading matching head_re, up to the next heading of the same or higher level."""
+    lines = (text or "").splitlines()
+    for i, line in enumerate(lines):
+        m = HEADING.match(line)
+        if m and head_re.search(m.group(2)):
+            level, out = len(m.group(1)), []
+            for l in lines[i + 1:]:
+                m2 = HEADING.match(l)
+                if m2 and len(m2.group(1)) <= level:
+                    break
+                out.append(l)
+            return out
+    return None
+
+
+def level_of(line):
+    m = LEVEL_WORD.search(line)
+    if not m:
+        return None
+    w = m.group(1).lower()
+    return "e2e" if w.startswith("end") else w
+
+
+def find_test_plan(issue, comments):
+    """Return (ac_levels dict AC->level or None, found bool). Looks in the issue body, then comments."""
+    for text in [(issue or {}).get("body") or ""] + [c.get("body") or "" for c in comments]:
+        sec = section(text, PLAN_HEAD)
+        if sec is not None:
+            acs = {}
+            for l in sec:
+                m = AC_LINE.match(l)
+                if m:
+                    acs[norm_ac(m.group(1))] = level_of(l[m.end():])
+            return acs, True
+    return {}, False
+
+
+def issue_acs(issue):
+    sec = section((issue or {}).get("body"), AC_HEAD) or []
+    return [norm_ac(m.group(1)) for m in (AC_LINE.match(l) for l in sec) if m]
+
+
+def check_test_plan(issue, comments):
+    if issue is None:
+        return ["the PR body has no 'Closes #N', so there is no linked issue to hold a test plan"]
+    plan, found = find_test_plan(issue, comments)
+    if not found:
+        return [f"issue #{issue.get('number')} has no 'Test plan' section"]
+    errs = []
+    if not plan:
+        errs.append("the Test plan has no acceptance-criterion lines (AC1: ..., AC2: ...)")
+    errs += [f"test plan {ac} names no level (unit, integration or e2e)" for ac, lv in plan.items() if not lv]
+    errs += [f"acceptance criterion {ac} is missing from the test plan" for ac in issue_acs(issue) if ac not in plan]
+    return errs
+
+
+def parse_built_by(issue, comments):
+    texts = [(issue or {}).get("body") or ""]
+    texts += [c.get("body") or "" for c in comments if (c.get("body") or "").lstrip().lower().startswith("### build plan")]
+    for t in texts:
+        m = BUILT_BY.search(t)
+        if m:
+            return m.group(1).strip(), m.group(2).strip()
+    return None
+
+
+def latest_qa_report(comments):
+    reports = [c for c in comments if (c.get("body") or "").lstrip().lower().startswith("### qa report")]
+    return reports[-1] if reports else None
+
+
+def real_text(s):
+    return bool(re.search(r"[A-Za-z0-9]", re.sub(r"[`<>.\-–—_*]|\.\.\.", "", s or "")))
+
+
+def parse_verdicts(body):
+    """AC -> (verdict, evidence) from table rows '| AC1 | PASS | evidence |' or lines 'AC1: PASS - evidence'."""
+    out = {}
+    for line in (body or "").splitlines():
+        if "|" in line and line.strip().startswith("|"):
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if len(cells) >= 2:
+                m = re.match(r"^\**(AC\s?\d+)\b", cells[0], re.I)
+                v = re.match(r"^\**(PASS|FAIL)\b", cells[1], re.I)
+                if m and v:
+                    out[norm_ac(m.group(1))] = (v.group(1).upper(), " ".join(cells[2:]))
+                    continue
+        m = AC_LINE.match(line)
+        if m:
+            rest = line[m.end():].strip()
+            v = re.match(r"^\**(PASS|FAIL)\b\**\s*[:\-–—|]?\s*(.*)$", rest, re.I)
+            if v:
+                out[norm_ac(m.group(1))] = (v.group(1).upper(), v.group(2))
+    return out
+
+
+def qa_summary(issue, comments):
+    """Facts about the QA report: dict with verdict (PASS/FAIL/MISSING), independent (True/False/None), errs."""
+    rep = latest_qa_report(comments)
+    if rep is None:
+        return {"verdict": "MISSING", "independent": None, "errs": ["issue has no '### QA report' comment"]}
+    body, errs = rep.get("body") or "", []
+    m = OVERALL.search(body)
+    verdict = m.group(1).upper() if m else "MISSING"
+    if verdict != "PASS":
+        errs.append("QA report has no 'Overall: PASS'" if verdict == "MISSING" else "QA report says 'Overall: FAIL'")
+    plan, _ = find_test_plan(issue, comments)
+    verdicts = parse_verdicts(body)
+    for ac in (list(plan) or list(verdicts)):
+        v = verdicts.get(ac)
+        if not v:
+            errs.append(f"QA report has no PASS/FAIL verdict for {ac}")
+        else:
+            if not real_text(v[1]):
+                errs.append(f"QA report has no evidence for {ac}")
+            if v[0] == "FAIL":
+                errs.append(f"QA report verdict for {ac} is FAIL")
+    if not plan and not verdicts:
+        errs.append("QA report has no per-criterion verdicts (| AC1 | PASS | evidence |)")
+    qa, built = QA_BY.search(body), parse_built_by(issue, comments)
+    independent = None
+    if not qa:
+        errs.append("QA report has no 'QA by: <thread> | <model>' line")
+    elif not built:
+        errs.append("no 'Built by: <thread> | <model>' line in the issue body or a Build plan comment, so independence cannot be checked")
+    else:
+        same_t = qa.group(1).strip().lower() == built[0].lower()
+        same_m = qa.group(2).strip().lower() == built[1].lower()
+        independent = not (same_t or same_m)
+        if same_t:
+            errs.append(f"QA thread '{built[0]}' is the build thread; QA must be a separate thread")
+        if same_m:
+            errs.append(f"QA model '{built[1]}' is the build model; QA must run on another model")
+    return {"verdict": verdict, "independent": independent, "errs": errs}
+
+
+def check_evidence(pr):
+    if evidence_ok((pr or {}).get("body") or ""):
+        return []
+    return ["PR body has no evidence block (a 'How it was verified' section with pasted run output)"]
+
+
+def check_ci(check_runs, skip=("stage-gates", "stage gates")):
+    bad = [r.get("name", "?") for r in check_runs
+           if r.get("conclusion") in ("failure", "timed_out", "cancelled", "action_required")
+           and not any(s in (r.get("name") or "").lower() for s in skip)]
+    return [f"check run failed on the head commit: {n}" for n in bad]
+
+
+def linked_issue_number(pr):
+    nums = sorted(set(CLOSE.findall((pr or {}).get("body") or "")), key=int)
+    return int(nums[0]) if nums else None
+
+
+def label_names(obj):
+    return {(l.get("name") if isinstance(l, dict) else l or "").lower() for l in (obj or {}).get("labels", [])}
+
+
+def waiver(ctx):
+    """Dict: present, by, valid (set by the repo owner), reason."""
+    pr, issue = ctx.get("pr") or {}, ctx.get("issue") or {}
+    if WAIVE_LABEL not in label_names(pr) | label_names(issue):
+        return {"present": False}
+    events = [e for e in ctx.get("events", []) if e.get("event") == "labeled"
+              and ((e.get("label") or {}).get("name") or "").lower() == WAIVE_LABEL]
+    events.sort(key=lambda e: e.get("created_at") or "")
+    by = ((events[-1].get("actor") or {}).get("login") if events else None)
+    owner = (ctx.get("repo_owner") or "").lower()
+    valid = bool(by) and by.lower() == owner
+    comments = [c for c in ctx.get("pr_comments", []) + ctx.get("comments", [])
+                if by and (c.get("user") or {}).get("login", "").lower() == by.lower()]
+    comments.sort(key=lambda c: c.get("created_at") or "")
+    reason = (comments[-1].get("body") or "").strip() if comments else ""
+    if not reason:
+        reason = f"no comment; label added by event on {events[-1].get('created_at')}" if events else "no label event found"
+    return {"present": True, "by": by or "unknown", "valid": valid, "reason": reason, "owner": ctx.get("repo_owner")}
+
+
+def evaluate(ctx):
+    """Return (results, waiver). results: list of (gate, status PASS|FAIL|WAIVED, [messages])."""
+    pr = ctx.get("pr") or {}
+    num = linked_issue_number(pr)
+    issue = ctx.get("issue") if num is not None else None
+    comments = ctx.get("comments", [])
+    qa = qa_summary(issue, comments) if issue is not None else {"errs": ["no linked issue, so no QA report"]}
+    raw = [("test-plan", check_test_plan(issue, comments)), ("evidence", check_evidence(pr)),
+           ("qa-report", qa["errs"]), ("ci", check_ci(ctx.get("check_runs", [])))]
+    w = waiver(ctx)
+    ok_waiver = w.get("present") and w.get("valid")
+    results = [(g, ("PASS" if not e else "WAIVED" if ok_waiver else "FAIL"), e) for g, e in raw]
+    return results, w
+
+
+def render(results, w):
+    lines = []
+    for g, status, errs in results:
+        lines.append(f"[{status}] {g}")
+        lines += [f"    - {e}" for e in errs]
+    if w.get("present"):
+        if w["valid"]:
+            lines.append(f"waiver: {WAIVE_LABEL} set by {w['by']} (repo owner), reason: {w['reason']}")
+        else:
+            lines.append(f"waiver ignored: {WAIVE_LABEL} was set by {w['by']}, not the repo owner {w.get('owner')}; reason given: {w['reason']}")
+    failed = [g for g, s, _ in results if s == "FAIL"]
+    lines.append("RESULT: FAIL (" + ", ".join(failed) + ")" if failed else "RESULT: PASS")
+    return "\n".join(lines)
+
+
+# ---- GitHub access (REST through `gh api`, token from GH_TOKEN) ----
+
+def gh_api(path):
+    r = subprocess.run(["gh", "api", path], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit(f"gh api {path} failed: {r.stderr.strip()}")
+    return json.loads(r.stdout)
+
+
+def gh_list(path, key=None):
+    out, page = [], 1
+    while True:
+        data = gh_api(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")
+        items = data.get(key, []) if key else data
+        out += items
+        if len(items) < 100:
+            return out
+        page += 1
+
+
+def fetch_pr_context(repo, pr_number, pr=None):
+    pr = pr or gh_api(f"repos/{repo}/pulls/{pr_number}")
+    ctx = {"repo_owner": repo.split("/")[0], "pr": pr}
+    num = linked_issue_number(pr)
+    ctx["issue"] = gh_api(f"repos/{repo}/issues/{num}") if num is not None else None
+    ctx["comments"] = gh_list(f"repos/{repo}/issues/{num}/comments") if num is not None else []
+    ctx["pr_comments"] = gh_list(f"repos/{repo}/issues/{pr['number']}/comments")
+    ctx["events"] = gh_list(f"repos/{repo}/issues/{pr['number']}/events")
+    if num is not None:
+        ctx["events"] += gh_list(f"repos/{repo}/issues/{num}/events")
+    sha = (pr.get("head") or {}).get("sha")
+    ctx["check_runs"] = gh_list(f"repos/{repo}/commits/{sha}/check-runs", "check_runs") if sha else []
+    return ctx
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--repo", help="OWNER/NAME")
+    ap.add_argument("--pr", type=int, help="pull request number")
+    ap.add_argument("--fixture", help="JSON file with the PR context (offline)")
+    a = ap.parse_args(argv)
+    if a.fixture:
+        with open(a.fixture) as f:
+            ctx = json.load(f)
+        if a.repo and not ctx.get("repo_owner"):
+            ctx["repo_owner"] = a.repo.split("/")[0]
+    elif a.repo and a.pr:
+        ctx = fetch_pr_context(a.repo, a.pr)
+    else:
+        ap.error("give --repo and --pr, or --fixture")
+    results, w = evaluate(ctx)
+    print(render(results, w))
+    return 1 if any(s == "FAIL" for _, s, _ in results) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
