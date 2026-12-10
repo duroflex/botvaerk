@@ -37,5 +37,19 @@ class NoPullRequestTargetTest(unittest.TestCase):
         self.assertEqual(run({"README.md": "x"}).status, Status.SKIP)
 
 
+class ThisRepo(unittest.TestCase):
+    def test_no_workflow_or_example_listens_on_pull_request_target(self):
+        import glob
+        import os
+        root = os.path.join(os.path.dirname(__file__), "..", "..")
+        files = glob.glob(os.path.join(root, ".github", "workflows", "*.y*ml")) + glob.glob(os.path.join(root, "examples", "*", "*.yml")) \
+            + glob.glob(os.path.join(root, "docs", "*", "*.yml*"))
+        self.assertTrue(files)
+        for f in files:
+            with open(f, encoding="utf-8") as fh:
+                from botvaerk_checks.checks.build_no_pull_request_target import TRIGGER, uncommented
+                self.assertIsNone(TRIGGER.search(uncommented(fh.read())), f)
+
+
 if __name__ == "__main__":
     unittest.main()
