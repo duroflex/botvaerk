@@ -11,6 +11,7 @@ Options (or env INPUT_BRANCH, INPUT_DISPATCH_WORKFLOWS, INPUT_MAX_PRS):
   --branch              the branch that moved (default $INPUT_BRANCH, then $GITHUB_REF_NAME)
   --dispatch-workflows  comma or newline separated workflow file names (need `on: workflow_dispatch`) run on every updated PR branch
   --mode                refresh (default; push to the base) or guard (a check finished on a PR head; reads --event-path)
+  --ignore-workflows    optional comma list of workflow names or file names whose red run does not draft a PR (red by design)
   --qa-gates            optional comma list of gate destinations that count as QA, e.g. validate→deliver; empty = QA gate not required
   --event-path          default $GITHUB_EVENT_PATH (guard mode)
   --max-prs             cap per run, default 20 (lowest PR numbers first, the rest is reported as skipped)
@@ -87,8 +88,11 @@ def to_draft(api, pr, reasons):
     n = pr["number"]
     if not pr.get("node_id"):
         raise RuntimeError(f"PR {n} has no node_id; cannot convert to draft")
-    api.request("POST", "/graphql", {"query": "mutation($id:ID!){convertPullRequestToDraft(input:{pullRequestId:$id})"
-                                              "{pullRequest{isDraft}}}", "variables": {"id": pr["node_id"]}})
+    resp = api.request("POST", "/graphql", {"query": "mutation($id:ID!){convertPullRequestToDraft(input:{pullRequestId:$id})"
+                                                     "{pullRequest{isDraft}}}", "variables": {"id": pr["node_id"]}})
+    if resp.get("errors") or not (((resp.get("data") or {}).get("convertPullRequestToDraft") or {}).get("pullRequest") or {}).get("isDraft"):
+        # GraphQL answers HTTP 200 with errors: never post "converted" when it was not
+        raise RuntimeError(f"convertPullRequestToDraft failed for PR {n}: {mb.code(resp.get('errors') or resp)}")
     body = ("This PR was converted to draft because it is not ready for review:\n"
             + "\n".join(f"- {r}" for r in reasons)
             + "\n\nOwner: merge the base branch into yours (a merge commit), fix the problem, wait for green, then mark "
@@ -163,11 +167,13 @@ def refresh_one(api, pr, base, cfg):
     return ("error" if problems else "updated"), problems or [f"merged {base} into the PR, checks dispatched on {new[:12]}"]
 
 
-def red_runs(api, pr):
+def red_runs(api, pr, cfg):
     runs = api.paged(f"/repos/{api.repo}/actions/runs?head_sha={q(pr['head']['sha'])}", "workflow_runs")
     scoped = mb.latest_runs(runs, api.repo, pr["number"], pr["head"].get("ref"), True)
+    ignore = set(cfg.get("ignore_workflows") or [])
     return [f"workflow run {mb.code(r.get('name') or r.get('path') or r.get('id'))} is {mb.code(r.get('conclusion'))}"
-            for r in scoped if r.get("status") == "completed" and r.get("conclusion") in RED]
+            for r in scoped if r.get("status") == "completed" and r.get("conclusion") in RED
+            and (r.get("name") or "") not in ignore and (r.get("path") or "").split("/")[-1] not in ignore]
 
 
 def pr_comments(api, pr):
@@ -192,7 +198,7 @@ def guard_one(api, pr, cfg):
             break
         cfg.get("sleep", time.sleep)(2)
         mergeable = api.get(f"/repos/{api.repo}/pulls/{pr['number']}").get("mergeable")
-    problems = red_runs(api, pr)
+    problems = red_runs(api, pr, cfg)
     problems += rmr.problems(False, mergeable, pr_comments(api, pr) if cfg["qa_gates"] else [], cfg["qa_gates"])
     if not problems:
         return "ok", []
@@ -246,6 +252,7 @@ def main(argv=None):
     ap.add_argument("--dispatch-workflows", default=env("INPUT_DISPATCH_WORKFLOWS", ""))
     ap.add_argument("--max-prs", default=env("INPUT_MAX_PRS") or str(DEFAULT_MAX))
     ap.add_argument("--mode", default=env("INPUT_MODE") or "refresh", choices=("refresh", "guard"))
+    ap.add_argument("--ignore-workflows", default=env("INPUT_IGNORE_WORKFLOWS", ""))
     ap.add_argument("--qa-gates", default=env("INPUT_QA_GATES", ""))
     ap.add_argument("--event-path", default=env("GITHUB_EVENT_PATH", ""))
     ap.add_argument("--dry-run", action="store_true")
@@ -262,7 +269,7 @@ def main(argv=None):
         print("error: max_prs must be a positive integer", file=sys.stderr)
         return 2
     cfg = {"dispatch_workflows": mb.split_list(a.dispatch_workflows), "max_prs": max_prs,
-           "qa_gates": mb.split_list(a.qa_gates)}
+           "qa_gates": mb.split_list(a.qa_gates), "ignore_workflows": mb.split_list(a.ignore_workflows)}
     try:
         api = mb.Api(token, repo, a.dry_run)
         if a.mode == "guard":

@@ -27,7 +27,7 @@ class FakeApi:
         self.update_errors = update_errors or {}
         self.lag, self.polls = lag, {}
         self.writes, self.runs, self.judge, self.old_runs = [], [], judge, {}
-        self.comments, self.drafted = {}, []
+        self.comments, self.drafted, self.graphql_error = {}, [], False
 
     def paged(self, path, key=None):
         if "/actions/runs?head_sha=" in path:
@@ -77,6 +77,9 @@ class FakeApi:
             n = int(body["variables"]["id"][3:])
             self.prs[n]["draft"] = True
             self.drafted.append(n)
+            if self.graphql_error:
+                return {"errors": [{"message": "Resource not accessible by integration"}]}
+            return {"data": {"convertPullRequestToDraft": {"pullRequest": {"isDraft": True}}}}
         if method == "DELETE":
             n = int(path.split("/issues/")[1].split("/")[0])
             self.prs[n]["labels"] = []
@@ -288,6 +291,38 @@ class Guard(unittest.TestCase):
         r = rf.guard(api, {"workflow_run": {"head_sha": "other"}}, {"qa_gates": []})[0]
         self.assertEqual(r["decision"], "skip")
 
+    def test_graphql_error_is_an_error_not_a_comment(self):  # GraphQL answers HTTP 200 with errors
+        api = self.api([wrun(1, "failure")])
+        api.graphql_error = True
+        r = self.judge_raw(api)
+        self.assertEqual(r["decision"], "error")
+        self.assertFalse([w for w in api.writes if w[1].endswith("/comments")])
+
+    def judge_raw(self, api):
+        return rf.guard(api, EVENT, {"qa_gates": [], "sleep": lambda s: None})[0]
+
+    def test_mergeable_unknown_polls_then_decides(self):
+        api = self.api([wrun(1)], pr=dict(make_pr(5), mergeable=None))
+        seq = iter([None, None, False])
+        orig = api.get
+
+        def get(path):
+            r = orig(path)
+            if path.endswith("/pulls/5"):
+                return dict(r, mergeable=next(seq))
+            return r
+        api.get = get
+        self.assertEqual(self.judge_raw(api)["decision"], "drafted")
+
+    def test_red_pull_request_run_is_not_hidden_by_green_dispatch_run(self):
+        api = self.api([wrun(1, "failure"), wrun(2, "success", event="workflow_dispatch")])
+        self.assertEqual(self.judge_raw(api)["decision"], "drafted")
+
+    def test_ignored_workflow_does_not_draft(self):
+        api = self.api([wrun(1, "failure", name="merge gate")])
+        r = rf.guard(api, EVENT, {"qa_gates": [], "ignore_workflows": ["merge gate"], "sleep": lambda s: None})[0]
+        self.assertEqual(r["decision"], "ok")
+
     def test_dry_run_drafts_nothing(self):
         api = self.api([wrun(1, "failure")])
         api.dry_run = True
@@ -319,7 +354,7 @@ class Main(unittest.TestCase):
         code, r = self.run_main([], {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO, "INPUT_BRANCH": "batch/x",
                                      "INPUT_DISPATCH_WORKFLOWS": "a.yml\nb.yml", "INPUT_MAX_PRS": "5"})
         self.assertEqual(code, 0)
-        self.assertEqual(r.call_args[0][1:], ("batch/x", {"dispatch_workflows": ["a.yml", "b.yml"], "max_prs": 5, "qa_gates": []}))
+        self.assertEqual(r.call_args[0][1:], ("batch/x", {"dispatch_workflows": ["a.yml", "b.yml"], "max_prs": 5, "qa_gates": [], "ignore_workflows": []}))
 
     def test_bad_max_and_missing_env_exit_2(self):
         base = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO, "GITHUB_REF_NAME": "main"}
