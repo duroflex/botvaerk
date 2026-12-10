@@ -66,6 +66,14 @@ class TrustBoundaryTest(unittest.TestCase):
         self.assertIn("error:", err)
         self.assertNotIn("Traceback", err)
 
+    def test_non_object_trusted_config_is_clean_error(self):
+        for bad in ("[1,2]", '"x"', '{"params": []}'):
+            write(os.path.join(self.trusted, ".botvaerk/config.json"), bad)
+            rc, out, err = self.run_cli("--trusted-root", self.trusted)
+            self.assertEqual(rc, 2, bad)
+            self.assertTrue(err.startswith("error: "), err)
+            self.assertNotIn("Traceback", err)
+
     def test_unknown_trusted_config_key_is_a_note_not_an_error(self):
         write(os.path.join(self.trusted, ".botvaerk/config.json"),
               json.dumps({"owner": "owner", "release_sources": [], "bogus": 1}))

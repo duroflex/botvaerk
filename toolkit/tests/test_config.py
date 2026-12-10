@@ -41,6 +41,18 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(Config().unknown_keys, [])
         self.assertEqual(Config({"owner": "x"}).unknown_keys, [])
 
+    def test_non_object_config_is_config_error(self):
+        for bad, name in (([1, 2], "list"), ("x", "str"), ([], "list"), (0, "int")):
+            with self.assertRaisesRegex(ConfigError, f"config must be a JSON object, got {name}"):
+                Config(bad)
+        self.assertEqual(Config(None).owner, "")
+
+    def test_non_object_params_and_waivers_are_config_errors(self):
+        with self.assertRaisesRegex(ConfigError, "params must be a JSON object, got list"):
+            Config({"params": [1]})
+        with self.assertRaisesRegex(ConfigError, "waivers must be a JSON object, got str"):
+            Config({"waivers": "x"})
+
     def test_profile_sections(self):
         p = Profile(PROFILE)
         self.assertEqual(p.bullets("Required headings"), ["Why", "What", "deep"])
