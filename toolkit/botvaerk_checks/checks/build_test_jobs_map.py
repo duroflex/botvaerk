@@ -1,10 +1,10 @@
-"""Each test level maps to CI jobs that ran and are green.
+"""Each test level maps to CI jobs that ran and are green (conclusion success; skipped or neutral does not count).
 
 Param test_jobs = {"<level>": ["<job name>", ...]} (default empty, so the check skips).
 """
 from ..api import Result, Status
 
-GREEN = {"success", "neutral", "skipped"}
+GREEN = {"success"}  # skipped is not green: a skipped test job proved nothing
 
 
 class TestJobsMap:

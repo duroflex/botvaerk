@@ -1,15 +1,17 @@
-"""Remote actions in changed workflow files are pinned to a full 40-hex commit SHA."""
+"""Remote actions in changed workflow files and local composite actions are pinned to a full 40-hex commit SHA."""
 import fnmatch
 import re
 
 from ..api import Result, Status
 
-USES = re.compile(r"^\s*(?:-\s*)?uses:\s*['\"]?([^\s'\"#]+)")
+USES = re.compile(r"""^\s*(?:-\s*)?(?:\{\s*(?:[^{}]*,\s*)?)?uses:\s*['"]?([^\s'"#,}]+)""")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 
 
 def is_workflow(path):
-    return fnmatch.fnmatchcase(path, ".github/workflows/*.yml") or fnmatch.fnmatchcase(path, ".github/workflows/*.yaml")
+    return any(fnmatch.fnmatchcase(path, g) for g in (
+        ".github/workflows/*.yml", ".github/workflows/*.yaml",
+        ".github/actions/*/action.yml", ".github/actions/*/action.yaml"))
 
 
 class ActionsPinned:
@@ -26,6 +28,7 @@ class ActionsPinned:
         for path in files:
             text = ctx.read(path)
             if text is None:
+                errs.append(f"{path} changed but cannot be read; make it readable so its actions can be checked")
                 continue
             for n, line in enumerate(text.splitlines(), 1):
                 m = USES.match(line)

@@ -2,7 +2,7 @@
 
 If a changed file references a download (param artifact_patterns, default huggingface.co,
 hf_hub_download, from_pretrained) the PR body needs 'Revision:' (40 hex), 'SHA-256:' (64 hex),
-a 'Mirror:' line and a link to the owner's yes.
+a 'Mirror:' line and a link to the owner's yes (a comment link containing #issuecomment-).
 """
 import re
 
@@ -12,7 +12,8 @@ PATTERNS = ["huggingface.co", "hf_hub_download", "from_pretrained"]
 REV = re.compile(r"^\W*Revision:\s*`?[0-9a-f]{40}`?\s*$", re.M | re.I)
 SHA = re.compile(r"^\W*SHA-256:\s*`?[0-9a-f]{64}`?\s*$", re.M | re.I)
 MIRROR = re.compile(r"^\W*Mirror:\s*\S+", re.M | re.I)
-OWNER_YES = re.compile(r"owner[- ]yes\b.*https?://\S+|https?://\S+.*owner[- ]yes\b", re.I)
+LINK = r"https?://\S*#issuecomment-\d+\S*"
+OWNER_YES = re.compile(rf"owner[- ]yes\b.*{LINK}|{LINK}.*owner[- ]yes\b", re.I)
 
 
 class SupplyChainPin:
@@ -39,7 +40,7 @@ class SupplyChainPin:
         if not MIRROR.search(body):
             errs.append("PR body needs a 'Mirror:' line naming where the artifact is mirrored")
         if not OWNER_YES.search(body):
-            errs.append("PR body needs an 'owner-yes' link to the owner's approval of this download")
+            errs.append("PR body needs an 'owner-yes' comment link (…#issuecomment-<id>) to the owner's approval of this download")
         return Result(self.id, Status.FAIL if errs else Status.PASS, tuple(errs), f"downloads in {hits}")
 
 

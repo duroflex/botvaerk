@@ -34,3 +34,10 @@ class TestJobsMapTest(unittest.TestCase):
         r = run([cr("unit-tests")], jobs=None)
         self.assertEqual(r.status, Status.SKIP)
         self.assertTrue(r.findings[0])
+
+
+class SkippedNotGreenTest(unittest.TestCase):
+    def test_skipped_job_fails(self):
+        r = run([cr("unit-tests"), cr("e2e", "skipped")])
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("e2e", r.findings[0])

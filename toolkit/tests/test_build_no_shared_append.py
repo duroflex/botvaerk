@@ -6,9 +6,10 @@ from botvaerk_checks.context.fixture import FixtureContext
 
 
 def run(changed, labels=(), params=None):
-    d = {"changed_files": changed, "pr": {"labels": list(labels)}}
+    ev = [{"label": l.get("name") if isinstance(l, dict) else l, "actor": "dad", "action": "labeled"} for l in labels]
+    d = {"changed_files": changed, "pr": {"labels": list(labels)}, "label_events": ev, "config": {"owner": "dad"}}
     if params:
-        d["config"] = {"params": {"build.no-shared-append": params}}
+        d["config"]["params"] = {"build.no-shared-append": params}
     return NoSharedAppend().run(FixtureContext(d))
 
 
@@ -29,3 +30,25 @@ class NoSharedAppendTest(unittest.TestCase):
 
     def test_fail_custom_param(self):
         self.assertEqual(run(["docs/log.md"], params={"shared_files": ["docs/log.md"]}).status, Status.FAIL)
+
+
+def run_events(events, labels=("changelog-edit",), owner="dad"):
+    d = {"changed_files": ["CHANGELOG.md"], "pr": {"labels": list(labels)}, "label_events": events,
+         "config": {"owner": owner}}
+    return NoSharedAppend().run(FixtureContext(d))
+
+
+class OwnerLabelTest(unittest.TestCase):
+    def test_owner_label_bypasses(self):
+        self.assertEqual(run_events([{"label": "changelog-edit", "actor": "dad", "action": "labeled"}]).status, Status.PASS)
+
+    def test_label_without_event_does_not_bypass(self):
+        self.assertEqual(run_events([]).status, Status.FAIL)
+
+    def test_non_owner_label_does_not_bypass(self):
+        self.assertEqual(run_events([{"label": "changelog-edit", "actor": "bot", "action": "labeled"}]).status, Status.FAIL)
+
+    def test_unlabeled_by_owner_does_not_bypass(self):
+        ev = [{"label": "changelog-edit", "actor": "dad", "action": "labeled"},
+              {"label": "changelog-edit", "actor": "dad", "action": "unlabeled"}]
+        self.assertEqual(run_events(ev).status, Status.FAIL)

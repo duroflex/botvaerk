@@ -30,7 +30,7 @@ class A11y:
             return Result(self.id, Status.FAIL, (f"UI files changed but {path} is missing; run the accessibility scan and commit the report",), f"{len(ui)} UI files")
         try:
             violations = json.loads(text)["violations"]
-            bad = [v for v in violations if v.get("impact") in BAD]
+            bad = [v for v in violations if str(v.get("impact")).strip().lower() in BAD]
         except (ValueError, KeyError, TypeError, AttributeError):
             return Result(self.id, Status.FAIL, (f"{path} is not valid JSON of the form {{\"violations\": [...]}}",), path)
         if bad:

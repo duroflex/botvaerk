@@ -30,3 +30,9 @@ class A11yTest(unittest.TestCase):
         r = run(["src/a.py"])
         self.assertEqual(r.status, Status.SKIP)
         self.assertTrue(r.findings[0])
+
+
+class ImpactCaseTest(unittest.TestCase):
+    def test_fail_mixed_case_impact(self):
+        self.assertEqual(run(["a.html"], {"violations": [{"impact": "Critical"}]}).status, Status.FAIL)
+        self.assertEqual(run(["a.html"], {"violations": [{"impact": "SERIOUS"}]}).status, Status.FAIL)

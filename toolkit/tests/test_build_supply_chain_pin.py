@@ -29,3 +29,9 @@ class SupplyChainPinTest(unittest.TestCase):
         r = run("", src="print('hi')")
         self.assertEqual(r.status, Status.SKIP)
         self.assertTrue(r.findings[0])
+
+
+class OwnerYesLinkTest(unittest.TestCase):
+    def test_plain_url_is_not_a_comment_link(self):
+        body = GOOD.replace("https://github.com/o/r/issues/1#issuecomment-2", "https://example.com")
+        self.assertEqual(run(body).status, Status.FAIL)

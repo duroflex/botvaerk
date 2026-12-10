@@ -29,3 +29,27 @@ class ActionsPinnedTest(unittest.TestCase):
         r = run("x", changed=["README.md"])
         self.assertEqual(r.status, Status.SKIP)
         self.assertTrue(r.findings[0])
+
+
+class ActionsPinnedRegressionTest(unittest.TestCase):
+    def test_unreadable_changed_workflow_fails(self):
+        r = ActionsPinned().run(FixtureContext({"changed_files": [WF], "files": {}}))
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn(WF, r.findings[0])
+
+    def test_composite_action_checked(self):
+        p = ".github/actions/x/action.yml"
+        ctx = FixtureContext({"changed_files": [p], "files": {p: "runs:\n  steps:\n    - uses: actions/checkout@v4\n"}})
+        r = ActionsPinned().run(ctx)
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn(f"{p}:3", r.findings[0])
+
+    def test_composite_action_yaml_ext(self):
+        p = ".github/actions/x/action.yaml"
+        ctx = FixtureContext({"changed_files": [p], "files": {p: f"- uses: actions/checkout@{SHA}\n"}})
+        self.assertEqual(ActionsPinned().run(ctx).status, Status.PASS)
+
+    def test_flow_style_uses(self):
+        self.assertEqual(run("steps:\n  - {uses: actions/checkout@v4}\n").status, Status.FAIL)
+        self.assertEqual(run("steps:\n  - {name: x, uses: actions/checkout@v4}\n").status, Status.FAIL)
+        self.assertEqual(run(f"steps:\n  - {{uses: actions/checkout@{SHA}}}\n").status, Status.PASS)
