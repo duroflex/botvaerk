@@ -1,0 +1,30 @@
+# Example caller, saved in a project as .github/workflows/merge-bot.yml.
+# Pin BOTH the workflow ref and toolkit_ref to the same botvaerk tag or commit SHA (botvaerk has no pins of its own).
+# workflow_run and pull_request-labeled events of the default branch's copy run this file, so a PR cannot edit it
+# and be judged by its own version.
+name: merge bot
+
+on:
+  workflow_run:
+    workflows: ["repo checks", "changelog fragments"]   # the PR-check workflows
+    types: [completed]
+  pull_request:
+    types: [labeled]
+
+permissions: {}
+
+jobs:
+  merge:
+    if: github.event_name == 'workflow_run' || github.event.label.name == 'merge:ready'
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    uses: duroflex/botvaerk/.github/workflows/merge-bot.yml@<pinned-sha-or-tag>
+    with:
+      toolkit_ref: <same-pinned-sha-or-tag>
+      target_branches: batch/*
+      required_checks: |
+        repo checks
+        changelog fragments
+      post_merge_workflow: batch.yml
