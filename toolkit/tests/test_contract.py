@@ -12,6 +12,12 @@ def no_network(*a, **k):
     raise AssertionError("network access attempted")
 
 
+def _instance_attrs(cls):
+    import inspect
+    import re
+    src = inspect.getsource(cls.__init__) if "__init__" in vars(cls) else ""
+    return set(re.findall(r"self\.(\w+)\s*=", src))
+
 def owner_problem(check):
     owner = getattr(check, "owner", None)
     if not owner:
@@ -42,6 +48,18 @@ class ContractTest(unittest.TestCase):
                     self.assertIn(r.status, (Status.PASS, Status.FAIL, Status.SKIP))
                     if r.status is Status.SKIP:
                         self.assertTrue(any(f.strip() for f in r.findings))
+
+    def test_contexts_share_attribute_names(self):
+        from typing import get_type_hints
+
+        from botvaerk_checks.api import Context
+        from botvaerk_checks.context.github import GitHubContext
+        from botvaerk_checks.context.local import LocalContext
+        facets = set(get_type_hints(Context)) | {"read"}
+        for cls in (FixtureContext, LocalContext, GitHubContext):
+            with self.subTest(context=cls.__name__):
+                for name in facets:
+                    self.assertTrue(hasattr(cls, name) or name in _instance_attrs(cls), f"{cls.__name__} lacks {name}")
 
     def test_every_builtin_check_has_a_test_file(self):
         here = os.path.dirname(os.path.abspath(__file__))
