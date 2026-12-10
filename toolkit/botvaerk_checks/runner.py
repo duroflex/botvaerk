@@ -53,18 +53,28 @@ def discover(project_dir=".botvaerk/checks"):
     return [found[k] for k in sorted(found)]
 
 
+def _fail(check_id, finding, evidence=""):
+    return Result(check_id, Status.FAIL, (finding,), evidence)
+
+
 def run_check(check, ctx):
-    reason, notes = waivers.find(check.id, ctx.config, getattr(ctx, "label_events", []))
+    reason, notes = waivers.find(check.id, ctx.config, ctx.label_events, ctx.labels)
     if reason:
-        return Result(check.id, Status.WAIVED, (), f"waived: {reason}")
+        return Result(check.id, Status.WAIVED, (), "; ".join([f"waived: {reason}", *notes]))
     try:
         r = check.run(ctx)
         if not isinstance(r, Result):
-            raise TypeError(f"returned {type(r).__name__}, not Result")
-        if r.status is Status.SKIP and not any(f.strip() for f in r.findings):
+            r = _fail(check.id, f"check crashed: returned {type(r).__name__}, not Result")
+        elif r.check_id != check.id:
+            r = _fail(check.id, f"check returned a Result for '{r.check_id}', not '{check.id}'", r.evidence)
+        elif not isinstance(r.status, Status):
+            r = _fail(check.id, f"check returned status {r.status!r}, not a Status", r.evidence)
+        elif r.status is Status.SKIP and not any(f.strip() for f in r.findings):
             r = Result(r.check_id, Status.FAIL, ("check skipped without a reason",), r.evidence)
-    except Exception as e:  # a crashing check must fail the run, never pass it
-        r = Result(check.id, Status.FAIL, (f"check crashed: {type(e).__name__}: {e}",))
+    except KeyboardInterrupt:
+        raise
+    except BaseException as e:  # a crashing check (even SystemExit) must fail the run, never pass it
+        r = _fail(check.id, f"check crashed: {type(e).__name__}: {e}")
     if notes:
         r = dataclasses.replace(r, evidence="; ".join(filter(None, [r.evidence, *notes])))
     return r
