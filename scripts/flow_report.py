@@ -12,11 +12,10 @@ created on or after), FLOW_REPORT_CLOSE_MIN_STAGE (default deliver), STAGE_BOT_O
 """
 import argparse
 import datetime
+import json
 import os
 import re
 import sys
-
-import json
 import urllib.error
 import urllib.request
 
@@ -26,6 +25,9 @@ VERDICT = re.compile(r"^Verdict:\s*(PASS|CONCERNS|FAIL|WAIVED)\b", re.M)
 STUB_MARK = "<!-- botvaerk:gate-stub:validate -->"
 META_MARK = "<!-- botvaerk:metadata-flag -->"
 GUARD_MARK = "<!-- botvaerk:close-guard -->"
+FENCE = re.compile(r"```.*?```|~~~.*?~~~", re.S)
+HEADER = re.compile(r"^### Gate:\s*([A-Za-z]+)\s*(?:→|->)\s*([A-Za-z]+)", re.M)
+BOT_LOGIN = "github-actions[bot]"
 
 
 def stage_of(issue):
@@ -49,7 +51,7 @@ class Api:
                 raw = r.read()
                 return json.loads(raw) if raw else None
         except urllib.error.HTTPError as e:
-            if e.code == 422 and method == "POST":
+            if e.code == 422 and method == "POST" and path == "labels":
                 return None  # already exists (labels)
             raise
 
@@ -78,7 +80,10 @@ class Api:
         if self.dry_run:
             print("DRY-RUN GRAPHQL pinIssue", file=sys.stderr)
             return None
-        return self._call("POST", f"{self.base}/graphql", {"query": query, "variables": variables or {}})
+        res = self._call("POST", f"{self.base}/graphql", {"query": query, "variables": variables or {}})
+        if res and res.get("errors"):
+            raise RuntimeError(str(res["errors"])[:200])
+        return res
 
 ISSUE_MARK = "<!-- botvaerk:flow-report-issue -->"
 TITLE = "Flow report (weekly, by the flow-report workflow)"
@@ -87,36 +92,56 @@ LIST_CAP = 10
 
 def has(pattern, texts):
     rx = re.compile(pattern, re.I | re.M)
-    return any(rx.search(t) for t in texts)
+    return any(rx.search(FENCE.sub("", t)) for t in texts)
 
 
-def real_gates(comments, owners):
-    """Gate comments that count: not bot stubs; WAIVED only from an owner."""
+def gate_events(comments, owners):
+    """Real gate comments in order as (to_stage, verdict). Skips bot stubs, code fences, and WAIVED not by an owner."""
     out = []
     for c in comments:
-        b = c.get("body") or ""
-        if any(m in b for m in (STUB_MARK, META_MARK, GUARD_MARK)) or "### Gate:" not in b:
+        raw = c.get("body") or ""
+        if any(m in raw for m in (STUB_MARK, META_MARK, GUARD_MARK)):
             continue
-        m = VERDICT.search(b)
-        if m and (m.group(1) != "WAIVED" or (c.get("user") or {}).get("login") in owners):
-            out.append(m.group(1))
+        body = FENCE.sub("", raw)
+        h, v = HEADER.search(body), VERDICT.search(body)
+        if not (h and v) or h.group(2).lower() not in STAGES:
+            continue
+        if v.group(1) == "WAIVED" and (c.get("user") or {}).get("login") not in owners:
+            continue
+        out.append((h.group(2).lower(), v.group(1)))
     return out
+
+
+def passed(gates, to_stage):
+    """Some gate into to_stage (or later) passed, and the latest gate overall is not a FAIL."""
+    ok = any(v in ("PASS", "WAIVED") and STAGES.index(t) >= STAGES.index(to_stage) for t, v in gates)
+    return ok and gates[-1][1] != "FAIL"
+
+
+def close_ok(gates, min_stage):
+    """The latest gate passed and lets the issue reach at least min_stage."""
+    return bool(gates) and gates[-1][1] in ("PASS", "WAIVED") and STAGES.index(gates[-1][0]) >= STAGES.index(min_stage)
+
+
+def heading(name):
+    """A heading or a line that starts with the name; a passing mention does not count."""
+    return rf"^\s*(?:#{{1,6}}\s*|[-*]\s*)?\**{name}\**\s*[:\n]|^\s*#{{1,6}}\s*{name}\b"
 
 
 # (role, what was skipped, first stage it applies from, predicate(issue, texts, gates, ctx) -> True if DONE)
 CHECKS = [
-    ("Discovery", "Problem & Premise Brief", "ready", lambda i, t, g, c: has(r"premise brief|problem\s*(&|and)\s*premise", t)),
-    ("Spec", "spec", "build", lambda i, t, g, c: has(r"^#{1,4}\s*spec\b|^spec:", t)),
-    ("Spec", "acceptance criteria", "build", lambda i, t, g, c: has(r"acceptance criteria|^\s*[-*]?\s*AC\d+\b", t)),
-    ("Test plan", "test plan", "build", lambda i, t, g, c: has(r"test plan", t)),
-    ("Gate owner", "Ready gate comment", "build", lambda i, t, g, c: bool(g)),
-    ("Reviewer", "self-check stamp", "validate", lambda i, t, g, c: has(r"self-?check", t)),
-    ("QA", "QA report (QA by:)", "validate", lambda i, t, g, c: has(r"QA report|^\s*QA by:", t)),
-    ("QA", "Validate gate verdict", "validate", lambda i, t, g, c: any(v in ("PASS", "WAIVED") for v in g)),
-    ("Flow manager", "closed below minimum stage without PASS/WAIVED gate", "new",
+    ("Discovery", "Problem & Premise Brief", "ready", lambda i, t, g, c: has(heading("(?:problem\\s*(?:&|and)\\s*premise brief|premise brief)"), t)),
+    ("Spec", "spec", "build", lambda i, t, g, c: has(heading("spec"), t)),
+    ("Spec", "acceptance criteria", "build", lambda i, t, g, c: has(heading("acceptance criteria") + r"|^\s*[-*]?\s*AC\d+\b", t)),
+    ("Test plan", "test plan", "build", lambda i, t, g, c: has(heading("test plan"), t)),
+    ("Gate owner", "gate into Build (PASS or owner WAIVED)", "build", lambda i, t, g, c: passed(g, "build")),
+    ("Reviewer", "`Self-check:` stamp", "validate", lambda i, t, g, c: has(r"^\s*self-?check:", t)),
+    ("QA", "QA report (`QA by:` line)", "validate", lambda i, t, g, c: has(r"^\s*QA by:", t)),
+    ("QA", "gate into Validate (PASS or owner WAIVED)", "validate", lambda i, t, g, c: passed(g, "validate")),
+    ("Flow manager", "closed below minimum stage without a passing latest gate", "new",
      lambda i, t, g, c: not (i["state"] == "closed" and i.get("state_reason") not in ("not_planned", "duplicate")
                               and not (stage_of(i) and STAGES.index(stage_of(i)) >= STAGES.index(c["min_stage"]))
-                              and not any(v in ("PASS", "WAIVED") for v in g))),
+                              and not close_ok(g, c["min_stage"]) and i["number"] not in c["waived"])),
     ("Flow manager", "stage label", "new", lambda i, t, g, c: stage_of(i) is not None),
     ("Metadata", "GitHub Type", "new", lambda i, t, g, c: bool(i.get("type"))),
     ("Metadata", "area: label", "new", lambda i, t, g, c: any(l["name"].startswith("area:") for l in i["labels"])),
@@ -125,17 +150,19 @@ CHECKS = [
 
 
 def applies(issue, from_stage):
-    """Issue is at or past from_stage; closed issues count as past build (they were worked on)."""
-    st = stage_of(issue)
+    """Issue is at or past from_stage. Issues closed as done count as due up to Validate: they were worked on,
+    whatever their label says (that is the gap this report exists to show)."""
     if from_stage == "new":
         return True
-    if st is None:
-        return issue["state"] == "closed"
-    return STAGES.index(st) >= STAGES.index(from_stage)
+    if issue["state"] == "closed" and issue.get("state_reason") not in ("not_planned", "duplicate") \
+            and STAGES.index(from_stage) <= STAGES.index("validate"):
+        return True
+    st = stage_of(issue)
+    return st is not None and STAGES.index(st) >= STAGES.index(from_stage)
 
 
-def analyse(issues, comments_by_issue, owners, min_stage="deliver"):
-    ctx = {"min_stage": min_stage}
+def analyse(issues, comments_by_issue, owners, min_stage="deliver", waived=()):
+    ctx = {"min_stage": min_stage, "waived": set(waived)}
     rows = []
     for role, what, frm, done in CHECKS:
         pool, skipped = 0, []
@@ -146,7 +173,7 @@ def analyse(issues, comments_by_issue, owners, min_stage="deliver"):
             texts = [i.get("body") or ""] + [c.get("body") or "" for c in cs
                                               if not any(m in (c.get("body") or "") for m in (STUB_MARK, META_MARK, GUARD_MARK))]
             pool += 1
-            if not done(i, texts, real_gates(cs, owners), ctx):
+            if not done(i, texts, gate_events(cs, owners), ctx):
                 skipped.append(i["number"])
         rows.append({"role": role, "what": what, "of": pool, "skipped": skipped})
     return rows
@@ -183,8 +210,14 @@ def render(rows, issues, today):
     return "\n".join(lines)
 
 
+def waiver_by_owner(events, owners):
+    """The latest gate:waived label event is a `labeled` by an owner."""
+    last = [e for e in events if (e.get("label") or {}).get("name") == "gate:waived" and e.get("event") in ("labeled", "unlabeled")]
+    return bool(last) and last[-1]["event"] == "labeled" and (last[-1].get("actor") or {}).get("login") in owners
+
+
 def find_report_issue(api):
-    for i in api.paginate("issues?state=open&labels=flow-report"):
+    for i in api.paginate("issues?state=all&labels=flow-report"):
         if ISSUE_MARK in (i.get("body") or "") and "pull_request" not in i:
             return i
     return None
@@ -192,6 +225,8 @@ def find_report_issue(api):
 
 def post(api, body, week):
     issue = find_report_issue(api)
+    if issue is not None and issue.get("state") == "closed":
+        api.patch(f"issues/{issue['number']}", {"state": "open"})
     if issue is None:
         api.post("labels", {"name": "flow-report", "color": "c5def5"})
         issue = api.post("issues", {"title": TITLE, "labels": ["flow-report"],
@@ -205,7 +240,7 @@ def post(api, body, week):
             return None
     n = issue["number"]
     for c in api.paginate(f"issues/{n}/comments"):
-        if f"botvaerk:flow-report week={week} " in (c.get("body") or ""):
+        if f"botvaerk:flow-report week={week} " in (c.get("body") or "") and (c.get("user") or {}).get("login") == BOT_LOGIN:
             api.patch(f"issues/comments/{c['id']}", {"body": body})
             return n
     api.post(f"issues/{n}/comments", {"body": body})
@@ -233,7 +268,9 @@ def main(argv=None):
     by = {}
     for c in api.paginate("issues/comments"):
         by.setdefault(int(c["issue_url"].rsplit("/", 1)[1]), []).append(c)
-    rows = analyse(issues, by, owners, min_stage)
+    waived = {i["number"] for i in issues if i["state"] == "closed" and any(l["name"] == "gate:waived" for l in i["labels"])
+              and waiver_by_owner(api.paginate(f"issues/{i['number']}/events"), owners)}
+    rows = analyse(issues, by, owners, min_stage, waived)
     today = datetime.datetime.now(datetime.timezone.utc).date()
     body = render(rows, issues, today)
     if a.show or a.dry_run:

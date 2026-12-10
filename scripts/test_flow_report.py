@@ -28,41 +28,72 @@ def skipped(rows, role, what):
 class Analyse(unittest.TestCase):
     def test_per_role_skips(self):
         good = issue(1, ["stage:validate", "area:x"], body="## Problem & Premise Brief\n## Spec\nAcceptance criteria\n## Test plan")
+        mention = issue(3, ["stage:validate", "area:x"], body="TODO: write the test plan and a QA report, run self-check later")
         bad = issue(2, ["stage:build"], type_=None, assignees=(), body="just an idea")
-        cs = {1: [c("self-check: done"), c("QA by: thread B\nQA report", "qa"),
+        cs = {1: [c("Self-check: done"), c("QA by: thread B\nQA report", "qa"),
                   c("### Gate: Build → Validate  (#1)\nVerdict: PASS\n", "qa")]}
-        rows = fr.analyse([good, bad], cs, OWNERS)
-        self.assertEqual(skipped(rows, "Discovery", "Problem & Premise Brief"), ([2], 2))
-        self.assertEqual(skipped(rows, "Spec", "spec"), ([2], 2))
-        self.assertEqual(skipped(rows, "Test plan", "test plan"), ([2], 2))
-        self.assertEqual(skipped(rows, "Gate owner", "Ready gate comment"), ([2], 2))
-        self.assertEqual(skipped(rows, "Reviewer", "self-check stamp"), ([], 1))
-        self.assertEqual(skipped(rows, "QA", "QA report (QA by:)"), ([], 1))
-        self.assertEqual(skipped(rows, "Metadata", "GitHub Type"), ([2], 2))
-        self.assertEqual(skipped(rows, "Metadata", "assignee"), ([2], 2))
-        self.assertEqual(skipped(rows, "Metadata", "area: label"), ([2], 2))
+        rows = fr.analyse([good, bad, mention], cs, OWNERS)
+        self.assertEqual(skipped(rows, "Discovery", "Problem & Premise Brief"), ([2, 3], 3))
+        self.assertEqual(skipped(rows, "Spec", "spec"), ([2, 3], 3))
+        self.assertEqual(skipped(rows, "Test plan", "test plan"), ([2, 3], 3))
+        self.assertEqual(skipped(rows, "Gate owner", "gate into Build (PASS or owner WAIVED)"), ([2, 3], 3))
+        self.assertEqual(skipped(rows, "Reviewer", "`Self-check:` stamp"), ([3], 2))
+        self.assertEqual(skipped(rows, "QA", "QA report (`QA by:` line)"), ([3], 2))
+        self.assertEqual(skipped(rows, "Metadata", "GitHub Type"), ([2], 3))
+        self.assertEqual(skipped(rows, "Metadata", "assignee"), ([2], 3))
+        self.assertEqual(skipped(rows, "Metadata", "area: label"), ([2], 3))
 
     def test_new_issues_not_counted_for_later_roles(self):
         rows = fr.analyse([issue(1, ["stage:new", "area:x"])], {}, OWNERS)
         self.assertEqual(skipped(rows, "Spec", "spec"), ([], 0))
-        self.assertEqual(skipped(rows, "QA", "QA report (QA by:)"), ([], 0))
+        self.assertEqual(skipped(rows, "QA", "QA report (`QA by:` line)"), ([], 0))
 
     def test_stub_and_waiver_rules(self):
         i = issue(1, ["stage:validate", "area:x"])
-        stub = c(fr.STUB_MARK + "\n### Gate: Build → Validate\nVerdict: PENDING (stub)\n", "bot")
+        stub = c(fr.STUB_MARK + "\n### Gate: Build → Validate\nVerdict: PASS\n", "bot")
         rows = fr.analyse([i], {1: [stub]}, OWNERS)
-        self.assertEqual(skipped(rows, "QA", "Validate gate verdict"), ([1], 1))
-        waived = c("### Gate: X → Y\nVerdict: WAIVED\n", "qa")
-        self.assertEqual(skipped(fr.analyse([i], {1: [waived]}, OWNERS), "QA", "Validate gate verdict"), ([1], 1))
+        self.assertEqual(skipped(rows, "QA", "gate into Validate (PASS or owner WAIVED)"), ([1], 1))
+        waived = c("### Gate: Build → Validate\nVerdict: WAIVED\n", "qa")
+        self.assertEqual(skipped(fr.analyse([i], {1: [waived]}, OWNERS), "QA", "gate into Validate (PASS or owner WAIVED)"), ([1], 1))
         waived["user"]["login"] = "dad"
-        self.assertEqual(skipped(fr.analyse([i], {1: [waived]}, OWNERS), "QA", "Validate gate verdict"), ([], 1))
+        self.assertEqual(skipped(fr.analyse([i], {1: [waived]}, OWNERS), "QA", "gate into Validate (PASS or owner WAIVED)"), ([], 1))
 
     def test_closed_below_min_stage(self):
         i = issue(1, ["stage:build", "area:x"], state="closed", reason="completed")
-        what = "closed below minimum stage without PASS/WAIVED gate"
+        what = "closed below minimum stage without a passing latest gate"
         self.assertEqual(skipped(fr.analyse([i], {}, OWNERS), "Flow manager", what), ([1], 1))
-        self.assertEqual(skipped(fr.analyse([i], {1: [c("### Gate: A → B\nVerdict: PASS\n")]}, OWNERS), "Flow manager", what), ([], 1))
+        self.assertEqual(skipped(fr.analyse([i], {1: [c("### Gate: Validate → Deliver\nVerdict: PASS\n")]}, OWNERS), "Flow manager", what), ([], 1))
         self.assertEqual(skipped(fr.analyse([i], {}, OWNERS, "build"), "Flow manager", what), ([], 1))
+
+
+class GateRules(unittest.TestCase):
+    def gates(self, *bodies, login="qa"):
+        return fr.gate_events([c(b, login) for b in bodies], OWNERS)
+
+    def test_earlier_gate_does_not_close(self):
+        g = self.gates("### Gate: Ready → Build\nVerdict: PASS\n")
+        self.assertFalse(fr.close_ok(g, "deliver"))
+        self.assertTrue(fr.passed(g, "build"))
+        self.assertFalse(fr.passed(g, "validate"))
+
+    def test_later_fail_cancels_pass(self):
+        g = self.gates("### Gate: Validate → Deliver\nVerdict: PASS\n", "### Gate: Validate → Deliver\nVerdict: FAIL\n")
+        self.assertFalse(fr.close_ok(g, "deliver"))
+        self.assertFalse(fr.passed(g, "validate"))
+
+    def test_fenced_gate_ignored(self):
+        self.assertEqual(self.gates("```\n### Gate: Validate → Deliver\nVerdict: PASS\n```"), [])
+
+    def test_waiver_label_latest_event(self):
+        ev = lambda *x: [{"event": e, "label": {"name": "gate:waived"}, "actor": {"login": a}} for e, a in x]
+        self.assertTrue(fr.waiver_by_owner(ev(("labeled", "dad")), OWNERS))
+        self.assertFalse(fr.waiver_by_owner(ev(("labeled", "dad"), ("unlabeled", "dad")), OWNERS))
+        self.assertFalse(fr.waiver_by_owner(ev(("labeled", "bot")), OWNERS))
+
+    def test_closed_build_issue_counts_for_qa(self):
+        i = issue(1, ["stage:build", "area:x"], state="closed", reason="completed")
+        rows = fr.analyse([i], {}, OWNERS)
+        self.assertEqual(skipped(rows, "QA", "QA report (`QA by:` line)"), ([1], 1))
 
 
 class Render(unittest.TestCase):
@@ -85,7 +116,7 @@ class FakeApi:
         self.issue, self.comments, self.writes = existing_issue, list(comments), []
 
     def paginate(self, path):
-        if path.startswith("issues?state=open&labels=flow-report"):
+        if path.startswith("issues?state=all&labels=flow-report"):
             return [self.issue] if self.issue else []
         return list(self.comments)
 
@@ -114,7 +145,7 @@ class Post(unittest.TestCase):
 
     def test_same_week_edits_not_duplicates(self):
         existing = {"number": 9, "body": fr.ISSUE_MARK, "node_id": "N"}
-        api = FakeApi(existing, [{"id": 5, "body": "<!-- botvaerk:flow-report week=2026-W50 -->\nold"}])
+        api = FakeApi(existing, [{"id": 5, "body": "<!-- botvaerk:flow-report week=2026-W50 -->\nold", "user": {"login": fr.BOT_LOGIN}}])
         fr.post(api, "new", "2026-W50")
         self.assertEqual(api.writes, [("PATCH", "issues/comments/5", {"body": "new"})])
 
@@ -123,6 +154,18 @@ class Post(unittest.TestCase):
         api = FakeApi(existing, [{"id": 5, "body": "<!-- botvaerk:flow-report week=2026-W49 -->\nold"}])
         fr.post(api, "new", "2026-W50")
         self.assertEqual(api.writes, [("POST", "issues/9/comments", {"body": "new"})])
+
+    def test_marker_in_user_comment_is_not_overwritten(self):
+        existing = {"number": 9, "body": fr.ISSUE_MARK}
+        api = FakeApi(existing, [{"id": 7, "body": "<!-- botvaerk:flow-report week=2026-W50 -->", "user": {"login": "mallory"}}])
+        fr.post(api, "new", "2026-W50")
+        self.assertEqual(api.writes, [("POST", "issues/9/comments", {"body": "new"})])
+
+    def test_closed_report_issue_is_reopened(self):
+        existing = {"number": 9, "body": fr.ISSUE_MARK, "state": "closed"}
+        api = FakeApi(existing)
+        fr.post(api, "new", "2026-W50")
+        self.assertEqual(api.writes[0], ("PATCH", "issues/9", {"state": "open"}))
 
     def test_pin_failure_is_not_fatal(self):
         api = FakeApi()
