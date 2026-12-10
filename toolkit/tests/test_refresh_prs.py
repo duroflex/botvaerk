@@ -238,9 +238,21 @@ class NotifyOwner(unittest.TestCase):
         self.assertIn("<!-- refresh-base:" + "b" * 40 + " -->", body)
         self.assertIn("merge", body)
         api.comments[5] = [{"body": body}]  # next push, same base tip: nothing new
+        api.prs[5]["labels"] = [{"name": "needs:base-merge"}]
         api.writes.clear()
         self.assertEqual(go(api, NOTIFY)[5]["decision"], "notified")
         self.assertEqual(api.writes, [])
+
+    def test_label_restored_when_marker_exists_and_label_removed(self):
+        api = FakeApi([make_pr(5)])
+        api.comments[5] = [{"body": "<!-- refresh-base:" + "b" * 40 + " --> x"}]
+        self.assertEqual(go(api, NOTIFY)[5]["decision"], "notified")
+        self.assertEqual([w[1].rsplit("/", 1)[1] for w in api.writes], ["labels"])
+
+    def test_up_to_date_with_label_clears_it(self):
+        api = FakeApi([make_pr(5, labels=["needs:base-merge"])], behind={5: 0})
+        self.assertEqual(go(api, NOTIFY)[5]["decision"], "up-to-date")
+        self.assertEqual([w[0] for w in api.writes], ["DELETE"])
 
     def test_up_to_date_sends_nothing_and_heals_nothing(self):
         api = FakeApi([make_pr(5)], behind={5: 0})

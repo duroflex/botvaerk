@@ -7,7 +7,7 @@ Why: a PR that merged into a base can turn another open PR red (PR 122 added a c
 A token merge or push starts no workflows, so the bot also dispatches the required workflows on each updated PR branch.
 
 Environment: GITHUB_TOKEN, GITHUB_REPOSITORY (owner/name).
-Options (or env INPUT_BRANCH, INPUT_DISPATCH_WORKFLOWS, INPUT_MAX_PRS):
+Options (or env INPUT_BRANCH, INPUT_DISPATCH_WORKFLOWS, INPUT_UPDATE_BRANCH, INPUT_MAX_PRS):
   --branch              the branch that moved (default $INPUT_BRANCH, then $GITHUB_REF_NAME)
   --dispatch-workflows  comma or newline separated workflow file names (need `on: workflow_dispatch`) run on every updated PR branch
   --update-branch       true: merge the base into the PR with update-branch and dispatch the workflows (bot commits
@@ -18,7 +18,7 @@ Default: the bot never pushes to a PR branch. A commit authored by github-action
 user with write access to approve them (GitHub, 2026-05-21), so the required checks stay pending until a person clicks. The
 owner of the PR (the agent that pushes it, whose pushes run checks normally) is told instead: one comment per base tip plus
 the label needs:base-merge. With --update-branch (input update_branch: true) the bot merges the base itself, as below.
-Per open PR whose base is the branch (same repo only, drafts and heads named `main` skipped; main-to-batch syncs stay with sync-batches):
+Per open PR whose base (the update-branch steps below are the opt-in mode) is the branch (same repo only, drafts and heads named `main` skipped; main-to-batch syncs stay with sync-batches):
   not behind the base        -> up-to-date (a workflow with no run on the head, e.g. after a cancelled refresh, is dispatched: redispatched)
   update-branch (merge commit, expected_head_sha) accepted -> updated, then the workflows are dispatched on the PR branch
   conflict, or a token may not write the base's workflow files -> conflict: label needs:base-merge + one comment; the
@@ -102,11 +102,13 @@ def notify_owner(api, pr, base, behind):
     """No push by the bot: ask the owner to merge the base. One comment per base tip, found by a marker."""
     n = pr["number"]
     tip = (api.get(f"/repos/{api.repo}/branches/{q(base)}").get("commit") or {}).get("sha", "")
+    if not tip:
+        raise RuntimeError(f"cannot read the tip of {base}")
     marker = f"<!-- refresh-base:{tip} -->"
-    if any(marker in (c.get("body") or "") for c in api.paged(f"/repos/{api.repo}/issues/{n}/comments")):
-        return "notified", ["owner already told about this base commit"]
     if not any(lb.get("name") == LABEL for lb in pr.get("labels") or []):
         api.request("POST", f"/repos/{api.repo}/issues/{n}/labels", {"labels": [LABEL]})
+    if any(marker in (c.get("body") or "") for c in api.paged(f"/repos/{api.repo}/issues/{n}/comments")):
+        return "notified", ["owner already told about this base commit"]
     body = (f"{marker}\n`{mb.code(base)}` moved to {tip[:12]} and this PR is {behind} commit(s) behind it. Owner: merge "
             f"`{mb.code(base)}` into this branch (a merge commit) and push; your push runs the checks against the new base. "
             f"The bot does not push to PR branches (its commits would wait for a person to approve the checks).{FOOTER}")
