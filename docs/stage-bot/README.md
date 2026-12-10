@@ -6,7 +6,7 @@ Files (not part of the plugin): `scripts/stage_bot.py`, `scripts/botvaerk_gh.py`
 
 ## What it does
 1. **Merged PR → Validate.** When a PR merges into the default branch, every issue it closes (`Closes #N`) gets `stage:validate` (other `stage:` labels removed) and one gate stub comment (`Verdict: PENDING`, the QA checklist from the `qa` skill). A stub is never a gate. An issue already at deliver or operate is left alone.
-2. **Closing below Deliver needs a gate.** When an issue closes below the minimum stage (default `deliver`), the bot reopens it and says why, unless it has a real gate comment (`### Gate:` with `Verdict: PASS`, or `WAIVED` written by an owner), an owner-set `gate:waived` label, or was closed as not planned or duplicate. This also reopens an issue GitHub closed on merge: it stays open in Validate until QA passes.
+2. **Closing below Deliver needs a gate.** When an issue closes below the minimum stage (default `deliver`), the bot reopens it and says why, unless the **latest** real gate comment (`### Gate: <From> → <To>`, `Verdict: PASS`, or `WAIVED` written by an owner) leads into the minimum stage or later (a Ready → Build PASS does not, and a later FAIL cancels an earlier PASS), or the issue still carries an owner-set `gate:waived` label, or it was closed as not planned or duplicate. Gate text inside code fences and the bot's own stubs never count. An issue with no `stage:` label is treated as below the minimum. This also reopens an issue GitHub closed on merge: it stays open in Validate until QA passes.
 3. **Metadata.** An issue without a GitHub Type, an `area:` label or an assignee gets one comment listing what is missing (edited in place, never repeated).
 
 ## Add it to a project
@@ -18,8 +18,12 @@ Files (not part of the plugin): `scripts/stage_bot.py`, `scripts/botvaerk_gh.py`
 ## Safety
 - Least privilege: `issues: write`, nothing else. No third-party action beyond checkout, no network except the GitHub API.
 - `pull_request_target` runs the default-branch copy of the script and never checks out PR code.
+- The bot recognises its markers only in comments written by the Actions bot (`STAGE_BOT_LOGIN`, default `github-actions[bot]`).
 - Input is untrusted: PR bodies are only parsed for issue numbers; comment text the bot writes contains no user content.
 
 ## Limits
+- A merge fires two events (PR merged, issue closed). The issue job does the same Validate move first when a merge closed the issue, so the order does not matter; two near-simultaneous runs could in rare cases post the stub twice.
+- `Closes #N` is read from the PR text, not from GitHub's own link list; text in quotes or code can match.
+- For an organisation repo set `STAGE_BOT_OWNERS` explicitly (the default is the repository owner's name, which is an org there).
 - It cannot tell whether a PASS gate comment is honest; the `self-check` and the reviewer still do that.
 - It acts after the event, so the reopen can lag a few seconds behind the close.

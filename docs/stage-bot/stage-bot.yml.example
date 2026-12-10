@@ -23,7 +23,6 @@ jobs:
     permissions:
       contents: read
       issues: write
-      pull-requests: read
     steps:
       - uses: actions/checkout@<full-commit-sha> # pin to a full commit SHA
         with:

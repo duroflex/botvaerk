@@ -32,7 +32,7 @@ class Fake:
         self.writes.append(("POST", path, data))
         n = int(path.split("/")[1]) if path.startswith("issues/") else None
         if path.endswith("/comments"):
-            self.comments.setdefault(n, []).append({"id": len(self.writes), "body": data["body"], "user": {"login": "bot"}})
+            self.comments.setdefault(n, []).append({"id": len(self.writes), "body": data["body"], "user": {"login": sb.BOT_LOGIN}})
         if path.endswith("/labels") and n:
             self.issues[n]["labels"] += [{"name": x} for x in data["labels"]]
 
@@ -62,8 +62,8 @@ def merged_pr(body, base="main"):
                                                   "base": {"ref": base}, "merge_commit_sha": "abc1234def"}}
 
 
-def gate(verdict, login="qa"):
-    return {"id": 99, "user": {"login": login}, "body": f"### Gate: Validate → Deliver  (#1)\nVerdict: {verdict}\n"}
+def gate(verdict, login="qa", frm="Validate", to="Deliver"):
+    return {"id": 99, "user": {"login": login}, "body": f"### Gate: {frm} → {to}  (#1)\nVerdict: {verdict}\n"}
 
 
 class MergedPr(unittest.TestCase):
@@ -76,11 +76,16 @@ class MergedPr(unittest.TestCase):
         stubs = [c for c in f.comments[5] if sb.STUB_MARK in c["body"]]
         self.assertEqual(len(stubs), 1)
         self.assertIn("Verdict: PENDING", stubs[0]["body"])
-        n_writes = len(f.writes)
+        n_writes = len([w for w in f.writes if w[1].startswith('issues/')])
         sb.handle(f, "pull_request", merged_pr("Closes #5"), OWNERS, "deliver", "main")
         self.assertEqual(len([c for c in f.comments[5] if sb.STUB_MARK in c["body"]]), 1)
         self.assertEqual(len(f.kinds("POST", "5/labels")), 1)
-        self.assertEqual(len(f.writes), n_writes)
+        self.assertEqual(len([w for w in f.writes if w[1].startswith('issues/')]), n_writes)
+
+    def test_removes_every_other_stage_label(self):
+        f = Fake([issue(5, ["stage:build", "stage:validate", "area:x"])])
+        sb.handle(f, "pull_request", merged_pr("Closes #5"), OWNERS, "deliver", "main")
+        self.assertEqual([l["name"] for l in f.issues[5]["labels"] if l["name"].startswith("stage:")], ["stage:validate"])
 
     def test_does_not_move_back_from_deliver(self):
         f = Fake([issue(5, ["stage:deliver", "area:x"])])
@@ -117,7 +122,7 @@ class CloseGuard(unittest.TestCase):
 
     def test_stub_is_not_a_gate(self):
         f = Fake([issue(1, ["stage:validate", "area:x"], state="closed", reason="completed")],
-                 {1: [{"id": 1, "user": {"login": "bot"}, "body": sb.gate_stub(1, 70, "abc1234")}]})
+                 {1: [{"id": 1, "user": {"login": sb.BOT_LOGIN}, "body": sb.gate_stub(1, 70, "abc1234")}]})
         self.assertEqual(self.closed(f), "open")
 
     def test_pass_gate_allows_close(self):
@@ -137,6 +142,38 @@ class CloseGuard(unittest.TestCase):
         f = Fake([issue(1, ["stage:build", "gate:waived", "area:x"], state="closed", reason="completed")], events=ev("dad"))
         self.assertEqual(self.closed(f), "closed")
 
+    def test_earlier_gate_does_not_close(self):
+        f = Fake([issue(1, ["stage:build", "area:x"], state="closed", reason="completed")],
+                 {1: [gate("PASS", "dad", "Ready", "Build")]})
+        self.assertEqual(self.closed(f), "open")
+
+    def test_later_fail_cancels_pass(self):
+        f = Fake([issue(1, ["stage:validate", "area:x"], state="closed", reason="completed")],
+                 {1: [gate("PASS"), gate("FAIL")]})
+        self.assertEqual(self.closed(f), "open")
+
+    def test_gate_inside_code_fence_ignored(self):
+        fenced = {"id": 3, "user": {"login": "qa"}, "body": "```\n### Gate: Validate → Deliver\nVerdict: PASS\n```"}
+        f = Fake([issue(1, ["stage:validate", "area:x"], state="closed", reason="completed")], {1: [fenced]})
+        self.assertEqual(self.closed(f), "open")
+
+    def test_waiver_label_removed_or_later_unlabeled(self):
+        ev = [{"event": "labeled", "label": {"name": "gate:waived"}, "actor": {"login": "dad"}},
+              {"event": "unlabeled", "label": {"name": "gate:waived"}, "actor": {"login": "dad"}}]
+        f = Fake([issue(1, ["stage:build", "area:x"], state="closed", reason="completed")], events={1: ev})
+        self.assertEqual(self.closed(f), "open")
+        f = Fake([issue(1, ["stage:build", "gate:waived", "area:x"], state="closed", reason="completed")], events={1: ev})
+        self.assertEqual(self.closed(f), "open")
+
+    def test_merge_race_closed_event_first(self):
+        # The issues.closed job runs before the PR job: a merge closed it (commit_id), so it goes to validate, not reopened.
+        ev = {1: [{"event": "closed", "commit_id": "abc1234def"}]}
+        f = Fake([issue(1, ["stage:build", "area:x"], state="closed", reason="completed")], events=ev)
+        sb.handle(f, "issues", {"action": "closed", "issue": {"number": 1}}, OWNERS, "validate")
+        self.assertEqual(f.issues[1]["state"], "closed")
+        self.assertIn("stage:validate", [l["name"] for l in f.issues[1]["labels"]])
+        self.assertEqual(len([c for c in f.comments[1] if sb.STUB_MARK in c["body"]]), 1)
+
     def test_not_planned_and_deliver_stay_closed(self):
         f = Fake([issue(1, ["stage:build", "area:x"], state="closed", reason="not_planned")])
         self.assertEqual(self.closed(f), "closed")
@@ -153,6 +190,24 @@ class CloseGuard(unittest.TestCase):
         self.assertEqual(f.issues[1]["state"], "closed")
 
 
+class Trust(unittest.TestCase):
+    def test_marker_pasted_by_user_is_ignored(self):
+        forged = {"id": 50, "user": {"login": "mallory"}, "body": sb.STUB_MARK + " and " + sb.META_MARK}
+        f = Fake([issue(5, ["stage:build"], type_=None)], {5: [forged]})
+        sb.handle(f, "pull_request", merged_pr("Closes #5"), OWNERS, "validate", "main")
+        self.assertEqual(len([c for c in f.comments[5] if c["user"]["login"] == sb.BOT_LOGIN and sb.STUB_MARK in c["body"]]), 1)
+        self.assertEqual(forged["body"], sb.STUB_MARK + " and " + sb.META_MARK)
+
+    def test_one_bad_issue_does_not_stop_the_others(self):
+        f = Fake([issue(7, ["stage:build", "area:x"])])  # #1 does not exist -> KeyError
+        failed = sb.handle(f, "pull_request", merged_pr("Closes #1\nCloses #7"), OWNERS, "deliver", "main")
+        self.assertEqual(failed, 1)
+        self.assertIn("stage:validate", [l["name"] for l in f.issues[7]["labels"]])
+
+    def test_issues_event_without_issue_is_ignored(self):
+        self.assertEqual(sb.handle(Fake([]), "issues", {"action": "closed"}, OWNERS, "deliver"), 0)
+
+
 class Metadata(unittest.TestCase):
     def test_missing_all(self):
         f = Fake([issue(1, [], type_=None, assignees=())])
@@ -165,6 +220,15 @@ class Metadata(unittest.TestCase):
         f = Fake([issue(1, ["area:x"])])
         sb.handle(f, "issues", {"action": "opened", "issue": {"number": 1}}, OWNERS, "deliver")
         self.assertEqual(f.writes, [])
+
+    def test_comment_says_resolved_when_complete(self):
+        f = Fake([issue(1, [], type_=None, assignees=())])
+        ev = {"action": "opened", "issue": {"number": 1}}
+        sb.handle(f, "issues", ev, OWNERS, "deliver")
+        f.issues[1].update(type={"name": "Task"}, assignees=[{"login": "dad"}], labels=[{"name": "area:x"}])
+        sb.handle(f, "issues", ev, OWNERS, "deliver")
+        self.assertEqual(len(f.comments[1]), 1)
+        self.assertIn("all set", f.comments[1][0]["body"])
 
     def test_comment_updated_in_place_not_duplicated(self):
         f = Fake([issue(1, [], type_=None, assignees=())])

@@ -27,8 +27,8 @@ class Api:
                 raw = r.read()
                 return json.loads(raw) if raw else None
         except urllib.error.HTTPError as e:
-            if e.code == 422 and method == "POST":
-                return None  # already exists (labels)
+            if e.code == 422 and method == "POST" and path == "labels":
+                return None  # label already exists
             raise
 
     def get(self, path):
