@@ -26,7 +26,7 @@ Create `botvaerk_checks/checks/<name>.py` (or `.botvaerk/checks/<name>.py` in a 
 
 Only the owner can waive, in two ways. A WAIVED result always shows the reason.
 
-- `.botvaerk/config.json`: `{"owner": "login", "waivers": {"<id or glob>": "<reason, issue #>"}, "params": {"<id>": {}}}`. Unknown top-level keys are an error.
+- `.botvaerk/config.json`: `{"owner": "login", "waivers": {"<id or glob>": "<reason, issue #>"}, "params": {"<id>": {}}}`. Unknown top-level keys are ignored, with a one-line `note:` on stderr.
 - Label `gate:waived` (all checks) or `gate:waived:<id>` set by the `owner` login (checked on the label event actor). Labels set by anyone else are ignored and noted in the evidence.
 
 ## Trust boundary

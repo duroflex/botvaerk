@@ -31,10 +31,15 @@ class ConfigTest(unittest.TestCase):
             c = Config.load(path)
         self.assertEqual((c.owner, c.params("a.b"), c.waiver("a.c"), c.waiver("z.c")), ("dad", {"n": 3}, "why", None))
 
-    def test_unknown_key_fails(self):
-        with self.assertRaises(ConfigError) as cm:
-            Config({"ownr": "x"})
-        self.assertIn("ownr", str(cm.exception))
+    def test_unknown_keys_are_ignored_and_listed(self):
+        c = Config({"zeta": 1, "release_sources": [], "owner": "dad", "params": {"a.b": {"n": 3}},
+                    "waivers": {"a.*": "why"}})
+        self.assertEqual(c.unknown_keys, ["release_sources", "zeta"])
+        self.assertEqual((c.owner, c.params("a.b"), c.waiver("a.c")), ("dad", {"n": 3}, "why"))
+
+    def test_no_unknown_keys_by_default(self):
+        self.assertEqual(Config().unknown_keys, [])
+        self.assertEqual(Config({"owner": "x"}).unknown_keys, [])
 
     def test_profile_sections(self):
         p = Profile(PROFILE)

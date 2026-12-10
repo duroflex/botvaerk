@@ -15,9 +15,7 @@ class ConfigError(ValueError):
 class Config:
     def __init__(self, data=None):
         data = data or {}
-        unknown = sorted(set(data) - KEYS)
-        if unknown:
-            raise ConfigError(f"unknown config key(s): {', '.join(unknown)}; allowed: {', '.join(sorted(KEYS))}")
+        self.unknown_keys = sorted(set(data) - KEYS)  # ignored; the runner notes them
         self.owner = data.get("owner", "")
         self._params = data.get("params", {})
         self._waivers = data.get("waivers", {})
