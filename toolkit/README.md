@@ -65,6 +65,7 @@ All six stages (`new ready build validate deliver operate`) must be declared; `u
 | `workflow-pin` | path, uses | the workflow has `uses: <uses>@<40-hex sha>` (block or flow style) and no `toolkit_ref`; all workflow-pin parts pin the same SHA |
 | `test-job` | workflow, job, level | the workflow defines that job id |
 | `required-status-check` | name | the default branch requires that status check |
+| `codeowners` | path, pattern, owner | the CODEOWNERS file at `path` has a non-comment line starting with `pattern` that lists `owner` (exact token, e.g. `@duroflex`); one part per protected pattern. Use it for `/.github/workflows/` and `/.botvaerk/`: workflow files come from the PR head (design 3a), so the owner must be code owner. GitHub enforces this only when code-owner review is required, which doctor cannot make true; turn that on in branch protection |
 
 `not_used` maps `"<kind>:<name>"` to a reason for a default part the project deliberately omits. Doctor accepts it and lists it in the report. Keys need a known part kind (or `inventory`) and must not also be declared in `parts`. A step in `data/inventory.json` needs a registered check, or an owner waiver in `config.json`, only for stages the manifest marks as used (and stage `any`). If `inventory.json` is missing from the toolkit, doctor FAILs ("inventory.json missing from the toolkit"), unless `not_used` has `"inventory:coverage"` with a non-empty reason; then it reports SKIP and shows that reason. Report ids are unique (a repeated part gets `#2`, ...).
 

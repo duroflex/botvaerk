@@ -26,6 +26,7 @@ FILES = {
     ".github/workflows/a.yml": f"jobs:\n  x:\n    uses: o/r/.github/workflows/w.yml@{SHA}\n",
     ".github/workflows/b.yml": f"jobs:\n  y:\n    uses: o/r/.github/workflows/w.yml@{SHA2} # v2\n",
     ".github/workflows/tag.yml": "jobs:\n  y:\n    uses: o/r/.github/workflows/w.yml@v1\n",
+    ".github/CODEOWNERS": "# comment\n/.github/workflows/ @duroflex @other  # trailing\n/.botvaerk/ @someone\n# /docs/ @duroflex\n",
     ".github/workflows/ci.yml": "jobs:\n  unit:\n    runs-on: x\n  e2e:\n    runs-on: x\n",
 }
 USES = "o/r/.github/workflows/w.yml"
@@ -39,12 +40,23 @@ def run(kind, part, root=None, **kw):
 class PartsTest(unittest.TestCase):
     def test_registry_discovers_all_kinds(self):
         self.assertEqual(set(parts_pkg.registry()), {"file", "profile-section", "skill", "check-module",
-                                                     "workflow-pin", "test-job", "required-status-check"})
+                                                     "workflow-pin", "test-job", "required-status-check", "codeowners"})
 
     def test_file(self):
         self.assertEqual(run("file", {"path": "docs/a.md"}), [])
         self.assertEqual(run("file", {"path": "docs"}), [])
         self.assertTrue(run("file", {"path": "docs/nope.md"}))
+
+    def test_codeowners(self):
+        ok = {"path": ".github/CODEOWNERS", "pattern": "/.github/workflows/", "owner": "@duroflex"}
+        self.assertEqual(run("codeowners", ok), [])
+        self.assertIn("missing", run("codeowners", {**ok, "path": "CODEOWNERS"})[0])
+        self.assertIn("no line", run("codeowners", {**ok, "pattern": "/nope/"})[0])
+        self.assertIn("not owned", run("codeowners", {**ok, "pattern": "/.botvaerk/"})[0])
+        self.assertIn("not owned", run("codeowners", {**ok, "owner": "@dur"})[0])
+        # commented-out line and trailing comment are ignored
+        self.assertIn("no line", run("codeowners", {**ok, "pattern": "/docs/"})[0])
+        self.assertIn("not owned", run("codeowners", {**ok, "owner": "@trailing"})[0])
 
     def test_profile_section(self):
         self.assertEqual(run("profile-section", {"title": "Filled"}), [])
