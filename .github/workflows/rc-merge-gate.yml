@@ -1,0 +1,112 @@
+# Reusable merge gate of the RC flow (toolkit/docs/rc-flow.md). Callers use it as the required check of the merge bot.
+# It enforces at merge time:
+#   1. the engine's `build.base-allowed` (claude/* -> batch/* -> rc/* -> main), with the rules read from the BASE branch
+#      (--trusted-root = config of a checkout of the PR's base commit; a PR cannot loosen its own rules). Fail closed.
+#   2. batch/<issue>-* -> rc/*: the outcome issue's sub-issues are re-read through the API; all must be closed.
+#   3. claude/* -> batch/* (input require_qa, default on): an independent QA report comment.
+# Trust: the caller triggers it on `pull_request` (never pull_request_target); this job only reads, takes the config
+# from the BASE commit and the scripts from the toolkit ref the caller pins. Callers pin this file and toolkit_ref
+# to the same commit SHA. The job is named `merge-gate`; in a caller it is reported as `<caller job id> / merge-gate`,
+# and that exact string is what the merge bot lists in required_checks.
+# Dispatch: PRs the bot opens itself get no pull_request run, so cut/sync dispatch the CALLER workflow (workflow_dispatch,
+# input `pr`) on the PR's head branch. Then there is no pull_request event, so the first step reads the PR through the
+# API and refuses a stale dispatch (head sha != this run's sha) or a PR that is not open.
+name: rc merge gate
+
+on:
+  workflow_call:
+    inputs:
+      pr:
+        description: Number of the PR to judge, digits only (the caller passes inputs.pr || github.event.pull_request.number).
+        type: string
+        required: true
+      toolkit_ref:
+        description: Ref (commit SHA) of duroflex/botvaerk to take the scripts from. Same ref the caller pins this workflow at.
+        type: string
+        required: true
+      drop_config_keys:
+        description: Space separated top-level keys of .botvaerk/config.json that the engine's strict loader does not know (project-only keys); they are left out of the copy the engine reads.
+        type: string
+        required: false
+        default: ""
+      require_qa:
+        description: Require an independent QA report comment (### QA report, Verdict PASS, other model than Built by) on claude/* -> batch/* PRs.
+        type: boolean
+        required: false
+        default: true
+
+permissions: {}
+
+jobs:
+  merge-gate:
+    name: merge-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read   # PR, comments
+      issues: read          # sub-issues of the batch's outcome issue
+    env:
+      PR: ${{ inputs.pr }}
+    steps:
+      # workflow_dispatch only: there is no pull_request event, so read base and head from the API. The PR number
+      # comes through env and must be digits; it is never interpolated into the script.
+      - name: Read the PR (dispatch)
+        id: pr
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_SHA: ${{ github.sha }}
+        run: |
+          if ! [[ "$PR" =~ ^[0-9]+$ ]]; then echo "::error::input pr must be digits only"; exit 1; fi
+          info=$(gh api "repos/$REPO/pulls/$PR" --jq '[.state, .base.sha, .head.sha] | @tsv')
+          IFS=$'\t' read -r state base head <<< "$info"
+          if [ "$state" != "open" ]; then echo "::error::PR #$PR is not open ($state)"; exit 1; fi
+          if [ "$head" != "$RUN_SHA" ]; then
+            echo "::error::stale dispatch: PR #$PR head is $head but this run is on $RUN_SHA"; exit 1
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+
+      - name: PR number is digits
+        run: |
+          if ! [[ "$PR" =~ ^[0-9]+$ ]]; then echo "::error::input pr must be digits only"; exit 1; fi
+
+      # the BASE commit: .botvaerk/config.json is the one the PR is judged by, not the PR's own
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.pr.outputs.base || github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ inputs.toolkit_ref }}
+          path: .botvaerk-toolkit
+          persist-credentials: false
+
+      - name: build.base-allowed (rules from the base branch)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DROP_KEYS: ${{ inputs.drop_config_keys }}
+          PYTHONPATH: .botvaerk-toolkit/toolkit
+        run: |
+          args=()
+          for k in $DROP_KEYS; do args+=(--drop-key "$k"); done
+          python3 -m botvaerk_rc.merge_gate --export-trusted-root "$RUNNER_TEMP/trusted" \
+            --config base/.botvaerk/config.json "${args[@]}"
+          python3 -m botvaerk_checks run --event pr --only build.base-allowed \
+            --context github --repo "$REPO" --pr "$PR" --trusted-root "$RUNNER_TEMP/trusted"
+
+      - name: Sub-issues closed (batch -> rc) and independent QA (claude -> batch)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REQUIRE_QA: ${{ inputs.require_qa }}
+          PYTHONPATH: .botvaerk-toolkit/toolkit
+        run: |
+          qa=--require-qa
+          [ "$REQUIRE_QA" = "true" ] || qa=--no-require-qa
+          python3 -m botvaerk_rc.merge_gate --pr "$PR" "$qa"

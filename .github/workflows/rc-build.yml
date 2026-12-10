@@ -1,0 +1,189 @@
+# Reusable release candidate build, report and publish (toolkit/docs/rc-flow.md). The caller dispatches it on an rc/<date>
+# branch (the post-merge router does that after each merge into rc/*; a merge by GITHUB_TOKEN triggers nothing by itself).
+# Jobs:
+#   plan     validates the rc ref and the part list, pins the rc head to a commit SHA (no rc code runs here)
+#   build    one matrix job per PART (a command of the caller's), on the rc commit, READ-ONLY token; it writes the
+#            part's outcome and its files into an artifact `rc-part-<name>`
+#   publish  holds the write rights; runs the pinned toolkit, never the rc commit: report, pre-release `rc-<date>`,
+#            and the `rc/<date> -> main` PR for the owner. A red part is still published ("RED, do not merge").
+# Trust split: code in an rc commit (the part commands) can't use the write token. The publish job accepts only an
+# outcome word and regular files that match the part's asset_glob, no links; a part that said success but left its
+# promised files out is graded FAIL; a part with no result is FAIL, never a quiet skip.
+# A part is {"name","label","required","asset_glob","if_exists"} (see rc_publish.py). The command runs in the repo root of the
+# rc commit with RC_OUT (folder for its files) and RC_SHA set; it is passed through env, never interpolated into a script.
+# Checks the caller runs as its own jobs (e.g. a reusable PR-check workflow) go in `extra_results` as name=outcome lines.
+name: rc build
+
+on:
+  workflow_call:
+    inputs:
+      toolkit_ref:
+        description: Ref (commit SHA) of duroflex/botvaerk to take the scripts from. Same ref the caller pins this workflow at.
+        type: string
+        required: true
+      ref:
+        description: "rc branch to build, rc/yyyy-mm-dd (empty = the branch the caller was dispatched on)"
+        type: string
+        required: false
+        default: ""
+      parts:
+        description: 'JSON list of parts, e.g. [{"name":"tests","label":"Unit tests","required":true,"command":"python3 -m unittest"}]. command is required here; asset_glob, if_exists, required are optional.'
+        type: string
+        required: false
+        default: "[]"
+      extra_results:
+        description: "Newline separated name=outcome results of the caller's own jobs (success|failure|cancelled|skipped). Always required to be success."
+        type: string
+        required: false
+        default: ""
+      attribution_login:
+        description: GitHub login for the claude-projects attribution comment in the rc -> main PR body (empty = none).
+        type: string
+        required: false
+        default: ""
+      pr_label:
+        description: Label of the rc -> main PR.
+        type: string
+        required: false
+        default: "rc"
+
+permissions: {}
+
+jobs:
+  plan:
+    name: rc plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      ref: ${{ steps.plan.outputs.ref }}
+      sha: ${{ steps.plan.outputs.sha }}
+      parts: ${{ steps.plan.outputs.parts }}
+      has_parts: ${{ steps.plan.outputs.has_parts }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ inputs.toolkit_ref }}
+          path: .botvaerk-toolkit
+          persist-credentials: false
+
+      - name: Validate the ref and the parts, pin the commit
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF: ${{ inputs.ref || github.ref_name }}
+          PARTS: ${{ inputs.parts }}
+          PYTHONPATH: .botvaerk-toolkit/toolkit
+        run: python3 -m botvaerk_rc.rc_plan --ref "$REF" --parts "$PARTS"
+
+  # Runs the rc commit's code: read-only token, no secrets besides the read-only GITHUB_TOKEN.
+  build:
+    name: part ${{ matrix.part.name }}
+    needs: plan
+    if: needs.plan.outputs.has_parts == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.parts) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+
+      - name: Run the part
+        id: part
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RC_SHA: ${{ needs.plan.outputs.sha }}
+          PART_COMMAND: ${{ matrix.part.command }}
+          IF_EXISTS: ${{ matrix.part.if_exists }}
+        run: |
+          out="$RUNNER_TEMP/rc-part"
+          mkdir -p "$out/files"
+          if [ -n "$IF_EXISTS" ] && [ ! -e "$IF_EXISTS" ]; then
+            echo skipped > "$out/outcome"
+            echo "::notice::skipped: $IF_EXISTS does not exist in this commit"
+            exit 0
+          fi
+          if [ -z "$PART_COMMAND" ]; then
+            echo failure > "$out/outcome"
+            echo "::error::this part has no command"
+            exit 0
+          fi
+          if RC_OUT="$out/files" RC_SHA="$RC_SHA" bash -eo pipefail -c "$PART_COMMAND"; then
+            echo success > "$out/outcome"
+          else
+            echo failure > "$out/outcome"
+          fi
+          echo "outcome=$(cat "$out/outcome")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: rc-part-${{ matrix.part.name }}
+          path: ${{ runner.temp }}/rc-part/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Show a red part as a red job
+        if: steps.part.outputs.outcome == 'failure'
+        env:
+          PART_NAME: ${{ matrix.part.name }}
+        run: |
+          echo "::error::part $PART_NAME failed"
+          exit 1
+
+  # Holds the write rights. Its scripts come from the pinned toolkit, never from the rc commit.
+  publish:
+    name: rc publish
+    needs: [plan, build]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write        # create or update the pre-release and its tag
+      pull-requests: write   # open or refresh the rc -> main PR and label it
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ inputs.toolkit_ref }}
+          path: .botvaerk-toolkit
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true   # no artifact = no part ran; the plan's part list below then grades every part as not reported
+        with:
+          pattern: rc-part-*
+          path: rc-in
+
+      # always(): a red part must still be published for the owner to see
+      - name: Publish the pre-release and the rc -> main PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RC_REF: ${{ needs.plan.outputs.ref }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          PARTS: ${{ needs.plan.outputs.parts }}
+          EXTRA: ${{ inputs.extra_results }}
+          LOGIN: ${{ inputs.attribution_login }}
+          PR_LABEL: ${{ inputs.pr_label }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PYTHONPATH: .botvaerk-toolkit/toolkit
+        run: |
+          printf '%s' "$PARTS" > "$RUNNER_TEMP/parts.json"
+          args=(--ref "$RC_REF" --sha "$SHA" --run-url "$RUN_URL" --out-dir "$RUNNER_TEMP/rc-out"
+                --parts "$RUNNER_TEMP/parts.json" --parts-dir rc-in --attribution-login "$LOGIN" --pr-label "$PR_LABEL")
+          while IFS= read -r line; do
+            [ -n "$line" ] && args+=(--result "$line")
+          done <<< "$EXTRA"
+          python3 -m botvaerk_rc.rc_publish "${args[@]}"
