@@ -40,6 +40,7 @@ Create `botvaerk_checks/checks/<name>.py` (or `.botvaerk/checks/<name>.py` in a 
 Only the owner can waive, in two ways. A WAIVED result always shows the reason.
 
 - `.botvaerk/config.json`: `{"owner": "login", "waivers": {"<id or glob>": "<reason, issue #>"}, "params": {"<id>": {}}}`. Unknown top-level keys are an error.
+  - `params["build.changelog-fragment"]`: `fragments_dir` (default `changelog.d`) and `enabled` (default `true`). A child repo without changelog fragments sets `{"enabled": false}`; the check then returns SKIP with the finding "changelog fragments are not used in this repo (params.enabled=false in .botvaerk/config.json)". It is read from the owner's trusted config, so a PR cannot flip it.
 - Label `gate:waived` (all checks) or `gate:waived:<id>` set by the `owner` login (checked on the label event actor). Labels set by anyone else are ignored and noted in the evidence.
 
 ## Inventory

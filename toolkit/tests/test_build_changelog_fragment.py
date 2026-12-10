@@ -56,6 +56,13 @@ class ChangelogFragmentTest(unittest.TestCase):
         r = run("claude/feat-49-x", ["notes/49-x.md"], files={"notes/49-x.md": "x"}, params={"fragments_dir": "notes"})
         self.assertEqual(r.status, Status.PASS)
 
+    def test_skip_disabled(self):
+        r = run("claude/feat-49-x", ["a"], params={"enabled": False})
+        self.assertEqual(r.status, Status.SKIP)
+        self.assertEqual(r.findings, (
+            "changelog fragments are not used in this repo (params.enabled=false in .botvaerk/config.json)",))
+        self.assertEqual(run("claude/feat-49-x", ["a"], params={"enabled": True}).status, Status.FAIL)
+
     def test_skip_no_pr(self):
         r = ChangelogFragment().run(FixtureContext())
         self.assertEqual(r.status, Status.SKIP)

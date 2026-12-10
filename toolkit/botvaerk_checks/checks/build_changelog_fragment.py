@@ -1,6 +1,7 @@
 """Changelog rules: well-formed fragments, no CHANGELOG.md edit, and a fragment for the branch issue.
 
-Param (build.changelog-fragment): fragments_dir (default changelog.d). Changed fragments must be named
+Params (build.changelog-fragment): enabled (default true; false returns SKIP for repos without
+fragments), fragments_dir (default changelog.d). Changed fragments must be named
 <issue>-<topic>.md or legacy-<n>-<topic>.md and be non-empty. CHANGELOG.md is edited only on a release
 branch or with label changelog-edit. A branch naming issue N adds <dir>/N-*.md, unless type docs or
 label no-changelog. Dependabot and release branches need no fragment.
@@ -21,13 +22,17 @@ class ChangelogFragment:
     requires = frozenset({"pr", "files", "labels"})
 
     def run(self, ctx):
+        params = ctx.config.params(self.id)
+        if params.get("enabled", True) is False:
+            return Result(self.id, Status.SKIP, (
+                "changelog fragments are not used in this repo (params.enabled=false in .botvaerk/config.json)",))
         if not ctx.pr:
             return Result(self.id, Status.SKIP, ("no pull request in context",))
         ref = ctx.pr.get("head_ref", "")
         ev = f"branch {ref}, {len(ctx.changed_files)} changed files"
         if ref.startswith("dependabot/"):
             return Result(self.id, Status.PASS, evidence=ev)
-        d = ctx.config.params(self.id).get("fragments_dir", "changelog.d").rstrip("/")
+        d = params.get("fragments_dir", "changelog.d").rstrip("/")
         changed, labels = list(ctx.changed_files), set(ctx.labels)
         errs = []
         for f in sorted(changed):
