@@ -1,0 +1,67 @@
+import os
+import subprocess
+import tempfile
+import unittest
+
+from botvaerk_checks.context import load
+from botvaerk_checks.context.local import LocalContext
+from tests.helpers import cli3
+
+
+def git(d, *a):
+    subprocess.run(["git", "-c", "user.name=T", "-c", "user.email=t@e", *a], cwd=d, check=True, capture_output=True)
+
+
+def write(d, name, text):
+    p = os.path.join(d, name)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w") as f:
+        f.write(text)
+
+
+def make_repo():
+    d = tempfile.mkdtemp()
+    git(d, "init", "-q", "-b", "main")
+    write(d, "base.txt", "x\n")
+    git(d, "add", "."); git(d, "commit", "-qm", "base")
+    git(d, "checkout", "-qb", "claude/feat-3-y")
+    write(d, "new.txt", "a\nb\n")
+    write(d, ".botvaerk/config.json", '{"owner": "me"}')
+    write(d, ".botvaerk/profile.md", "# P\n- one\n")
+    git(d, "add", "."); git(d, "commit", "-qm", "Add things")
+    return d
+
+
+def make_local():
+    return LocalContext(base="main", cwd=make_repo())
+
+
+class LocalContextTest(unittest.TestCase):
+    def test_facets(self):
+        d = make_repo()
+        write(d, "body.md", "Closes #3")
+        c = LocalContext(base="main", body_file=os.path.join(d, "body.md"), cwd=d)
+        self.assertEqual(c.pr["head_ref"], "claude/feat-3-y")
+        self.assertEqual(c.pr["title"], "Add things")
+        self.assertEqual(c.pr["body"], "Closes #3")
+        self.assertEqual(c.pr["base_ref"], "main")
+        self.assertEqual(sorted(c.changed_files), [".botvaerk/config.json", ".botvaerk/profile.md", "new.txt"])
+        self.assertEqual(c.diff_stat["files"], 3)
+        self.assertEqual(c.read("new.txt"), "a\nb\n")
+        self.assertIsNone(c.read("missing"))
+        self.assertEqual(c.config.owner, "me")
+        self.assertEqual(c.profile.bullets("P"), ["one"])
+        self.assertEqual((c.label_events, c.comments, c.issue), ([], [], None))
+
+    def test_default_body_empty_and_load(self):
+        d = make_repo()
+        self.assertEqual(LocalContext(base="main", cwd=d).pr["body"], "")
+        self.assertIsInstance(load("local", base="main"), LocalContext)
+
+    def test_missing_body_file_is_usage_error(self):
+        rc, _, _ = cli3("run", "--event", "local", "--context", "local", "--body-file", "/nonexistent/x")
+        self.assertEqual(rc, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

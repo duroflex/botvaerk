@@ -101,6 +101,10 @@ def main(argv=None):
     r.add_argument("--format", choices=["md", "json"], default="md")
     r.add_argument("--context", default="fixture", choices=["fixture", "github", "local"])
     r.add_argument("--fixture")
+    r.add_argument("--repo", help="OWNER/NAME (github context)")
+    r.add_argument("--pr", type=int, help="PR number (github context)")
+    r.add_argument("--base", help="base ref for the merge-base (local context, default origin/main)")
+    r.add_argument("--body-file", help="file holding the PR body (local context)")
     sub.add_parser("list")
     e = sub.add_parser("explain")
     e.add_argument("id")
@@ -119,7 +123,8 @@ def main(argv=None):
             print(f"id: {c.id}\nstage: {c.stage}\nevents: {', '.join(sorted(c.events))}\n"
                   f"requires: {', '.join(sorted(c.requires))}\n\n{_doc_para(c)}")
             return 0
-        ctx = load_context(a.context, fixture=a.fixture)
+        ctx = load_context(a.context, fixture=a.fixture, repo=a.repo, pr=a.pr, base=a.base,
+                           body_file=a.body_file)
     except (RunnerError, ValueError, OSError) as ex:
         print(f"error: {ex}", file=sys.stderr)
         return 2
