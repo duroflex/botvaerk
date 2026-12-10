@@ -198,6 +198,41 @@ class TestReport(unittest.TestCase):
         with self.assertRaises(SystemExit):
             tr.collect_prs("o/r", [self._commit("a", "x (#1)")], lambda p: [], fetch)
 
+    def test_find_run_matches_reusable_job_names(self):
+        runs = [{"name": "checks / checks"}, {"name": "ci / playwright (chromium)"}, {"name": "other"}]
+        self.assertEqual(tr.find_run(runs, "checks")["name"], "checks / checks")
+        self.assertEqual(tr.find_run(runs, "playwright")["name"], "ci / playwright (chromium)")
+        self.assertIsNone(tr.find_run(runs, "unchecks"))
+
+    def test_jobs_fixture_and_pending(self):
+        jobs = [{"name": "checks / checks", "status": "completed", "conclusion": "success"},
+                {"name": "playwright", "status": "in_progress", "conclusion": None}]
+        out = tr.build_report(self.MAP, jobs, "abc", [])
+        self.assertIn("| unit | checks | PASS | n/a |", out)
+        self.assertIn("| e2e | playwright | PENDING | n/a |", out)
+
+    def test_zero_check_runs_gap(self):
+        self.assertEqual(tr.no_check_runs_gap([], "abc"), ["no check runs on abc: pass --run-id of the CI run to report"])
+        self.assertEqual(tr.no_check_runs_gap(self.RUNS, "abc"), [])
+
+    def _cli(self, fixture):
+        with tempfile.TemporaryDirectory() as d:
+            m, fx = os.path.join(d, "m.json"), os.path.join(d, "fx.json")
+            with open(m, "w") as f:
+                json.dump(self.MAP, f)
+            with open(fx, "w") as f:
+                json.dump(fixture, f)
+            return subprocess.run([sys.executable, os.path.join(HERE, "test_report.py"), "--map", m, "--fixture", fx],
+                                  capture_output=True, text=True)
+
+    def test_cli_fixture_jobs_key_and_notice(self):
+        r = self._cli({"head_sha": "abc", "jobs": [{"name": "checks / checks", "status": "completed", "conclusion": "success"}]})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("| unit | checks | PASS | n/a |", r.stdout)
+        self.assertNotIn("--run-id", r.stdout)
+        r = self._cli({"head_sha": "abc", "check_runs": []})
+        self.assertIn("- no check runs on abc: pass --run-id of the CI run to report", r.stdout)
+
     def test_cli_fixture(self):
         with tempfile.TemporaryDirectory() as d:
             m, fx = os.path.join(d, "m.json"), os.path.join(d, "fx.json")

@@ -3,11 +3,18 @@
 
 Usage:
   python3 scripts/test_report.py --repo OWNER/NAME --from REF --to REF --map profile-or-json
+  python3 scripts/test_report.py --repo OWNER/NAME --from REF --to REF --run-id N --map ...
   python3 scripts/test_report.py --fixture file.json --map profile-or-json     (offline)
+--run-id N: take the job list from the jobs of workflow run N (gh api repos/{repo}/actions/runs/N/jobs,
+paginated) instead of the head commit's check runs. Use it when CI runs on pull_request only (the merge
+commit then has no check runs) or when the checks run inside the release workflow as reusable jobs
+(names like 'checks / checks'). A job still running shows PENDING. Test counts come from the job's
+output when present, else n/a. Without --run-id, a head commit with zero check runs adds a Gaps line
+asking for --run-id.
 --map is a JSON file, or the project profile (.md) holding, under the heading '## Test jobs in CI map',
 a fenced json block mapping each level to CI job (check run) names:
   {"unit": ["checks"], "integration": ["db tests"], "e2e": ["playwright"]}
-Fixture keys: head_sha, check_runs, prs (list of {pr, issue, comments, pr_comments, events, repo_owner}).
+Fixture keys: head_sha, check_runs, jobs (run jobs; used instead of check_runs), prs (list of {pr, issue, comments, pr_comments, events, repo_owner}).
 Merged PRs in the range are resolved per commit via repos/{repo}/commits/{sha}/pulls; when that gives
 nothing, the subject is parsed: squash '(#N)' at the end, or merge commit 'Merge pull request #N'.
 A number that is not a pull request (404, e.g. '(#N)' naming an issue) is skipped and listed under Gaps.
@@ -78,7 +85,9 @@ def job_status(run):
 def find_run(runs, job):
     j = job.lower()
     exact = [r for r in runs if (r.get("name") or "").lower() == j]
-    return (exact or [r for r in runs if (r.get("name") or "").lower().startswith(j + " (")] or [None])[0]
+    pick = lambda f: [r for r in runs if f((r.get("name") or "").lower())]
+    return (exact or pick(lambda n: n.startswith(j + " ("))
+            or pick(lambda n: n.endswith(" / " + j) or (" / " + j + " (") in n) or [None])[0]
 
 
 def level_table(mapping, runs):
@@ -193,11 +202,20 @@ def collect_prs(repo, commits, api, fetch):
     return prs, gaps
 
 
-def from_github(repo, ref_from, ref_to):
+def no_check_runs_gap(runs, head):
+    return [f"no check runs on {head}: pass --run-id of the CI run to report"] if not runs else []
+
+
+def from_github(repo, ref_from, ref_to, run_id=None):
     cmp_ = sg.gh_api(f"repos/{repo}/compare/{ref_from}...{ref_to}")
     head = sg.gh_api(f"repos/{repo}/commits/{ref_to}")["sha"]
-    runs = sg.gh_list(f"repos/{repo}/commits/{head}/check-runs", "check_runs")
+    if run_id:
+        runs = sg.gh_list(f"repos/{repo}/actions/runs/{run_id}/jobs", "jobs")
+    else:
+        runs = sg.gh_list(f"repos/{repo}/commits/{head}/check-runs", "check_runs")
     prs, gaps = collect_prs(repo, cmp_.get("commits", []), sg.gh_api, sg.fetch_pr_context)
+    if not run_id:
+        gaps = no_check_runs_gap(runs, head) + gaps
     return head, runs, prs, gaps
 
 
@@ -207,15 +225,21 @@ def main(argv=None):
     ap.add_argument("--from", dest="ref_from", help="start of the range (exclusive): tag, branch or sha")
     ap.add_argument("--to", dest="ref_to", help="end of the range (inclusive): tag, branch or sha")
     ap.add_argument("--map", required=True, help="JSON file or project profile with '## Test jobs in CI map'")
-    ap.add_argument("--fixture", help="JSON file with head_sha, check_runs, prs (offline)")
+    ap.add_argument("--run-id", type=int, help="workflow run whose jobs replace the head commit's check runs")
+    ap.add_argument("--fixture", help="JSON file with head_sha, check_runs or jobs, prs (offline)")
     a = ap.parse_args(argv)
     mapping = load_map(a.map)
     if a.fixture:
         with open(a.fixture) as f:
             fx = json.load(f)
-        head, runs, prs, gaps = fx.get("head_sha"), fx.get("check_runs", []), fx.get("prs", []), fx.get("gaps", [])
+        head, prs, gaps = fx.get("head_sha"), fx.get("prs", []), list(fx.get("gaps", []))
+        if "jobs" in fx:
+            runs = fx["jobs"]
+        else:
+            runs = fx.get("check_runs", [])
+            gaps = no_check_runs_gap(runs, head) + gaps
     elif a.repo and a.ref_from and a.ref_to:
-        head, runs, prs, gaps = from_github(a.repo, a.ref_from, a.ref_to)
+        head, runs, prs, gaps = from_github(a.repo, a.ref_from, a.ref_to, a.run_id)
     else:
         ap.error("give --repo, --from and --to, or --fixture")
     title = f" {a.ref_from}..{a.ref_to}" if a.ref_from and a.ref_to else ""

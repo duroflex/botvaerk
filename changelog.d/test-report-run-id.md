@@ -1,0 +1,1 @@
+- `scripts/test_report.py` gets `--run-id N` (and a `jobs` fixture key): the job list comes from that workflow run instead of the head commit's check runs, so it works when CI runs on `pull_request` only or inside the release workflow (`checks / checks` matches a mapped `checks`). Without it, a head commit with no check runs adds a Gaps line asking for `--run-id`.
