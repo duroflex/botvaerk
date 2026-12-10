@@ -82,6 +82,7 @@ def run_as(check_id, ctx):
 class BaseAllowed:
     id = "build.base-allowed"
     stage = "build"
+    owner = "developer"
     events = frozenset({"pr", "local"})
     requires = frozenset({"pr"})
 

@@ -50,7 +50,7 @@ class RunnerTest(unittest.TestCase):
         f = fixture_file(self.d, pr("claude/feat-1-x", ""))
         args = ["--project-checks", self.none, "run", "--event", "local", "--only", "build.pr-closes", "--fixture", f]
         _, md = cli(*args)
-        self.assertIn("| build.pr-closes | FAIL |", md)
+        self.assertIn("| build.pr-closes | developer | FAIL |", md)
         _, js = cli(*args, "--format", "json")
         self.assertEqual(json.loads(js)[0]["status"], "FAIL")
 
