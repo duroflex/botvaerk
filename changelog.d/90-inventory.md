@@ -1,0 +1,1 @@
+Added `toolkit/data/inventory.jsonl`, a JSON Lines, one-row-per-line, id-sorted inventory of the always-do steps with their check ids and planned/registered state, plus a test that keeps it in sync with the registered checks (#90).
