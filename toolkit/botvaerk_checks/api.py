@@ -23,6 +23,7 @@ class Result:
 class Check(Protocol):
     id: str  # "<stage>.<name>"; project ids start "project."
     stage: str  # new | ready | build | validate | deliver | operate | any
+    owner: str  # one of roles.ROLE_IDS; the role that owns the rule
     events: frozenset  # subset of {pr, stage-move, release, weekly, main-failure, local}
     requires: frozenset  # facets the check needs
 
@@ -38,6 +39,7 @@ class Context(Protocol):
     labels: list  # current label names
     label_events: list  # chronological dicts {label, actor, action}; action "labeled" | "unlabeled" (default "labeled")
     changed_files: list
+    tree: list  # sorted repo-relative paths of all tracked files
     diff_stat: dict
     check_runs: list
     profile: object  # config.Profile
