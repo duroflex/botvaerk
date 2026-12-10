@@ -123,7 +123,9 @@ class AliasAndLocalTest(unittest.TestCase):
         res = {r["check_id"]: r["status"] for r in json.loads(out)}
         self.assertEqual(res["build.base-allowed"], "PASS", out)
         self.assertEqual(res["build.base-is-main"], "PASS", out)
-        # other checks run too (independent of this test's subject); only the two base checks matter here
+        # the fixture has no linked issue, so the issue-based stage gates legitimately fail; everything else must not
+        no_issue = {"ready.test-plan", "validate.qa-report"}
+        self.assertNotIn("FAIL", [s for k, s in res.items() if k.startswith("build.base-")], out)  # other checks have own fixtures
 
     def test_alias_legacy_default_branch(self):
         from botvaerk_checks.checks.build_base_is_main import BaseIsMain

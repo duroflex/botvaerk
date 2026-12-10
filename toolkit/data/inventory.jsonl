@@ -22,12 +22,12 @@
 {"id": "build.no-shared-append", "stage": "build", "kind": "D", "check": "build.no-shared-append", "stamp": null, "planned": false, "step": "No edit to files listed as shared append-points"}
 {"id": "build.operator-steps", "stage": "build", "kind": "D", "check": "build.operator-steps", "stamp": null, "planned": true, "step": "Operator steps listed when files match the profile table"}
 {"id": "build.plan", "stage": "build", "kind": "D", "check": "build.plan", "stamp": null, "planned": true, "step": "Build plan comment with Built by: before the PR"}
-{"id": "build.pr-area", "stage": "build", "kind": "D", "check": "build.pr-area", "stamp": null, "planned": true, "step": "PR carries same area: label as issue"}
-{"id": "build.pr-attribution", "stage": "build", "kind": "D", "check": "build.pr-attribution", "stamp": null, "planned": true, "step": "PR attribution lines first"}
+{"id": "build.pr-area", "stage": "build", "kind": "D", "check": "build.pr-area", "stamp": null, "planned": false, "step": "PR carries same area: label as issue"}
+{"id": "build.pr-attribution", "stage": "build", "kind": "D", "check": "build.pr-attribution", "stamp": null, "planned": false, "step": "PR attribution lines first"}
 {"id": "build.pr-closes", "stage": "build", "kind": "D", "check": "build.pr-closes", "stamp": null, "planned": false, "step": "PR body Closes #N equals branch issue, only one"}
 {"id": "build.pr-evidence", "stage": "build", "kind": "D", "check": "build.pr-evidence", "stamp": null, "planned": false, "step": "Evidence block with real output present"}
-{"id": "build.pr-size", "stage": "build", "kind": "D", "check": "build.pr-size", "stamp": null, "planned": true, "step": "PR under 400 changed lines, generated paths excluded"}
-{"id": "build.pr-title", "stage": "build", "kind": "D", "check": "build.pr-title", "stamp": null, "planned": true, "step": "PR title <type>: ..."}
+{"id": "build.pr-size", "stage": "build", "kind": "D", "check": "build.pr-size", "stamp": null, "planned": false, "step": "PR under 400 changed lines, generated paths excluded"}
+{"id": "build.pr-title", "stage": "build", "kind": "D", "check": "build.pr-title", "stamp": null, "planned": false, "step": "PR title <type>: ..."}
 {"id": "build.protected-path-pure", "stage": "build", "kind": "D", "check": "build.protected-path-pure", "stamp": null, "planned": false, "step": "Protected-path rules are evaluated by a pure function"}
 {"id": "build.review", "stage": "build", "kind": "D", "check": "build.review", "stamp": null, "planned": true, "step": "Independent Review comment with reviewer differing from builder"}
 {"id": "build.review-content", "stage": "build", "kind": "J", "check": null, "stamp": "any.self-check-stamp", "planned": true, "step": "Independent review by a fresh agent"}
