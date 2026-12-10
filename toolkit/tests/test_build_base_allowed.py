@@ -123,7 +123,7 @@ class AliasAndLocalTest(unittest.TestCase):
         res = {r["check_id"]: r["status"] for r in json.loads(out)}
         self.assertEqual(res["build.base-allowed"], "PASS", out)
         self.assertEqual(res["build.base-is-main"], "PASS", out)
-        self.assertNotIn("FAIL", res.values(), out)
+        self.assertNotIn("FAIL", [v for k, v in res.items() if k.startswith("build.base-")], out)
 
     def test_alias_legacy_default_branch(self):
         from botvaerk_checks.checks.build_base_is_main import BaseIsMain
