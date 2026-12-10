@@ -1,0 +1,66 @@
+# Reusable merge bot. Callers trigger it on workflow_run (completed) and pull_request (labeled) and pin this file's ref.
+# Decision logic: toolkit/botvaerk_merge_bot.py (squash merge of a PR labelled merge:ready when all checks hold).
+# No cron: event-driven only.
+name: merge bot
+
+on:
+  workflow_call:
+    inputs:
+      target_branches:
+        description: Comma or newline separated base-branch globs, e.g. batch/*. main, release and the default branch are never merged.
+        type: string
+        required: true
+      required_checks:
+        description: Comma or newline separated exact job names that must be green on the head SHA (every job with that name in every latest workflow run).
+        type: string
+        required: true
+      protected_paths:
+        description: Optional comma or newline separated path prefixes (e.g. scripts/check_fragments.py) that stop the bot from merging a PR touching them. Added to the built-in list (workflows, actions, CODEOWNERS at root, docs/ and .github/, .botvaerk/, toolkit/).
+        type: string
+        required: false
+        default: ""
+      post_merge_workflow:
+        description: Workflow file name dispatched on the base branch after a merge (a token merge triggers nothing itself).
+        type: string
+        required: false
+        default: ""
+      toolkit_ref:
+        description: Ref of duroflex/botvaerk to take the script from. Set it to the same ref the caller pins this workflow at.
+        type: string
+        required: true
+
+permissions: {}
+# Checks are read through the Actions runs API (actions scope), so no `checks` permission is needed.
+
+jobs:
+  merge:
+    name: merge bot
+    # One bot run at a time per repository: a workflow_run event can cover several PRs and merges move the base branch.
+    # Per repo (not per PR) because no PR number is reliably available inside workflow_call. A queued run may be
+    # replaced by a newer queued one; re-adding the label retries.
+    concurrency:
+      group: merge-bot-${{ github.repository }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      # The script comes from botvaerk itself, never from the caller's checkout (a PR cannot change it).
+      # GitHub exposes no context for "the ref this reusable workflow was called at", hence the toolkit_ref input.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ inputs.toolkit_ref }}
+          path: .botvaerk-toolkit
+          persist-credentials: false
+      - name: Decide and merge
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          INPUT_TARGET_BRANCHES: ${{ inputs.target_branches }}
+          INPUT_REQUIRED_CHECKS: ${{ inputs.required_checks }}
+          INPUT_PROTECTED_PATHS: ${{ inputs.protected_paths }}
+          INPUT_POST_MERGE_WORKFLOW: ${{ inputs.post_merge_workflow }}
+        run: python3 .botvaerk-toolkit/toolkit/botvaerk_merge_bot.py
