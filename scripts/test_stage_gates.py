@@ -247,5 +247,165 @@ class TestReport(unittest.TestCase):
         self.assertIn("## Gaps", r.stdout)
 
 
+def qa_status(qa_text, **kw):
+    return status(ctx(qa=qa_text, **kw))
+
+
+class QaFindings(unittest.TestCase):
+    """Regression tests for the independent QA review of PR #65."""
+
+    def test_ci_latest_run_per_name_wins(self):
+        c = ctx()
+        c["check_runs"] = [
+            {"id": 1, "name": "branch policy", "status": "completed", "conclusion": "failure", "started_at": "2026-01-01T13:38:28Z"},
+            {"id": 2, "name": "branch policy", "status": "completed", "conclusion": "success", "started_at": "2026-01-01T13:39:09Z"}]
+        self.assertEqual(status(c)[0]["ci"], "PASS")
+        c["check_runs"].reverse()
+        self.assertEqual(status(c)[0]["ci"], "PASS")
+        c["check_runs"][0]["conclusion"], c["check_runs"][1]["conclusion"] = "failure", "success"  # latest by time now fails
+        c["check_runs"] = [{"id": 1, "name": "x", "status": "completed", "conclusion": "success", "started_at": "2026-01-01T10:00:00Z"},
+                           {"id": 2, "name": "x", "status": "completed", "conclusion": "failure", "started_at": "2026-01-01T11:00:00Z"}]
+        self.assertEqual(status(c)[0]["ci"], "FAIL")
+
+    def test_ci_latest_by_id_when_no_times(self):
+        c = ctx()
+        c["check_runs"] = [{"id": 9, "name": "x", "conclusion": "success"}, {"id": 3, "name": "x", "conclusion": "failure"}]
+        self.assertEqual(status(c)[0]["ci"], "PASS")
+
+    def test_ci_pending_is_not_passing(self):
+        c = ctx()
+        c["check_runs"] = [{"id": 1, "name": "unit", "status": "in_progress", "conclusion": None, "started_at": "2026-01-01T10:00:00Z"}]
+        st, results, _ = status(c)
+        self.assertEqual(st["ci"], "FAIL")
+        self.assertIn("not finished", results[3][2][0])
+        c["check_runs"] = [{"id": 1, "name": "stage-gates", "status": "in_progress", "conclusion": None}]
+        self.assertEqual(status(c)[0]["ci"], "PASS")
+        # a newer pending re-run hides an older green one
+        c["check_runs"] = [{"id": 1, "name": "u", "status": "completed", "conclusion": "success", "started_at": "2026-01-01T10:00:00Z"},
+                           {"id": 2, "name": "u", "status": "queued", "conclusion": None, "started_at": "2026-01-01T11:00:00Z"}]
+        self.assertEqual(status(c)[0]["ci"], "FAIL")
+
+    def test_overall_template_placeholder_fails(self):
+        st, results, _ = qa_status(QA.replace("Overall: PASS", "Overall: PASS | FAIL"))
+        self.assertEqual(st["qa-report"], "FAIL")
+        self.assertTrue(any("PASS | FAIL" in e or "template" in e for e in results[2][2]))
+
+    def test_overall_must_be_exactly_pass(self):
+        for good in ("Overall: PASS", "overall: pass", "**Overall:** **PASS**", "- Overall: `PASS`"):
+            self.assertEqual(qa_status(QA.replace("Overall: PASS", good))[0]["qa-report"], "PASS", good)
+        for bad in ("Overall: PASS but flaky", "Overall: PASSED", "Overall: PASS | FAIL", "Overall:"):
+            self.assertEqual(qa_status(QA.replace("Overall: PASS", bad))[0]["qa-report"], "FAIL", bad)
+
+    def test_overall_concerns_is_not_a_pass(self):
+        st, results, _ = qa_status(QA.replace("Overall: PASS", "Overall: CONCERNS"))
+        self.assertEqual(st["qa-report"], "FAIL")
+        self.assertTrue(any("CONCERNS" in e and "does not pass" in e for e in results[2][2]))
+        self.assertEqual(sg.qa_summary(ctx()["issue"], ctx(qa=QA.replace("Overall: PASS", "Overall: CONCERNS"))["comments"])["verdict"], "CONCERNS")
+
+    def test_model_names_normalised(self):
+        issue = ISSUE.replace("model-a", "claude-sonnet-5-5")
+        for alias in ("Sonnet 5.5", "sonnet-5-5", "SONNET 5.5", "claude-sonnet-5.5", "Claude Sonnet 5.5"):
+            st, _, _ = qa_status(QA.replace("model-b", alias), issue=issue)
+            self.assertEqual(st["qa-report"], "FAIL", alias)
+        self.assertEqual(qa_status(QA.replace("model-b", "claude-opus-5-5"), issue=issue)[0]["qa-report"], "PASS")
+
+    def test_thread_names_normalised(self):
+        st, _, _ = qa_status(QA.replace("thread-qa", "Thread dev"))
+        self.assertEqual(st["qa-report"], "FAIL")
+
+    def test_one_line_test_plan_form(self):
+        issue = ISSUE.split("## Test plan")[0] + "Test plan: AC1 unit (parse a fixture), AC2: e2e against synthetic data\nBuilt by: thread-dev | model-a\n"
+        self.assertEqual(status(ctx(issue=issue))[0]["test-plan"], "PASS")
+        no_level = issue.replace("AC2: e2e against synthetic data", "AC2: soon")
+        self.assertEqual(status(ctx(issue=no_level))[0]["test-plan"], "FAIL")
+        missing = issue.replace(", AC2: e2e against synthetic data", "")
+        self.assertEqual(status(ctx(issue=missing))[0]["test-plan"], "FAIL")
+        placeholder = ISSUE.split("## Test plan")[0] + "Test plan: <per acceptance criterion: level (unit, integration, e2e)>\n"
+        self.assertEqual(status(ctx(issue=placeholder))[0]["test-plan"], "FAIL")
+
+    def test_templates_carry_built_by_and_qa_by(self):
+        root = os.path.join(HERE, "..", "plugins", "botvaerk", "skills", "factory", "references", "artifacts.md")
+        with open(root) as f:
+            text = f.read()
+        build = text.split("### Build plan")[1].split("```")[0]
+        qa = text.split("### QA report")[1].split("```")[0]
+        self.assertIn("Built by: <thread> | <model>", build)
+        self.assertIn("QA by: <thread> | <model>", qa)
+
+
+class ReportFindings(unittest.TestCase):
+    MAP = {"unit": ["checks"], "integration": [], "e2e": []}
+
+    @staticmethod
+    def job(name, conclusion="success", status_="completed", **kw):
+        return dict({"name": name, "status": status_, "conclusion": conclusion}, **kw)
+
+    def test_same_name_jobs_aggregate(self):
+        self.assertEqual(tr.job_status(tr.find_run([self.job("check"), self.job("check", "failure")], "check")), "FAIL")
+        self.assertEqual(tr.job_status(tr.find_run([self.job("check", "failure"), self.job("check")], "check")), "FAIL")
+        self.assertEqual(tr.job_status(tr.find_run([self.job("check"), self.job("check", None, "in_progress")], "check")), "PENDING")
+        self.assertEqual(tr.job_status(tr.find_run([self.job("check"), self.job("check")], "check")), "PASS")
+        out = tr.build_report({"unit": ["check"], "integration": [], "e2e": []},
+                              [self.job("check"), self.job("check", "failure")], "abc", [])
+        self.assertIn("| unit | check | FAIL |", out)
+
+    def test_duplicate_rows_deduped(self):
+        mapping = {"unit": ["checks", "checks / checks"], "integration": [], "e2e": []}
+        out = tr.build_report(mapping, [self.job("checks / checks")], "abc", [])
+        self.assertEqual(out.count("| unit |"), 1)
+
+    def test_run_id_list_parsing(self):
+        self.assertEqual(tr.parse_run_ids(["1", "2,3", " 4 ", "2"]), [1, 2, 3, 4])
+        self.assertEqual(tr.parse_run_ids(None), [])
+
+    def test_jobs_merged_from_several_runs_and_sha(self):
+        calls = []
+
+        def lister(path, key=None):
+            calls.append(path)
+            if "actions/runs?head_sha=abc" in path:
+                return [{"id": 10}, {"id": 11}]
+            if path.endswith("/runs/10/jobs"):
+                return [{"id": 100, "name": "check-a / check"}]
+            if path.endswith("/runs/11/jobs"):
+                return [{"id": 101, "name": "check-b / check"}, {"id": 100, "name": "check-a / check"}]
+            if path.endswith("/runs/12/jobs"):
+                return [{"id": 102, "name": "x"}]
+            raise AssertionError(path)
+
+        ids = tr.parse_run_ids(["12"]) + tr.run_ids_for_sha("o/r", "abc", lister)
+        self.assertEqual(ids, [12, 10, 11])
+        jobs = tr.jobs_for_runs("o/r", ids, lister)
+        self.assertEqual(sorted(j["id"] for j in jobs), [100, 101, 102])
+
+    def test_cli_flags_exist(self):
+        r = subprocess.run([sys.executable, os.path.join(HERE, "test_report.py"), "--help"], capture_output=True, text=True)
+        self.assertIn("--run-id", r.stdout)
+        self.assertIn("--workflow-runs-for-sha", r.stdout)
+
+    def test_counts_from_annotations(self):
+        run = self.job("checks", output={"summary": "", "annotations": [{"message": "Ran 54 tests in 2s"}]})
+        self.assertEqual(tr.counts(run), {"total": 54})
+        out = tr.build_report(self.MAP, [run], "abc", [])
+        self.assertIn("| unit | checks | PASS | total 54 |", out)
+
+    def test_counts_summed_over_same_name_jobs(self):
+        runs = [self.job("checks", output={"summary": "Ran 2 tests"}), self.job("checks", output={"summary": "Ran 3 tests"})]
+        self.assertIn("| unit | checks | PASS | total 5 |", tr.build_report(self.MAP, runs, "abc", []))
+
+    def test_enrich_fetches_annotations_for_mapped_jobs_only(self):
+        runs = [self.job("checks", id=1, output={"annotations_count": 1}), self.job("other", id=2, output={"annotations_count": 1}),
+                self.job("checks", id=3, output={"summary": "Ran 9 tests"})]
+        asked = []
+
+        def api(path):
+            asked.append(path)
+            return [{"message": "Ran 7 tests"}]
+
+        tr.enrich_annotations("o/r", runs, self.MAP, api)
+        self.assertEqual(asked, ["repos/o/r/check-runs/1/annotations"])
+        self.assertEqual(tr.counts(runs[0]), {"total": 7})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -6,10 +6,20 @@ Usage:
   python3 scripts/test_report.py --repo OWNER/NAME --from REF --to REF --run-id N --map ...
   python3 scripts/test_report.py --fixture file.json --map profile-or-json     (offline)
 --run-id N: take the job list from the jobs of workflow run N (gh api repos/{repo}/actions/runs/N/jobs,
-paginated) instead of the head commit's check runs. Use it when CI runs on pull_request only (the merge
+paginated) instead of the head commit's check runs. Repeat the flag or pass a comma list (--run-id 1,2) to
+merge the jobs of several runs (a batch that dispatches check-*.yml runs separately).
+--workflow-runs-for-sha: also list repos/{repo}/actions/runs?head_sha=<sha of --to> and merge the jobs of
+all those runs (combinable with --run-id).
+Several jobs with the same name (for example 'check' in six workflows) are aggregated: any FAIL shows FAIL,
+else any PENDING shows PENDING, else PASS. Rows of one level whose mapped names match the same jobs show once. Use it when CI runs on pull_request only (the merge
 commit then has no check runs) or when the checks run inside the release workflow as reusable jobs
-(names like 'checks / checks'). A job still running shows PENDING. Test counts come from the job's
-output when present, else n/a. Without --run-id, a head commit with zero check runs adds a Gaps line
+(names like 'checks / checks'). A job still running shows PENDING.
+Tests column: GitHub check runs and Actions jobs carry no test results of their own, so counts are read
+from text the job published: 'Ran N tests' / 'N passed, M failed' in output.title or output.summary, or in
+the check run's annotations (fetched for the mapped jobs only). A job gets counts by emitting
+`echo "::notice::Ran N tests"` (or a summary) as a step; counts of same-named jobs are added up. A job that
+publishes nothing shows n/a: counting would mean downloading and parsing raw logs, which this script does not
+do. Without --run-id, a head commit with zero check runs adds a Gaps line
 asking for --run-id.
 --map is a JSON file, or the project profile (.md) holding, under the heading '## Test jobs in CI map',
 a fenced json block mapping each level to CI job (check run) names:
@@ -51,7 +61,8 @@ def load_map(path):
 
 def counts(run):
     out = run.get("output") or {}
-    text = f"{out.get('title') or ''}\n{out.get('summary') or ''}"
+    notes = "\n".join((a.get("message") or "") + " " + (a.get("title") or "") for a in out.get("annotations") or [])
+    text = f"{out.get('title') or ''}\n{out.get('summary') or ''}\n{notes}"
     found = {}
     m = re.search(r"Ran (\d+) tests?", text, re.I)
     if m:
@@ -82,12 +93,78 @@ def job_status(run):
     return "FAIL"
 
 
-def find_run(runs, job):
+def find_runs(runs, job):
+    """Every run (job or check run) matching a mapped name: exact, else 'name (...)', else 'workflow / name'."""
     j = job.lower()
-    exact = [r for r in runs if (r.get("name") or "").lower() == j]
     pick = lambda f: [r for r in runs if f((r.get("name") or "").lower())]
-    return (exact or pick(lambda n: n.startswith(j + " ("))
-            or pick(lambda n: n.endswith(" / " + j) or (" / " + j + " (") in n) or [None])[0]
+    return (pick(lambda n: n == j) or pick(lambda n: n.startswith(j + " ("))
+            or pick(lambda n: n.endswith(" / " + j) or (" / " + j + " (") in n))
+
+
+def aggregate_status(matches):
+    """Several runs of one name: any FAIL is FAIL, else any PENDING is PENDING, else SKIPPED if all skipped, else PASS."""
+    if not matches:
+        return "MISSING"
+    sts = [job_status(r) for r in matches]
+    for s in ("FAIL", "PENDING"):
+        if s in sts:
+            return s
+    return "SKIPPED" if all(s == "SKIPPED" for s in sts) else "PASS"
+
+
+def find_run(runs, job):
+    """One representative run for a name: the failing one, else a pending one, else the first. None if no match."""
+    matches = find_runs(runs, job)
+    for want in ("FAIL", "PENDING"):
+        for r in matches:
+            if job_status(r) == want:
+                return r
+    return matches[0] if matches else None
+
+
+def sum_counts(matches):
+    total = {}
+    for r in matches:
+        for k, v in counts(r).items():
+            total[k] = total.get(k, 0) + v
+    return total
+
+
+def parse_run_ids(values):
+    """--run-id values (repeated and/or comma separated) -> unique ints in order."""
+    out = []
+    for v in values or []:
+        for part in str(v).split(","):
+            if part.strip() and int(part) not in out:
+                out.append(int(part))
+    return out
+
+
+def run_ids_for_sha(repo, sha, lister):
+    return [r["id"] for r in lister(f"repos/{repo}/actions/runs?head_sha={sha}", "workflow_runs")]
+
+
+def jobs_for_runs(repo, run_ids, lister):
+    """Jobs of all the runs merged into one list (a job id appears once)."""
+    jobs, seen = [], set()
+    for rid in run_ids:
+        for j in lister(f"repos/{repo}/actions/runs/{rid}/jobs", "jobs"):
+            if j.get("id") in seen:
+                continue
+            seen.add(j.get("id"))
+            jobs.append(j)
+    return jobs
+
+
+def enrich_annotations(repo, runs, mapping, api):
+    """Fetch annotations for mapped runs that show no counts yet but have annotations; they hold 'Ran N tests'."""
+    names = [n for jobs in mapping.values() for n in jobs]
+    for n in names:
+        for r in find_runs(runs, n):
+            out = r.setdefault("output", {})
+            if counts(r) or not out.get("annotations_count") or "annotations" in out or not r.get("id"):
+                continue
+            out["annotations"] = api(f"repos/{repo}/check-runs/{r['id']}/annotations")
 
 
 def level_table(mapping, runs):
@@ -99,10 +176,15 @@ def level_table(mapping, runs):
             rows.append(f"| {level} | (none mapped) | MISSING | - |")
             gaps.append(f"no CI job is mapped to the {level} level")
             continue
+        shown = []
         for job in jobs:
-            run = find_run(runs, job)
-            st = job_status(run)
-            c = counts(run) if run else {}
+            matches = find_runs(runs, job)
+            ids = sorted(id(r) for r in matches)
+            if matches and ids in shown:
+                continue  # 'checks' and 'checks / checks' match the same jobs: one row
+            shown.append(ids)
+            st = aggregate_status(matches)
+            c = sum_counts(matches)
             txt = ", ".join(f"{k} {v}" for k, v in c.items()) or "n/a"
             rows.append(f"| {level} | {job} | {st} | {txt} |")
             if st in ("MISSING", "FAIL", "PENDING", "SKIPPED"):
@@ -206,15 +288,22 @@ def no_check_runs_gap(runs, head):
     return [f"no check runs on {head}: pass --run-id of the CI run to report"] if not runs else []
 
 
-def from_github(repo, ref_from, ref_to, run_id=None):
+def from_github(repo, ref_from, ref_to, run_ids=(), mapping=None, runs_for_sha=False):
     cmp_ = sg.gh_api(f"repos/{repo}/compare/{ref_from}...{ref_to}")
     head = sg.gh_api(f"repos/{repo}/commits/{ref_to}")["sha"]
-    if run_id:
-        runs = sg.gh_list(f"repos/{repo}/actions/runs/{run_id}/jobs", "jobs")
+    ids = list(run_ids)
+    if runs_for_sha:
+        ids += [i for i in run_ids_for_sha(repo, head, sg.gh_list) if i not in ids]
+    if ids:
+        runs = jobs_for_runs(repo, ids, sg.gh_list)
     else:
         runs = sg.gh_list(f"repos/{repo}/commits/{head}/check-runs", "check_runs")
+    if mapping:
+        enrich_annotations(repo, runs, mapping, sg.gh_api)
     prs, gaps = collect_prs(repo, cmp_.get("commits", []), sg.gh_api, sg.fetch_pr_context)
-    if not run_id:
+    if runs_for_sha and not ids:
+        gaps = [f"no workflow runs found for {head}"] + gaps
+    if not ids:
         gaps = no_check_runs_gap(runs, head) + gaps
     return head, runs, prs, gaps
 
@@ -225,7 +314,10 @@ def main(argv=None):
     ap.add_argument("--from", dest="ref_from", help="start of the range (exclusive): tag, branch or sha")
     ap.add_argument("--to", dest="ref_to", help="end of the range (inclusive): tag, branch or sha")
     ap.add_argument("--map", required=True, help="JSON file or project profile with '## Test jobs in CI map'")
-    ap.add_argument("--run-id", type=int, help="workflow run whose jobs replace the head commit's check runs")
+    ap.add_argument("--run-id", action="append", metavar="N[,N...]",
+                    help="workflow run whose jobs replace the head commit's check runs; repeat or comma-separate to merge runs")
+    ap.add_argument("--workflow-runs-for-sha", action="store_true",
+                    help="also merge the jobs of every workflow run for the head sha of --to (actions/runs?head_sha=)")
     ap.add_argument("--fixture", help="JSON file with head_sha, check_runs or jobs, prs (offline)")
     a = ap.parse_args(argv)
     mapping = load_map(a.map)
@@ -239,7 +331,7 @@ def main(argv=None):
             runs = fx.get("check_runs", [])
             gaps = no_check_runs_gap(runs, head) + gaps
     elif a.repo and a.ref_from and a.ref_to:
-        head, runs, prs, gaps = from_github(a.repo, a.ref_from, a.ref_to, a.run_id)
+        head, runs, prs, gaps = from_github(a.repo, a.ref_from, a.ref_to, parse_run_ids(a.run_id), mapping, a.workflow_runs_for_sha)
     else:
         ap.error("give --repo, --from and --to, or --fixture")
     title = f" {a.ref_from}..{a.ref_to}" if a.ref_from and a.ref_to else ""

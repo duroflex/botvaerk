@@ -7,14 +7,16 @@ Usage:
 Exit 0 = every gate passes (or is waived by the repo owner), 1 = a gate failed.
 
 Gates:
-  test-plan  the issue closed by the PR ('Closes #N') has a 'Test plan' section and every AC line
-             (AC1: ...) names a level: unit, integration or e2e.
+  test-plan  the issue closed by the PR ('Closes #N') has a 'Test plan' section, or the one-line form
+             'Test plan: AC1 unit, AC2 e2e', and every AC names a level: unit, integration or e2e.
   evidence   the PR body has a verification block with pasted output (same logic as check_pr_body.py).
-  qa-report  the issue has a comment starting '### QA report' with 'Overall: PASS', a PASS or FAIL
+  qa-report  the issue has a comment starting '### QA report' with 'Overall: PASS' (exactly; the template
+             line 'PASS | FAIL' and CONCERNS do not pass), a PASS or FAIL
              verdict plus non-empty evidence for every AC, and a 'QA by: <thread> | <model>' line where
-             both thread and model differ from the 'Built by: <thread> | <model>' line (issue body or a
+             both thread and model (names normalised: case, 'claude-', punctuation ignored) differ from the 'Built by: <thread> | <model>' line (issue body or a
              '### Build plan' comment).
-  ci         no check run on the head commit failed.
+  ci         no check run on the head commit failed or is still running (latest run per name only;
+             the stage-gates check itself is ignored). Re-run the gate after the QA report is posted.
 Only escape: the label 'gate:waived', set by the repo owner. Anyone else's waiver is ignored.
 Fixture keys: repo_owner, pr, issue, comments (issue), pr_comments, events, check_runs.
 """
@@ -33,7 +35,11 @@ HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
 LEVEL_WORD = re.compile(r"\b(unit|integration|e2e|end[- ]to[- ]end)\b", re.I)
 BUILT_BY = re.compile(r"^[\s>*\-]*\**Built by:\**\s*(.+?)\s*\|\s*(.+?)\s*$", re.I | re.M)
 QA_BY = re.compile(r"^[\s>*\-]*\**QA by:\**\s*(.+?)\s*\|\s*(.+?)\s*$", re.I | re.M)
-OVERALL = re.compile(r"^[\s>*\-]*\**Overall:\**\s*(PASS|FAIL)\b", re.I | re.M)
+OVERALL = re.compile(r"^[\s>*\-]*\**Overall:\**[ \t]*(.*?)[ \t]*$", re.I | re.M)
+ONE_LINE_PLAN = re.compile(r"^[\s>*\-]*\**Test\s*plan:\**[ \t]*(.*)$", re.I)
+INLINE_AC = re.compile(r"\bAC\s?\d+\b", re.I)
+KEY_LINE = re.compile(r"^[\s>*\-]*\**[A-Za-z][A-Za-z ]{1,30}:")
+PENDING = ("queued", "in_progress", "waiting", "pending", "requested")
 PLAN_HEAD = re.compile(r"test\s*plan", re.I)
 AC_HEAD = re.compile(r"acceptance\s*criteria", re.I)
 
@@ -66,9 +72,40 @@ def level_of(line):
     return "e2e" if w.startswith("end") else w
 
 
+def norm_name(s):
+    """Compare thread and model names: lowercase, drop a leading 'claude', keep letters and digits only."""
+    return re.sub(r"[^a-z0-9]", "", re.sub(r"^claude[\W_]*", "", (s or "").strip().lower()))
+
+
+def one_line_plan(text):
+    """The Spec's one-line form 'Test plan: AC1 unit ..., AC2 e2e ...' (continues until a blank line, heading or 'Key:' line)."""
+    lines = (text or "").splitlines()
+    for i, line in enumerate(lines):
+        m = ONE_LINE_PLAN.match(line)
+        if not m:
+            continue
+        chunk = [m.group(1)]
+        for l in lines[i + 1:]:
+            if not l.strip() or HEADING.match(l) or KEY_LINE.match(l):
+                break
+            chunk.append(l)
+        flat = " ".join(chunk)
+        marks = list(INLINE_AC.finditer(flat))
+        acs = {}
+        for j, mk in enumerate(marks):
+            end = marks[j + 1].start() if j + 1 < len(marks) else len(flat)
+            acs[norm_ac(mk.group(0))] = level_of(flat[mk.end():end])
+        return acs
+    return None
+
+
 def find_test_plan(issue, comments):
-    """Return (ac_levels dict AC->level or None, found bool). Looks in the issue body, then comments."""
+    """Return (ac_levels dict AC->level or None, found bool). Looks in the issue body, then comments.
+    Accepts a '## Test plan' section or the one-line 'Test plan: AC1 unit, AC2 e2e' form."""
     for text in [(issue or {}).get("body") or ""] + [c.get("body") or "" for c in comments]:
+        one = one_line_plan(text) if section(text, PLAN_HEAD) is None else None
+        if one is not None:
+            return one, True
         sec = section(text, PLAN_HEAD)
         if sec is not None:
             acs = {}
@@ -145,10 +182,20 @@ def qa_summary(issue, comments):
     if rep is None:
         return {"verdict": "MISSING", "independent": None, "errs": ["issue has no '### QA report' comment"]}
     body, errs = rep.get("body") or "", []
-    m = OVERALL.search(body)
-    verdict = m.group(1).upper() if m else "MISSING"
-    if verdict != "PASS":
-        errs.append("QA report has no 'Overall: PASS'" if verdict == "MISSING" else "QA report says 'Overall: FAIL'")
+    found = OVERALL.findall(body)
+    value = re.sub(r"[*`_\s]", " ", found[-1]).strip().upper() if found else None
+    if value is None:
+        verdict, msg = "MISSING", "QA report has no 'Overall: PASS' line"
+    elif value in ("PASS", "FAIL", "CONCERNS"):
+        verdict = value
+        msg = {"PASS": None, "FAIL": "QA report says 'Overall: FAIL'",
+               "CONCERNS": "QA report says 'Overall: CONCERNS', which does not pass the gate: resolve the concerns "
+                           "(file issues) and post a report with 'Overall: PASS' or 'Overall: FAIL'"}[value]
+    else:
+        verdict = "INVALID"
+        msg = f"QA report 'Overall:' must be exactly PASS or FAIL, found '{found[-1].strip()}' (template placeholder left in?)"
+    if msg:
+        errs.append(msg)
     plan, _ = find_test_plan(issue, comments)
     verdicts = parse_verdicts(body)
     for ac in (list(plan) or list(verdicts)):
@@ -169,8 +216,8 @@ def qa_summary(issue, comments):
     elif not built:
         errs.append("no 'Built by: <thread> | <model>' line in the issue body or a Build plan comment, so independence cannot be checked")
     else:
-        same_t = qa.group(1).strip().lower() == built[0].lower()
-        same_m = qa.group(2).strip().lower() == built[1].lower()
+        same_t = norm_name(qa.group(1)) == norm_name(built[0])
+        same_m = norm_name(qa.group(2)) == norm_name(built[1])
         independent = not (same_t or same_m)
         if same_t:
             errs.append(f"QA thread '{built[0]}' is the build thread; QA must be a separate thread")
@@ -185,11 +232,28 @@ def check_evidence(pr):
     return ["PR body has no evidence block (a 'How it was verified' section with pasted run output)"]
 
 
+def latest_per_name(check_runs):
+    """Keep only the newest check run per name (a re-run supersedes the earlier run), by start time then id."""
+    latest = {}
+    for r in check_runs:
+        key = (r.get("started_at") or r.get("completed_at") or "", r.get("id") or 0)
+        n = r.get("name", "?")
+        if n not in latest or key >= latest[n][0]:
+            latest[n] = (key, r)
+    return [r for _, r in latest.values()]
+
+
 def check_ci(check_runs, skip=("stage-gates", "stage gates")):
-    bad = [r.get("name", "?") for r in check_runs
-           if r.get("conclusion") in ("failure", "timed_out", "cancelled", "action_required")
-           and not any(s in (r.get("name") or "").lower() for s in skip)]
-    return [f"check run failed on the head commit: {n}" for n in bad]
+    errs = []
+    for r in latest_per_name(check_runs):
+        name = r.get("name") or "?"
+        if any(s in name.lower() for s in skip):
+            continue
+        if r.get("status") in PENDING:
+            errs.append(f"check run not finished on the head commit: {name} ({r.get('status')}); re-run the gate when it is done")
+        elif r.get("conclusion") in ("failure", "timed_out", "cancelled", "action_required"):
+            errs.append(f"check run failed on the head commit: {name}")
+    return errs
 
 
 def linked_issue_number(pr):
