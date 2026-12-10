@@ -31,6 +31,25 @@ A child repo runs the engine on every PR with the reusable workflow. Pin both th
         with:
           toolkit_ref: <commit sha>
 
+## Calling it
+
+A child repo runs the engine on every PR with the reusable workflow. Pin both the workflow and `toolkit_ref` to the same commit SHA:
+
+    name: toolkit pr
+    on:
+      pull_request:
+        types: [opened, edited, reopened, synchronize]
+    permissions: {}
+    jobs:
+      checks:
+        permissions:
+          contents: read
+          pull-requests: read
+          issues: read
+        uses: duroflex/botvaerk/.github/workflows/toolkit-pr.yml@<commit sha>
+        with:
+          toolkit_ref: <commit sha>
+
 ## Add a check
 
 Create `botvaerk_checks/checks/<name>.py` (or `.botvaerk/checks/<name>.py` in a child repo) with a class that has `id`, `stage`, `owner`, `events`, `requires` and `run(ctx) -> Result`, and expose `CHECKS = [MyCheck()]`. A check never fetches data or prints. Return SKIP only when the facet does not apply, and give the reason as a finding. Add `tests/test_<name>.py` with PASS, FAIL and SKIP fixtures; `test_contract.py` runs every check against an empty fixture.
@@ -54,6 +73,10 @@ Only the owner can waive, in two ways. A WAIVED result always shows the reason.
 
 - `.botvaerk/config.json`: `{"owner": "login", "waivers": {"<id or glob>": "<reason, issue #>"}, "params": {"<id>": {}}}`. Unknown top-level keys are ignored, with a one-line `note:` on stderr.
 - Label `gate:waived` (all checks) or `gate:waived:<id>` set by the `owner` login (checked on the label event actor). Labels set by anyone else are ignored and noted in the evidence.
+
+## Inventory
+
+`data/inventory.jsonl` (JSON Lines) lists every always-do step per stage and which check covers it. Line 1 is the header `{"schema":"botvaerk-inventory/1"}`; every following line is one row object, no trailing commas, rows sorted by `id` (ASCII), so you insert a new row in its sorted position and parallel PRs edit different lines. Load it with `botvaerk_checks.inventory.load()`, which validates header, one object per line, sort order and unique ids. Keys: `id` (`<stage>.<name>`, unique), `stage`, `kind` (`D` deterministic, `J` judgement, `external`), `check` (check id, null for J and external), `stamp` (check that verifies a J artifact), `planned`, `step`. Every registered check must appear in at least one row. When your PR registers a check, add or flip its row to `planned: false`; `tests/test_inventory.py` fails with "mark planned=false" or "registered checks without an inventory row" until you do. Project-only steps live in the child repo, not here.
 
 ## Trust boundary
 
