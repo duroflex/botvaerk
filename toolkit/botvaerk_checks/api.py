@@ -34,7 +34,8 @@ class Context(Protocol):
     pr: Optional[dict]
     issue: Optional[dict]
     comments: list
-    labels: list
+    labels: list  # current label names
+    label_events: list  # chronological dicts {label, actor, action}; action "labeled" | "unlabeled" (default "labeled")
     changed_files: list
     diff_stat: dict
     check_runs: list
