@@ -1,0 +1,213 @@
+"""Tests for botvaerk_refresh_prs with a fake GitHub. Run: python3 -m unittest discover -s toolkit/tests -t toolkit"""
+import io
+import json
+import unittest
+from contextlib import redirect_stdout
+from unittest import mock
+
+import botvaerk_merge_bot as mb
+import botvaerk_refresh_prs as rf
+
+REPO = "o/r"
+
+
+def make_pr(n, base="main", sha=None, ref=None, draft=False, repo=REPO, labels=()):
+    return {"number": n, "draft": draft, "labels": [{"name": x} for x in labels],
+            "base": {"ref": base}, "head": {"sha": sha or f"sha{n}", "ref": ref or f"claude/feat-{n}-x",
+                                            "repo": {"full_name": repo}}}
+
+
+class FakeApi:
+    """GitHub in a dict. update-branch moves the head sha (after `lag` polls); dispatch records the run and judges it."""
+
+    def __init__(self, prs, behind=None, update_errors=None, lag=0, dry_run=False, judge=None):
+        self.repo, self.dry_run = REPO, dry_run
+        self.prs = {p["number"]: p for p in prs}
+        self.behind = behind if behind is not None else {p["number"]: 1 for p in prs}
+        self.update_errors = update_errors or {}
+        self.lag, self.polls = lag, {}
+        self.writes, self.runs, self.judge = [], [], judge
+
+    def paged(self, path, key=None):
+        assert path.startswith(f"/repos/{REPO}/pulls?state=open&base="), path
+        base = rf.urllib.parse.unquote(path.split("base=")[1])
+        return [p for p in self.prs.values() if p["base"]["ref"] == base]
+
+    def get(self, path):
+        if "/compare/" in path:
+            n = int(rf.urllib.parse.unquote(path.split("...")[1])[3:])
+            return {"behind_by": self.behind[n]}
+        if "/branches/" in path:
+            return {"commit": {"sha": "b" * 40}}
+        n = int(path.rsplit("/", 1)[1])
+        p = self.prs[n]
+        if getattr(self, "pending", {}).get(n) is not None:
+            self.polls[n] = self.polls.get(n, 0) + 1
+            if self.polls[n] > self.lag:
+                p["head"]["sha"] = self.pending.pop(n)
+        return p
+
+    def request(self, method, path, body=None):
+        assert not self.dry_run
+        self.writes.append((method, path, body))
+        if method == "PUT" and path.endswith("/update-branch"):
+            n = int(path.split("/")[-2])
+            if n in self.update_errors:
+                raise self.update_errors[n]
+            assert body == {"expected_head_sha": self.prs[n]["head"]["sha"]}
+            self.pending = getattr(self, "pending", {})
+            self.pending[n] = f"merged{n}"
+            return {}
+        if method == "POST" and "/dispatches" in path:
+            wf = rf.urllib.parse.unquote(path.split("/workflows/")[1].split("/")[0])
+            n = next(k for k, p in self.prs.items() if p["head"]["ref"] == body["ref"])
+            self.runs.append({"workflow": wf, "ref": body["ref"], "sha": self.prs[n]["head"]["sha"],
+                              "conclusion": self.judge(self.prs[n]) if self.judge else "success"})
+        if method == "DELETE":
+            n = int(path.split("/issues/")[1].split("/")[0])
+            self.prs[n]["labels"] = []
+        return {}
+
+
+CFG = {"dispatch_workflows": ["repo-checks.yml"], "max_prs": 20, "sleep": lambda s: None}
+
+
+def go(api, cfg=None, branch="main"):
+    return {r["pr"]: r for r in rf.run(api, branch, cfg or CFG)}
+
+
+class Refresh(unittest.TestCase):
+    def test_clean_update_then_dispatch_on_new_head(self):
+        api = FakeApi([make_pr(5)])
+        r = go(api)[5]
+        self.assertEqual(r["decision"], "updated")
+        self.assertEqual(api.runs, [{"workflow": "repo-checks.yml", "ref": "claude/feat-5-x", "sha": "merged5",
+                                     "conclusion": "success"}])
+        self.assertEqual([w[0] for w in api.writes], ["PUT", "POST"])
+
+    def test_waits_for_the_merge_commit(self):
+        api = FakeApi([make_pr(5)], lag=3)
+        self.assertEqual(go(api)[5]["decision"], "updated")
+        self.assertEqual(api.runs[0]["sha"], "merged5")
+
+    def test_head_never_moves_is_an_error(self):
+        api = FakeApi([make_pr(5)], lag=99)
+        self.assertEqual(go(api, dict(CFG))[5]["decision"], "error")
+        self.assertEqual(api.runs, [])
+
+    def test_not_behind_sends_nothing(self):
+        api = FakeApi([make_pr(5)], behind={5: 0})
+        self.assertEqual(go(api)[5]["decision"], "up-to-date")
+        self.assertEqual(api.writes, [])
+
+    def test_conflict_labels_and_comments_once(self):
+        err = mb.ApiError(422, "merge conflict between base and head")
+        api = FakeApi([make_pr(5)], update_errors={5: err})
+        self.assertEqual(go(api)[5]["decision"], "conflict")
+        methods = [(w[0], w[1].split("/r/")[1]) for w in api.writes]
+        self.assertIn(("POST", "issues/5/labels"), methods)
+        comment = next(w for w in api.writes if w[1].endswith("/comments"))[2]["body"]
+        self.assertIn("bbbbbbbbbbbb", comment)
+        self.assertIn("needs:base-merge", comment)
+        self.assertEqual(api.runs, [])
+        # second push: already labelled, no second comment
+        api2 = FakeApi([make_pr(5, labels=["needs:base-merge"])], update_errors={5: err})
+        self.assertEqual(go(api2)[5]["decision"], "conflict")
+        self.assertEqual([w for w in api2.writes if "comments" in w[1] or "labels" in w[1]], [])
+
+    def test_workflow_file_change_is_handled_like_a_conflict(self):
+        err = mb.ApiError(403, "refusing to allow a GitHub App to create or update workflow without workflows permission")
+        api = FakeApi([make_pr(5)], update_errors={5: err})
+        self.assertEqual(go(api)[5]["decision"], "conflict")
+
+    def test_other_api_error_is_an_error_and_isolated(self):
+        api = FakeApi([make_pr(5), make_pr(6)], update_errors={5: mb.ApiError(500, "boom")})
+        out = go(api)
+        self.assertEqual((out[5]["decision"], out[6]["decision"]), ("error", "updated"))
+
+    def test_expected_head_sha_race_is_skipped_not_labelled(self):
+        api = FakeApi([make_pr(5)], update_errors={5: mb.ApiError(422, "expected head sha didn't match current head ref")})
+        self.assertEqual(go(api)[5]["decision"], "raced")
+        self.assertEqual([w[0] for w in api.writes], ["PUT"])
+
+    def test_clean_update_clears_old_conflict_label(self):
+        api = FakeApi([make_pr(5, labels=["needs:base-merge"])])
+        self.assertEqual(go(api)[5]["decision"], "updated")
+        self.assertIn("DELETE", [w[0] for w in api.writes])
+
+    def test_skips_draft_fork_and_main_head(self):
+        api = FakeApi([make_pr(1, draft=True), make_pr(2, repo="x/fork"), make_pr(3, ref="main"), make_pr(4)])
+        out = go(api)
+        self.assertEqual([out[n]["decision"] for n in (1, 2, 3, 4)], ["skip", "skip", "skip", "updated"])
+        self.assertEqual(len(api.runs), 1)
+
+    def test_only_prs_on_the_pushed_branch(self):
+        api = FakeApi([make_pr(1, base="main"), make_pr(2, base="batch/x")])
+        self.assertEqual(list(go(api, branch="batch/x")), [2])
+
+    def test_max_prs_cap_lowest_first(self):
+        api = FakeApi([make_pr(n) for n in (9, 3, 7)])
+        out = go(api, dict(CFG, max_prs=2))
+        self.assertEqual([out[n]["decision"] for n in (3, 7, 9)], ["updated", "updated", "skip"])
+        self.assertIn("max_prs", out[9]["reasons"][0])
+
+    def test_dry_run_sends_nothing(self):
+        api = FakeApi([make_pr(5)], dry_run=True)
+        self.assertEqual(go(api)[5]["decision"], "would-update")
+
+    def test_dispatch_failure_is_reported(self):
+        api = FakeApi([make_pr(5)])
+        orig = api.request
+
+        def req(m, p, b=None):
+            if "/dispatches" in p:
+                raise mb.ApiError(422, "Workflow does not have 'workflow_dispatch' trigger")
+            return orig(m, p, b)
+        api.request = req
+        out = go(api)[5]
+        self.assertEqual(out["decision"], "error")
+        self.assertIn("repo-checks.yml", out["reasons"][0])
+
+    def test_regression_pr122_breaks_open_114(self):
+        """PR 122 merged a check without an owner into main while #114 (every check needs an owner) was open.
+        After the base push the open PR must be updated, its checks dispatched, and the result must be red."""
+        base_checks = {"build.new-check": None}  # added by 122, no owner
+
+        def judge(pr):  # the repo check run on the merged head: red when a check on the base has no owner
+            return "failure" if any(v is None for v in base_checks.values()) else "success"
+        api = FakeApi([make_pr(114, ref="claude/feat-110-check-owner")], judge=judge)
+        r = go(api)[114]
+        self.assertEqual(r["decision"], "updated")
+        self.assertEqual(len(api.runs), 1)
+        self.assertEqual((api.runs[0]["ref"], api.runs[0]["sha"]), ("claude/feat-110-check-owner", "merged114"))
+        self.assertEqual(api.runs[0]["conclusion"], "failure")
+
+
+class Main(unittest.TestCase):
+    def run_main(self, argv, env):
+        out = io.StringIO()
+        with mock.patch.dict("os.environ", env, clear=True), redirect_stdout(out), \
+                mock.patch.object(rf, "run", return_value=[{"pr": 1, "decision": "updated", "reasons": []}]) as r:
+            code = rf.main(argv)
+        return code, r
+
+    def test_env_inputs_and_cfg(self):
+        code, r = self.run_main([], {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO, "INPUT_BRANCH": "batch/x",
+                                     "INPUT_DISPATCH_WORKFLOWS": "a.yml\nb.yml", "INPUT_MAX_PRS": "5"})
+        self.assertEqual(code, 0)
+        self.assertEqual(r.call_args[0][1:], ("batch/x", {"dispatch_workflows": ["a.yml", "b.yml"], "max_prs": 5}))
+
+    def test_bad_max_and_missing_env_exit_2(self):
+        base = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO, "GITHUB_REF_NAME": "main"}
+        self.assertEqual(self.run_main(["--max-prs", "0"], base)[0], 2)
+        self.assertEqual(self.run_main([], {})[0], 2)
+
+    def test_error_result_exits_1(self):
+        with mock.patch.dict("os.environ", {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO, "GITHUB_REF_NAME": "main"},
+                             clear=True), redirect_stdout(io.StringIO()), \
+                mock.patch.object(rf, "run", return_value=[{"pr": 1, "decision": "error", "reasons": ["x"]}]):
+            self.assertEqual(rf.main([]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
