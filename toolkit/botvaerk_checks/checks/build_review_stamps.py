@@ -24,6 +24,7 @@ def verdict(comments, name):
 class ReviewStamps:
     id = "build.review-stamps"
     stage = "build"
+    owner = "compliance"
     events = frozenset({"pr", "local"})
     requires = frozenset({"pr", "comments"})
 

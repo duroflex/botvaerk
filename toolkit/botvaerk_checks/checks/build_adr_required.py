@@ -19,6 +19,7 @@ BUILT_BY = re.compile(r"^\s*Built by:", re.I | re.M)
 class AdrRequired:
     id = "build.adr-required"
     stage = "build"
+    owner = "architect"
     events = frozenset({"pr", "local"})
     requires = frozenset({"pr", "changed_files"})
 

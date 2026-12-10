@@ -22,6 +22,7 @@ def parse_ts(s):
 class Plan:
     id = "build.plan"
     stage = "build"
+    owner = "developer"
     events = frozenset({"pr", "local"})
     requires = frozenset({"pr", "comments"})
 

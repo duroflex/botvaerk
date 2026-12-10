@@ -16,6 +16,7 @@ def norm(s):
 class Review:
     id = "build.review"
     stage = "build"
+    owner = "qa"
     events = frozenset({"pr", "local"})
     requires = frozenset({"pr", "comments"})
 

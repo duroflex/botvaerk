@@ -12,6 +12,7 @@ from ..api import Result, Status
 class OperatorSteps:
     id = "build.operator-steps"
     stage = "build"
+    owner = "sre"
     events = frozenset({"pr", "local"})
     requires = frozenset({"pr", "changed_files", "profile"})
 

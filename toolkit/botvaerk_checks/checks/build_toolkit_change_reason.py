@@ -9,6 +9,7 @@ WHY = re.compile(r"^\s*Why the toolkit must change:[ \t]*(\S.*)$", re.I | re.M)
 class ToolkitChangeReason:
     id = "build.toolkit-change-reason"
     stage = "build"
+    owner = "architect"
     events = frozenset({"pr", "local"})
     requires = frozenset({"pr", "changed_files"})
 
