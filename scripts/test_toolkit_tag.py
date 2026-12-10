@@ -326,15 +326,42 @@ class ToolkitTag(unittest.TestCase):
         answers["create:repos/o/r/git/tags"] = [1, "{}", ""]
         answers["create:repos/o/r/releases"] = [1, "{}", ""]
         rc, out, creates = self.go(answers)
-        self.assertIn("lacks the `workflows` permission", out)
+        self.assertIn("possible cause", out)
         self.assertIn("workflows:write", out)
 
-    def test_no_hint_when_permissions_header_is_contents_only(self):
+    def test_hint_also_when_permissions_header_is_contents_only(self):
         answers = self.denied_refs()
         answers["create:repos/o/r/git/tags"] = [1, "{}", ""]
         answers["create:repos/o/r/releases"] = [1, "{}", ""]
         rc, out, creates = self.go(answers)
-        self.assertNotIn("lacks the `workflows` permission", out)
+        self.assertIn("possible cause: GitHub refuses", out)
+
+    def annotated_ref_failure(self, existing):
+        answers = self.denied_refs()
+        answers["create:repos/o/r/git/tags"] = [0, json.dumps({"sha": "e" * 40}), ""]
+        answers["create-annotated-ref"] = [1, '{"message":"Reference already exists"}', "gh: Unprocessable Entity (HTTP 422)", True]
+        answers["create:repos/o/r/releases"] = [0, "{}", ""]
+        answers["after:" + REF] = found(existing)
+        return self.go(answers)
+
+    def test_annotated_ref_422_but_ref_at_right_sha_no_release(self):
+        rc, out, creates = self.annotated_ref_failure(SHA)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual([c for c in creates if "repos/o/r/releases" in c], [])
+        self.assertIn("ref appeared during fallback", self.summary)
+        self.assertIn("annotated tag", self.summary)
+
+    def test_annotated_ref_422_but_ref_at_wrong_sha_fails_no_release(self):
+        rc, out, creates = self.annotated_ref_failure(OTHER)
+        self.assertEqual(rc, 1)
+        self.assertEqual([c for c in creates if "repos/o/r/releases" in c], [])
+        self.assertIn("FAILED", self.summary)
+
+    def test_existing_tag_at_other_sha_writes_summary(self):
+        rc, out, creates = self.go({REF: found(OTHER)})
+        self.assertEqual(rc, 1)
+        self.assertIn("FAILED", self.summary)
+        self.assertIn(OTHER, self.summary)
 
 
 class WorkflowFile(unittest.TestCase):

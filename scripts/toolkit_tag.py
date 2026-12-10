@@ -11,7 +11,7 @@ code and the HTTP status tell the cases apart:
   - any other error            -> fail (never guess "missing")
 An annotated tag object is followed to the commit it points at; any other object type fails.
 
-After ANY failed create the ref is read again first: a create can half-succeed. If it now exists at --sha the run succeeds
+After ANY failed create, and after each failed fallback (before the next one, the release in particular), the ref is read again first: a create can half-succeed. If it now exists at --sha the run succeeds
 (created by an earlier attempt); at another sha it fails with no side effects. Otherwise the request is repeated with
 `gh api -i` and the HTTP status line, the permission/request/rate-limit headers and the body are printed (the token value is
 always masked, lines starting with "::" are neutralised). The fallbacks run ONLY when that status is exactly 403 and the ref
@@ -95,7 +95,7 @@ def gh_post(gh, path, fields=None, payload=None, include=False):
     return subprocess.run(cmd, capture_output=True, text=True, input=stdin)
 
 
-WORKFLOWS_HINT = ("likely cause: GitHub refuses refs that point at a commit carrying .github/workflows changes when the token "
+WORKFLOWS_HINT = ("possible cause: GitHub refuses refs that point at a commit carrying .github/workflows changes when the token "
                   "lacks the `workflows` permission (GITHUB_TOKEN never has it): tag a commit without workflow changes, "
                   "or use a GitHub App / fine-grained token with workflows:write")
 
@@ -113,8 +113,7 @@ def print_evidence(r, out):
     out(f"body: {body.strip()[:1000] or '(empty)'}")
     if r.stderr.strip():
         out(f"stderr: {scrub(r.stderr).strip()[:500]}")
-    perms = seen.get("x-accepted-github-permissions", "")
-    if status_of(r) == 403 and (not perms or "workflows" in perms):
+    if status_of(r) == 403:
         out(WORKFLOWS_HINT)
     out("::endgroup::")
 
@@ -153,7 +152,11 @@ def fallback_release(gh, repo, tag, sha, out):
     return True
 
 
+_WROTE = []
+
+
 def summary(text):
+    _WROTE.append(text)
     path = os.environ.get("GITHUB_STEP_SUMMARY")
     if path:
         with open(path, "a") as f:
@@ -178,6 +181,17 @@ def existing_at(gh, repo, tag, sha, ref):
 
 
 def run(repo, version_file, sha, gh="gh", out=print):
+    """Wrapper: every failure leaves at least one job summary line."""
+    del _WROTE[:]
+    try:
+        _run(repo, version_file, sha, gh, out)
+    except Failure as e:
+        if not _WROTE:
+            summary(f"toolkit tag FAILED: {scrub(str(e))}")
+        raise
+
+
+def _run(repo, version_file, sha, gh, out):
     with open(version_file) as f:
         version = "".join(f.read().split())
     if not VERSION_RE.match(version):
@@ -194,13 +208,12 @@ def run(repo, version_file, sha, gh="gh", out=print):
     ref_path = f"repos/{repo}/git/refs"
     fields = {"ref": f"refs/tags/{tag}", "sha": sha}
 
-    def appeared():
+    def appeared(method="created by an earlier attempt (idempotent)"):
         """True if the ref now exists at sha (a failed create can half-succeed); fails loudly at another sha."""
         state, ref = gh_get(gh, ref_url)
         if state != "ok":
             return False
         existing_at(gh, repo, tag, sha, ref)
-        method = "created by an earlier attempt (idempotent)"
         out(f"Created {tag} at {sha} using: {method}")
         summary(f"toolkit tag `{tag}` exists at `{sha}` (method: {method})")
         return True
@@ -229,6 +242,8 @@ def run(repo, version_file, sha, gh="gh", out=print):
             if fn(gh, repo, tag, sha, out):
                 method = name
                 break
+            if appeared("annotated tag (ref appeared during fallback)"):
+                return
     if method is None:
         summary(f"toolkit tag `{tag}` FAILED: lightweight tag, annotated tag and release all refused. See the job log for the HTTP evidence.")
         raise Failure(f"could not create {tag} by any method; see the evidence above")
