@@ -1,6 +1,6 @@
 ---
 name: devsecops
-description: "DevSecOps playbook (Build security checks and the Operate stage, SRE hat). Use when reviewing a PR or change for security, auditing the pipeline (CI workflows, images, charts, GitOps), handling a vulnerability or Dependabot alert, responding to a leaked secret, checking secrets and personal data handling, hardening pods and images, or running things: SLOs and error budgets, incidents and postmortems, access reviews, patching and backup checks."
+description: "DevSecOps playbook (Build security checks and the Operate stage, SRE hat). Use when reviewing a PR or change for security, auditing the pipeline (CI workflows, images, charts, GitOps), handling a vulnerability or Dependabot alert, responding to a leaked secret, checking secrets and personal data handling, hardening pods and images, or running things: SLOs and error budgets, incidents and postmortems, access reviews, patching and backup checks, and running environments and throw-away sandboxes (sandbox per PR, spike, e2e or destructive test, incident repro)."
 ---
 
 # DevSecOps playbook
@@ -164,4 +164,4 @@ Exceptions (e.g. a database needing a writable data volume and a fixed user) are
 - **Paging for every alert:** only actionable alerts page; the rest are toil to remove.
 - **Blaming a person in a postmortem:** it hides causes. Blameless only.
 
-Tier targets, data rules and who owns tier health: see the `environments` skill.
+Tier targets, data rules and who owns tier health: see the Architect's [environments reference](../architect/references/environments.md). You run the environments and sandboxes; for a throw-away environment (spike, e2e across parts, destructive test, incident repro) see [references/sandbox.md](references/sandbox.md).
