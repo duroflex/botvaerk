@@ -137,6 +137,10 @@ class GitHubContext:
         return runs  # raw GitHub fields (id, name, status, conclusion, started_at, completed_at, check_suite, details_url, app)
 
     @functools.cached_property
+    def workflow_runs(self):
+        return self._pages(f"repos/{self.repo}/actions/runs?head_sha={self._head_sha}", key="workflow_runs")
+
+    @functools.cached_property
     def label_events(self):
         out = []
         for n in self._issue_numbers():

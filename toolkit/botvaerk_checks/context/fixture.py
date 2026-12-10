@@ -14,6 +14,7 @@ class FixtureContext:
         self.changed_files = d.get("changed_files", [])
         self.diff_stat = d.get("diff_stat", {})
         self.check_runs = d.get("check_runs", [])
+        self.workflow_runs = d.get("workflow_runs", [])
         self.label_events = d.get("label_events", [])  # [{label, actor, action}]
         self.config = Config(d.get("config"))
         self.profile = Profile(d.get("profile_text", ""))

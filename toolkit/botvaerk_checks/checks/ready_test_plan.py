@@ -11,7 +11,9 @@ class ReadyTestPlan:
 
     def run(self, ctx):
         if ctx.issue is None:
-            return Result(self.id, Status.SKIP, ("no issue named by the branch, so no test plan to check",))
+            if ctx.pr is None:
+                return Result(self.id, Status.SKIP, ("no pull request, so no linked issue to check",))
+            return Result(self.id, Status.FAIL, ("no linked issue: name it in the branch (claude/<type>-<N>-...) or put 'Closes #N' in the PR body",))
         errs = gates.check_test_plan(ctx.issue, ctx.comments)
         return Result(self.id, Status.FAIL if errs else Status.PASS, tuple(errs), f"issue #{ctx.issue.get('number')}")
 

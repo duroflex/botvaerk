@@ -21,6 +21,7 @@ class LocalContext:
         self.comments = []
         self.labels = []
         self.check_runs = []
+        self.workflow_runs = []
         self.label_events = []
 
     def _git(self, *args):
