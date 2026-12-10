@@ -14,6 +14,7 @@ class FixtureContext:
         self.changed_files = d.get("changed_files", [])
         self.tree = sorted(d.get("tree", []))
         self.diff_stat = d.get("diff_stat", {})
+        self.open_pr_files = d.get("open_pr_files", {})  # {"<number>": [paths]} of the other open PRs
         self.check_runs = d.get("check_runs", [])
         self.workflow_runs = d.get("workflow_runs", [])
         self.label_events = d.get("label_events", [])  # [{label, actor, action}]

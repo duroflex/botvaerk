@@ -19,6 +19,7 @@
 {"id": "build.considered-not-done", "stage": "build", "kind": "D", "check": "build.adr-sections", "stamp": null, "planned": true, "step": "Considered-and-not-done recorded for each dimension"}
 {"id": "build.evidence-real", "stage": "build", "kind": "J", "check": null, "stamp": "any.self-check-stamp", "planned": true, "step": "Evidence is real output"}
 {"id": "build.mutation", "stage": "build", "kind": "D", "check": "build.mutation", "stamp": null, "planned": true, "step": "Mutation score at or above threshold on changed code"}
+{"id": "build.no-file-overlap", "stage": "build", "kind": "D", "check": "build.no-file-overlap", "stamp": null, "planned": false, "step": "No two open PRs change the same file (WARN): one PR per coherent change"}
 {"id": "build.no-shared-append", "stage": "build", "kind": "D", "check": "build.no-shared-append", "stamp": null, "planned": false, "step": "No edit to files listed as shared append-points"}
 {"id": "build.operator-steps", "stage": "build", "kind": "D", "check": "build.operator-steps", "stamp": null, "planned": false, "step": "Operator steps listed when files match the profile table"}
 {"id": "build.plan", "stage": "build", "kind": "D", "check": "build.plan", "stamp": null, "planned": false, "step": "Build plan comment with Built by: before the PR"}
@@ -29,6 +30,7 @@
 {"id": "build.pr-size", "stage": "build", "kind": "D", "check": "build.pr-size", "stamp": null, "planned": false, "step": "PR under 400 changed lines, generated paths excluded"}
 {"id": "build.pr-title", "stage": "build", "kind": "D", "check": "build.pr-title", "stamp": null, "planned": false, "step": "PR title <type>: ..."}
 {"id": "build.protected-path-pure", "stage": "build", "kind": "D", "check": "build.protected-path-pure", "stamp": null, "planned": false, "step": "Protected-path rules are evaluated by a pure function"}
+{"id": "build.ready-means-ready", "stage": "build", "kind": "D", "check": "build.ready-means-ready", "stamp": null, "planned": false, "step": "PR ready for review only when conflict-free (and QA PASS where qa_gates is set); else draft"}
 {"id": "build.review", "stage": "build", "kind": "D", "check": "build.review", "stamp": null, "planned": false, "step": "Independent Review comment with reviewer differing from builder"}
 {"id": "build.review-content", "stage": "build", "kind": "J", "check": null, "stamp": "any.self-check-stamp", "planned": true, "step": "Independent review by a fresh agent"}
 {"id": "build.review-stamps", "stage": "build", "kind": "D", "check": "build.review-stamps", "stamp": null, "planned": false, "step": "Security check and Compliance check comments present"}

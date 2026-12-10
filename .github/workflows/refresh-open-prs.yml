@@ -4,6 +4,9 @@
 # A caller runs it on push to main, batch/* and rc/* and pins this file's ref. Logic: toolkit/botvaerk_refresh_prs.py.
 # A token push starts no workflows, so the required workflows are dispatched on each updated PR branch
 # (they need `on: workflow_dispatch`). A conflict gets the label needs:base-merge and a comment for the owning thread.
+# Ready means ready: a PR that conflicts, has a red workflow run or (with qa_gates) lacks a QA PASS gate is converted to
+# draft with a reason comment. Called on a workflow_run event (a check finished) it judges the PR with that head, so a PR
+# that goes red by itself is caught too.
 # Event-driven only, no cron.
 name: refresh open prs
 
@@ -25,6 +28,21 @@ on:
         type: string
         required: false
         default: "20"
+      qa_gates:
+        description: "Optional comma separated gate destinations that count as the QA gate, e.g. validate→deliver. A non-draft PR without a PASS or WAIVED comment for one goes back to draft. Empty: QA gate not required."
+        type: string
+        required: false
+        default: ""
+      ignore_workflows:
+        description: Optional comma separated workflow names or file names whose red run does not draft a PR (a workflow that is red by design until merge time).
+        type: string
+        required: false
+        default: ""
+      protected_paths:
+        description: Optional comma separated path globs that are never a trivial change for the QA self-check (default workflows, actions, CODEOWNERS, .botvaerk, toolkit).
+        type: string
+        required: false
+        default: ""
       toolkit_ref:
         description: Ref of duroflex/botvaerk to take the script from. Set it to the same ref the caller pins this workflow at.
         type: string
@@ -37,8 +55,8 @@ jobs:
     name: refresh open prs
     # Only the newest push to a branch matters: an older run is cancelled.
     concurrency:
-      group: refresh-open-prs-${{ github.repository }}-${{ github.ref }}
-      cancel-in-progress: true
+      group: refresh-open-prs-${{ github.repository }}-${{ github.event.workflow_run.head_sha || github.event.pull_request.head.sha || github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -55,6 +73,10 @@ jobs:
       - name: Update open PRs and dispatch checks
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          INPUT_MODE: ${{ (github.event_name == 'workflow_run' || github.event_name == 'pull_request_target') && 'guard' || 'refresh' }}
+          INPUT_IGNORE_WORKFLOWS: ${{ inputs.ignore_workflows }}
+          INPUT_PROTECTED_PATHS: ${{ inputs.protected_paths }}
+          INPUT_QA_GATES: ${{ inputs.qa_gates }}
           INPUT_BRANCH: ${{ github.ref_name }}
           INPUT_DISPATCH_WORKFLOWS: ${{ inputs.dispatch_workflows }}
           INPUT_UPDATE_BRANCH: ${{ inputs.update_branch }}

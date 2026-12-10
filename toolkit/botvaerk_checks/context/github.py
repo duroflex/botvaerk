@@ -72,6 +72,7 @@ class GitHubContext:
             "user": (r.get("user") or {}).get("login", ""),
             "additions": r.get("additions", 0), "deletions": r.get("deletions", 0),
             "labels": [x["name"] for x in r.get("labels", [])],
+            "draft": bool(r.get("draft", False)), "mergeable": r.get("mergeable"),
         }
 
     @functools.cached_property
@@ -123,7 +124,12 @@ class GitHubContext:
 
     @functools.cached_property
     def changed_files(self):
-        return [f["filename"] for f in self._pages(f"repos/{self.repo}/pulls/{self.number}/files")]
+        out = []
+        for f in self._pages(f"repos/{self.repo}/pulls/{self.number}/files"):
+            out.append(f["filename"])
+            if f.get("previous_filename"):  # a rename touches both paths
+                out.append(f["previous_filename"])
+        return out
 
     @functools.cached_property
     def tree(self):
@@ -141,6 +147,16 @@ class GitHubContext:
         r = self._pr_raw
         return {"additions": r.get("additions", 0), "deletions": r.get("deletions", 0),
                 "files": r.get("changed_files", 0)}
+
+    @functools.cached_property
+    def open_pr_files(self):
+        """{number: [paths]} for the other open PRs of this repo (at most 20, lowest numbers first)."""
+        out = {}
+        for p in sorted(self._pages(f"repos/{self.repo}/pulls?state=open"), key=lambda x: x["number"]):
+            if p["number"] == self.number or len(out) >= 20:
+                continue
+            out[p["number"]] = [f["filename"] for f in self._pages(f"repos/{self.repo}/pulls/{p['number']}/files")]
+        return out
 
     @functools.cached_property
     def check_runs(self):
