@@ -1,0 +1,1 @@
+- Add a weekly flow report: `scripts/flow_report.py` plus a scheduled workflow template (`docs/flow-report/`) posts, on a pinned issue, which issues each role skipped (brief, spec, test plan, gate, self-check, QA, stage and metadata). The `flow` skill review starts from it.

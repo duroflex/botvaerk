@@ -14,8 +14,7 @@ def done(id_, name, conclusion, t=None):
 
 
 class CiGreenTest(unittest.TestCase):
-    def test_pass_empty_and_green(self):
-        self.assertEqual(run([]).status, Status.PASS)
+    def test_pass_green(self):
         self.assertEqual(run([done(1, "unit", "success")]).status, Status.PASS)
 
     def test_fail_failed_run_ignoring_own_checks(self):
@@ -95,3 +94,46 @@ class CiGreenWorkflowTest(unittest.TestCase):
         new = wfrun(101, 1, 11)
         d = {"id": 2, "name": "check", "status": "completed", "conclusion": "success", "check_suite": {"id": 11}}
         self.assertEqual(run([c, d], [old, new]).status, Status.PASS)
+
+
+def scr(name, status="completed", conclusion="success"):
+    return {"name": name, "status": status, "conclusion": conclusion}
+
+
+class CiGreenSimpleTest(unittest.TestCase):
+    def test_pass(self):
+        self.assertEqual(run([scr("a"), scr("b", conclusion="neutral"), scr("c", conclusion="skipped")]).status, Status.PASS)
+
+    def test_fail_failure(self):
+        r = run([scr("a"), scr("lint", conclusion="failure")])
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertEqual(len(r.findings), 1)
+        self.assertIn("lint", r.findings[0])
+
+    def test_fail_in_progress(self):
+        r = run([scr("slow", status="in_progress", conclusion=None)])
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("slow", r.findings[0])
+
+    def test_no_runs_passes_not_skip(self):
+        # parity with stage_gates.py: the ci gate never skips
+        self.assertEqual(run([]).status, Status.PASS)
+
+
+class IgnoreTest(unittest.TestCase):
+    def run_ignore(self, runs, ignore):
+        cfg = {"params": {"build.ci-green": {"ignore": ignore}}}
+        return CiGreen().run(FixtureContext({"check_runs": runs, "config": cfg}))
+
+    def test_ignored_running_self_job_passes(self):
+        r = self.run_ignore([scr("a"), scr("repo checks", status="in_progress", conclusion=None)], ["repo checks"])
+        self.assertEqual(r.status, Status.PASS)
+
+    def test_non_ignored_running_reports_still_running(self):
+        r = self.run_ignore([scr("a"), scr("slow", status="queued", conclusion=None)], ["repo checks"])
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("not finished", r.findings[0])
+
+    def test_default_ignores_nothing(self):
+        r = run([scr("repo checks", status="in_progress", conclusion=None)])
+        self.assertEqual(r.status, Status.FAIL)

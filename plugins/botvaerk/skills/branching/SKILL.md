@@ -18,11 +18,12 @@ fresh main ──▶ claude/<type>-<issue>-<topic> ──PR (checks green)──
 2. **Names:** `claude/<type>-<issue>-<topic>`, lowercase, naming the GitHub issue the work closes, e.g. `claude/feat-57-split-parser`. No issue (small chores): `claude/<type>-<topic>`. Types: `feat`, `fix`, `chore`, `docs`, `eval`, `sec`. Never keep a tool-assigned name; push to a proper name before opening the PR. Dependabot keeps `dependabot/...`.
 3. **Short-lived:** hours, not days. Before opening or updating a PR, bring it up to date with the latest remote `main` by rebasing (or merging, if the branch is shared).
 4. **Small:** over about 400 changed lines (excluding generated files), split it.
-5. **Never** push to `main` or `release`, never plain `--force` (only `--force-with-lease` on your own branch), never merge a PR. **Only the merger in the profile merges**, always with **squash**.
+5. **Never** push to `main` or `release`, never plain `--force` (only `--force-with-lease` on your own branch), never merge a PR; `batch/*` and `rc/*` are protected too (never push to them directly), and the platform (branch protection) and the merge bot are the real guard, the hook only catches the forms it can see (agents merge only into integration branches through the project's merge bot, see rule 9). **Only the merger in the profile merges**, with **squash**, except main-to-`batch/*` syncs, which the merge bot merges with a merge commit (its `merge_methods` input) so later PRs do not conflict.
 6. **Parallel agents** each use their own git worktree, in a sibling folder named `<repo>-<topic>` on its own `claude/<type>-<topic>` branch made from the latest remote `main`, never two agents in one folder. Point each git command at that worktree's folder; the hook reads the branch of that worktree. Remove the worktree after merge.
 7. **Mergeable before "ready".** Before calling a PR ready, read GitHub's mergeable state and the list of other open PRs' files: no conflicts with the latest `main`, no overlap. Resolve or coordinate first; never report it ready with conflicts.
 8. **Avoid shared append-points across parallel PRs.** Files that many PRs edit in the same place (changelog, shared workflow, index, list or table) cause conflicts. Give each PR its own file instead: a changelog fragment, a new workflow file for a new CI check, one file per item; generate indexes rather than editing them by hand. When planning several PRs at once, first list the files each will touch and look for overlap; split, reorder or merge the overlapping work before starting.
-9. **After merge** the branch is deleted. Follow-up work is a new branch from fresh `main`.
+9. **No stacked PRs; integration branches only where the project allows them.** Stacked feature PRs (`claude/*` onto `claude/*`) stay banned: the parent's squash merge rewrites history, so the child conflicts. If the work is too big to wait, split it so each part stands alone. PRs target `main`, unless the project's `allowed_bases` (config param of `build.base-allowed`) allows an integration branch (`batch/*`, later `rc/*`). Agents merge only into integration branches, and only through the project's merge bot; never into `main` or `release`. Check `build.base-allowed` enforces the allowed bases.
+10. **After merge** the branch is deleted. Follow-up work is a new branch from fresh `main`.
 
 ## Pre-PR self-check (default)
 The PR is one instance of the `self-check` skill. Before pushing or opening or updating a PR, where the repo has them, run its check scripts (`scripts/check_pr_body.py`, `scripts/check_fragments.py`, `scripts/check_versions.py`) and then the **Pull request** checklist in `self-check` `references/checklists.md` for the judgement items. It does not replace the Reviewer, QA or CI; the CI check and the guard hook remain the enforcement.
@@ -41,12 +42,13 @@ The PR is one instance of the `self-check` skill. Before pushing or opening or u
 | Reusable CI check `branch-policy.yml` | branch name, issue number for `feat`/`fix`, `Closes #N` in the PR body matching the branch | every PR |
 | Botværk repo CI `repo-checks.yml` (this repo only) | script tests, plugin folder free of scripts and command blocks, plugin version equals CHANGELOG, PR body evidence block | every PR to Botværk |
 | Botværk repo CI `changelog-fragments.yml` (this repo only) | fragment names and content, a fragment for the branch issue, no `CHANGELOG.md` edit outside a release branch | every PR to Botværk |
-| Optional plugin `botvaerk-guard` (hook) | refuses commits on protected branches, pushes to them, plain `--force`, wrong branch names (same rule as the CI check), `gh pr merge`; reads the branch of the worktree the command runs in | every Claude Code session with that plugin |
+| Optional plugin `botvaerk-guard` (hook) | refuses commits on protected branches, pushes to them, plain `--force`, wrong branch names (same rule as the CI check), `gh pr merge`, the API and `curl`/`wget` merge forms the hook can see, and pushes to integration branches matching a `protected_branches` glob (`batch/*`, `rc/*`); reads the branch of the worktree the command runs in | every Claude Code session with that plugin |
+| Botværk toolkit check `build.base-allowed` (CI, `repo-checks.yml`) | PR base allowed for its head (`allowed_bases`, config from the trusted root); `claude/*` never onto `claude/*` | every PR |
 | Pre-PR self-check | throw-away Small-model subagent checks name, `Closes #N`, attribution, title, size, the changelog fragment, shared-file overlap, secret file names before the push | every PR by an agent; advisory, not enforcement |
 | Reviewer | checks name, one issue, `Closes #N`, size on every PR | every PR |
 | Merger | merges only green PRs, always squash | every PR |
 
-The hook is optional and lives in the separate `botvaerk-guard` plugin; the Botværk README explains how to add it. It reads optional `.botvaerk/config.json` (`protected_branches`, `branch_prefix`, `allowed_types`, `require_issue_types`; see `templates/config.json`). Without it the rules above still apply as instructions, backed by the CI check and rulesets. If the platform can't enforce rulesets, the owner merging only green PRs is the real guard.
+The hook is optional and lives in the separate `botvaerk-guard` plugin; the Botværk README explains how to add it. It reads optional `.botvaerk/config.json` (`protected_branches` (entries may be globs such as `batch/*`), `branch_prefix`, `allowed_types`, `require_issue_types`; see `templates/config.json`). Without it the rules above still apply as instructions, backed by the CI check and rulesets. If the platform can't enforce rulesets, the owner merging only green PRs is the real guard.
 
 ## Set up the CI check and ruleset
 The owner adds the branch policy check to the project's CI and, where the plan allows, a one-time ruleset that requires it. The setup steps are in `docs/branch-policy-setup.md` in the Botværk repository. The status check is named "branch policy"; Dependabot branches pass.
@@ -54,11 +56,11 @@ The owner adds the branch policy check to the project's CI and, where the plan a
 ## New-repo setup checklist
 When a repo is created or adopted, check once (and list what the owner must do):
 - The default branch is the intended one (usually `main`) and is the one the rules and CI target.
-- Delete head branches automatically on merge; squash merging only.
+- Delete head branches automatically on merge; squash merging (plus merge commits only if the merge bot has a `merge` rule).
 - Rulesets on `main` and `release` where the plan allows; else say plainly that the owner merging only green PRs is the guard.
 - The branch policy check is added and required; the `stage:` labels exist.
 
 ## One-time platform settings (owner)
-- PR settings: allow only squash merging; delete head branches automatically.
+- PR settings: allow squash merging; also allow merge commits if the merge bot uses a `merge` rule (GitHub answers 405 otherwise); delete head branches automatically.
 - Rule for `main`: require a PR, require the status checks, require up-to-date branches, block force pushes, no bypass.
 - Rule for `release`: only the release workflow may push; block force pushes.
