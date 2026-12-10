@@ -10,7 +10,7 @@ Run from `toolkit/` (or set `PYTHONPATH=toolkit`):
     python3 -m botvaerk_checks list
     python3 -m botvaerk_checks explain build.pr-closes
 
-Exit code 1 if any check FAILs. The markdown table is also appended to `$GITHUB_STEP_SUMMARY` when set. `--project-checks DIR` (default `.botvaerk/checks`) adds project checks; their ids must start with `project.`. Contexts: `--context fixture|github|local`.
+Exit code 1 if any check FAILs (a WARN is shown in the table and never fails). The markdown table is also appended to `$GITHUB_STEP_SUMMARY` when set. `--project-checks DIR` (default `.botvaerk/checks`) adds project checks; their ids must start with `project.`. Contexts: `--context fixture|github|local`.
 
 ## Add a check
 
@@ -19,6 +19,8 @@ Create `botvaerk_checks/checks/<name>.py` (or `.botvaerk/checks/<name>.py` in a 
 ## Params
 
 - `build.base-allowed`: `{"allowed_bases": [{"head": "claude/*", "bases": ["batch/*"]}, {"head": "dependabot/*", "bases": ["main"], "author": "dependabot[bot]"}]}`. An ordered list of rules; each has a `head` glob, a list of `bases` globs and an optional `author` (the PR author's login, so a rule cannot be claimed by someone else). The first rule whose head matches (and whose author matches, if given) decides: the base must match one of its `bases`, else FAIL. No matching rule = FAIL. Hard-coded, not configurable: a `claude/*` head never targets a `claude/*` base (no stacked PRs), even if a rule allows it. Default without `allowed_bases`: every head may target only `main` (legacy param `default_branch`, default `main`, still honoured). Config is read from the trusted root only, so a PR cannot widen its own bases. A leading `origin/` on the base (local context, `--base origin/main`) is ignored.
+- `build.base-allowed` `base_paths` (optional per rule): `{"head": "claude/*", "bases": ["batch/*", "main"], "base_paths": {"main": [".github/workflows/*", ".github/actions/*", ".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS", ".botvaerk/*", "toolkit/*"]}}` (list the same paths the merge bot refuses, or such PRs get stuck). Known limit: a rename out of a protected path is judged by its new name only, so it fails on `main` (safe side). When the PR base matches a key, the PR must change at least one file matching that key's globs, else FAIL ("target a batch/* branch", or the rule's optional `else_hint`). This lets `claude/*` PRs that change CI, config or toolkit go straight to `main` for the owner to review, while all other PRs must use a batch. `*` matches `/`. Read from the trusted root only.
+- `build.protected-path-pure`: `{"protected_paths": [...]}` (default: `.github/workflows/*`, `.github/actions/*`, the CODEOWNERS files, `.botvaerk/*`, `toolkit/*`, the set the merge bot refuses). WARN (never blocks, exit code stays 0) when a PR changes a protected path and also other files, so the owner sees mixed PRs. The merge bot is unchanged and still refuses protected paths.
 - `build.base-is-main`: alias of `build.base-allowed`; it follows the same params including `allowed_bases` (so it does not fail integration PRs when those are configured), kept for one minor version (remove after the next minor).
 - `build.base-is-main` params: `{"default_branch": "main"}` is the branch a PR must target (default `main`); any other base, including a `claude/...` parent branch or a dependabot PR, fails.
 
