@@ -11,6 +11,15 @@ Stage: **Validate**. Hat: QA. A different hat than the developer, and **a separa
 In: an open PR running in the test environment, or the merged PR on `main`, and its Spec.
 Out: a **QA report** comment (template in `factory/references/artifacts.md`).
 
+## Trigger
+When the PR is ready and CI is green, the **Build thread must ask the coordinator for a separate QA thread on another model** and hand it the issue and PR. It does not run QA itself. The QA thread runs the steps below and **posts the report** as a comment on the issue. The `stage-gates` check (`scripts/stage_gates.py`) fails the PR until that report exists and is independent.
+
+**QA never QA's its own work.** Same thread, or same model, as the one that built it is a FAIL of the gate, even if every criterion passes.
+
+Required fields, parsed by the script (case-insensitive, thread and model separated by `|`):
+- `Built by: <thread> | <model>` in the issue body or the Build plan comment.
+- `QA by: <thread> | <model>` in the QA report. Thread and model must **both** differ from `Built by:`.
+
 ## Steps
 0. **Check independence.** You are not the agent or thread that wrote this code. If you are, stop and ask for a fresh one; use another model if the project has several.
 1. **Read the Spec.** The acceptance criteria and the test plan's levels are the test list. Reuse the Build e2e scripts rather than testing by hand. The e2e tool per platform is in the `testing` skill; the profile picks it, there is no default.
@@ -23,10 +32,26 @@ Out: a **QA report** comment (template in `factory/references/artifacts.md`).
 7. **Simulated users** (if the profile has them) may walk the flow to find confusing spots. Their findings are leads, not proof.
 8. **Every bug** becomes a failing test and a new issue (type Bug).
 9. **Judge borderline cases** carefully; when unsure, mark CONCERNS with an issue, or FAIL.
-10. Post the QA report and the gate comment.
+10. Post the QA report and the gate comment, using exactly this template. The first line starts the comment. One table row per acceptance criterion, with the id (`AC1`) as written in the test plan, a verdict `PASS` or `FAIL`, and pasted evidence that is not empty. `Overall: PASS` only when every row is PASS.
+
+```
+### QA report (#<issue>)
+Environment and version:
+| Acceptance criterion | Verdict (PASS / FAIL) | Evidence (pasted real output, metric, log) |
+|---|---|---|
+| AC1 | PASS | <pasted output> |
+| AC2 | FAIL | <pasted output> |
+Bugs filed: #...
+Regression checks:
+Overall: <PASS or FAIL, one word>
+QA by: <thread> | <model>
+```
+
+After posting the report, re-run the stage gates: the `qa-report` gate only turns green once the report exists, so a run made earlier (at PR open) stays red until it is run again. The CI workflow should also trigger on `issue_comment` (a new '### QA report' comment) so the gate re-runs by itself; until it does, re-run it by hand. `Overall: CONCERNS` does not pass: file the issues, then post PASS or FAIL.
 
 ## Exit checklist (Validate)
-- [ ] Run by a separate agent or thread than the developer, on a different model where there is more than one
+- [ ] Run by a separate agent or thread than the developer, on a different model; `QA by:` differs from `Built by:` in both thread and model
+- [ ] Report matches the template, so `stage_gates.py` passes (`qa-report` gate)
 - [ ] Verdict per acceptance criterion, from observed program output, pasted per criterion
 - [ ] Bugs filed, each with a failing test
 - [ ] Regression checks pass

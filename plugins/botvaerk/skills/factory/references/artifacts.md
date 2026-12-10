@@ -38,7 +38,7 @@ Acceptance criteria: (each one names the test or metric and the threshold, so a 
 - [ ] ...
 Out of scope:
 Non-functional: security | privacy | compliance | ops and SLO | performance
-Test plan: <per acceptance criterion: level (unit, integration, e2e), what is checked, synthetic data>
+Test plan: <one line 'AC1 unit ..., AC2 e2e ...', or a '## Test plan' section; per acceptance criterion: level (unit, integration, e2e), what is checked, synthetic data>
 UX notes: <wording, flow, states>
 Design sketch: <short text or link>
 ADR: <link, if new tech>
@@ -47,6 +47,7 @@ ADR: <link, if new tech>
 ## Build plan (Build)
 ```
 ### Build plan (#<issue>)
+Built by: <thread> | <model>
 Files and changes:
 Tests first:
 Risks:
@@ -62,7 +63,8 @@ Environment and version:
 |---|---|---|
 Bugs filed: #...
 Regression checks:
-Overall: PASS | FAIL
+Overall: PASS | FAIL   <- keep exactly one word: PASS or FAIL (the gate rejects the placeholder)
+QA by: <thread> | <model>   <- differs from 'Built by:' in thread and model
 ```
 
 ## Release note and Ops hand-over (Deliver)
