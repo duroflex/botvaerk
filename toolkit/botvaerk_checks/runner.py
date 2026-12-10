@@ -10,7 +10,7 @@ import sys
 
 from . import checks as checks_pkg
 from . import report, roles, waivers
-from .config import Config, ConfigError, Profile
+from .config import KEYS, Config, ConfigError, Profile
 from .api import Result, Status
 from .context import load as load_context
 from .context.github import GhError
@@ -155,7 +155,11 @@ def main(argv=None):
                            body_file=a.body_file, data_root=a.data_root)
         if trusted:
             base = os.path.join(trusted, ".botvaerk")
-            ctx = TrustedView(ctx, Config.load(os.path.join(base, "config.json")),
+            config = Config.load(os.path.join(base, "config.json"))
+            if config.unknown_keys:
+                print(f"note: ignoring unknown config key(s): {', '.join(config.unknown_keys)} "
+                      f"(known: {', '.join(sorted(KEYS))})", file=sys.stderr)
+            ctx = TrustedView(ctx, config,
                               Profile.load(os.path.join(base, "profile.md")))
         selected = select(all_checks, a.event, a.stage, a.only)
         if not selected:
