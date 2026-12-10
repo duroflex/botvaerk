@@ -37,6 +37,6 @@ jobs:
       date: ${{ inputs.date }}
       only: ${{ inputs.only }}
       dry_run: ${{ inputs.dry_run }}
-      # only the gate has workflow_dispatch today; add the other required workflows here once they have it
-      check_workflows: botvaerk-merge-gate.yml
-      pr_input_workflows: botvaerk-merge-gate.yml
+      # the required workflows of the merge bot; each has workflow_dispatch with input `pr` and a run-name naming the PR
+      check_workflows: botvaerk-merge-gate.yml repo-checks.yml changelog-fragments.yml secret-scan.yml
+      pr_input_workflows: botvaerk-merge-gate.yml repo-checks.yml changelog-fragments.yml secret-scan.yml

@@ -168,7 +168,7 @@ class CallerTest(unittest.TestCase):
 
     def test_gate_caller_is_pull_request_not_target_and_names_the_pr_in_the_title(self):
         gate = read("botvaerk-merge-gate.yml")
-        self.assertIn("run-name: merge gate #${{ inputs.pr || github.event.pull_request.number }}", gate)
+        self.assertIn('run-name: "merge gate #${{ inputs.pr || github.event.pull_request.number }}"', gate)
         self.assertNotRegex(gate, r"(?m)^  pull_request_target:")
         self.assertRegex(gate, r"(?m)^  pull_request:")
         self.assertRegex(gate, r"pr:\n\s+description: .*\n\s+type: string\n\s+required: true")

@@ -39,7 +39,9 @@ post-merge step. Consequences:
 
 - every workflow in `check_workflows` needs a `workflow_dispatch` trigger **on the head branch** (the file there is the one that runs). A missing file or trigger is reported as `FAILED` in the PR comment and fails the run: the merge bot would wait forever for a check that never started.
 - a workflow that judges one PR (the merge gate) is also listed in `pr_input_workflows`: it gets the input `pr` and must name the PR in its display title (`run-name: ... #<N>`), so two PRs sharing a head SHA (two sync PRs share `main`) are not mixed up.
+- batch branches cut before the `workflow_dispatch` trigger landed in `repo-checks.yml`, `changelog-fragments.yml` and `secret-scan.yml` lack it on the head branch and must have `main` merged in first, or the dispatch is reported as `FAILED`.
 - a dispatched run is skipped when a `pull_request` or `workflow_dispatch` run for that head SHA, branch (and PR number) already exists.
+- Botvaerk's own `repo-checks.yml`, `changelog-fragments.yml` and `secret-scan.yml` take the input `pr` like the gate (`run-name` names the PR, digits-only check, a stale dispatch or a closed PR is refused, the PR is read through the API). On a dispatch the checkout is the head branch, but the rules and scripts still come from the PR's base sha (`trusted-base`). Differences from a `pull_request` run: the head branch is tested, not the merge result; `repo checks` judges the PR description only for `claude/*` heads; `gitleaks` scans the full history of the branch.
 
 ## Trust model
 
@@ -226,10 +228,8 @@ not on `main` yet, so on that PR:
 ## Known gaps in Botvaerk's own adoption
 
 Botvaerk calls its own reusable workflows by relative path (`uses: ./.github/workflows/rc-*.yml`, `toolkit_ref: main`; no pins
-to keep in step). Follow-ups that need edits to existing files (left out of the bootstrap PR on purpose, other PRs touch them):
+to keep in step). Follow-ups left over from the bootstrap PR:
 
-- `repo-checks.yml`, `changelog-fragments.yml` and `secret-scan.yml` have no `workflow_dispatch`, so the PRs the bot opens itself (`batch -> rc`, `main -> batch`) get no run of them, and the merge bot waits for their required check names. Only the gate is dispatched today (`check_workflows` in `botvaerk-cut-rc.yml` and `botvaerk-sync-batches.yml`). Add `workflow_dispatch` to those three, then list them there.
-- `branch-policy.yml` demands a `claude/` head, which `batch/*`, `rc/*` and the sync PR (`main`) never have, so `branch policy` is not in the merge bot's required checks. It should exempt heads that `allowed_bases` allows.
 - Since #99 `repo-checks.yml` also runs `build.base-allowed` with the base commit as trusted root (same as the gate), so the bootstrap PR cannot be judged by its own rules there either.
 - The `batch` branch of the router runs nothing after a merge (the PR checks ran before it).
 
