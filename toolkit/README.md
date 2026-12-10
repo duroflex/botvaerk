@@ -41,3 +41,7 @@ Only the owner can waive, in two ways. A WAIVED result always shows the reason.
 
 - `.botvaerk/config.json`: `{"owner": "login", "waivers": {"<id or glob>": "<reason, issue #>"}, "params": {"<id>": {}}}`. Unknown top-level keys are an error.
 - Label `gate:waived` (all checks) or `gate:waived:<id>` set by the `owner` login (checked on the label event actor). Labels set by anyone else are ignored and noted in the evidence.
+
+## Inventory
+
+`data/inventory.json` lists every always-do step per stage and which check covers it: `{"schema":"botvaerk-inventory/1","steps":[...]}` with exactly one JSON object per line, so parallel PRs edit different lines. Keys: `id` (`<stage>.<name>`, unique), `stage`, `kind` (`D` deterministic, `J` judgement, `external`), `check` (check id, null for J and external), `stamp` (check that verifies a J artifact), `planned`, `step`. When your PR registers a check, flip `planned` to `false` on its line; `tests/test_inventory.py` fails with "mark planned=false" until you do. Project-only steps live in the child repo, not here.
