@@ -82,3 +82,7 @@ The manifest schema is additive within a major version: old manifests keep passi
 In CI a PR must not judge itself. `run --event pr` requires `--trusted-root DIR` (the base checkout) and exits 2 without it. With `--trusted-root`, project checks (`<trusted>/.botvaerk/checks`, overriding `--project-checks`), `config.json` and `profile.md` are read only from there and replace whatever the context supplies; a missing `config.json` means built-in defaults, no waivers, owner "". `--data-root DIR` (the head checkout) is handed to the context loader as data; no code under it is ever imported. A PR that changes rules is judged by the old rules; `build.rule-change-notice` lists such files in its evidence. The git-guard keys `allowed_types`, `branch_prefix`, `protected_branches` are accepted in `config.json` and ignored by the engine.
 
     python3 -m botvaerk_checks run --event pr --trusted-root trusted --data-root head --context github
+
+## Releasing the toolkit
+
+Bump `toolkit/VERSION` (`MAJOR.MINOR.PATCH`) in your PR. When it merges to `main`, `.github/workflows/toolkit-tag.yml` creates the tag `toolkit-vX.Y.Z` at the merge commit. It never moves an existing tag and fails if the tag exists at another commit. Child projects pin the tag's full commit SHA (`uses: duroflex/botvaerk/.github/workflows/toolkit-doctor.yml@<sha>`), not the tag name.
