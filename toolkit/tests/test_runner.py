@@ -5,7 +5,7 @@ import unittest
 
 from botvaerk_checks import runner
 
-from .helpers import cli, fixture_file, pr
+from .helpers import cli, cli3, fixture_file, pr
 
 CHECK = '''
 from botvaerk_checks.api import Result, Status
@@ -44,8 +44,6 @@ class RunnerTest(unittest.TestCase):
         args = ["--project-checks", self.none, "run", "--event", "pr"]
         self.assertEqual(cli(*args, "--fixture", ok)[0], 0)
         self.assertEqual(cli(*args, "--fixture", bad)[0], 1)
-        self.assertEqual(cli(*args, "--fixture", bad, "--stage", "validate")[0], 0)
-        self.assertEqual(cli(*args, "--fixture", bad, "--only", "other.id")[0], 0)
         self.assertEqual(cli(*args, "--context", "github")[0], 2)
 
     def test_outputs(self):
@@ -89,3 +87,51 @@ class RunnerTest(unittest.TestCase):
         f = fixture_file(self.d, {})
         rc, _ = cli("--project-checks", pd, "run", "--event", "pr", "--only", "project.mute", "--fixture", f)
         self.assertEqual(rc, 1)
+
+    def run_args(self, *extra, pd=None):
+        return ["--project-checks", pd or self.none, "run", *extra]
+
+    def test_zero_selected_is_error(self):
+        f = fixture_file(self.d, pr("claude/feat-1-x", ""))
+        for extra in (["--stage", "validate"], ["--only", "other.id"], ["--event", "weekly"]):
+            args = ["--event", "pr", *extra] if extra[0] != "--event" else extra
+            rc, _, err = cli3(*self.run_args(*args, "--fixture", f))
+            self.assertEqual(rc, 2, extra)
+            self.assertTrue(err.startswith("error: "), err)
+
+    def test_unknown_event_rejected(self):
+        f = fixture_file(self.d, {})
+        rc, _, err = cli3(*self.run_args("--event", "bogus", "--fixture", f))
+        self.assertEqual(rc, 2)
+        for ev in ("pr", "stage-move", "release", "weekly", "main-failure", "local"):
+            self.assertIn(ev, err)
+
+    def test_import_error_is_error(self):
+        pd = os.path.join(self.d, "bad")
+        os.makedirs(pd)
+        with open(os.path.join(pd, "x.py"), "w") as f:
+            f.write("raise RuntimeError('kaboom')\n")
+        rc, _, err = cli3("--project-checks", pd, "list")
+        self.assertEqual(rc, 2)
+        self.assertTrue(err.startswith("error: "), err)
+        self.assertIn("kaboom", err)
+        self.assertNotIn("Traceback", err)
+
+    def test_builtin_import_error_is_error(self):
+        from unittest import mock
+        with mock.patch("importlib.import_module", side_effect=ImportError("nope")):
+            rc, _, err = cli3("--project-checks", self.none, "list")
+        self.assertEqual(rc, 2)
+        self.assertTrue(err.startswith("error: "), err)
+
+    def test_missing_fixture_is_2(self):
+        rc, _, err = cli3(*self.run_args("--event", "pr"))
+        self.assertEqual(rc, 2)
+        self.assertTrue(err.startswith("error: "), err)
+
+    def test_non_object_fixture_is_2(self):
+        for data in ([], "x", 3, None):
+            f = fixture_file(self.d, data)
+            rc, _, err = cli3(*self.run_args("--event", "pr", "--fixture", f))
+            self.assertEqual(rc, 2, data)
+            self.assertIn("JSON object", err)

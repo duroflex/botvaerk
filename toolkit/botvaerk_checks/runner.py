@@ -13,20 +13,31 @@ from .api import Result, Status
 from .context import load as load_context
 
 
+EVENTS = ("pr", "stage-move", "release", "weekly", "main-failure", "local")
+
+
 class RunnerError(Exception):
     pass
 
 
 def _modules(project_dir):
     for m in pkgutil.iter_modules(checks_pkg.__path__):
-        yield importlib.import_module(f"{checks_pkg.__name__}.{m.name}"), False
+        name = f"{checks_pkg.__name__}.{m.name}"
+        try:
+            mod = importlib.import_module(name)
+        except Exception as e:
+            raise RunnerError(f"cannot import builtin check '{name}': {type(e).__name__}: {e}") from e
+        yield mod, False
     if project_dir and os.path.isdir(project_dir):
         for name in sorted(os.listdir(project_dir)):
             if not name.endswith(".py") or name.startswith("_"):
                 continue
             spec = importlib.util.spec_from_file_location(f"botvaerk_project_{name[:-3]}", os.path.join(project_dir, name))
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
+            try:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+            except Exception as e:
+                raise RunnerError(f"cannot import project check '{name}': {type(e).__name__}: {e}") from e
             yield mod, True
 
 
@@ -74,7 +85,7 @@ def main(argv=None):
     p.add_argument("--project-checks", default=".botvaerk/checks")
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
-    r.add_argument("--event", required=True)
+    r.add_argument("--event", required=True, choices=EVENTS)
     r.add_argument("--stage")
     r.add_argument("--only")
     r.add_argument("--format", choices=["md", "json"], default="md")
@@ -102,7 +113,11 @@ def main(argv=None):
     except (RunnerError, ValueError, OSError) as ex:
         print(f"error: {ex}", file=sys.stderr)
         return 2
-    results = [run_check(c, ctx) for c in select(all_checks, a.event, a.stage, a.only)]
+    selected = select(all_checks, a.event, a.stage, a.only)
+    if not selected:
+        print(f"error: no checks selected (event={a.event}, stage={a.stage}, only={a.only})", file=sys.stderr)
+        return 2
+    results = [run_check(c, ctx) for c in selected]
     md = report.markdown(results)
     print(report.as_json(results) if a.format == "json" else md)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")

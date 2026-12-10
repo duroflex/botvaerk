@@ -22,7 +22,10 @@ class FixtureContext:
     @classmethod
     def from_file(cls, path):
         with open(path, encoding="utf-8") as f:
-            return cls(json.load(f))
+            data = json.load(f)
+        if not isinstance(data, dict):
+            raise ValueError(f"fixture {path} must be a JSON object, got {type(data).__name__}")
+        return cls(data)
 
     def read(self, path):
         return self._files.get(path)
