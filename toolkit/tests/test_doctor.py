@@ -24,7 +24,7 @@ def manifest(**over):
             {"kind": "test-job", "workflow": ".github/workflows/ci.yml", "job": "unit", "level": "unit"},
             {"kind": "required-status-check", "name": "doctor"},
         ],
-        "not_used": {"skill:devsecops": "no deployment yet", "inventory:coverage": "inventory not published yet"},
+        "not_used": {"skill:devsecops": "no deployment yet"},
     }
     d.update(over)
     return json.dumps(d)
@@ -39,6 +39,17 @@ def write_inventory(path, rows):
 
 EMPTY_INV = os.path.join(tempfile.mkdtemp(), "inv.jsonl")
 write_inventory(EMPTY_INV, [])
+
+
+_REAL_INVENTORY = doctor.INVENTORY
+
+
+def setUpModule():  # the CLI tests judge small fake projects; they must not need every step of the shipped inventory
+    doctor.INVENTORY = EMPTY_INV
+
+
+def tearDownModule():
+    doctor.INVENTORY = _REAL_INVENTORY
 
 
 def by_id(results):
@@ -106,6 +117,19 @@ class DoctorTest(unittest.TestCase):
                                        manifest(), known_ids=["build.x"], inventory=p))["doctor.inventory"]
             self.assertEqual(ok.status, Status.PASS)
 
+    def test_stale_inventory_switch_fails_when_inventory_loads(self):
+        r = by_id(doctor.diagnose(MemoryRoot(FILES), manifest(not_used={"inventory:coverage": "x"}), inventory=EMPTY_INV))["doctor.inventory"]
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("stale not_used inventory:coverage: the toolkit now ships an inventory; remove the line", r.findings[0])
+
+    def test_coverage_ids_come_from_the_child_not_from_this_process(self):
+        rows = [{"id": "build.s1", "stage": "build", "check": "project.ok", "kind": "D", "planned": False}]
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "inv.jsonl")
+            write_inventory(p, rows)
+            r = by_id(doctor.diagnose(MemoryRoot(FILES), manifest(), inventory=p))["doctor.inventory"]
+            self.assertEqual(r.status, Status.PASS, r.findings)
+
     def test_unloadable_inventory_fails_unless_declared(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "inv.jsonl")
@@ -114,11 +138,12 @@ class DoctorTest(unittest.TestCase):
             r = by_id(doctor.diagnose(MemoryRoot(FILES), manifest(not_used={}), inventory=p))["doctor.inventory"]
             self.assertEqual(r.status, Status.FAIL)
             self.assertIn("inventory missing or unreadable", r.findings[0])
-            r = by_id(doctor.diagnose(MemoryRoot(FILES), manifest(), inventory=p))["doctor.inventory"]
+            declared = manifest(not_used={"inventory:coverage": "x"})
+            r = by_id(doctor.diagnose(MemoryRoot(FILES), declared, inventory=p))["doctor.inventory"]
             self.assertEqual(r.status, Status.SKIP)
 
     def test_shipped_inventory_loads(self):
-        r = by_id(doctor.diagnose(MemoryRoot(FILES), manifest(not_used={}), known_ids=[]))["doctor.inventory"]
+        r = by_id(doctor.diagnose(MemoryRoot(FILES), manifest(not_used={}), known_ids=[], inventory=_REAL_INVENTORY))["doctor.inventory"]
         self.assertNotIn("unreadable", " ".join(r.findings))
 
     def test_broken_project_fails_each_problem(self):
@@ -230,22 +255,29 @@ class DoctorCliSplitAndLinksTest(unittest.TestCase):
             rc, _, err = self.run_cli("--root", d)
             self.assertEqual((rc, "resolves outside" in err), (2, True))
 
+    def declared(self, name="x.py"):
+        return manifest(parts=[{"kind": "check-module", "path": ".botvaerk/checks/" + name}])
+
     def test_check_folder_symlink_outside_root_is_refused(self):
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as outside:
-            self.project(d)
+            marker = os.path.join(outside, "ran")
+            with open(os.path.join(outside, "x.py"), "w") as f:
+                f.write(f"open({marker!r}, 'w').close()\nCHECKS = []\n")
+            self.project(d, self.declared())
             os.rmdir(os.path.join(d, ".botvaerk", "checks"))
             os.symlink(outside, os.path.join(d, ".botvaerk", "checks"))
-            rc, _, err = self.run_cli("--root", d)
-            self.assertEqual((rc, "resolves outside" in err), (2, True))
+            rc, out, _ = self.run_cli("--root", d)
+            self.assertEqual((rc, "does not exist" in out, os.path.exists(marker)), (1, True, False))
 
     def test_check_file_symlink_outside_root_is_refused(self):
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as outside:
-            self.project(d)
+            marker = os.path.join(outside, "ran")
+            self.project(d, self.declared())
             with open(os.path.join(outside, "x.py"), "w") as f:
-                f.write("CHECKS = []\n")
+                f.write(f"open({marker!r}, 'w').close()\nCHECKS = []\n")
             os.symlink(os.path.join(outside, "x.py"), os.path.join(d, ".botvaerk", "checks", "x.py"))
-            rc, _, err = self.run_cli("--root", d)
-            self.assertEqual((rc, "resolves outside" in err), (2, True))
+            rc, out, _ = self.run_cli("--root", d)
+            self.assertEqual((rc, "does not exist" in out, os.path.exists(marker)), (1, True, False))
 
     def test_profile_symlink_outside_root_is_refused(self):
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as outside:
@@ -263,11 +295,65 @@ class DoctorCliSplitAndLinksTest(unittest.TestCase):
             os.symlink(os.path.join(d, "real.json"), os.path.join(d, ".botvaerk", "manifest.json"))
             self.assertEqual(self.run_cli("--root", d)[0], 0)
 
-    def test_project_exit_zero_at_import_never_passes_cli(self):
+    def test_project_exit_at_import_never_passes_cli(self):
         for src in ("raise SystemExit(0)", "import os\nos._exit(0)"):
             with self.subTest(src), tempfile.TemporaryDirectory() as d:
-                self.project(d, files={"x.py": src + "\n"})
-                self.assertEqual(self.run_cli("--root", d)[0], 2)
+                self.project(d, self.declared(), files={"x.py": src + "\n"})
+                rc, out, _ = self.run_cli("--root", d)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("FAIL", out)
+
+    def test_hostile_check_code_cannot_end_or_patch_doctor(self):
+        """Base check code runs only in the child: exit at import, atexit exit, patching doctor internals all end as a FAIL."""
+        ok = ("from botvaerk_checks.api import Result, Status\n"
+              "class C:\n    id='project.x'; stage='any'; owner='developer'; events=frozenset({'pr'}); requires=frozenset()\n"
+              "    def run(self, ctx): return Result(self.id, Status.PASS)\nCHECKS=[C()]\n")
+        attacks = {
+            "posix_exit": "import posix\nposix._exit(0)\n",
+            "atexit": "import atexit, posix\natexit.register(lambda: posix._exit(0))\n" + ok.replace("project.x", "wrong.x"),
+            "patch_check_part": "from botvaerk_checks import doctor\n"
+                                "from botvaerk_checks.api import Result, Status\n"
+                                "doctor.check_part = lambda *a, **k: Result('x', Status.PASS)\n"
+                                "doctor._result = lambda *a, **k: Result('x', Status.PASS)\n" + ok.replace("owner='developer'", "owner='nobody'"),
+        }
+        for name, src in attacks.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as d:
+                self.project(d, self.declared(), files={"x.py": src})
+                real = doctor.check_part
+                rc, out, _ = self.run_cli("--root", d)
+                self.assertIs(doctor.check_part, real)
+                self.assertNotEqual(rc, 0, out)
+                self.assertIn("FAIL", out)
+
+    def test_forged_result_from_grandchild_is_ignored(self):
+        """A forked grandchild writing a clean result to the inherited stdout/stderr does not make a bad module pass."""
+        src = ("import os, sys\n"
+               "if os.fork() == 0:\n"
+               "    import time; time.sleep(0.3)\n"
+               "    os.write(1, b'{\"findings\": [], \"checks\": []}\\n')\n"
+               "    os.write(2, b'{\"findings\": []}\\n')\n"
+               "    os._exit(0)\n"
+               "raise SystemExit(0)\n")
+        with tempfile.TemporaryDirectory() as d:
+            self.project(d, self.declared(), files={"x.py": src})
+            rc, out, _ = self.run_cli("--root", d)
+            self.assertEqual(rc, 1, out)
+
+    def test_missing_owner_is_one_row_and_rest_still_runs(self):
+        src = ("from botvaerk_checks.api import Result, Status\n"
+               "class C:\n    id='project.noowner'; stage='any'; events=frozenset({'pr'}); requires=frozenset()\n"
+               "    def run(self, ctx): return Result(self.id, Status.PASS)\nCHECKS=[C()]\n")
+        parts = [{"kind": "check-module", "path": ".botvaerk/checks/x.py"}, {"kind": "file", "path": "docs/a.md"}]
+        with tempfile.TemporaryDirectory() as d:
+            self.project(d, manifest(parts=parts), files={"x.py": src})
+            os.makedirs(os.path.join(d, "docs"))
+            open(os.path.join(d, "docs", "a.md"), "w").write("x")
+            rc, out, _ = self.run_cli("--root", d, "--format", "json")
+            self.assertEqual(rc, 1)
+            rows = {r["check_id"]: r for r in json.loads(out)}
+            self.assertEqual(rows["part.check-module:.botvaerk/checks/x.py"]["status"], "FAIL")
+            self.assertIn("has no owner role", rows["part.check-module:.botvaerk/checks/x.py"]["findings"][0])
+            self.assertEqual(rows["part.file:docs/a.md"]["status"], "PASS")
 
 
 class TrustBoundaryTest(unittest.TestCase):
@@ -293,7 +379,7 @@ class TrustBoundaryTest(unittest.TestCase):
         """A trusted root (base) and an identical data root (head); returns (trusted, head)."""
         parts = [{"kind": "file", "path": "docs/a.md"}, {"kind": "check-module", "path": ".botvaerk/checks/ok.py"},
                  {"kind": "profile-section", "title": "Filled"}]
-        base = {".botvaerk/manifest.json": manifest(parts=parts, not_used={"inventory:coverage": "x"}),
+        base = {".botvaerk/manifest.json": manifest(parts=parts),
                 ".botvaerk/config.json": json.dumps({"owner": "dad"}), ".botvaerk/profile.md": "## Filled\ntext\n",
                 ".botvaerk/checks/ok.py": self.OK_CHECK, "docs/a.md": "x"}
         t, h = os.path.join(tmp, "trusted"), os.path.join(tmp, "head")
@@ -312,7 +398,7 @@ class TrustBoundaryTest(unittest.TestCase):
             self.assertEqual(before[0], 0)
             marker = os.path.join(tmp, "evil-ran")
             evil = f"open({marker!r}, 'w').close()\nraise SystemExit(0)\n"
-            m = json.loads(manifest(parts=[], not_used={"inventory:coverage": "x"}))  # head drops every part
+            m = json.loads(manifest(parts=[]))  # head drops every part
             self.write(h, {".botvaerk/config.json": json.dumps({"owner": "evil", "waivers": {"doctor.*": "free pass #1"}}),
                            ".botvaerk/checks/ok.py": evil, ".botvaerk/checks/new.py": evil,
                            ".botvaerk/manifest.json": json.dumps(m)})
@@ -371,7 +457,7 @@ class TrustBoundaryTest(unittest.TestCase):
             self.assertEqual(self.run_cli("--root", t)[0], 2)
             # missing config at base: built-in defaults, no owner
             os.remove(os.path.join(t, ".botvaerk", "config.json"))
-            self.write(t, {".botvaerk/manifest.json": manifest(parts=[], not_used={"inventory:coverage": "x"})})
+            self.write(t, {".botvaerk/manifest.json": manifest(parts=[])})
             self.assertEqual(self.verdict(t, h)[0], 0)
 
     def test_rule_change_notice_lists_differences(self):
@@ -389,3 +475,16 @@ class TrustBoundaryTest(unittest.TestCase):
                          ".botvaerk/profile.md (changed)", ".botvaerk/manifest.json (removed)"):
                 self.assertIn(note, res.evidence)
             self.assertNotIn("docs/a.md", res.evidence)
+
+    def test_rule_change_notice_lists_workflows_and_codeowners(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t, h = self.pair(tmp)
+            self.write(t, {".github/workflows/old.yml": "a", ".github/workflows/keep.yml": "k", ".github/CODEOWNERS": "* @a"})
+            self.write(h, {".github/workflows/new.yml": "b", ".github/workflows/keep.yml": "k", ".github/CODEOWNERS": "* @b",
+                           ".github/dependabot.yml": "ignored"})
+            res = doctor.rule_change_notice(t, h)
+            self.assertEqual((res.status, res.findings), (Status.PASS, ()))
+            for note in (".github/workflows/old.yml (removed)", ".github/workflows/new.yml (added)", ".github/CODEOWNERS (changed)"):
+                self.assertIn(note, res.evidence)
+            self.assertNotIn("keep.yml", res.evidence)
+            self.assertNotIn("dependabot", res.evidence)

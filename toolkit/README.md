@@ -131,13 +131,13 @@ All six stages (`new ready build validate deliver operate`) must be declared; `u
 | `file` | path | the file or folder exists |
 | `profile-section` | title | the heading exists in `.botvaerk/profile.md` and has text |
 | `skill` | name, path | `path` is a SKILL.md whose front matter `name` equals `name` |
-| `check-module` | path | a module in `.botvaerk/checks/` loads, every id starts with `project.`, each check returns a Result on an empty context |
+| `check-module` | path | a module in `.botvaerk/checks/` loads, every id starts with `project.`, each check has an owner role (a missing one is one FAIL row) and returns a Result on an empty context. Doctor never imports project code in its own process: the module runs in one subprocess that writes its result (findings, check ids, owners) to a private file; those ids feed inventory coverage. Stdout and stderr of the child are discarded |
 | `workflow-pin` | path, uses | the workflow has `uses: <uses>@<40-hex sha>` (block or flow style) and no `toolkit_ref`; all workflow-pin parts pin the same SHA |
 | `test-job` | workflow, job, level | the workflow defines that job id |
 | `required-status-check` | name | the default branch requires that status check |
 | `codeowners` | path, pattern, owner | the CODEOWNERS file at `path` has a non-comment line starting with `pattern` that lists `owner` (exact token, e.g. `@duroflex`); one part per protected pattern. Use it for `/.github/workflows/` and `/.botvaerk/`: workflow files come from the PR head (design 3a), so the owner must be code owner. GitHub enforces this only when code-owner review is required, which doctor cannot make true; turn that on in branch protection |
 
-`not_used` maps `"<kind>:<name>"` to a reason for a default part the project deliberately omits. Doctor accepts it and lists it in the report. Keys need a known part kind (or `inventory`) and must not also be declared in `parts`. A step in `data/inventory.jsonl` (loaded with `botvaerk_checks.inventory.load()`) needs a registered check, or an owner waiver in `config.json`, only for stages the manifest marks as used (and stage `any`). If the inventory is missing or unloadable, doctor FAILs ("inventory missing or unreadable"), unless `not_used` has `"inventory:coverage"` with a non-empty reason; then it reports SKIP and shows that reason. Report ids are unique (a repeated part gets `#2`, ...).
+`not_used` maps `"<kind>:<name>"` to a reason for a default part the project deliberately omits. Doctor accepts it and lists it in the report. Keys need a known part kind (or `inventory`) and must not also be declared in `parts`. A step in `data/inventory.jsonl` (loaded with `botvaerk_checks.inventory.load()`) needs a registered check, or an owner waiver in `config.json`, only for stages the manifest marks as used (and stage `any`). If the inventory is missing or unloadable, doctor FAILs ("inventory missing or unreadable"), unless `not_used` has `"inventory:coverage"` with a non-empty reason; then it reports SKIP and shows that reason. When the inventory loads fine, that line is stale and doctor FAILs ("stale not_used inventory:coverage: the toolkit now ships an inventory; remove the line"), so the switch cannot hide coverage once it works. Report ids are unique (a repeated part gets `#2`, ...).
 
 ### Add a part kind
 
@@ -145,7 +145,7 @@ Add `botvaerk_checks/parts/<kind>.py` with `KIND = "my-kind"`, `FIELDS = ("field
 
 ### Versioning
 
-The manifest schema is additive within a major version: old manifests keep passing on newer toolkits of the same major. A new part kind = a new file and a minor bump of `VERSION`. A manifest with a newer major (`botvaerk-manifest/2`) is refused with "needs a newer toolkit", never passed silently. A major bump ships `doctor --migrate`; today only v1 exists, so `--migrate` exits 2 saying there is nothing to migrate.
+The manifest schema is additive within a major version: old manifests keep passing on newer toolkits of the same major. A new part kind = a new file and a minor bump of `VERSION`. A manifest with a newer major (`botvaerk-manifest/2`) is refused with "needs a newer toolkit", never passed silently. Unknown top-level keys, unknown stages and unknown `not_used` kinds say "if this manifest was written for a newer toolkit, update the toolkit ref". `--migrate` exits 2: only v1 exists, so there is nothing to migrate.
 
 ## Inventory
 

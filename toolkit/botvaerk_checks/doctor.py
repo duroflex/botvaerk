@@ -8,6 +8,7 @@ from . import inventory as inv
 from . import manifest as mf
 from . import parts as parts_pkg
 from . import report, runner
+from .parts import check_module
 from .api import Result, Status
 from .config import ConfigError
 from .root import CHECK_DIR, FsRoot, SplitRoot
@@ -76,6 +77,9 @@ def check_inventory(m, root, known_ids, path):
         return _result("doctor.inventory", [f"inventory missing or unreadable ({e}), so step coverage cannot be checked; "
                                             f"use a complete toolkit, or declare not_used '{INVENTORY_KEY}' with a reason"])
     used = {s for s, v in m["stages"].items() if v["used"]}
+    if INVENTORY_KEY in (m.get("not_used") or {}):
+        return _result("doctor.inventory", [f"stale not_used {INVENTORY_KEY}: the toolkit now ships an inventory; remove the line"],
+                       f"{len(steps)} steps in the inventory")
     findings, planned = [], 0
     for s in steps:
         if s.get("kind") != "D" or (s.get("stage") != "any" and s.get("stage") not in used):
@@ -100,11 +104,12 @@ def _unique(results):
     return out
 
 
-def diagnose(root, manifest_text, known_ids=(), inventory=INVENTORY, mode="all"):
+def diagnose(root, manifest_text, known_ids=(), inventory=None, mode="all"):
     """Return the list of Results. Raises ManifestError for an unreadable or invalid manifest.
     mode: "all"; "skip-token" (parts needing the token report SKIP, nothing reads the repo API);
     "token-only" (only those parts run, so no project code is executed)."""
     m = mf.loads(manifest_text)
+    inventory = inventory or INVENTORY
     kinds = parts_pkg.registry()
     if mode == "token-only":
         kinds = {k: v for k, v in kinds.items() if getattr(v, "NEEDS_TOKEN", False)}
@@ -116,11 +121,16 @@ def diagnose(root, manifest_text, known_ids=(), inventory=INVENTORY, mode="all")
     results += [check_part(p, kinds, root, mode) for p in m["parts"]]
     results += check_groups(m["parts"], kinds, root)
     results += check_not_used(m)
-    results.append(check_inventory(m, root, set(known_ids), inventory))
+    ids = set(known_ids)
+    for p in m["parts"]:  # ids come from the sandboxed child; project code is never imported in this process
+        if p["kind"] == check_module.KIND and isinstance(p.get("path"), str):
+            ids.update(check_module.check_ids(p["path"], root))
+    results.append(check_inventory(m, root, ids, inventory))
     return _unique(results)
 
 
-RULE_FILES = (".botvaerk/manifest.json", ".botvaerk/config.json", ".botvaerk/profile.md")
+RULE_FILES = (".botvaerk/manifest.json", ".botvaerk/config.json", ".botvaerk/profile.md", ".github/CODEOWNERS")
+RULE_DIRS = (CHECK_DIR, ".github/workflows")
 BOOTSTRAP_NOTE = "no manifest at base: bootstrapping, the manifest applies after the owner merges"
 
 
@@ -135,10 +145,10 @@ def _rule_bytes(base, rel):
 
 def _rule_paths(base):
     out = set(RULE_FILES)
-    top = os.path.join(base, CHECK_DIR)
-    for dirpath, dirs, files in os.walk(top):
-        dirs[:] = [d for d in dirs if d != "__pycache__"]
-        out.update(os.path.relpath(os.path.join(dirpath, f), base).replace(os.sep, "/") for f in files)
+    for d in RULE_DIRS:
+        for dirpath, dirs, files in os.walk(os.path.join(base, d)):
+            dirs[:] = [x for x in dirs if x != "__pycache__"]
+            out.update(os.path.relpath(os.path.join(dirpath, f), base).replace(os.sep, "/") for f in files)
     return out
 
 
@@ -196,7 +206,7 @@ def main(argv):
                 results.append(rule_change_notice(trusted_dir, data_dir))
         else:
             text = mf.read_text(path, None if a.manifest else trusted_dir)
-            known = [] if mode == "token-only" else [c.id for c in runner.discover(os.path.join(trusted_dir, CHECK_DIR), root=trusted_dir)]
+            known = [] if mode == "token-only" else [c.id for c in runner.discover(None)]  # built-in checks only; project code runs in a child
             results = diagnose(root, text, known, mode=mode)
             if mode != "token-only":
                 results.append(rule_change_notice(trusted_dir, data_dir))

@@ -7,6 +7,7 @@ from . import strict_json
 
 STAGES = ("new", "ready", "build", "validate", "deliver", "operate")
 SUPPORTED_MAJOR = 1
+NEWER_HINT = "; if this manifest was written for a newer toolkit, update the toolkit ref"
 SCHEMA_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "schema", "manifest.v1.json")
 # Coverage switches that are not part kinds, e.g. "inventory:coverage" (doctor, step coverage).
 EXTRA_NOT_USED_KINDS = {"inventory"}
@@ -50,7 +51,8 @@ def _check(value, schema, root, where, errors):
             if key in props:
                 _check(item, props[key], root, f"{where}.{key}", errors)
             elif extra is False:
-                errors.append(f"{where}: unknown key '{key}'; allowed: {', '.join(sorted(props))}")
+                errors.append(f"{where}: unknown key '{key}'; allowed: {', '.join(sorted(props))}"
+                              + (NEWER_HINT if where in ("manifest", "manifest.stages") else ""))
             elif isinstance(extra, dict):
                 _check(item, extra, root, f"{where}.{key}", errors)
 
@@ -64,8 +66,6 @@ def _schema_version(data):
         raise NeedsNewerToolkit(
             f"manifest uses schema 'botvaerk-manifest/{major}', but this toolkit only reads major {SUPPORTED_MAJOR}: "
             "this project needs a newer toolkit; update the toolkit ref of the caller workflow")
-    if major < SUPPORTED_MAJOR:
-        raise ManifestError(f"manifest schema major {major} is older than {SUPPORTED_MAJOR}; run 'doctor --migrate'")
 
 
 def _not_used_errors(data):
@@ -85,7 +85,7 @@ def _not_used_errors(data):
         prefix = key.split(":", 1)[0]
         if prefix not in kinds and prefix not in EXTRA_NOT_USED_KINDS:
             errors.append(f"manifest.not_used: key '{key}' has unknown kind '{prefix}'; known: "
-                          f"{', '.join(sorted(set(kinds) | EXTRA_NOT_USED_KINDS))}")
+                          f"{', '.join(sorted(set(kinds) | EXTRA_NOT_USED_KINDS))}" + NEWER_HINT)
         if key in declared:
             errors.append(f"manifest.not_used: '{key}' is also declared in parts; remove one of them")
     return errors

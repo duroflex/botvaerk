@@ -25,6 +25,12 @@ class ManifestTest(unittest.TestCase):
         with self.assertRaisesRegex(mf.ManifestError, "unknown key 'dream'"):
             mf.loads(doc(stages={"dream": {"used": True}}))
 
+    def test_newer_minor_hint_on_unknown_key_stage_and_not_used_kind(self):
+        hint = "if this manifest was written for a newer toolkit, update the toolkit ref"
+        for bad in (doc(extra=1), doc(stages={"dream": {"used": True}}), doc(not_used={"skil:x": "why"})):
+            with self.assertRaisesRegex(mf.ManifestError, hint):
+                mf.loads(bad)
+
     def test_newer_major_needs_newer_toolkit(self):
         with self.assertRaisesRegex(mf.NeedsNewerToolkit, "needs a newer toolkit"):
             mf.loads(doc(schema="botvaerk-manifest/2", surprise=True))
