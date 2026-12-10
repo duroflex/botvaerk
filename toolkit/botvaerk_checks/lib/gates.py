@@ -54,6 +54,12 @@ def norm_name(s):
     return re.sub(r"[^a-z0-9]", "", re.sub(r"^claude[\W_]*", "", (s or "").strip().lower()))
 
 
+def names_clash(a, b):
+    """Two names count as the same when equal after normalising, or one contains the other (non-empty)."""
+    a, b = norm_name(a), norm_name(b)
+    return a == b or bool(a and b and (a in b or b in a))
+
+
 def one_line_plan(text):
     """The Spec's one-line form 'Test plan: AC1 unit ..., AC2 e2e ...' (continues until a blank line, heading or 'Key:' line)."""
     lines = (text or "").splitlines()
@@ -147,7 +153,9 @@ def qa_summary(issue, comments):
     body, errs = rep.get("body") or "", []
     found = OVERALL.findall(body)
     value = re.sub(r"[*`_\s]", " ", found[-1]).strip().upper() if found else None
-    if value is None:
+    if len(found) > 1:
+        verdict, msg = "INVALID", f"QA report has more than one 'Overall:' line ({len(found)}); keep exactly one"
+    elif value is None:
         verdict, msg = "MISSING", "QA report has no 'Overall: PASS' line"
     elif value in ("PASS", "FAIL", "CONCERNS"):
         verdict = value
@@ -179,8 +187,8 @@ def qa_summary(issue, comments):
     elif not built:
         errs.append("no 'Built by: <thread> | <model>' line in the issue body or a Build plan comment, so independence cannot be checked")
     else:
-        same_t = norm_name(qa.group(1)) == norm_name(built[0])
-        same_m = norm_name(qa.group(2)) == norm_name(built[1])
+        same_t = names_clash(qa.group(1), built[0])
+        same_m = names_clash(qa.group(2), built[1])
         independent = not (same_t or same_m)
         if same_t:
             errs.append(f"QA thread '{built[0]}' is the build thread; QA must be a separate thread")
