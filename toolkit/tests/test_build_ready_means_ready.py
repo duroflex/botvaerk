@@ -62,6 +62,19 @@ class ReadyMeansReadyTest(unittest.TestCase):
         self.assertEqual(go(tiny, []).status, Status.FAIL)
         self.assertEqual(go({"draft": False, "mergeable": True}, ["README.md"]).status, Status.FAIL)  # size unknown
 
+    def test_trivial_mark_rules(self):
+        tiny = {"draft": False, "mergeable": True, "additions": 2, "deletions": 0}
+        def go(comments, files=("README.md",), pr=tiny):
+            cfg = {"params": {"build.ready-means-ready": {"qa_gates": ["validate→deliver"]}}}
+            return ReadyMeansReady().run(FixtureContext({"pr": pr, "comments": comments, "changed_files": list(files), "config": cfg}))
+        mark = {"created_at": "2026-01-01T00:00:03Z", "body": "QA: self-check (trivial)"}
+        self.assertEqual(go([mark]).status, Status.PASS)
+        self.assertEqual(go([dict(FAIL), mark]).status, Status.FAIL)  # a FAIL verdict is never overridden
+        self.assertEqual(go([dict(mark, body="not eligible for QA: self-check (trivial)")]).status, Status.FAIL)  # own line only
+        self.assertEqual(go([dict(mark, body="Looks fine.\nQA: self-check (trivial)\n")]).status, Status.PASS)
+        self.assertEqual(go([mark], files=("docs/ci.yml", ".github/workflows/ci.yml")).status, Status.FAIL)  # rename = 2 paths
+        self.assertEqual(go([mark], pr=dict(tiny, additions=0)).status, Status.FAIL)  # binary or empty: 0 lines
+
     def test_trivial_mark_without_measuring_does_not_count_for_a_real_change(self):
         big = {"draft": False, "mergeable": True, "additions": 300, "deletions": 0}
         mark = {"created_at": "2026-01-01T00:00:03Z", "body": "QA: self-check (trivial)"}

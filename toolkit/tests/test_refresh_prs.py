@@ -297,6 +297,16 @@ class Guard(unittest.TestCase):
         api.files = [{"filename": "toolkit/x.py", "additions": 1, "deletions": 0}]
         self.assertEqual(self.judge(api, qa=gates)["decision"], "drafted")
 
+    def test_trivial_guard_rename_and_binary_are_not_trivial(self):
+        mark = {"body": "QA: self-check (trivial)"}
+        gates = ["validate\u2192deliver"]
+        api = self.api([wrun(1)], comments=[mark])
+        api.files = [{"filename": "docs/ci.yml", "previous_filename": ".github/workflows/ci.yml", "additions": 0, "deletions": 0}]
+        self.assertEqual(self.judge(api, qa=gates)["decision"], "drafted")
+        api = self.api([wrun(1)], comments=[mark])
+        api.files = [{"filename": "logo.png", "additions": 0, "deletions": 0}]
+        self.assertEqual(self.judge(api, qa=gates)["decision"], "drafted")
+
     def test_no_qa_required_when_gates_empty(self):
         self.assertEqual(self.judge(self.api([wrun(1)]))["decision"], "ok")
 

@@ -35,7 +35,7 @@ Input: the spec.
 - An "out of scope" section is present.
 - It is small enough for one PR.
 - An AI feature has the guardrail record; a multi-user system has the tenant isolation answer and a cross-user criterion.
-- Subjective points are a measurable proxy or a non-criterion note.
+- Subjective points are a measurable proxy, a non-criterion note, or (UX and tone only) a written rubric a reviewer other than the author checks.
 
 ## Decision card or question to the owner
 Input: the question and its options.

@@ -24,7 +24,7 @@ def is_trivial(files, lines, protected=PROTECTED, max_lines=TRIVIAL_MAX_LINES, m
     lines, at most max_files files, none on a protected path. A real change needs a QA gate comment from a separate
     thread on a different model."""
     files = list(files or [])
-    return (bool(files) and len(files) <= max_files and lines is not None and lines <= max_lines
+    return (bool(files) and len(files) <= max_files and lines is not None and 1 <= lines <= max_lines  # 0 lines = binary or empty, not measurable
             and not any(fnmatchcase(f, g) for f in files for g in protected))
 OK_VERDICTS = ("PASS", "WAIVED")
 
@@ -45,8 +45,9 @@ def problems(draft, mergeable, comments, qa_gates, trivial=False):
                       or gc.norm(m.group(2)) in {gc.norm(g) for g in qa_gates}):
                 v = gc.VERDICT.search(c.get("body") or "")
                 latest = (v.group(1).upper() if v else None)
-        if latest not in OK_VERDICTS and trivial and any(TRIVIAL_MARK in (c.get("body") or "") for c in comments or []):
-            return out  # trivial diff, self-check recorded
+        if latest is None and trivial and any(
+                (ln.strip() == TRIVIAL_MARK) for c in comments or [] for ln in (c.get("body") or "").splitlines()):
+            return out  # trivial diff, self-check recorded on a line of its own; a FAIL verdict is never overridden
         if latest not in OK_VERDICTS:
             out.append("no QA gate comment with Verdict PASS or WAIVED" if latest is None
                        else f"the latest QA gate comment says {latest}, not PASS")

@@ -124,7 +124,12 @@ class GitHubContext:
 
     @functools.cached_property
     def changed_files(self):
-        return [f["filename"] for f in self._pages(f"repos/{self.repo}/pulls/{self.number}/files")]
+        out = []
+        for f in self._pages(f"repos/{self.repo}/pulls/{self.number}/files"):
+            out.append(f["filename"])
+            if f.get("previous_filename"):  # a rename touches both paths
+                out.append(f["previous_filename"])
+        return out
 
     @functools.cached_property
     def tree(self):

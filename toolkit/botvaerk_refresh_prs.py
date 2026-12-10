@@ -239,7 +239,9 @@ def guard_one(api, pr, cfg):
     trivial = False
     if cfg["qa_gates"]:
         files = api.paged(f"/repos/{api.repo}/pulls/{pr['number']}/files")  # the check measures the diff, not the author
-        trivial = rmr.is_trivial([f["filename"] for f in files], sum(f.get("additions", 0) + f.get("deletions", 0) for f in files))
+        names = [n for f in files for n in (f["filename"], f.get("previous_filename")) if n]  # a rename lists both paths
+        trivial = rmr.is_trivial(names, sum(f.get("additions", 0) + f.get("deletions", 0) for f in files))
+        # guard uses the built-in protected paths and 10 lines; the engine check reads the project's params
     problems += rmr.problems(False, mergeable, pr_comments(api, pr) if cfg["qa_gates"] else [], cfg["qa_gates"], trivial)
     if not problems:
         if mergeable is True and not api.dry_run:
