@@ -2,7 +2,7 @@
 """Plan an rc build: validate the rc branch name and the part specs, pin the commit. Standard library only.
 
 Run by rc-build.yml before anything executes rc code. Refuses (exit 1) a ref that is not `rc/<yyyy-mm-dd>` with a real
-date and a part list that is not valid (see rc_publish.parse_parts), so nothing downstream sees an unchecked name.
+date and a part list that is not valid (see rc_publish.parse_parts; every part needs a `command`), so nothing downstream sees an unchecked name.
 Resolves the branch head through the REST API to a commit SHA, so every later job builds that one commit.
 
 Usage: python3 -m botvaerk_rc.rc_plan --ref rc/2026-12-10 [--parts JSON]

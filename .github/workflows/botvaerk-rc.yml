@@ -22,6 +22,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      actions: read
     uses: ./.github/workflows/rc-build.yml
     with:
       toolkit_ref: main

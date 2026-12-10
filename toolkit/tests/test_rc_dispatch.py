@@ -29,6 +29,13 @@ class ParseTest(unittest.TestCase):
                 gd.parse_workflows(bad)
 
 
+    def test_pr_input_must_be_a_subset_of_the_dispatched_workflows(self):
+        self.assertEqual(gd.parse_dispatch_lists("a.yml gate.yml", "gate.yml"), (["a.yml", "gate.yml"], ["gate.yml"]))
+        self.assertEqual(gd.parse_dispatch_lists("", ""), ([], []))
+        with self.assertRaises(ValueError):
+            gd.parse_dispatch_lists("a.yml", "gate.yml")
+
+
 class DispatchTest(unittest.TestCase):
     def test_no_workflows_configured_dispatches_and_comments_nothing(self):
         api = pr_api()

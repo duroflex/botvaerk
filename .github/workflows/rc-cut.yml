@@ -81,7 +81,9 @@ jobs:
           [ "$DRY_RUN" = "true" ] && args+=(--dry-run)
           if [ -n "$ONLY" ]; then
             # shellcheck disable=SC2206
+            set -f   # no glob expansion of the branch names
             only=($ONLY)
+            set +f
             args+=(--only "${only[@]}")
           fi
           python3 -m botvaerk_rc.cut_rc "${args[@]}"

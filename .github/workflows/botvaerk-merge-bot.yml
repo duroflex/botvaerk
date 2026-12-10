@@ -1,7 +1,7 @@
 # Botvaerk's own merge bot caller (toolkit/docs/rc-flow.md), modelled on examples/merge-bot/merge-bot-caller.yml.
 # workflow_run and pull_request_target always run the copy of this file on the default branch, so a PR cannot change the
 # bot that judges it. The bot never merges main or the default branch, nor a PR touching workflows, .botvaerk/ or toolkit/
-# (those go to main as the owner's own PRs). The repo calls its own reusable workflow by relative path and takes the
+# (those PRs target main directly, as the owner's own PRs: build.base-allowed allows claude/* -> main only for those paths). The repo calls its own reusable workflow by relative path and takes the
 # script from `main` (toolkit_ref), so there is no pin to keep in step.
 # Required checks are the real job names of this repo's PR workflows:
 #   repo checks, changelog fragments  repo-checks.yml, changelog-fragments.yml

@@ -2,6 +2,7 @@
 
 They fail when a reusable workflow loses its pins, its least-privilege permissions or its trust rules, when a caller
 drifts from the reusable workflow it calls, or when Botvaerk's own .botvaerk/config.json stops allowing the flow."""
+import fnmatch
 import json
 import os
 import re
@@ -81,6 +82,8 @@ class ReusableWorkflowsTest(unittest.TestCase):
         publish = build.split("\n  publish:\n", 1)[1]
         self.assertIn("contents: write", publish)
         self.assertIn("pull-requests: write", publish)
+        self.assertIn("actions: read", publish)
+        self.assertNotIn("actions: read", build_job)
         self.assertNotIn("actions: write", build)
 
     def test_no_expression_inside_a_run_script(self):
@@ -114,6 +117,20 @@ class ReusableWorkflowsTest(unittest.TestCase):
         self.assertNotIn("needs.plan.outputs.sha }}\n          persist", publish.split("- name: Publish", 1)[0])
         self.assertEqual(len(re.findall(r"actions/checkout@", publish)), 1)   # only the toolkit
         self.assertNotIn("matrix.part.command", publish)
+
+    def test_a_part_fails_its_job_by_exit_code_and_publish_reads_the_api(self):
+        build = read("rc-build.yml")
+        build_job, publish = build.split("\n  build:\n", 1)[1].split("\n  publish:\n", 1)
+        self.assertNotIn("Show a red part", build_job)
+        self.assertIn('exit "$code"', build_job)
+        self.assertEqual(build_job.count("outcome=skipped\" >> \"$GITHUB_OUTPUT\""), 1)   # skipped path writes the output too
+        self.assertIn("outcome=failure\" >> \"$GITHUB_OUTPUT\"", build_job)             # so does the no-command path
+        self.assertIn("--run-id", publish)
+        self.assertIn("BUILD_RESULT: ${{ needs.build.result }}", publish)
+        self.assertIn("--result \"build=$BUILD_RESULT\"", publish)
+
+    def test_rc_caller_grants_actions_read_for_publish(self):
+        self.assertIn("      actions: read\n", read("botvaerk-rc.yml"))
 
     def test_part_command_goes_through_env_only(self):
         build = read("rc-build.yml")
@@ -196,25 +213,47 @@ class OwnConfigTest(unittest.TestCase):
         with open(os.path.join(ROOT, ".botvaerk", "config.json"), encoding="utf-8") as f:
             self.cfg = json.load(f)
 
-    def judge(self, head, base, user="duroflex"):
-        ctx = FixtureContext({"pr": {"head_ref": head, "base_ref": base, "user": user, "body": ""}, "config": self.cfg})
+    def judge(self, head, base, user="duroflex", files=("src/app.py",)):
+        ctx = FixtureContext({"pr": {"head_ref": head, "base_ref": base, "user": user, "body": ""}, "config": self.cfg,
+                              "changed_files": list(files)})
         return BaseAllowed().run(ctx).status
 
     def test_the_engine_accepts_the_config(self):
         self.assertEqual(self.cfg["owner"], "duroflex")
+        self.assertIn("release", self.cfg["protected_branches"])
 
     def test_flow_is_allowed_and_everything_else_is_not(self):
         self.assertEqual(self.judge("claude/feat-1-x", "batch/1-x"), Status.PASS)
         self.assertEqual(self.judge("batch/1-x", "rc/2026-12-10"), Status.PASS)
         self.assertEqual(self.judge("rc/2026-12-10", "main"), Status.PASS)
         self.assertEqual(self.judge("dependabot/pip/x", "main", "dependabot[bot]"), Status.PASS)
-        for head, base, user in (("claude/feat-1-x", "main", "duroflex"), ("batch/1-x", "main", "duroflex"),
+        for head, base, user in (("batch/1-x", "main", "duroflex"),
                                  ("claude/feat-1-x", "rc/2026-12-10", "duroflex"), ("claude/feat-1-x", "claude/feat-2-y", "duroflex"),
                                  ("batch/1-x", "batch/2-y", "duroflex"), ("rc/2026-12-10", "batch/1-x", "duroflex"),
                                  ("dependabot/pip/x", "main", "someone-else"), ("dependabot/pip/x", "batch/1-x", "dependabot[bot]"),
                                  ("feature/x", "main", "duroflex")):
             self.assertEqual(self.judge(head, base, user), Status.FAIL, (head, base, user))
 
+    def test_the_sync_pr_main_to_batch_is_allowed_for_the_actions_bot_only(self):
+        self.assertEqual(self.judge("main", "batch/1-x", "github-actions[bot]"), Status.PASS)
+        self.assertEqual(self.judge("main", "batch/1-x", "duroflex"), Status.FAIL)
+        self.assertEqual(self.judge("main", "batch/1-x", "someone-else"), Status.FAIL)
+        self.assertEqual(self.judge("main", "rc/2026-12-10", "github-actions[bot]"), Status.FAIL)
+
+    def test_claude_goes_straight_to_main_only_for_owner_paths(self):
+        for f in (".github/workflows/x.yml", ".github/actions/a/action.yml", ".botvaerk/config.json",
+                  "toolkit/botvaerk_rc/cut_rc.py", "CODEOWNERS", ".github/CODEOWNERS"):
+            self.assertEqual(self.judge("claude/feat-1-x", "main", files=["README.md", f]), Status.PASS, f)
+        for files in (["README.md"], ["docs/x.md", "scripts/a.py"], []):
+            self.assertEqual(self.judge("claude/feat-1-x", "main", files=files), Status.FAIL, files)
+        self.assertEqual(self.judge("claude/feat-1-x", "batch/1-x", files=["README.md"]), Status.PASS)
+
+    def test_the_protected_paths_match_what_the_merge_bot_refuses(self):
+        from botvaerk_merge_bot import PROTECTED_PREFIXES
+        globs = self.cfg["params"]["build.base-allowed"]["allowed_bases"][0]["base_paths"]["main"]
+        for prefix in PROTECTED_PREFIXES:
+            probe = prefix + "x" if prefix.endswith("/") else prefix
+            self.assertTrue(any(fnmatch.fnmatchcase(probe, g) for g in globs), probe)
 
 if __name__ == "__main__":
     unittest.main()

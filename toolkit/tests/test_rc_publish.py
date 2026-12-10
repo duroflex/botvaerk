@@ -13,9 +13,9 @@ from .fake_gh import ApiError, FakeApi
 
 SHA = "a" * 40
 PARTS = rp.parse_parts(json.dumps([
-    {"name": "tests", "label": "Unit tests", "required": True},
-    {"name": "report", "label": "Test report", "asset_glob": "*.md", "if_exists": "tools/report.py"},
-    {"name": "app", "label": "App bundle", "asset_glob": "*.zip"},
+    {"name": "tests", "label": "Unit tests", "required": True, "command": "make test"},
+    {"name": "report", "label": "Test report", "asset_glob": "*.md", "if_exists": "tools/report.py", "command": "make report"},
+    {"name": "app", "label": "App bundle", "asset_glob": "*.zip", "command": "make app"},
 ]))
 OK = {"tests": "success"}
 
@@ -54,12 +54,13 @@ def touch(d, name, text=""):
 
 class PartsTest(unittest.TestCase):
     def test_parse_parts_defaults_and_errors(self):
-        self.assertEqual(PARTS[2], {"name": "app", "label": "App bundle", "required": False, "asset_glob": "*.zip", "if_exists": "", "command": ""})
+        self.assertEqual(PARTS[2], {"name": "app", "label": "App bundle", "required": False, "asset_glob": "*.zip", "if_exists": "", "command": "make app"})
         self.assertEqual(rp.parse_parts("")[:0], [])
-        self.assertEqual(rp.parse_parts('[{"name": "a"}]')[0]["label"], "a")
+        self.assertEqual(rp.parse_parts('[{"name": "a", "command": "x"}]')[0]["label"], "a")
         for bad in ("{", "{}", '[1]', '[{"name": "A b"}]', '[{"name": "../x"}]', '[{"name": "a"}, {"name": "a"}]',
                     '[{"name": "a", "required": "yes"}]', '[{"name": "a", "asset_glob": "../x"}]',
-                    '[{"name": "a", "label": 3}]', '[{"name": "a", "command": 3}]', '[{}]'):
+                    '[{"name": "a", "label": 3}]', '[{"name": "a", "command": 3}]', '[{}]',
+                    '[{"name": "a"}]', '[{"name": "a", "command": ""}]', '[{"name": "a", "command": "  "}]'):
             with self.assertRaises(ValueError, msg=bad):
                 rp.parse_parts(bad)
 
@@ -141,6 +142,62 @@ class LoadPartsDirTest(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertTrue(any("refused" in m for m in msgs))
             self.assertEqual([os.path.basename(p) for p in uploads[0][1]][1:], ["ok.md"])
+
+
+def jobs_api(**conclusions):
+    jobs = [{"name": f"rc / part {n}", "conclusion": c} for n, c in conclusions.items()]
+    return base_api().first("GET", "repos/o/r/actions/runs/77/jobs", {"jobs": jobs})
+
+
+class JobResultsTest(unittest.TestCase):
+    def test_reads_conclusions_by_job_name_with_or_without_the_caller_prefix(self):
+        api = FakeApi().on("GET", "repos/o/r/actions/runs/77/jobs?filter=latest", {"jobs": [
+            {"name": "rc / part tests", "conclusion": "success"}, {"name": "part report", "conclusion": "timed_out"},
+            {"name": "rc / part app", "conclusion": None}, {"name": "rc / part xapp", "conclusion": "success"}]})
+        self.assertEqual(rp.job_results(api, "77", PARTS), {"tests": "success", "report": "failure"})
+
+    def test_a_duplicate_job_name_is_not_trusted(self):
+        api = FakeApi().on("GET", "repos/o/r/actions/runs/77/jobs", {"jobs": [
+            {"name": "part tests", "conclusion": "success"}, {"name": "x / part tests", "conclusion": "success"}]})
+        self.assertEqual(rp.job_results(api, "77", PARTS), {})
+
+    def test_the_job_conclusion_beats_a_forged_outcome_file(self):
+        forged = {"tests": "success", "report": "success", "app": "success"}
+        got = rp.reconcile(PARTS, forged, {"tests": "failure", "report": "cancelled", "app": "success"})
+        self.assertEqual(got, {"tests": "failure", "report": "cancelled", "app": "success"})
+        self.assertEqual(rp.reconcile(PARTS, forged, {})["tests"], "failure")   # no job conclusion = red
+
+    def test_files_can_only_make_it_worse_and_skipped_needs_if_exists(self):
+        jobs = {"tests": "success", "report": "success", "app": "success"}
+        got = rp.reconcile(PARTS, {"tests": "failure", "report": "skipped", "app": "skipped"}, jobs)
+        self.assertEqual(got, {"tests": "failure", "report": "skipped", "app": "failure"})
+        self.assertNotIn("tests", rp.reconcile(PARTS, {}, jobs))   # job green but no outcome file: not reported, graded FAIL
+
+    def test_extra_results_are_left_alone(self):
+        self.assertEqual(rp.reconcile(PARTS, {"checks": "success"}, {})["checks"], "success")
+
+    def test_run_with_a_red_job_is_red_although_the_file_says_success(self):
+        api = jobs_api(tests="failure", report="skipped", app="skipped")
+        code, msgs, _ = go(api, {"tests": "success", "report": "skipped", "app": "skipped"}, run_id="77")
+        self.assertEqual(code, 1, msgs)
+        self.assertIn("RED", api.made("POST", "repos/o/r/pulls")[0][2]["body"])
+
+    def test_run_with_green_jobs_is_green(self):
+        api = jobs_api(tests="success", report="success", app="success")
+        with tempfile.TemporaryDirectory() as d:
+            md, zp = touch(d, "r.md"), touch(d, "a.zip")
+            code, msgs, _ = go(api, {"tests": "success", "report": "success", "app": "success"},
+                               [("report", md), ("app", zp)], run_id="77")
+        self.assertEqual(code, 0, msgs)
+
+    def test_unreadable_jobs_fail_the_run(self):
+        api = base_api().first("GET", "repos/o/r/actions/runs/77/jobs", ApiError(403, "no actions: read"))
+        with self.assertRaises(ApiError):
+            go(api, OK, run_id="77")
+
+    def test_run_id_must_be_digits(self):
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(rp.main(["--ref", "rc/2026-12-10", "--sha", SHA, "--run-id", "7/../x"], api=base_api()), 1)
 
 
 class RunTest(unittest.TestCase):
@@ -309,7 +366,7 @@ class MainTest(unittest.TestCase):
 
     def test_end_to_end_with_parts_file_and_dir(self):
         with tempfile.TemporaryDirectory() as d:
-            parts = touch(d, "parts.json", json.dumps([{"name": "tests", "required": True}]))
+            parts = touch(d, "parts.json", json.dumps([{"name": "tests", "required": True, "command": "x"}]))
             os.makedirs(os.path.join(d, "rc-part-tests"))
             touch(os.path.join(d, "rc-part-tests"), "outcome", "success")
             api = base_api()

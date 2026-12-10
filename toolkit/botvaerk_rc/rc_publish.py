@@ -11,14 +11,16 @@ It publishes even when a part is red (the owner sees it) and then exits 1.
 A PART is one command of the build job, described in a JSON list (--parts FILE):
   {"name": "tests", "label": "Unit tests", "required": true, "command": "make test",
    "asset_glob": "*.md", "if_exists": "scripts/x.py"}
-name (required, [a-z0-9_-]), label, required (default false), command (run by the rc-build.yml build job, never by this
+name (required, [a-z0-9_-]), label, required (default false), command (required; run by the rc-build.yml build job, never by this
 script), asset_glob (files the part must leave in its output folder; a part that said success but left none is graded
 FAIL), if_exists (path; absent = the part is SKIPPED).
+With --run-id the conclusion of each part's build job is read from the Actions API and wins over the files (the rc commit's
+code wrote those, so it could forge them); without it only the files count (local runs).
 Results come from --parts-dir (one folder `rc-part-<name>/` per part: file `outcome` and folder `files/`, as the
 workflow's artifacts lay them out) and from --result NAME=OUTCOME (extra results such as a caller's reusable-workflow
 jobs; always required). OUTCOME is a GitHub step/job result: success | failure | cancelled | skipped.
 
-Usage: python3 -m botvaerk_rc.rc_publish --ref rc/2026-12-10 --sha <sha> --run-url <url>
+Usage: python3 -m botvaerk_rc.rc_publish --ref rc/2026-12-10 --sha <sha> --run-url <url> [--run-id N]
          [--parts FILE --parts-dir DIR] [--result NAME=OUTCOME ...] [--asset PATH ...]
          [--out-dir DIR] [--attribution-login LOGIN] [--pr-label rc]
 Env: GH_TOKEN, GH_REPO (used by gh).
@@ -71,6 +73,8 @@ def parse_parts(text):
         for k in ("label", "asset_glob", "if_exists", "command"):
             if k in p and not isinstance(p[k], str):
                 raise ValueError(f"part '{p['name']}': {k} must be a string")
+        if not isinstance(p.get("command"), str) or not p["command"].strip():
+            raise ValueError(f"part '{p['name']}': command is required (a bash command)")
         if "required" in p and not isinstance(p["required"], bool):
             raise ValueError(f"part '{p['name']}': required must be true or false")
         glob = p.get("asset_glob", "")
@@ -78,7 +82,7 @@ def parse_parts(text):
             raise ValueError(f"part '{p['name']}': asset_glob must match a file name, not a path")
         out.append({"name": p["name"], "label": (p.get("label") or p["name"]).strip()[:80] or p["name"],
                     "required": bool(p.get("required", False)), "asset_glob": glob,
-                    "if_exists": p.get("if_exists", ""), "command": p.get("command", "")})
+                    "if_exists": p.get("if_exists", ""), "command": p["command"]})
     return out
 
 
@@ -117,6 +121,43 @@ def load_parts_dir(parts, parts_dir):
                 else:
                     assets.append((p["name"], path))
     return results, assets, refused
+
+
+JOB_CONCLUSIONS = {"success": "success", "failure": "failure", "timed_out": "failure", "startup_failure": "failure",
+                   "action_required": "failure", "neutral": "failure", "stale": "failure",
+                   "cancelled": "cancelled", "skipped": "skipped"}
+
+
+def job_results(api, run_id, parts):
+    """{part name: success|failure|cancelled|skipped} read from the Actions API (the conclusion of the part's build job).
+    The rc commit's code cannot write these: they come from the platform, not from the artifact. A job is the one named
+    `part <name>` (or `<caller job> / part <name>` when the workflow is called by another one). A part with no such job,
+    or one with no conclusion yet, is simply absent (graded FAIL later)."""
+    jobs = api.paged(f"repos/{{repo}}/actions/runs/{int(run_id)}/jobs?filter=latest", key="jobs")
+    out = {}
+    for p in parts:
+        want = f"part {p['name']}"
+        found = [j for j in jobs if isinstance(j, dict) and (j.get("name") == want or str(j.get("name", "")).endswith(f" / {want}"))]
+        if len(found) == 1 and found[0].get("conclusion") in JOB_CONCLUSIONS:
+            out[p["name"]] = JOB_CONCLUSIONS[found[0]["conclusion"]]
+    return out
+
+
+def reconcile(parts, file_results, jobs):
+    """The platform's job conclusion wins over the artifact's outcome file (which the rc code could forge).
+    Job not success (failure, cancelled, skipped, or not found) -> that, never the file. Job success -> the file's word,
+    but `skipped` only for a part that declares if_exists (a part that always runs cannot quietly skip). The files can
+    only make a result worse, never better than the job says."""
+    out = {k: v for k, v in file_results.items() if k not in {p["name"] for p in parts}}   # extra results stay
+    for p in parts:
+        name, f, job = p["name"], file_results.get(p["name"]), jobs.get(p["name"])
+        if job != "success":
+            out[name] = job or "failure"   # no job conclusion = not reported = red
+        elif f == "skipped" and not p["if_exists"]:
+            out[name] = "failure"
+        elif f in OUTCOMES:
+            out[name] = f
+    return out
 
 
 def skip_why(part):
@@ -273,7 +314,7 @@ def ensure_pr(api, rc, date, release_url, status_line, assets=(), login="", labe
 
 
 def run(api, ref, sha, run_url, parts, results, assets, out_dir, uploader=None, refused=(), extra=(),
-        login="", pr_label="rc"):
+        login="", pr_label="rc", run_id=""):
     """Returns (exit code, messages). `assets` is [(part name or "", path)]; `refused` are paths already refused."""
     uploader = uploader or upload
     date = parse_ref(ref)
@@ -297,6 +338,8 @@ def run(api, ref, sha, run_url, parts, results, assets, out_dir, uploader=None, 
     assets = kept
     if refused:
         problems.append("asset(s) refused (a symlink, a folder, or not matching the part's asset_glob): " + ", ".join(refused))
+    if run_id:   # the platform's word on every part job beats the files from the rc commit
+        results = reconcile(parts, results, job_results(api, run_id, parts))
     results, details = effective_results(parts, results, assets)
     rows = grade(parts, results, details, extra)
     commits, note = collect_commits(api, ref)
@@ -336,6 +379,7 @@ def main(argv=None, api=None):
     p.add_argument("--ref", required=True)
     p.add_argument("--sha", required=True)
     p.add_argument("--run-url", default="")
+    p.add_argument("--run-id", default="", help="Actions run id: read each part job's conclusion from the API; it wins over the files (needs actions: read)")
     p.add_argument("--parts", default="", help="file with the JSON list of part specs")
     p.add_argument("--parts-dir", default="", help="folder with rc-part-<name>/{outcome,files/}")
     p.add_argument("--result", action="append", default=[], help="NAME=OUTCOME of a required extra result")
@@ -349,6 +393,8 @@ def main(argv=None, api=None):
         if a.parts:
             with open(a.parts, encoding="utf-8") as f:
                 parts = parse_parts(f.read())
+        if a.run_id and not re.fullmatch(r"[0-9]{1,20}", a.run_id):
+            raise ValueError(f"--run-id '{a.run_id}' is not digits")
         results = parse_results(a.result)
         extra = list(results)
         refused, assets = [], [("", x) for x in a.asset]
@@ -357,7 +403,7 @@ def main(argv=None, api=None):
             results.update(r2)
             assets += assets2
         code, msgs = run(api or GhApi(), a.ref, a.sha, a.run_url, parts, results, assets, a.out_dir,
-                         refused=refused, extra=extra, login=a.attribution_login, pr_label=a.pr_label)
+                         refused=refused, extra=extra, login=a.attribution_login, pr_label=a.pr_label, run_id=a.run_id)
     except (ValueError, OSError, ApiError) as e:
         print(f"FAILED: {e}", file=sys.stderr)
         return 1

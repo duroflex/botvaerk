@@ -1,3 +1,5 @@
+import contextlib
+import io
 import unittest
 
 from botvaerk_rc import cut_rc
@@ -102,6 +104,13 @@ class CutRcTest(unittest.TestCase):
         api = api_with([], {})
         api.routes.insert(0, ("GET", "repos/o/r/git/ref/heads/rc/", ApiError(500, "boom")))
         self.assertEqual(cut_rc.main(["--date", "2026-12-10", *CLI], api=api), 1)
+
+    def test_pr_input_workflows_outside_check_workflows_is_refused(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(cut_rc.main(["--date", "2026-12-10", "--check-workflows", "a.yml",
+                                          "--pr-input-workflows", "gate.yml"], api=api_with([], {})), 2)
+        self.assertIn("check_workflows", err.getvalue())
 
     def test_bad_date(self):
         self.assertEqual(cut_rc.main(["--date", "tomorrow"], api=api_with([], {})), 2)

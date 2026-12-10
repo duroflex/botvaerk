@@ -35,6 +35,8 @@ class PlanTest(unittest.TestCase):
             self.assertEqual(a.calls, [])
         with self.assertRaises(ValueError):
             rc_plan.plan(api(), "rc/2026-12-10", '[{"name": "x;rm -rf"}]')
+        with self.assertRaises(ValueError):   # a part without a command is refused here, before the matrix starts
+            rc_plan.plan(api(), "rc/2026-12-10", '[{"name": "t", "required": true}]')
 
     def test_unresolvable_or_odd_answers_fail(self):
         for ans in (ApiError(404, "no"), {"object": {}}, {"object": {"sha": "xyz"}}, {"x": 1}, {"object": {"sha": SHA + "0"}}):

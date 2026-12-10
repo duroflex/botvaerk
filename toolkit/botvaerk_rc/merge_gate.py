@@ -9,7 +9,8 @@ the PR head, so a PR cannot change the rules that judge it. The workflow first r
      (same rule as cut_rc: zero sub-issues, an unreadable issue or any API error = not ready, fail closed).
   2. claude/* -> batch/* (only with --require-qa): independent QA. A comment on the PR must start with `### QA report`
      and carry `QA by: <thread> | <model>` and exactly one `Verdict: PASS` line; the QA model must differ from the model
-     on the `Built by: <thread> | <model>` line (PR body or a comment). Only the LATEST report counts. The template
+     on the `Built by: <thread> | <model>` line (PR body or a comment). Only the LATEST report counts; only comments whose author_association is OWNER, MEMBER or
+     COLLABORATOR count, for reports and for `Built by:` comments alike (the PR body is the PR author's). The template
      placeholder `PASS | FAIL` does not pass. Limit: when every agent posts as the same GitHub login this proves a
      report exists and names another model, not who wrote it.
 
@@ -69,8 +70,16 @@ def placeholder(s):
     return not re.search(r"[A-Za-z0-9]", s) or (s.startswith("<") and s.endswith(">"))
 
 
+TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
+
+
+def trusted(comment):
+    """Only repo insiders count: anyone can comment on a public PR, a stranger's report must not decide the gate."""
+    return isinstance(comment, dict) and comment.get("author_association") in TRUSTED
+
+
 def latest_qa_report(comments):
-    reports = [c for c in comments if isinstance(c, dict) and (c.get("body") or "").lstrip().lower().startswith(QA_HEAD)]
+    reports = [c for c in comments if trusted(c) and (c.get("body") or "").lstrip().lower().startswith(QA_HEAD)]
     reports.sort(key=lambda c: (c.get("created_at") or "", c.get("id") or 0))
     return reports[-1] if reports else None
 
@@ -95,7 +104,7 @@ def check_qa(pr_body, comments):
         errs.append("the latest QA report has no real 'QA by: <thread> | <model>' line")
         return errs
     built = None
-    for text in [pr_body or ""] + [c.get("body") or "" for c in comments if c is not rep and isinstance(c, dict)]:
+    for text in [pr_body or ""] + [c.get("body") or "" for c in comments if c is not rep and trusted(c)]:
         m = BUILT_BY.search(text)
         if m and not placeholder(m.group(1)) and not placeholder(m.group(2)):
             built = m

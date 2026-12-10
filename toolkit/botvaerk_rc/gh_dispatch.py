@@ -31,6 +31,16 @@ def parse_workflows(text):
     return names
 
 
+def parse_dispatch_lists(check_text, pr_input_text):
+    """(workflows, pr_input). ValueError when pr_input names a workflow that is not in the dispatched list: it would
+    never be dispatched with its `pr` input, so the check would silently not run for that PR."""
+    workflows, pr_input = parse_workflows(check_text), parse_workflows(pr_input_text)
+    extra = [w for w in pr_input if w not in workflows]
+    if extra:
+        raise ValueError(f"pr_input_workflows {extra} must also be listed in check_workflows")
+    return workflows, pr_input
+
+
 def has_run(api, workflow, sha, ref, pr=None):
     """True if `workflow` already has a run for this head, so a rerun does not dispatch twice.
 

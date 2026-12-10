@@ -155,8 +155,7 @@ def main(argv=None, api=None):
     p.add_argument("--label", default=LABEL)
     a = p.parse_args(argv)
     try:
-        workflows = gh_dispatch.parse_workflows(a.check_workflows)
-        pr_input = gh_dispatch.parse_workflows(a.pr_input_workflows)
+        workflows, pr_input = gh_dispatch.parse_dispatch_lists(a.check_workflows, a.pr_input_workflows)
     except ValueError as e:
         print(f"bad workflow list: {e}", file=sys.stderr)
         return 2

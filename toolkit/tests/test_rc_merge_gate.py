@@ -12,8 +12,8 @@ from botvaerk_rc import merge_gate as mg
 from .fake_gh import ApiError, FakeApi
 
 
-def comment(body, n=1, at="2026-12-10T10:00:00Z"):
-    return {"id": n, "created_at": at, "body": body}
+def comment(body, n=1, at="2026-12-10T10:00:00Z", assoc="OWNER"):
+    return {"id": n, "created_at": at, "body": body, "author_association": assoc}
 
 
 def report(verdict="PASS", qa="thread-qa | Opus 5", extra=""):
@@ -26,6 +26,18 @@ BUILT = "Built by: thread-build | Sonnet 5.5\n"
 class QaTest(unittest.TestCase):
     def test_pass(self):
         self.assertEqual(mg.check_qa(BUILT, [comment(report())]), [])
+
+    def test_a_strangers_later_pass_does_not_override_a_fail(self):
+        for assoc in ("NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", None):
+            fail = comment(report("FAIL"), 1, "2026-12-10T10:00:00Z")
+            late = comment(report("PASS"), 2, "2026-12-10T11:00:00Z", assoc)
+            self.assertTrue(mg.check_qa(BUILT, [fail, late]), assoc)
+        self.assertEqual(mg.check_qa(BUILT, [comment(report("FAIL"), 1), comment(report("PASS"), 2, "2026-12-10T11:00:00Z", "MEMBER")]), [])
+
+    def test_a_stranger_alone_is_no_report_and_no_built_by(self):
+        self.assertTrue(mg.check_qa(BUILT, [comment(report(), assoc="NONE")]))
+        self.assertTrue(mg.check_qa("", [comment(report()), comment(BUILT, 2, assoc="NONE")]))
+        self.assertEqual(mg.check_qa("", [comment(report()), comment(BUILT, 2, assoc="COLLABORATOR")]), [])
 
     def test_no_report(self):
         self.assertTrue(mg.check_qa(BUILT, [comment("looks good")]))
@@ -164,14 +176,15 @@ class ExportTrustedRootTest(unittest.TestCase):
                 self.assertEqual(json.load(f), data)
             self.assertIn("release_sources", mg.export_trusted_root(p, os.path.join(d, "n"), []))
 
-    def test_engine_loads_the_export(self):
-        from botvaerk_checks.config import Config, ConfigError
+    def test_the_dropped_key_is_absent_from_the_exported_file_and_the_engine_loads_it(self):
+        from botvaerk_checks.config import Config
         with tempfile.TemporaryDirectory() as d:
             p = self.write(d, self.CFG)
-            with self.assertRaises(ConfigError):   # the engine rejects the project-only key ...
-                Config.load(p)
-            mg.export_trusted_root(p, d, ["release_sources"])   # ... and accepts the export
-            self.assertEqual(Config.load(os.path.join(d, ".botvaerk", "config.json")).owner, "o")
+            mg.export_trusted_root(p, d, ["release_sources"])
+            exported = os.path.join(d, ".botvaerk", "config.json")
+            with open(exported) as f:
+                self.assertNotIn("release_sources", json.load(f))
+            self.assertEqual(Config.load(exported).owner, "o")   # engines since #124 would also ignore the key; older ones need the drop
 
     def test_unreadable_missing_or_non_object_config_fails_closed(self):
         with tempfile.TemporaryDirectory() as d:

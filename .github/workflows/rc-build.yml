@@ -6,9 +6,12 @@
 #            part's outcome and its files into an artifact `rc-part-<name>`
 #   publish  holds the write rights; runs the pinned toolkit, never the rc commit: report, pre-release `rc-<date>`,
 #            and the `rc/<date> -> main` PR for the owner. A red part is still published ("RED, do not merge").
-# Trust split: code in an rc commit (the part commands) can't use the write token. The publish job accepts only an
-# outcome word and regular files that match the part's asset_glob, no links; a part that said success but left its
-# promised files out is graded FAIL; a part with no result is FAIL, never a quiet skip.
+# Trust split: code in an rc commit (the part commands) can't use the write token, and can't forge a part's result:
+# a part is red when its job is red (the step exits with the command's exit code) and publish reads each part job's
+# conclusion from the Actions API (actions: read), which wins over the outcome file in the artifact. The job conclusion
+# of the whole build matrix must also be success. Publish accepts only an outcome word and regular files that match the
+# part's asset_glob, no links; a part that said success but left its promised files out is graded FAIL; a part with no
+# result is FAIL, never a quiet skip.
 # A part is {"name","label","required","asset_glob","if_exists"} (see rc_publish.py). The command runs in the repo root of the
 # rc commit with RC_OUT (folder for its files) and RC_SHA set; it is passed through env, never interpolated into a script.
 # Checks the caller runs as its own jobs (e.g. a reusable PR-check workflow) go in `extra_results` as name=outcome lines.
@@ -111,20 +114,26 @@ jobs:
           mkdir -p "$out/files"
           if [ -n "$IF_EXISTS" ] && [ ! -e "$IF_EXISTS" ]; then
             echo skipped > "$out/outcome"
+            echo "outcome=skipped" >> "$GITHUB_OUTPUT"
             echo "::notice::skipped: $IF_EXISTS does not exist in this commit"
             exit 0
           fi
           if [ -z "$PART_COMMAND" ]; then
             echo failure > "$out/outcome"
+            echo "outcome=failure" >> "$GITHUB_OUTPUT"
             echo "::error::this part has no command"
-            exit 0
+            exit 1
           fi
-          if RC_OUT="$out/files" RC_SHA="$RC_SHA" bash -eo pipefail -c "$PART_COMMAND"; then
-            echo success > "$out/outcome"
-          else
-            echo failure > "$out/outcome"
-          fi
-          echo "outcome=$(cat "$out/outcome")" >> "$GITHUB_OUTPUT"
+          # The step's exit code is the part's verdict: the job is red when the command is, and publish reads that
+          # conclusion from the Actions API. The outcome file is only a record for the report (rc code can forge it).
+          set +e
+          RC_OUT="$out/files" RC_SHA="$RC_SHA" bash -eo pipefail -c "$PART_COMMAND"
+          code=$?
+          set -e
+          if [ "$code" -eq 0 ]; then outcome=success; else outcome=failure; fi
+          echo "$outcome" > "$out/outcome"
+          echo "outcome=$outcome" >> "$GITHUB_OUTPUT"
+          exit "$code"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -133,14 +142,6 @@ jobs:
           path: ${{ runner.temp }}/rc-part/
           if-no-files-found: ignore
           retention-days: 7
-
-      - name: Show a red part as a red job
-        if: steps.part.outputs.outcome == 'failure'
-        env:
-          PART_NAME: ${{ matrix.part.name }}
-        run: |
-          echo "::error::part $PART_NAME failed"
-          exit 1
 
   # Holds the write rights. Its scripts come from the pinned toolkit, never from the rc commit.
   publish:
@@ -152,6 +153,7 @@ jobs:
     permissions:
       contents: write        # create or update the pre-release and its tag
       pull-requests: write   # open or refresh the rc -> main PR and label it
+      actions: read          # read each part job's conclusion from the API; it wins over the artifact files
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -175,6 +177,9 @@ jobs:
           SHA: ${{ needs.plan.outputs.sha }}
           PARTS: ${{ needs.plan.outputs.parts }}
           EXTRA: ${{ inputs.extra_results }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          HAS_PARTS: ${{ needs.plan.outputs.has_parts }}
+          RUN_ID: ${{ github.run_id }}
           LOGIN: ${{ inputs.attribution_login }}
           PR_LABEL: ${{ inputs.pr_label }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -182,7 +187,9 @@ jobs:
         run: |
           printf '%s' "$PARTS" > "$RUNNER_TEMP/parts.json"
           args=(--ref "$RC_REF" --sha "$SHA" --run-url "$RUN_URL" --out-dir "$RUNNER_TEMP/rc-out"
-                --parts "$RUNNER_TEMP/parts.json" --parts-dir rc-in --attribution-login "$LOGIN" --pr-label "$PR_LABEL")
+                --parts "$RUNNER_TEMP/parts.json" --parts-dir rc-in --run-id "$RUN_ID" --attribution-login "$LOGIN" --pr-label "$PR_LABEL")
+          # the build matrix as a whole must be green too (a part job that failed, was cancelled or never ran)
+          [ "$HAS_PARTS" = "true" ] && args+=(--result "build=$BUILD_RESULT")
           while IFS= read -r line; do
             [ -n "$line" ] && args+=(--result "$line")
           done <<< "$EXTRA"
