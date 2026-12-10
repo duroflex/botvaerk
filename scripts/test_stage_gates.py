@@ -333,6 +333,70 @@ class QaFindings(unittest.TestCase):
         self.assertIn("QA by: <thread> | <model>", qa)
 
 
+def cr(id_, name, conclusion, suite=None, started="2026-01-01T10:00:00Z", **kw):
+    d = {"id": id_, "name": name, "status": "completed", "conclusion": conclusion, "started_at": started}
+    if suite is not None:
+        d["check_suite"] = {"id": suite}
+    d.update(kw)
+    return d
+
+
+class WorkflowDedupe(unittest.TestCase):
+    """Same job name in different workflows must not hide a failure (QA re-run of #61)."""
+
+    def ci(self, runs):
+        c = ctx()
+        c["check_runs"] = runs
+        return status(c)[0]["ci"]
+
+    def test_failure_in_other_workflow_is_kept(self):
+        self.assertEqual(self.ci([cr(1, "check", "failure", suite=100), cr(2, "check", "success", suite=200)]), "FAIL")
+        self.assertEqual(self.ci([cr(2, "check", "success", suite=200), cr(1, "check", "failure", suite=100)]), "FAIL")
+        self.assertEqual(self.ci([cr(1, "check", "failure", workflow="a"), cr(2, "check", "success", workflow="b")]), "FAIL")
+
+    def test_six_workflows_one_failing(self):
+        runs = [cr(i, "check", "failure" if i == 3 else "success", suite=100 + i) for i in range(1, 7)]
+        self.assertEqual(self.ci(runs), "FAIL")
+
+    def test_rerun_same_workflow_supersedes(self):
+        runs = [cr(1, "check", "failure", workflow="a", started="2026-01-01T10:00:00Z"),
+                cr(2, "check", "success", workflow="a", started="2026-01-01T11:00:00Z"),
+                cr(3, "check", "success", workflow="b")]
+        self.assertEqual(self.ci(runs), "PASS")
+        same_suite = [cr(1, "check", "failure", suite=5), cr(2, "check", "success", suite=5, started="2026-01-01T11:00:00Z")]
+        self.assertEqual(self.ci(same_suite), "PASS")
+
+    def test_scope_to_latest_run_per_workflow(self):
+        wf = [{"id": 10, "workflow_id": 7, "check_suite_id": 100, "run_attempt": 1},
+              {"id": 11, "workflow_id": 7, "check_suite_id": 101, "run_attempt": 1},
+              {"id": 20, "workflow_id": 8, "check_suite_id": 200, "run_attempt": 1}]
+        runs = [cr(1, "check", "failure", suite=100), cr(2, "check", "success", suite=101, started="2026-01-01T11:00:00Z"),
+                cr(3, "check", "failure", suite=200),
+                cr(4, "old-job", "failure", suite=100)]  # job of a superseded run disappears
+        scoped = sg.scope_check_runs(runs, wf)
+        self.assertEqual(sorted(r["id"] for r in scoped), [2, 3])
+        self.assertEqual(self.ci(scoped), "FAIL")
+        self.assertEqual(self.ci(sg.scope_check_runs(runs[:2], wf)), "PASS")
+
+    def test_report_runs_for_sha_latest_per_workflow(self):
+        def lister(path, key=None):
+            return [{"id": 10, "workflow_id": 7}, {"id": 11, "workflow_id": 7}, {"id": 20, "workflow_id": 8}, {"id": 21}]
+        self.assertEqual(tr.run_ids_for_sha("o/r", "abc", lister), [11, 20, 21])
+
+    def test_overall_twice_is_rejected(self):
+        st, results, _ = qa_status(QA + "\nOverall: FAIL\n")
+        self.assertEqual(st["qa-report"], "FAIL")
+        self.assertTrue(any("more than one" in e for e in results[2][2]))
+        st, results, _ = qa_status(QA.replace("Overall: PASS", "Overall: FAIL") + "\nOverall: PASS\n")
+        self.assertEqual(st["qa-report"], "FAIL")
+
+    def test_thread_name_containment_not_independent(self):
+        self.assertTrue(sg.names_clash("feat-61", "feat-61-qa"))
+        self.assertTrue(sg.names_clash("Build thread", "build"))
+        self.assertFalse(sg.names_clash("alpha", "beta"))
+        self.assertFalse(sg.names_clash("", "beta"))
+
+
 class ReportFindings(unittest.TestCase):
     MAP = {"unit": ["checks"], "integration": [], "e2e": []}
 

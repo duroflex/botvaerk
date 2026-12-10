@@ -9,7 +9,7 @@ Usage:
 paginated) instead of the head commit's check runs. Repeat the flag or pass a comma list (--run-id 1,2) to
 merge the jobs of several runs (a batch that dispatches check-*.yml runs separately).
 --workflow-runs-for-sha: also list repos/{repo}/actions/runs?head_sha=<sha of --to> and merge the jobs of
-all those runs (combinable with --run-id).
+the latest run of each workflow (older runs of the same workflow_id are skipped; combinable with --run-id).
 Several jobs with the same name (for example 'check' in six workflows) are aggregated: any FAIL shows FAIL,
 else any PENDING shows PENDING, else PASS. Rows of one level whose mapped names match the same jobs show once. Use it when CI runs on pull_request only (the merge
 commit then has no check runs) or when the checks run inside the release workflow as reusable jobs
@@ -141,7 +141,10 @@ def parse_run_ids(values):
 
 
 def run_ids_for_sha(repo, sha, lister):
-    return [r["id"] for r in lister(f"repos/{repo}/actions/runs?head_sha={sha}", "workflow_runs")]
+    """Run ids for the sha, only the latest run of each workflow (an older run of the same workflow_id is superseded)."""
+    runs = lister(f"repos/{repo}/actions/runs?head_sha={sha}", "workflow_runs")
+    keep = {r["id"] for r in sg.latest_runs_per_workflow(runs)}
+    return [r["id"] for r in runs if r["id"] in keep]
 
 
 def jobs_for_runs(repo, run_ids, lister):

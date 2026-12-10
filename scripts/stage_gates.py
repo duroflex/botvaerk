@@ -15,10 +15,12 @@ Gates:
              verdict plus non-empty evidence for every AC, and a 'QA by: <thread> | <model>' line where
              both thread and model (names normalised: case, 'claude-', punctuation ignored) differ from the 'Built by: <thread> | <model>' line (issue body or a
              '### Build plan' comment).
-  ci         no check run on the head commit failed or is still running (latest run per name only;
-             the stage-gates check itself is ignored). Re-run the gate after the QA report is posted.
+  ci         no check run on the head commit failed or is still running (latest run per workflow and job name:
+             the same name in different workflows, e.g. 'check', is judged separately; the stage-gates check
+             itself is ignored). Re-run the gate after the QA report is posted.
 Only escape: the label 'gate:waived', set by the repo owner. Anyone else's waiver is ignored.
-Fixture keys: repo_owner, pr, issue, comments (issue), pr_comments, events, check_runs.
+Fixture keys: repo_owner, pr, issue, comments (issue), pr_comments, events, check_runs (a check run may carry
+'workflow' or 'check_suite': {id} to tell workflows apart).
 """
 import argparse
 import json
@@ -75,6 +77,12 @@ def level_of(line):
 def norm_name(s):
     """Compare thread and model names: lowercase, drop a leading 'claude', keep letters and digits only."""
     return re.sub(r"[^a-z0-9]", "", re.sub(r"^claude[\W_]*", "", (s or "").strip().lower()))
+
+
+def names_clash(a, b):
+    """Two names count as the same when equal after normalising, or one contains the other (non-empty)."""
+    a, b = norm_name(a), norm_name(b)
+    return a == b or bool(a and b and (a in b or b in a))
 
 
 def one_line_plan(text):
@@ -184,7 +192,9 @@ def qa_summary(issue, comments):
     body, errs = rep.get("body") or "", []
     found = OVERALL.findall(body)
     value = re.sub(r"[*`_\s]", " ", found[-1]).strip().upper() if found else None
-    if value is None:
+    if len(found) > 1:
+        verdict, msg = "INVALID", f"QA report has more than one 'Overall:' line ({len(found)}); keep exactly one"
+    elif value is None:
         verdict, msg = "MISSING", "QA report has no 'Overall: PASS' line"
     elif value in ("PASS", "FAIL", "CONCERNS"):
         verdict = value
@@ -216,8 +226,8 @@ def qa_summary(issue, comments):
     elif not built:
         errs.append("no 'Built by: <thread> | <model>' line in the issue body or a Build plan comment, so independence cannot be checked")
     else:
-        same_t = norm_name(qa.group(1)) == norm_name(built[0])
-        same_m = norm_name(qa.group(2)) == norm_name(built[1])
+        same_t = names_clash(qa.group(1), built[0])
+        same_m = names_clash(qa.group(2), built[1])
         independent = not (same_t or same_m)
         if same_t:
             errs.append(f"QA thread '{built[0]}' is the build thread; QA must be a separate thread")
@@ -232,15 +242,71 @@ def check_evidence(pr):
     return ["PR body has no evidence block (a 'How it was verified' section with pasted run output)"]
 
 
+def workflow_of(r):
+    """Which workflow a check run belongs to: 'workflow'/'workflow_id' (set from the Actions runs list in live
+    mode, or in a fixture), else its check suite id ('check_suite': {id} or 'check_suite_id'), else None."""
+    for k in ("workflow", "workflow_id"):
+        if r.get(k) is not None:
+            return ("wf", r[k])
+    cs = r.get("check_suite")
+    cs = cs.get("id") if isinstance(cs, dict) else cs
+    cs = cs if cs is not None else r.get("check_suite_id")
+    return ("suite", cs) if cs is not None else None
+
+
 def latest_per_name(check_runs):
-    """Keep only the newest check run per name (a re-run supersedes the earlier run), by start time then id."""
+    """Keep only the newest check run per (workflow, name) (a re-run supersedes the earlier run), by start time then id.
+    The same name in different workflows (six workflows each with a job 'check') stays separate."""
     latest = {}
     for r in check_runs:
         key = (r.get("started_at") or r.get("completed_at") or "", r.get("id") or 0)
-        n = r.get("name", "?")
+        n = (workflow_of(r), r.get("name", "?"))
         if n not in latest or key >= latest[n][0]:
             latest[n] = (key, r)
     return [r for _, r in latest.values()]
+
+
+def workflow_key(run):
+    """Workflow identity of an Actions run (workflow_id, else path, else name); a run without any is its own workflow."""
+    for k in ("workflow_id", "path", "name"):
+        if run.get(k) is not None:
+            return run[k]
+    return ("run", run.get("id"))
+
+
+def latest_runs_per_workflow(workflow_runs):
+    """Actions runs, keeping only the latest run (highest id, then run_attempt) of each workflow."""
+    best = {}
+    for r in workflow_runs:
+        k = workflow_key(r)
+        rank = (r.get("id") or 0, r.get("run_attempt") or 0)
+        if k not in best or rank >= best[k][0]:
+            best[k] = (rank, r)
+    return [r for _, r in best.values()]
+
+
+def scope_check_runs(check_runs, workflow_runs):
+    """Live mode: map each check run to its workflow through the Actions runs of the head sha (check_suite_id, or the
+    run id in details_url for earlier attempts), drop runs of superseded workflow runs, and tag the rest with 'workflow'.
+    Check runs that match no Actions run (other apps) are kept as they are."""
+    by_suite = {r["check_suite_id"]: r for r in workflow_runs if r.get("check_suite_id") is not None}
+    by_id = {r.get("id"): r for r in workflow_runs}
+    newest = {workflow_key(r): r.get("id") for r in latest_runs_per_workflow(workflow_runs)}
+    out = []
+    for c in check_runs:
+        suite = workflow_of(c)
+        run = by_suite.get(suite[1]) if suite and suite[0] == "suite" else None
+        if run is None:
+            m = re.search(r"/actions/runs/(\d+)", c.get("details_url") or "")
+            run = by_id.get(int(m.group(1))) if m else None
+        if run is None:
+            out.append(c)
+            continue
+        k = workflow_key(run)
+        if newest[k] != run.get("id"):
+            continue
+        out.append(dict(c, workflow=k))
+    return out
 
 
 def check_ci(check_runs, skip=("stage-gates", "stage gates")):
@@ -347,6 +413,8 @@ def fetch_pr_context(repo, pr_number, pr=None):
         ctx["events"] += gh_list(f"repos/{repo}/issues/{num}/events")
     sha = (pr.get("head") or {}).get("sha")
     ctx["check_runs"] = gh_list(f"repos/{repo}/commits/{sha}/check-runs", "check_runs") if sha else []
+    if sha:
+        ctx["check_runs"] = scope_check_runs(ctx["check_runs"], gh_list(f"repos/{repo}/actions/runs?head_sha={sha}", "workflow_runs"))
     return ctx
 
 
