@@ -41,5 +41,10 @@ jobs:
       #   [{"base":"batch/*","head":"main","method":"merge"}]
       # Optional, default false: also count workflow_dispatch runs on the PR head branch and head SHA. For PRs the bot
       # opened itself (GITHUB_TOKEN starts no pull_request runs), so the required workflows are dispatched on the head
-      # branch. Forks, other branches, push and workflow_run runs never count.
+      # branch. Only runs dispatched with the GITHUB_TOKEN of a workflow in this repository (actor
+      # github-actions[bot]) count; a human dispatch, a human re-run of a dispatch run (triggering_actor changes) and a
+      # local gh/script run with a personal login are ignored, so the bot waits. Re-dispatch from a workflow instead of
+      # re-running by hand. Residual risk: any workflow in this repo with actions: write can dispatch, so required
+      # checks must not take caller-chosen inputs that change what is judged. A workflow that has a pull_request run on the head SHA is judged on
+      # those runs only. Dispatch runs test the branch head, not the merge result. Forks, other branches, push and workflow_run runs never count.
       # accept_dispatch_runs: true
