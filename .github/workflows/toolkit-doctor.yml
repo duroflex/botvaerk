@@ -1,0 +1,71 @@
+# Reusable doctor: checks the CALLER repo against its own .botvaerk/manifest.json.
+#   uses: duroflex/botvaerk/.github/workflows/toolkit-doctor.yml@<commit sha>
+# The toolkit is always checked out at the commit this workflow was called at (job.workflow_sha); a caller cannot
+# choose another one. Project check code (from the trusted root only) runs in the first doctor step WITHOUT a token; the token is only given to
+# the second step, which reads branch rules and executes no project code.
+name: toolkit doctor
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  doctor:
+    name: doctor
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Require a toolkit ref
+        env:
+          TOOLKIT_REF: ${{ job.workflow_sha }}
+        run: |
+          if [ -z "$TOOLKIT_REF" ]; then
+            echo "::error::job.workflow_sha is empty, so the toolkit commit is unknown; call this workflow by full commit SHA (uses: duroflex/botvaerk/.github/workflows/toolkit-doctor.yml@<sha>)"
+            exit 1
+          fi
+      # Trust boundary: the PR head is data. On pull_request the rules and project check code come from the BASE
+      # commit (trusted/), the head (head/) is only read. On other events both are the one checkout in trusted/.
+      - name: Check out the caller repo (trusted rules; base commit on pull_request)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          persist-credentials: false
+      - name: Check out the PR head (data only, never executed)
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          persist-credentials: false
+      - name: Check out the toolkit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ job.workflow_sha }}
+          path: botvaerk
+          persist-credentials: false
+      - name: Run doctor (executes project check code; no token)
+        working-directory: botvaerk/toolkit
+        env:
+          DOCTOR_EVENT: ${{ github.event_name == 'pull_request' && 'pr' || 'dispatch' }}
+          DATA_DIR: ${{ github.event_name == 'pull_request' && 'head' || 'trusted' }}
+        run: |
+          python3 -m botvaerk_checks doctor --event "$DOCTOR_EVENT" --trusted-root "$GITHUB_WORKSPACE/trusted" --data-root "$GITHUB_WORKSPACE/$DATA_DIR" --skip-status-checks | tee "$RUNNER_TEMP/doctor-project.out"
+          # a check that kills the process would otherwise look like a pass: the summary line must exist and say 0 failed
+          grep -Eq '^[0-9]+ checks, 0 failed$' "$RUNNER_TEMP/doctor-project.out"
+      - name: Check required status checks (token; runs no project code)
+        if: ${{ !cancelled() }}
+        working-directory: botvaerk/toolkit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CALLER_REPO: ${{ github.repository }}
+          DOCTOR_EVENT: ${{ github.event_name == 'pull_request' && 'pr' || 'dispatch' }}
+          DATA_DIR: ${{ github.event_name == 'pull_request' && 'head' || 'trusted' }}
+        run: |
+          python3 -m botvaerk_checks doctor --event "$DOCTOR_EVENT" --trusted-root "$GITHUB_WORKSPACE/trusted" --data-root "$GITHUB_WORKSPACE/$DATA_DIR" --repo "$CALLER_REPO" --only-status-checks | tee "$RUNNER_TEMP/doctor-status.out"
+          grep -Eq '^[0-9]+ checks, 0 failed$' "$RUNNER_TEMP/doctor-status.out"

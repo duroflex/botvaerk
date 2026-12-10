@@ -1,0 +1,222 @@
+"""doctor: check a project against its own manifest. No fixed list of project parts lives here."""
+import argparse
+import dataclasses
+import os
+import sys
+
+from . import inventory as inv
+from . import manifest as mf
+from . import parts as parts_pkg
+from . import report, runner
+from .parts import check_module
+from .api import Result, Status
+from .config import ConfigError
+from .root import CHECK_DIR, FsRoot, SplitRoot
+
+INVENTORY = inv.DEFAULT_PATH
+
+
+DOCTOR_OWNER = "architect"  # doctor judges the project's declared rules; role from roles.py
+INVENTORY_KEY = "inventory:coverage"
+TOKEN_NOTE = "checked in the separate status-check run, which has the token and executes no project code"
+
+
+def _result(rid, findings=(), evidence="", skip=False):
+    status = Status.SKIP if skip else (Status.FAIL if findings else Status.PASS)
+    return Result(rid, status, tuple(findings), evidence)
+
+
+def check_stages(m):
+    missing = [s for s in mf.STAGES if s not in m["stages"]]
+    findings = [f"Stage '{s}' is not declared; add it to stages with used true, or used false and a reason." for s in missing]
+    return _result("doctor.stages", findings, ", ".join(f"{s}={'used' if v['used'] else 'not used'}" for s, v in m["stages"].items()))
+
+
+def check_part(part, kinds, root, mode="all"):
+    kind = part["kind"]
+    mod = kinds.get(kind)
+    ident = next((str(part[f]) for f in (mod.FIELDS if mod else ()) if f in part), "?")
+    rid = f"part.{kind}:{ident}"
+    if mod is None:
+        return _result(rid, [f"Unknown part kind '{kind}'; this toolkit knows: {', '.join(sorted(kinds))}. "
+                             "Fix the spelling, or update the toolkit if the kind is newer."])
+    bad = [f for f in mod.FIELDS if not isinstance(part.get(f), str) or not part[f].strip()]
+    extra = sorted(set(part) - set(mod.FIELDS) - {"kind"})
+    if bad or extra:
+        return _result(rid, [f"Part of kind '{kind}' needs text fields {', '.join(mod.FIELDS)}"
+                             + (f"; missing or empty: {', '.join(bad)}" if bad else "")
+                             + (f"; unknown: {', '.join(extra)}" if extra else "") + "."])
+    if mode == "skip-token" and getattr(mod, "NEEDS_TOKEN", False):
+        return _result(rid, [TOKEN_NOTE], ident, skip=True)
+    try:
+        return _result(rid, mod.validate(part, root), ident)
+    except parts_pkg.Skip as s:
+        return _result(rid, [str(s)], ident, skip=True)
+
+
+def check_groups(parts, kinds, root):
+    out = []
+    for kind, mod in sorted(kinds.items()):
+        group = [p for p in parts if p["kind"] == kind]
+        if group and hasattr(mod, "validate_group"):
+            out.append(_result(f"part.{kind}:all", mod.validate_group(group, root), f"{len(group)} parts"))
+    return out
+
+
+def check_not_used(m):
+    return [_result(f"not-used.{k}", (), f"accepted: {why}") for k, why in sorted((m.get("not_used") or {}).items())]
+
+
+def check_inventory(m, root, known_ids, path):
+    try:
+        steps = inv.load(path)
+    except (OSError, inv.InventoryError) as e:
+        why = str((m.get("not_used") or {}).get(INVENTORY_KEY, "")).strip()
+        if why:
+            return _result("doctor.inventory", [f"step coverage not checked, declared not_used '{INVENTORY_KEY}': {why}"], skip=True)
+        return _result("doctor.inventory", [f"inventory missing or unreadable ({e}), so step coverage cannot be checked; "
+                                            f"use a complete toolkit, or declare not_used '{INVENTORY_KEY}' with a reason"])
+    used = {s for s, v in m["stages"].items() if v["used"]}
+    if INVENTORY_KEY in (m.get("not_used") or {}):
+        return _result("doctor.inventory", [f"stale not_used {INVENTORY_KEY}: the toolkit now ships an inventory; remove the line"],
+                       f"{len(steps)} steps in the inventory")
+    findings, planned = [], 0
+    for s in steps:
+        if s.get("kind") != "D" or (s.get("stage") != "any" and s.get("stage") not in used):
+            continue
+        if s.get("planned"):  # the toolkit has not shipped this check yet; nothing a project can register
+            planned += 1
+            continue
+        cid = s.get("check")
+        if cid in known_ids or (cid and root.config.waiver(cid)) or root.config.waiver(s["id"]):
+            continue
+        findings.append(f"Step '{s['id']}' ({s['stage']}) has no registered check"
+                        + (f" '{cid}'" if cid else "") + "; add the check or an owner waiver in .botvaerk/config.json.")
+    return _result("doctor.inventory", findings, f"{len(steps)} steps ({planned} planned, not required), stages in use: {', '.join(sorted(used))}")
+
+
+def _unique(results):
+    """Report ids must be unique; a repeat gets '#2', '#3', ... appended."""
+    seen, out = {}, []
+    for r in results:
+        seen[r.check_id] = seen.get(r.check_id, 0) + 1
+        out.append(r if seen[r.check_id] == 1 else dataclasses.replace(r, check_id=f"{r.check_id}#{seen[r.check_id]}"))
+    return out
+
+
+def diagnose(root, manifest_text, known_ids=(), inventory=None, mode="all"):
+    """Return the list of Results. Raises ManifestError for an unreadable or invalid manifest.
+    mode: "all"; "skip-token" (parts needing the token report SKIP, nothing reads the repo API);
+    "token-only" (only those parts run, so no project code is executed)."""
+    m = mf.loads(manifest_text)
+    inventory = inventory or INVENTORY
+    kinds = parts_pkg.registry()
+    if mode == "token-only":
+        kinds = {k: v for k, v in kinds.items() if getattr(v, "NEEDS_TOKEN", False)}
+        m = {**m, "parts": [p for p in m["parts"] if p["kind"] in kinds]}
+        return _unique([check_part(p, kinds, root) for p in m["parts"]] + check_groups(m["parts"], kinds, root))
+    results = [_result("doctor.config", (), f"owner {root.config.owner or '(none)'}"), check_stages(m)]
+    if root.config.owner and root.config.owner != m["owner"]:
+        results[0] = _result("doctor.config", [f"Owner '{m['owner']}' in the manifest differs from '{root.config.owner}' in config.json; make them equal."])
+    results += [check_part(p, kinds, root, mode) for p in m["parts"]]
+    results += check_groups(m["parts"], kinds, root)
+    results += check_not_used(m)
+    ids = set(known_ids)
+    for p in m["parts"]:  # ids come from the sandboxed child; project code is never imported in this process
+        if p["kind"] == check_module.KIND and isinstance(p.get("path"), str):
+            ids.update(check_module.check_ids(p["path"], root))
+    results.append(check_inventory(m, root, ids, inventory))
+    return _unique(results)
+
+
+RULE_FILES = (".botvaerk/manifest.json", ".botvaerk/config.json", ".botvaerk/profile.md", ".github/CODEOWNERS")
+RULE_DIRS = (CHECK_DIR, ".github/workflows")
+BOOTSTRAP_NOTE = "no manifest at base: bootstrapping, the manifest applies after the owner merges"
+
+
+def _rule_bytes(base, rel):
+    full = os.path.realpath(os.path.join(base, rel))
+    real = os.path.realpath(base)
+    if not (full.startswith(real + os.sep) and os.path.isfile(full)):
+        return None
+    with open(full, "rb") as f:
+        return f.read()
+
+
+def _rule_paths(base):
+    out = set(RULE_FILES)
+    for d in RULE_DIRS:
+        for dirpath, dirs, files in os.walk(os.path.join(base, d)):
+            dirs[:] = [x for x in dirs if x != "__pycache__"]
+            out.update(os.path.relpath(os.path.join(dirpath, f), base).replace(os.sep, "/") for f in files)
+    return out
+
+
+def rule_change_notice(trusted_dir, data_dir):
+    """PASS row that lists rule files the PR changes. Those are judged by the trusted (old) rules, never by themselves."""
+    changed = []
+    for rel in sorted(_rule_paths(trusted_dir) | _rule_paths(data_dir)):
+        a, b = _rule_bytes(trusted_dir, rel), _rule_bytes(data_dir, rel)
+        if a != b:
+            changed.append(f"{rel} ({'added' if a is None else 'removed' if b is None else 'changed'})")
+    if not changed:
+        return Result("rule-change-notice", Status.PASS, (), "no rule file differs between the trusted root and the PR")
+    return Result("rule-change-notice", Status.PASS, (),
+                  "this PR changes rule files, judged by the old rules; the new ones apply after the owner merges: " + ", ".join(changed))
+
+
+def main(argv):
+    p = argparse.ArgumentParser(prog="botvaerk_checks doctor")
+    p.add_argument("--root", help="shorthand for --trusted-root and --data-root (local use)")
+    p.add_argument("--trusted-root", help="rules and project check code are read only from here (the base commit)")
+    p.add_argument("--data-root", help="files that parts declare are read from here (the PR head); never executed")
+    p.add_argument("--event", choices=["pr", "local", "dispatch"], default="local")
+    p.add_argument("--manifest")
+    p.add_argument("--repo")
+    p.add_argument("--format", choices=["md", "json"], default="md")
+    p.add_argument("--migrate", action="store_true")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--skip-status-checks", action="store_true", help="skip parts that need a token (run this where project code executes, without a token)")
+    g.add_argument("--only-status-checks", action="store_true", help="run only parts that need a token; executes no project code")
+    try:
+        a = p.parse_args(argv)
+    except SystemExit as e:
+        return 2 if e.code else 0
+    if a.migrate:
+        print("error: no migration exists; only manifest schema botvaerk-manifest/1 exists, so there is nothing to migrate from or to.", file=sys.stderr)
+        return 2
+    pr = a.event == "pr"
+    if pr and not (a.trusted_root and a.data_root):
+        print("error: --event pr needs --trusted-root (the base commit) and --data-root (the PR head); "
+              "--root is not accepted here and there is no fallback to the current directory.", file=sys.stderr)
+        return 2
+    if pr and a.manifest:
+        print("error: --manifest is not accepted with --event pr; the manifest is read from the trusted root.", file=sys.stderr)
+        return 2
+    trusted_dir = a.trusted_root or a.root or "."
+    data_dir = a.data_root or a.root or a.trusted_root or "."
+    path = a.manifest or os.path.join(trusted_dir, ".botvaerk", "manifest.json")
+    try:
+        trusted = FsRoot(trusted_dir, repo=a.repo)
+        root = SplitRoot(trusted, FsRoot(data_dir, repo=a.repo))
+        mode = "token-only" if a.only_status_checks else "skip-token" if a.skip_status_checks else "all"
+        if pr and not os.path.isfile(path):
+            results = [Result("doctor.manifest", Status.SKIP, (BOOTSTRAP_NOTE,), "bootstrapping")]
+            if mode != "token-only":
+                results.append(rule_change_notice(trusted_dir, data_dir))
+        else:
+            text = mf.read_text(path, None if a.manifest else trusted_dir)
+            known = [] if mode == "token-only" else [c.id for c in runner.discover(None)]  # built-in checks only; project code runs in a child
+            results = diagnose(root, text, known, mode=mode)
+            if mode != "token-only":
+                results.append(rule_change_notice(trusted_dir, data_dir))
+    except (mf.ManifestError, ConfigError, runner.RunnerError, OSError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    owners = {r.check_id: DOCTOR_OWNER for r in results}
+    md = report.markdown(results, owners)
+    print(report.as_json(results, owners) if a.format == "json" else md)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+            f.write("## Botværk doctor\n\n" + md)
+    return 1 if any(r.status is Status.FAIL for r in results) else 0
