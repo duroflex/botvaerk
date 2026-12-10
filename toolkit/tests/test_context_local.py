@@ -2,8 +2,10 @@ import os
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
-from botvaerk_checks.context import load
+from botvaerk_checks import runner
+from botvaerk_checks.context import load, local
 from botvaerk_checks.context.local import LocalContext
 from tests.helpers import cli3
 
@@ -61,6 +63,41 @@ class LocalContextTest(unittest.TestCase):
     def test_missing_body_file_is_usage_error(self):
         rc, _, _ = cli3("run", "--event", "local", "--context", "local", "--body-file", "/nonexistent/x")
         self.assertEqual(rc, 2)
+
+    def test_run_builds_trusted_root_from_merge_base(self):
+        d = tempfile.mkdtemp()
+        git(d, "init", "-q", "-b", "main")
+        write(d, ".botvaerk/config.json", '{"owner": "boss"}')
+        git(d, "add", "."); git(d, "commit", "-qm", "rules")
+        git(d, "checkout", "-qb", "claude/feat-3-y")
+        write(d, ".botvaerk/config.json", '{"owner": "boss", "waivers": {"build.pr-closes": "sneaky"}}')
+        seen = {}
+
+        class Probe:
+            id = "any.probe"; stage = "any"; events = frozenset({"local"}); requires = frozenset()
+
+            def run(self, ctx):
+                from botvaerk_checks.api import Result, Status
+                seen["owner"] = ctx.config.owner
+                seen["waiver"] = ctx.config.waiver("build.pr-closes")
+                return Result(self.id, Status.PASS, (), "")
+        old = os.getcwd()
+        os.chdir(d)
+        try:
+            with mock.patch.object(runner, "discover", return_value=[Probe()]):
+                rc, _, err = cli3("run", "--event", "local", "--context", "local", "--base", "main")
+        finally:
+            os.chdir(old)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(seen["owner"], "boss")
+        self.assertFalse(seen["waiver"])
+
+    def test_export_trusted_root_empty_when_absent_and_cleanup(self):
+        d = make_repo()
+        git(d, "checkout", "-q", "main")
+        with local.trusted_root_from_merge_base("main", cwd=d) as root:
+            self.assertEqual(os.listdir(root), [])
+        self.assertFalse(os.path.exists(root))
 
 
 if __name__ == "__main__":

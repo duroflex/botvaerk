@@ -36,6 +36,33 @@ class ToolkitPrWorkflow(unittest.TestCase):
                 indent = len(m.group(1)) + (2 if m.group(2) else 0)
                 in_run = m.group(3).strip() in ("|", ">", "|-", ">-")
 
+    def test_no_pull_request_target(self):
+        self.assertNotIn("pull_request_target", self.text)
+
+    def test_base_and_head_checkouts(self):
+        for sha, path in (("base", "trusted"), ("head", "head")):
+            self.assertRegex(
+                self.text,
+                r"ref: \$\{\{ github\.event\.pull_request\.%s\.sha \}\}\n\s+path: %s\n\s+persist-credentials: false" % (sha, path),
+            )
+        self.assertRegex(self.text, r"path: toolkit-src\n\s+persist-credentials: false")
+
+    def test_trusted_root_flags(self):
+        self.assertIn('--trusted-root "$GITHUB_WORKSPACE/trusted"', self.text)
+        self.assertIn('--data-root "$GITHUB_WORKSPACE/head"', self.text)
+        self.assertNotIn("--project-checks", self.text)
+        self.assertIn("toolkit-src/toolkit", self.text)
+
+    def test_timeout_minutes(self):
+        self.assertRegex(self.text, r"(?m)^    timeout-minutes: 10$")
+
+    def test_ref_validation_first_step(self):
+        steps = self.text.split("    steps:\n", 1)[1]
+        first = steps.split("\n      - name:", 2)[0] if steps.startswith("      - name:") else steps
+        self.assertIn("Validate toolkit_ref", steps.split("uses:", 1)[0])
+        self.assertIn("TOOLKIT_REF: ${{ inputs.toolkit_ref }}", steps.split("uses:", 1)[0])
+        self.assertIn("[0-9a-f]{40}", steps.split("uses:", 1)[0])
+
     def test_uses_pinned_to_sha(self):
         uses = [l for l in self.lines if re.match(r"^\s*(- )?uses:", l)]
         self.assertTrue(uses)

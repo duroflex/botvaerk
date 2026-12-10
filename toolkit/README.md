@@ -10,7 +10,7 @@ Run from `toolkit/` (or set `PYTHONPATH=toolkit`):
     python3 -m botvaerk_checks list
     python3 -m botvaerk_checks explain build.pr-closes
 
-Exit code 1 if any check FAILs. The markdown table is also appended to `$GITHUB_STEP_SUMMARY` when set. `--project-checks DIR` (default `.botvaerk/checks`) adds project checks; their ids must start with `project.`. Only `--fixture` is implemented in this version.
+Exit code 1 if any check FAILs. The markdown table is also appended to `$GITHUB_STEP_SUMMARY` when set. `--project-checks DIR` (default `.botvaerk/checks`) adds project checks; their ids must start with `project.`. Contexts: `--context fixture|github|local`.
 
 ## Calling it
 
@@ -44,4 +44,14 @@ Only the owner can waive, in two ways. A WAIVED result always shows the reason.
 
 ## Inventory
 
-`data/inventory.json` lists every always-do step per stage and which check covers it: `{"schema":"botvaerk-inventory/1","steps":[...]}` with exactly one JSON object per line, so parallel PRs edit different lines. Keys: `id` (`<stage>.<name>`, unique), `stage`, `kind` (`D` deterministic, `J` judgement, `external`), `check` (check id, null for J and external), `stamp` (check that verifies a J artifact), `planned`, `step`. When your PR registers a check, flip `planned` to `false` on its line; `tests/test_inventory.py` fails with "mark planned=false" until you do. Project-only steps live in the child repo, not here.
+`data/inventory.jsonl` (JSON Lines) lists every always-do step per stage and which check covers it. Line 1 is the header `{"schema":"botvaerk-inventory/1"}`; every following line is one row object, no trailing commas, rows sorted by `id` (ASCII), so you insert a new row in its sorted position and parallel PRs edit different lines. Load it with `botvaerk_checks.inventory.load()`, which validates header, one object per line, sort order and unique ids. Keys: `id` (`<stage>.<name>`, unique), `stage`, `kind` (`D` deterministic, `J` judgement, `external`), `check` (check id, null for J and external), `stamp` (check that verifies a J artifact), `planned`, `step`. Every registered check must appear in at least one row. When your PR registers a check, add or flip its row to `planned: false`; `tests/test_inventory.py` fails with "mark planned=false" or "registered checks without an inventory row" until you do. Project-only steps live in the child repo, not here.
+
+## Trust boundary
+
+In CI a PR must not judge itself. `run --event pr` requires `--trusted-root DIR` (the base checkout) and exits 2 without it. With `--trusted-root`, project checks (`<trusted>/.botvaerk/checks`, overriding `--project-checks`), `config.json` and `profile.md` are read only from there and replace whatever the context supplies; a missing `config.json` means built-in defaults, no waivers, owner "". `--data-root DIR` (the head checkout) is handed to the context loader as data; no code under it is ever imported. A PR that changes rules is judged by the old rules; `build.rule-change-notice` lists such files in its evidence. The git-guard keys `allowed_types`, `branch_prefix`, `protected_branches` are accepted in `config.json` and ignored by the engine.
+
+`--context local` without `--trusted-root` builds its own trusted root: `.botvaerk/` as of `git merge-base <--base, default origin/main> HEAD`, exported to a temp dir (empty = built-in defaults when the merge-base has none) and removed afterwards, so a waiver added in the working tree never applies. `GitHubContext.config`/`profile` are built-in defaults (never read from the PR head); `read(path)` stays head-based, data only. Any `gh` failure (`GhError`) exits 2 as `error: ...`.
+
+Context shapes (github): `check_runs` are the raw GitHub check-run dicts (id, name, status, conclusion, started_at, completed_at, check_suite, details_url, app). `comments` are `{user, author_association, body, created_at, url, source}` with `source` `pr` or `issue`. `labels` is the union of PR and linked-issue label names. The linked issue is the branch number, else the first `Closes/Fixes/Resolves #N` in the PR body (branch wins).
+
+    python3 -m botvaerk_checks run --event pr --trusted-root trusted --data-root head --context github
