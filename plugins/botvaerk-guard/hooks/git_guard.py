@@ -7,10 +7,11 @@ Blocks (exit 2, reason on stderr, which Claude sees):
     types in require_issue_types (default feat, fix) must name the issue number
   - merging a pull request (only the owner merges)
   - a `git push` or `gh pr create` that is otherwise allowed, when the toolkit's local checks FAIL: it runs
-    `python3 -m botvaerk_checks run --event local --format md` (PYTHONPATH = the toolkit dir, cwd = where the
-    command runs) and blocks on exit 1 with the findings on stderr. Tooling errors fail open: no toolkit
-    configured or found, any other exit code (not implemented, crash) or the 60 s timeout print one warning
-    line on stderr and allow.
+    `python3 -m botvaerk_checks run --event local --format md --context local --base origin/main` (PYTHONPATH =
+    the toolkit dir, cwd = where the command runs), once per push / PR creation in the command line (also
+    behind `git --no-pager`, `command git`, `bash -c '...'`, `gh -R o/r pr create`, `gh api -X POST .../pulls`).
+    Blocks on exit 1 (findings) and on exit 2 with `error:` on stderr (broken repo config/checks). Tooling
+    problems fail open with one warning line: no toolkit, python missing, 60 s timeout, a traceback, other exits.
 The branch is read from the working tree each git command actually runs in: its own -C path, or the
 directory an earlier `cd`/`pushd` in the same command line moved to (so a worktree on a claude/ branch
 can commit while the main checkout sits on main). If that directory can't be worked out, it falls back
@@ -67,8 +68,13 @@ def toolkit_dir() -> str | None:
     return cand if cand and os.path.isdir(cand) else None
 
 
-def run_toolkit(where: str | None) -> None:
-    """Run the toolkit's local checks before a push / PR. Blocks only on a real FAIL (exit 1)."""
+def run_toolkit(where: str | None, extra: list | None = None) -> None:
+    """Run the toolkit's local checks before a push / PR in `where`.
+
+    Blocks on a real FAIL (exit 1) and on an engine-reported error (exit 2 with stderr starting `error:`: a
+    broken .botvaerk config or project check, which the agent itself can edit). Fails open, with one warning
+    line, only when the tooling is absent or broken on its own: no toolkit dir, cannot start (python
+    missing), timeout, a Python traceback, or any other exit code (argparse usage error, crash)."""
     tk = toolkit_dir()
     if not tk:
         print("botvaerk-guard: warning: no toolkit found (toolkit_path / BOTVAERK_TOOLKIT); pre-push checks skipped.",
@@ -76,19 +82,25 @@ def run_toolkit(where: str | None) -> None:
         return
     env = dict(os.environ)
     env["PYTHONPATH"] = tk + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    cmd = [sys.executable, "-m", "botvaerk_checks", "run", "--event", "local", "--format", "md",
+           "--context", "local", "--base", "origin/main"] + list(extra or [])
     try:
-        r = subprocess.run([sys.executable, "-m", "botvaerk_checks", "run", "--event", "local", "--format", "md"],
-                           capture_output=True, text=True, timeout=60, cwd=where or None, env=env)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60, cwd=where or None, env=env)
     except Exception as e:  # timeout, cannot start
         print(f"botvaerk-guard: warning: toolkit checks did not run ({type(e).__name__}); allowing.", file=sys.stderr)
         return
-    # an uncaught Python exception also exits 1; that is a crash, not a check FAIL
-    if r.returncode == 1 and "Traceback (most recent call last)" not in r.stderr:
+    crashed = "Traceback (most recent call last)" in r.stderr
+    if not crashed and r.returncode == 1:
         print("Blocked by the toolkit's local checks (fix the findings, then push again):\n"
               + (r.stdout or "") + (r.stderr or ""), file=sys.stderr)
         sys.exit(2)
+    if not crashed and r.returncode == 2 and r.stderr.lstrip().startswith("error:"):
+        print("Blocked: the toolkit's checks could not run because of an error in the repo's own config or checks "
+              "(fix it, then push again):\n" + r.stderr, file=sys.stderr)
+        sys.exit(2)
     if r.returncode != 0:
-        print(f"botvaerk-guard: warning: toolkit checks exited {r.returncode} (crash or not a FAIL); allowing.", file=sys.stderr)
+        print(f"botvaerk-guard: warning: toolkit checks exited {r.returncode} (tooling problem, not a FAIL); allowing.",
+              file=sys.stderr)
 
 
 CFG = load_config()
@@ -135,42 +147,178 @@ def resolve(base: str | None, path: str) -> str | None:
 
 
 def check(cmd: str, cwd: str | None = None) -> None:
-    """Apply the branch rules; then, if a push / PR creation passed them, run the toolkit checks once."""
-    tk_where: list = []
-    _check(cmd, cwd, tk_where)
-    if tk_where:
-        run_toolkit(tk_where[0])
+    """Apply the branch rules; then, for every push / PR creation that passed them, run the toolkit checks."""
+    runs: list = []  # (working dir, extra toolkit args), one per push / PR creation
+    try:
+        _check(cmd, cwd, runs)
+        seen = set()
+        for where, extra in runs:
+            key = (where, tuple(extra))
+            if key not in seen:
+                seen.add(key)
+                run_toolkit(where, extra)
+    finally:
+        for p in _body_tmp:
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
 
 
-def _check(cmd: str, cwd: str | None, tk_where: list) -> None:
+SEP_CHARS = ";&|\n()"
+SHELLS = ("bash", "sh", "zsh", "dash", "ksh")
+WRAPPERS = ("command", "env", "sudo", "exec", "nohup", "time", "nice", "builtin")
+
+
+def segments(cmd: str) -> list[list[str]]:
+    """Split a command line into simple commands (word lists), keeping quoted strings whole."""
+    try:
+        lex = shlex.shlex(cmd, posix=True, punctuation_chars=SEP_CHARS + "<>")
+        lex.whitespace_split = True
+        lex.whitespace = " \t\r"
+        lex.commenters = ""
+        tokens = list(lex)
+    except ValueError:
+        return [cmd.split()]
+    segs: list[list[str]] = [[]]
+    i = 0
+    while i < len(tokens):
+        t = tokens[i]
+        if set(t) <= set(SEP_CHARS) or (set(t) <= set("&|") and t):
+            segs.append([])
+        elif set(t) <= set("<>&") and ("<" in t or ">" in t):  # redirection: drop it, its target and a fd number
+            if segs[-1] and segs[-1][-1].isdigit():
+                segs[-1].pop()
+            i += 1
+        else:
+            segs[-1].append(t)
+        i += 1
+    return [s for s in segs if s]
+
+
+def strip_prefix(words: list[str]) -> list[str]:
+    """Drop leading VAR=x assignments and wrappers like `command`, `env`, `sudo`."""
+    while words:
+        w = words[0]
+        if "=" in w and not w.startswith("-") and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w):
+            words = words[1:]
+        elif os.path.basename(w) in WRAPPERS:
+            words = words[1:]
+            while words and (words[0].startswith("-") or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0])):
+                words = words[1:]
+        else:
+            break
+    return words
+
+
+def gh_args(words: list[str]) -> list[str]:
+    """gh arguments after its global -R/--repo flag (so `gh -R o/r pr create` becomes `pr create`)."""
+    args = words[1:]
+    while args and (args[0] in ("-R", "--repo") or args[0].startswith(("--repo=", "-R"))) and args[0].startswith("-"):
+        args = args[2:] if args[0] in ("-R", "--repo") else args[1:]
+    return args
+
+
+def api_post_pulls(args: list[str]) -> str | None:
+    """For `gh api ...`: 'create' if it POSTs to repos/o/r/pulls, 'merge' if it PUTs pulls/N/merge, else None."""
+    if not args or args[0] != "api":
+        return None
+    rest = args[1:]
+    method = None
+    has_fields = False
+    endpoint = None
+    i = 0
+    while i < len(rest):
+        w = rest[i]
+        if w in ("-X", "--method") and i + 1 < len(rest):
+            method = rest[i + 1].upper()
+            i += 1
+        elif w.startswith("--method="):
+            method = w.split("=", 1)[1].upper()
+        elif w.startswith("-X") and len(w) > 2:
+            method = w[2:].upper()
+        elif w in ("-f", "-F", "--field", "--raw-field", "--input"):
+            has_fields = True
+            i += 1
+        elif w.startswith("-"):
+            if w in ("-H", "--header", "-q", "--jq", "-t", "--template", "--hostname", "--cache"):
+                i += 1
+        elif endpoint is None:
+            endpoint = w
+        i += 1
+    if not endpoint:
+        return None
+    endpoint = endpoint.split("?")[0].strip("/")
+    if re.search(r"(^|/)repos/[^/]+/[^/]+/pulls/[0-9]+/merge$", endpoint) and method in ("PUT", "POST"):
+        return "merge"
+    if re.search(r"(^|/)repos/[^/]+/[^/]+/pulls$", endpoint) and (method == "POST" or (method is None and has_fields)):
+        return "create"
+    return None
+
+
+def pr_body_args(words: list[str], where: str | None) -> list[str]:
+    """Toolkit args that hand `gh pr create`'s body to the local context."""
+    for i, w in enumerate(words):
+        val = words[i + 1] if i + 1 < len(words) else None
+        if w in ("--body-file", "-F") and val and val != "-":
+            path = os.path.join(where, os.path.expanduser(val)) if where else None
+            return ["--body-file", path] if path and os.path.isfile(path) else []
+        if w in ("--body", "-b") and val is not None:
+            import tempfile
+            fd, path = tempfile.mkstemp(prefix="botvaerk-body-", suffix=".md")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(val)
+            _body_tmp.append(path)
+            return ["--body-file", path]
+    return []
+
+
+_body_tmp: list = []
+
+
+def _check(cmd: str, cwd: str | None, runs: list) -> None:
     here = cwd or os.getcwd()  # where the next simple command runs; None = unknown
-    # look at each simple command separately: a && b ; c | d
-    for part in re.split(r"&&|\|\||;|\||\n", cmd):
-        try:
-            words = shlex.split(part, posix=True)
-        except ValueError:
-            words = part.strip().split()
+    for words in segments(cmd):
+        words = strip_prefix(words)
         if not words:
             continue
-        if words[0] in ("cd", "pushd"):
+        prog = os.path.basename(words[0])
+        if prog in ("cd", "pushd"):
             target = next((w for w in words[1:] if not w.startswith("-")), "~")
             here = resolve(here, target)
             continue
-        # skip leading env assignments and "git -C dir" style options
-        while words and "=" in words[0] and not words[0].startswith("-"):
-            words = words[1:]
-        if len(words) >= 3 and words[0] == "gh" and words[1] == "pr" and words[2] == "merge":
-            block("agents never merge pull requests; the owner merges.")
-        if len(words) >= 3 and words[0] == "gh" and words[1] == "pr" and words[2] == "create" and not tk_where:
-            tk_where.append(here)
-        if not words or words[0] != "git":
+        if prog in SHELLS:  # bash -c '...' / sh -lc "...": check the inner command line too
+            for i, w in enumerate(words[1:], 1):
+                if re.match(r"^-[A-Za-z]*c[A-Za-z]*$", w) and i + 1 < len(words):
+                    _check(words[i + 1], here, runs)
+                    break
+            continue
+        if prog == "gh":
+            args = gh_args(words)
+            kind = None
+            if args[:2] == ["pr", "merge"]:
+                kind = "merge"
+            elif args[:2] == ["pr", "create"]:
+                kind = "create"
+            else:
+                kind = api_post_pulls(args)
+            if kind == "merge":
+                block("agents never merge pull requests; the owner merges.")
+            if kind == "create":
+                runs.append((here, pr_body_args(args, here) if args[:2] == ["pr", "create"] else []))
+            continue
+        if prog != "git":
             continue
         args = words[1:]
         where = here
-        while args and args[0] in ("-C", "-c"):
+        while args and args[0].startswith("-"):
             if args[0] == "-C" and len(args) > 1:
                 where = resolve(where, args[1])
-            args = args[2:]
+                args = args[2:]
+            elif args[0] in ("-c", "--git-dir", "--work-tree", "--namespace", "--exec-path") and len(args) > 1:
+                args = args[2:]
+            else:  # --no-pager, -P, -p, --bare, --git-dir=..., ...
+                args = args[1:]
         if not args:
             continue
         sub, rest = args[0], args[1:]
@@ -190,8 +338,7 @@ def _check(cmd: str, cwd: str | None, tk_where: list) -> None:
                     block(f"never push to '{target}'. Push your {PREFIX}... branch and open a PR.")
             if not [r for r in rest if not r.startswith("-")][1:] and branch in PROTECTED:
                 block(f"you're on '{branch}'; pushing it is not allowed.")
-            if not tk_where:
-                tk_where.append(where)
+            runs.append((where, []))
         new = None
         if sub in ("checkout", "switch"):
             for flag in ("-b", "-B", "-c", "-C", "--create", "--force-create"):
