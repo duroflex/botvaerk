@@ -1,0 +1,1 @@
+- `botvaerk-guard` hook: a `git push` or `gh pr create` the branch rules allow now also runs the toolkit's local checks (`botvaerk_checks run --event local`) and blocks on a FAIL. Toolkit found via `toolkit_path` in `.botvaerk/config.json` or env `BOTVAERK_TOOLKIT`; tooling errors only warn and allow (#77).
