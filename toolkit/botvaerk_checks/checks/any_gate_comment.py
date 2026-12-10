@@ -10,15 +10,24 @@ from ..api import Result, Status
 
 HEAD = re.compile(r"^#{1,6}\s*Gate:\s*(.+?)\s*(?:→|->)\s*(.+?)\s*(?:\(#\d+\))?\s*$", re.I | re.M)
 VERDICT = re.compile(r"^\s*Verdict:\s*\**\s*(PASS|CONCERNS|FAIL|WAIVED)\b", re.I | re.M)
-CHECKED = re.compile(r"^\s*Checked by:\s*(.*?)\s*$", re.I | re.M)
+CHECKED = re.compile(r"^[ \t]*Checked by:[ \t]*(.*?)[ \t]*$", re.I | re.M)
 AUTHOR = re.compile(r"\(\s*author was:\s*(.*?)\s*\)", re.I)
-BUILT = re.compile(r"^\s*Built by:\s*(.*?)\s*$", re.I | re.M)
+BUILT = re.compile(r"^[ \t]*Built by:[ \t]*(.*?)[ \t]*$", re.I | re.M)
 LINK = re.compile(r"https?://[^\s)>\]]+")
 DEFAULT_OWNER_GATES = ["new→ready", "ready→build", "deliver"]
 
 
 def norm(s):
     return re.sub(r"\s+", "", s.lower().replace("->", "→"))
+
+
+def hat(s):
+    s = re.sub(r"\s+", "", (s or "").lower())
+    return s[:-3] if s.endswith("hat") and len(s) > 3 else s
+
+
+def is_comment_link(u):
+    return "#issuecomment-" in u or "/comments/" in u
 
 
 def gate_comments(comments):
@@ -55,18 +64,20 @@ class GateComment:
             if not verdict:
                 errs.append(f"Gate {frm} → {to} ({where}) has no 'Verdict:' line; add PASS, FAIL or WAIVED")
             cb = CHECKED.search(body)
-            if not cb or not cb.group(1):
+            am = AUTHOR.search(cb.group(1)) if cb else None
+            checker = hat(AUTHOR.sub("", cb.group(1))) if cb else ""
+            if not cb or not checker:
                 errs.append(f"Gate {frm} → {to} ({where}) has no 'Checked by:' line; the checker must be a different hat than the builder")
+            elif not am or not hat(am.group(1)):
+                errs.append(f"Gate {frm} → {to} ({where}) has no '(author was: <hat>)' on the 'Checked by:' line; name the author's hat")
             else:
-                checker = AUTHOR.sub("", cb.group(1)).strip().lower()
-                authors = {a.group(1).strip().lower() for a in [AUTHOR.search(cb.group(1))] if a}
-                authors |= {m.strip().lower() for m in BUILT.findall(body)}
-                authors.add((c.get("user") or "").lower())
+                authors = {hat(am.group(1))} | {hat(m) for m in BUILT.findall(body)}
+                authors.add(hat(c.get("user")))
                 authors.discard("")
                 if checker in authors:
                     errs.append(f"Gate {frm} → {to} ({where}) was checked by '{checker}', the same as the author; use a different hat")
-            if verdict in ("PASS", "CONCERNS", "WAIVED") and owner_gate(frm, to, owner_gates) and not links(body):
-                errs.append(f"Gate {frm} → {to} ({where}) is an owner gate; link the owner's yes comment")
+            if verdict in ("PASS", "CONCERNS", "WAIVED") and owner_gate(frm, to, owner_gates) and not any(is_comment_link(u) for u in links(body)):
+                errs.append(f"Gate {frm} → {to} ({where}) is an owner gate; link the owner's yes comment (an issue comment URL with #issuecomment-)")
         return Result(self.id, Status.FAIL if errs else Status.PASS, tuple(errs), f"{len(gates)} gate comment(s)")
 
 

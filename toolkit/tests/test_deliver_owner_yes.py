@@ -25,3 +25,19 @@ class DeliverOwnerYesTest(unittest.TestCase):
         r = run([{"user": "dad", "body": "yes"}], owner="")
         self.assertEqual(r.status, Status.SKIP)
         self.assertTrue(r.findings[0])
+
+    def test_fail_loose_first_word(self):
+        for body in ("Go away, not releasing this", "OK, but not yet", "yes, wait", "Go away"):
+            self.assertEqual(run([{"user": "dad", "body": body}]).status, Status.FAIL, body)
+
+    def test_pass_strict_forms(self):
+        for body in ("Yes", "Go.", "ok - ship it"):
+            self.assertEqual(run([{"user": "dad", "body": body}]).status, Status.PASS, body)
+
+    def test_fail_later_hold_revokes(self):
+        r = run([{"user": "dad", "body": "yes"}, {"user": "dad", "body": "hold on, wait"}])
+        self.assertEqual(r.status, Status.FAIL)
+
+    def test_later_hold_by_other_user_ignored(self):
+        r = run([{"user": "dad", "body": "yes"}, {"user": "bot", "body": "wait"}])
+        self.assertEqual(r.status, Status.PASS)

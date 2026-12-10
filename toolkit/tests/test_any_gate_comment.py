@@ -43,3 +43,20 @@ class GateCommentTest(unittest.TestCase):
         r = run(YES)
         self.assertEqual(r.status, Status.SKIP)
         self.assertTrue(r.findings[0])
+
+    def test_fail_empty_checked_by(self):
+        self.assertEqual(run(gate(checked="Checked by:\nNotes: x")).status, Status.FAIL)
+        self.assertEqual(run(gate(checked="Checked by:  (author was: Builder)")).status, Status.FAIL)
+
+    def test_fail_missing_author_was(self):
+        r = run(gate(checked="Checked by: QA"))
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("author was", r.findings[0])
+
+    def test_fail_same_hat_normalised(self):
+        for checked in ("Checked by: builder hat  (author was: Builder)", "Checked by: BUILDER  (author was:  Builder Hat )"):
+            self.assertEqual(run(gate(checked=checked)).status, Status.FAIL, checked)
+
+    def test_fail_owner_link_not_comment(self):
+        r = run(YES, gate("New", "Ready", extra="Owner yes: https://example.com/"))
+        self.assertEqual(r.status, Status.FAIL)

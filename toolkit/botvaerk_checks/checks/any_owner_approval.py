@@ -7,19 +7,21 @@ links to comments in the context, and requires one by the configured owner whose
 from ..api import Result, Status
 from .any_gate_comment import DEFAULT_OWNER_GATES, HEAD, VERDICT, gate_comments, links, owner_gate
 
-DEFAULT_WORDS = ["yes", "approved", "go", "ok", "godkendt"]
+from urllib.parse import urlsplit
+
+from .deliver_owner_yes import DEFAULT_WORDS, is_approval, revokes
 
 
-def is_approval(body, words):
-    tokens = [t.strip(".,!:;()*_\"'").lower() for t in (body or "").split()]
-    return bool(tokens) and tokens[0] in {w.lower() for w in words}
+def _key(url):
+    u = urlsplit(url.strip())
+    return (u.netloc.lower(), u.path.rstrip("/").lower(), u.query, u.fragment)
 
 
 def find(comments, link):
-    frag = link.rsplit("#", 1)[-1] if "#" in link else None
+    want = _key(link)
     for c in comments:
         url = c.get("url") or ""
-        if url and (url == link or (frag and url.endswith("#" + frag))):
+        if url and _key(url) == want:
             return c
     return None
 
@@ -55,7 +57,9 @@ class OwnerApproval:
                     continue
                 if (yes.get("user") or "").lower() != owner.lower():
                     errs.append(f"Gate {frm} → {to} links {link}, written by {yes.get('user')}, not the owner {owner}")
-                elif not is_approval(yes.get("body"), words):
+                elif not is_approval(yes.get("body"), words) or any(
+                        revokes(d.get("body")) for d in ctx.comments[ctx.comments.index(yes) + 1:]
+                        if (d.get("user") or "").lower() == owner.lower()):
                     errs.append(f"Gate {frm} → {to} links {link}, which is not an approval ({', '.join(words)})")
                 else:
                     ok = True
