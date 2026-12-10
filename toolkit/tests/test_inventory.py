@@ -1,21 +1,14 @@
-import json
 import os
 import re
+import tempfile
 import unittest
 
-from botvaerk_checks import runner
+from botvaerk_checks import inventory, runner
 
-PATH = os.path.join(os.path.dirname(__file__), "..", "data", "inventory.json")
 STAGES = {"new", "ready", "build", "validate", "deliver", "operate", "any", "weekly"}
 KINDS = {"D", "J", "external"}
 KEYS = {"id", "stage", "kind", "check", "stamp", "planned", "step"}
 ID_RE = re.compile(r"^[a-z]+\.[a-z0-9]+(-[a-z0-9]+)*$")
-
-
-def load():
-    with open(PATH, encoding="utf-8") as f:
-        text = f.read()
-    return text, json.loads(text)
 
 
 def registered():
@@ -24,12 +17,9 @@ def registered():
 
 class InventoryTest(unittest.TestCase):
     def setUp(self):
-        self.text, self.doc = load()
-        self.steps = self.doc["steps"]
+        self.steps = inventory.load()
 
-    def test_schema_and_keys(self):
-        self.assertEqual(self.doc["schema"], "botvaerk-inventory/1")
-        self.assertEqual(set(self.doc), {"schema", "steps"})
+    def test_keys(self):
         for s in self.steps:
             self.assertEqual(set(s), KEYS, s.get("id"))
             self.assertIn(s["stage"], STAGES, s["id"])
@@ -46,17 +36,35 @@ class InventoryTest(unittest.TestCase):
             self.assertRegex(s["id"], ID_RE)
             self.assertEqual(s["id"].split(".")[0], s["stage"], s["id"])
 
-    def test_one_line_per_step(self):
-        lines = self.text.splitlines()
-        self.assertEqual(len(lines), len(self.steps) + 2)
-        self.assertEqual(lines[0], '{"schema":"botvaerk-inventory/1","steps":[')
-        self.assertEqual(lines[-1], "]}")
-        body = lines[1:-1]
-        for i, line in enumerate(body):
-            want = line[:-1] if i < len(body) - 1 else line
-            if i < len(body) - 1:
-                self.assertTrue(line.endswith(","), line)
-            self.assertIsInstance(json.loads(want), dict)
+    def test_rows_sorted_by_id(self):
+        ids = [s["id"] for s in self.steps]
+        self.assertEqual(ids, sorted(ids))
+
+    def test_file_format(self):
+        with open(inventory.DEFAULT_PATH, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        self.assertEqual(lines[0], '{"schema":"botvaerk-inventory/1"}')
+        self.assertEqual(len(lines), len(self.steps) + 1)
+        for line in lines[1:]:
+            self.assertFalse(line.endswith(","), line)
+
+    def test_load_rejects_bad_files(self):
+        head = '{"schema":"botvaerk-inventory/1"}\n'
+        row = '{"id": "%s"}\n'
+        cases = {
+            "bad schema": '{"schema":"x"}\n',
+            "unsorted": head + row % "b.x" + row % "a.x",
+            "duplicate": head + row % "a.x" + row % "a.x",
+            "trailing comma": head + '{"id": "a.x"},\n',
+            "not object": head + "[1]\n",
+        }
+        for name, text in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as d:
+                p = os.path.join(d, "i.jsonl")
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write(text)
+                with self.assertRaises(inventory.InventoryError):
+                    inventory.load(p)
 
     def test_kind_rules(self):
         for s in self.steps:
@@ -79,6 +87,11 @@ class InventoryTest(unittest.TestCase):
         for s in self.steps:
             if s["planned"] and s["check"] in reg:
                 self.fail(f"{s['id']}: check {s['check']} is registered, mark planned=false")
+
+    def test_every_registered_check_has_a_row(self):
+        covered = {s["check"] for s in self.steps if s["check"]}
+        missing = registered() - covered
+        self.assertFalse(missing, f"registered checks without an inventory row: {sorted(missing)}")
 
 
 if __name__ == "__main__":
