@@ -1,0 +1,1 @@
+- Fix the CI step `Base branch allowed (no stacked PRs)`: it now reads the real PR (including its changed files) through the github context with the base commit's rules, so the `base_paths` rule no longer fails with 'changed protected files 0' for PRs that change workflows, .botvaerk/ or toolkit/.
