@@ -9,6 +9,7 @@ def areas(labels):
 class PrArea:
     id = "build.pr-area"
     stage = "build"
+    owner = "flow"
     events = frozenset({"pr", "local"})
     requires = frozenset({"pr", "issue"})
 

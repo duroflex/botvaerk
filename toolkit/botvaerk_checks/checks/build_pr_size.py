@@ -11,6 +11,7 @@ from ..api import Result, Status
 class PrSize:
     id = "build.pr-size"
     stage = "build"
+    owner = "developer"
     events = frozenset({"pr", "local"})
     requires = frozenset({"pr"})
 

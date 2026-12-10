@@ -13,6 +13,7 @@ BRANCH = re.compile(r"^claude/([a-z]+)-")
 class PrTitle:
     id = "build.pr-title"
     stage = "build"
+    owner = "developer"
     events = frozenset({"pr", "local"})
     requires = frozenset({"pr"})
 

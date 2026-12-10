@@ -12,6 +12,7 @@ DEFAULT = [r"^<!-- claude-projects-attribution:.*-->$", r"^_Requested by"]
 class PrAttribution:
     id = "build.pr-attribution"
     stage = "build"
+    owner = "flow"
     events = frozenset({"pr", "local"})
     requires = frozenset({"pr"})
 
