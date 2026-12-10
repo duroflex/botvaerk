@@ -1,11 +1,10 @@
-"""Every check run on the PR head has completed green (success, neutral or skipped).
+"""No failed or unfinished check run on the head commit (latest run per workflow and name).
 
-Param ignore (default []): check run names left out entirely (e.g. this check's own job).
-A run that is not completed and is not ignored is reported as "still running" (FAIL).
+Param ignore (default []): check run names dropped entirely before evaluation (e.g. a job of this very run).
+The exact own stage-gates and toolkit checks are always ignored. No check runs at all passes (parity with stage_gates.py; the gate must never skip).
 """
 from ..api import Result, Status
-
-GREEN = {"success", "neutral", "skipped"}
+from ..lib import gates
 
 
 class CiGreen:
@@ -13,20 +12,14 @@ class CiGreen:
     stage = "build"
     owner = "developer"
     events = frozenset({"pr", "local"})
-    requires = frozenset({"check_runs"})
+    requires = frozenset({"check_runs", "workflow_runs"})
 
     def run(self, ctx):
+        all_runs = list(ctx.check_runs or [])
         ignore = set(ctx.config.params(self.id).get("ignore") or [])
-        runs = [r for r in ctx.check_runs or [] if r.get("name") not in ignore]
-        if not runs:
-            return Result(self.id, Status.SKIP, ("no check runs to evaluate for this commit",))
-        pending = [r.get("name", "?") for r in runs if r.get("status") != "completed"]
-        bad = [r.get("name", "?") for r in runs if r.get("status") == "completed" and r.get("conclusion") not in GREEN]
-        if bad or pending:
-            findings = [f"check run '{n}' is still running; wait for it" for n in pending]
-            findings += [f"check run '{n}' is not green; fix or re-run it" for n in bad]
-            return Result(self.id, Status.FAIL, tuple(findings), f"{len(runs)} check runs")
-        return Result(self.id, Status.PASS, evidence=f"{len(runs)} check runs")
+        runs = [r for r in all_runs if r.get("name") not in ignore]
+        errs = gates.check_ci(runs, ctx.workflow_runs)
+        return Result(self.id, Status.FAIL if errs else Status.PASS, tuple(errs), f"{len(runs)} check runs")
 
 
 CHECKS = [CiGreen()]

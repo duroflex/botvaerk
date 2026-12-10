@@ -29,6 +29,7 @@ def fake(extra=None, calls=None):
         f"repos/{R}/issues/7/events": [],
         f"repos/{R}/pulls/5/files": [{"filename": "a.py"}, {"filename": "b.py"}],
         f"repos/{R}/commits/abc/check-runs": {"check_runs": [RUN]},
+        f"repos/{R}/actions/runs?head_sha=abc": {"workflow_runs": [{"id": 9, "workflow_id": 1, "check_suite_id": 3}]},
         f"repos/{R}/contents/.botvaerk/config.json?ref=abc": b64(json.dumps({"owner": "own"})),
         f"repos/{R}/contents/.botvaerk/profile.md?ref=abc": b64("# Hi\n- x\n"),
         f"repos/{R}/contents/f.txt?ref=abc": b64("hello"),
@@ -38,7 +39,7 @@ def fake(extra=None, calls=None):
     def gh(path):
         if calls is not None:
             calls.append(path)
-        base = path.split("?per_page=")[0] if "per_page=" in path else path
+        base = path.split("&per_page=")[0].split("?per_page=")[0]
         if base not in table:
             raise GhNotFound(path)
         return table[base]
@@ -58,6 +59,7 @@ class GitHubContextTest(unittest.TestCase):
                                    "assignees": ["u"], "parent": 2})
         self.assertEqual([x["user"] for x in c.comments], ["x", "y"])
         self.assertEqual(c.check_runs, [RUN])
+        self.assertEqual(c.workflow_runs, [{"id": 9, "workflow_id": 1, "check_suite_id": 3}])
         self.assertEqual(c.changed_files, ["a.py", "b.py"])
         self.assertEqual(c.diff_stat, {"additions": 3, "deletions": 1, "files": 2})
         self.assertEqual(c.label_events, [{"label": "gate:waived", "actor": "own", "action": "labeled"}])

@@ -50,6 +50,25 @@ A child repo runs the engine on every PR with the reusable workflow. Pin both th
         with:
           toolkit_ref: <commit sha>
 
+## Calling it
+
+A child repo runs the engine on every PR with the reusable workflow. Pin both the workflow and `toolkit_ref` to the same commit SHA:
+
+    name: toolkit pr
+    on:
+      pull_request:
+        types: [opened, edited, reopened, synchronize]
+    permissions: {}
+    jobs:
+      checks:
+        permissions:
+          contents: read
+          pull-requests: read
+          issues: read
+        uses: duroflex/botvaerk/.github/workflows/toolkit-pr.yml@<commit sha>
+        with:
+          toolkit_ref: <commit sha>
+
 ## Add a check
 
 Create `botvaerk_checks/checks/<name>.py` (or `.botvaerk/checks/<name>.py` in a child repo) with a class that has `id`, `stage`, `owner`, `events`, `requires` and `run(ctx) -> Result`, and expose `CHECKS = [MyCheck()]`. A check never fetches data or prints. Return SKIP only when the facet does not apply, and give the reason as a finding. Add `tests/test_<name>.py` with PASS, FAIL and SKIP fixtures; `test_contract.py` runs every check against an empty fixture.
