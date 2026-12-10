@@ -4,6 +4,9 @@
 # edit it and be judged by its own version. workflow_run also always runs from the default branch.
 # (Plain pull_request would run the PR's own merge-commit copy of this file, which is why it is not used.)
 # No `checks` permission is needed: the bot reads Actions runs and jobs (actions scope).
+# A PR whose mergeable state GitHub has not computed after a few retries makes the bot wait silently (exit 0, label
+# kept, no comment). Re-adding the label (remove, then add merge:ready) retries.
+# A required name that no completed run reported is refused with a comment (typo or matrix name), not waited for.
 name: merge bot
 
 on:
@@ -29,4 +32,7 @@ jobs:
       required_checks: |
         repo checks
         changelog fragments
+      # Optional extra prefixes the bot must never merge (added to workflows, actions, CODEOWNERS, .botvaerk, toolkit):
+      protected_paths: |
+        scripts/check_fragments.py
       post_merge_workflow: batch.yml

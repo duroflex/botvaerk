@@ -14,6 +14,11 @@ on:
         description: Comma or newline separated exact job names that must be green on the head SHA (every job with that name in every latest workflow run).
         type: string
         required: true
+      protected_paths:
+        description: Optional comma or newline separated path prefixes (e.g. scripts/check_fragments.py) that stop the bot from merging a PR touching them. Added to the built-in list (workflows, actions, CODEOWNERS at root, docs/ and .github/, .botvaerk/, toolkit/).
+        type: string
+        required: false
+        default: ""
       post_merge_workflow:
         description: Workflow file name dispatched on the base branch after a merge (a token merge triggers nothing itself).
         type: string
@@ -30,6 +35,12 @@ permissions: {}
 jobs:
   merge:
     name: merge bot
+    # One bot run at a time per repository: a workflow_run event can cover several PRs and merges move the base branch.
+    # Per repo (not per PR) because no PR number is reliably available inside workflow_call. A queued run may be
+    # replaced by a newer queued one; re-adding the label retries.
+    concurrency:
+      group: merge-bot-${{ github.repository }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -50,5 +61,6 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           INPUT_TARGET_BRANCHES: ${{ inputs.target_branches }}
           INPUT_REQUIRED_CHECKS: ${{ inputs.required_checks }}
+          INPUT_PROTECTED_PATHS: ${{ inputs.protected_paths }}
           INPUT_POST_MERGE_WORKFLOW: ${{ inputs.post_merge_workflow }}
         run: python3 .botvaerk-toolkit/toolkit/botvaerk_merge_bot.py
