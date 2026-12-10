@@ -54,7 +54,7 @@ class GitHubContextTest(unittest.TestCase):
     def test_shapes(self):
         c, _ = self.ctx()
         self.assertEqual(c.pr, {"head_ref": "claude/feat-7-x", "base_ref": "main", "title": "T", "body": "",
-                                "user": "bot", "additions": 3, "deletions": 1, "labels": ["a"]})
+                                "user": "bot", "additions": 3, "deletions": 1, "labels": ["a"], "draft": False, "mergeable": None})
         self.assertEqual(c.issue, {"number": 7, "title": "I", "body": "b", "type": "Feature", "labels": ["l"],
                                    "assignees": ["u"], "parent": 2})
         self.assertEqual([x["user"] for x in c.comments], ["x", "y"])

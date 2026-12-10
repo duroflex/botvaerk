@@ -8,6 +8,8 @@ description: "QA playbook for the Validate stage. Use to check that a change wor
 Read `.botvaerk/profile.md` first; it overrides defaults here (test environment, simulated users).
 
 Stage: **Validate**. Hat: QA. A different hat than the developer, and **a separate agent or thread** from the one that wrote the code, on **a different model where the project has more than one** (`testing` skill).
+QA runs for **real changes**. A change the check measures as trivial (at most 10 changed lines, 1 file, no protected path; engine check `build.ready-means-ready`) may instead carry the comment `QA: self-check (trivial)`; the author's word that it is trivial does not count.
+
 In: an open PR running in the test environment, or the merged PR on `main`, and its Spec.
 Out: a **QA report** comment (template in `factory/references/artifacts.md`).
 

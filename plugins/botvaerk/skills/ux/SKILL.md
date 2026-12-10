@@ -25,7 +25,7 @@ Design and build only from the project's design system: its tokens (colour, type
 6. **Write the wording.** Short, plain, in the profile's tone and language. Errors say what happened and what to do next.
 7. **Check accessibility:** use skill `a11y` for the WCAG 2.2 AA gate; do not restate it here.
 8. **Check trust and privacy cues:** say what data is used and why, where a choice exists. Ask `compliance` if unsure.
-9. **Write measurable acceptance criteria** for the key tasks (for example: task success rate, time on task, error count) so Validate can test them.
+9. **Write measurable acceptance criteria** for the key tasks (for example: task success rate, time on task, error count) so Validate can test them. Tone and look-and-feel criteria that no program can measure get a **written rubric** (yes or no questions) that a reviewer other than the author checks and records per line; that counts as measurable for Ready.
 10. Put journey map, wireframes, notes and criteria in the Spec.
 
 ## Steps in Build
