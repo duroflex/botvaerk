@@ -4,13 +4,15 @@ import unittest
 import botvaerk_merge_bot as bot
 
 REPO = "o/r"
-CFG = {"target_branches": ["batch/*"], "required_checks": ["build"], "post_merge_workflow": "post.yml"}
+CFG = {"target_branches": ["batch/*"], "required_checks": ["build"], "post_merge_workflow": "post.yml",
+       "sleep": lambda s: None}
 
 
-def run_(i, name="build", conclusion="success", status="completed", app=1, suite=10):
-    return {"id": i, "name": name, "status": status, "conclusion": conclusion,
-            "completed_at": f"2026-01-01T00:00:{i:02d}Z" if status == "completed" else None,
-            "app": {"id": app}, "check_suite": {"id": suite}}
+def run_(i, name="build", conclusion="success", status="completed", wf=1, number=None):
+    """A workflow run with one job `name`; returns (run, job)."""
+    run = {"id": i, "workflow_id": wf, "run_number": number or i, "created_at": f"2026-01-01T00:00:{i:02d}Z"}
+    job = {"name": name, "status": status, "conclusion": conclusion if status == "completed" else None}
+    return run, job
 
 
 def make_pr(**kw):
@@ -25,22 +27,29 @@ class FakeApi:
     def __init__(self, runs=None, files=None, default="main", pr=None, dry_run=False):
         self.repo, self.dry_run = REPO, dry_run
         self.runs = [run_(1)] if runs is None else runs
+        self.jobs = {r["id"]: [] for r, _ in self.runs}
+        for r, j in self.runs:
+            self.jobs[r["id"]].append(j)
         self.files = files or [{"filename": "src/a.py"}]
         self.default, self.pr = default, pr or make_pr()
-        self.writes, self.gets = [], []
+        self.writes, self.gets, self.fresh = [], [], None
 
     def get(self, path):
         self.gets.append(path)
         if path == f"/repos/{REPO}":
             return {"default_branch": self.default}
         if path.startswith(f"/repos/{REPO}/pulls/7"):
-            return self.pr
+            self.pr_gets = getattr(self, "pr_gets", 0) + 1
+            # first GET is the event's PR; later GETs (pre-merge re-fetch) may see a changed PR
+            return self.fresh if self.fresh is not None and self.pr_gets > 1 else self.pr
         raise AssertionError(path)
 
     def paged(self, path, key=None):
         self.gets.append(path)
-        if "check-runs" in path:
-            return self.runs
+        if "/actions/runs?head_sha=" in path:
+            return [r for r, _ in self.runs]
+        if path.endswith("/jobs"):
+            return self.jobs[int(path.split("/")[-2])]
         if path.endswith("/files"):
             return self.files
         if "pulls?state=open" in path:
@@ -56,6 +65,9 @@ class FakeApi:
 def decide(api=None, cfg=None, pr=None):
     api = api or FakeApi()
     return bot.evaluate(api, pr or api.pr, cfg or CFG)
+
+
+orig = bot.find_prs
 
 
 class Refusals(unittest.TestCase):
@@ -78,8 +90,8 @@ class Refusals(unittest.TestCase):
 
     def test_missing_check(self):
         d, r = decide(FakeApi(runs=[run_(1, name="other")]))
-        self.assertEqual(d, "refuse")
-        self.assertIn("no run", r[0])
+        self.assertEqual(d, "wait")
+        self.assertIn("not present", r[0])
 
     def test_failed_check(self):
         d, _ = decide(FakeApi(runs=[run_(1, conclusion="failure")]))
@@ -91,10 +103,11 @@ class Refusals(unittest.TestCase):
 
     def test_substring_name_does_not_count(self):
         d, _ = decide(FakeApi(runs=[run_(1, name="build (linux)")]))
-        self.assertEqual(d, "refuse")
+        self.assertEqual(d, "wait")
 
     def test_protected_paths(self):
-        for f in (".github/workflows/a.yml", ".botvaerk/config.json", "toolkit/x.py"):
+        for f in (".github/workflows/a.yml", ".github/actions/x/action.yml", ".github/CODEOWNERS",
+                  ".botvaerk/config.json", "toolkit/x.py"):
             d, r = decide(FakeApi(files=[{"filename": "ok.md"}, {"filename": f}]))
             self.assertEqual(d, "refuse", f)
             self.assertIn(f, r[0])
@@ -105,36 +118,82 @@ class Refusals(unittest.TestCase):
 
     def test_mergeable_false_null_and_draft(self):
         self.assertEqual(decide(pr=make_pr(mergeable=False))[0], "refuse")
-        d, r = decide(pr=make_pr(mergeable=None))
-        self.assertEqual(d, "refuse")
-        self.assertIn("not yet known", r[0])
         self.assertEqual(decide(pr=make_pr(draft=True))[0], "refuse")
 
 
 class Checks(unittest.TestCase):
     def test_superseded_failure_then_success(self):
-        self.assertEqual(decide(FakeApi(runs=[run_(1, conclusion="failure"), run_(2)]))[0], "merge")
+        runs = [run_(1, conclusion="failure", wf=1), run_(2, wf=1)]
+        self.assertEqual(decide(FakeApi(runs=runs))[0], "merge")
 
     def test_newer_failure_after_success(self):
-        self.assertEqual(decide(FakeApi(runs=[run_(1), run_(2, conclusion="failure")]))[0], "refuse")
+        runs = [run_(1, wf=1), run_(2, conclusion="failure", wf=1)]
+        self.assertEqual(decide(FakeApi(runs=runs))[0], "refuse")
 
-    def test_pending_rerun_fails(self):
-        d, r = decide(FakeApi(runs=[run_(1), run_(2, status="in_progress", conclusion=None)]))
+    def test_same_workflow_rerun_same_sha_success_after_failure(self):
+        runs = [run_(5, conclusion="failure", wf=1, number=3), run_(4, wf=1, number=3)]
+        runs = [(dict(runs[0][0], run_number=3), runs[0][1]), (dict(runs[1][0], run_number=4), runs[1][1])]
+        self.assertEqual(decide(FakeApi(runs=runs))[0], "merge")
+
+    def test_failed_check(self):
+        d, r = decide(FakeApi(runs=[run_(1, conclusion="failure")]))
         self.assertEqual(d, "refuse")
-        self.assertIn("in_progress", r[0])
+        self.assertIn("concluded `failure`", r[0])
+
+    def test_cancelled_and_timed_out_refuse(self):
+        for c in ("cancelled", "timed_out", "skipped"):
+            self.assertEqual(decide(FakeApi(runs=[run_(1, conclusion=c)]))[0], "refuse", c)
+
+    def test_queued_or_running_waits(self):
+        for st in ("queued", "in_progress"):
+            d, r = decide(FakeApi(runs=[run_(1, status=st)]))
+            self.assertEqual(d, "wait", st)
+            self.assertIn(st, r[0])
+
+    def test_rerun_in_progress_after_success_waits(self):
+        d, _ = decide(FakeApi(runs=[run_(1), run_(2, status="in_progress")]))
+        self.assertEqual(d, "wait")
+
+    def test_failure_beats_wait(self):
+        cfg = dict(CFG, required_checks=["build", "lint"])
+        runs = [run_(1, name="build", conclusion="failure", wf=1), run_(2, name="lint", status="queued", wf=2)]
+        self.assertEqual(decide(FakeApi(runs=runs), cfg)[0], "refuse")
 
     def test_same_name_two_workflows_one_fails(self):
-        runs = [run_(1, suite=10), run_(2, conclusion="failure", suite=11)]
+        runs = [run_(1, wf=1), run_(2, conclusion="failure", wf=2)]
         self.assertEqual(decide(FakeApi(runs=runs))[0], "refuse")
-        runs = [run_(1, conclusion="failure", suite=10), run_(2, suite=11)]
-        self.assertEqual(decide(FakeApi(runs=runs))[0], "refuse")
-
-    def test_same_name_two_apps_one_fails(self):
-        runs = [run_(1, app=1), run_(2, conclusion="failure", app=2)]
+        runs = [run_(1, conclusion="failure", wf=1), run_(2, wf=2)]
         self.assertEqual(decide(FakeApi(runs=runs))[0], "refuse")
 
     def test_same_name_two_workflows_both_succeed(self):
-        self.assertEqual(decide(FakeApi(runs=[run_(1, suite=10), run_(2, suite=11)]))[0], "merge")
+        self.assertEqual(decide(FakeApi(runs=[run_(1, wf=1), run_(2, wf=2)]))[0], "merge")
+
+    def test_mergeable_null_waits_after_three_refetches(self):
+        sleeps = []
+        api = FakeApi(pr=make_pr(mergeable=None))
+        d, r = decide(api, dict(CFG, sleep=sleeps.append))
+        self.assertEqual(d, "wait")
+        self.assertEqual(len(sleeps), 3)
+        self.assertIn("not yet known", r[0])
+
+    def test_mergeable_null_resolves_on_refetch(self):
+        api = FakeApi(pr=make_pr(mergeable=None))
+        cfg = dict(CFG, sleep=lambda s: api.pr.update(mergeable=True))
+        self.assertEqual(decide(api, cfg)[0], "merge")
+
+
+class Sanitising(unittest.TestCase):
+    def test_code_strips_backticks_and_mentions(self):
+        c = bot.code("a`b @user\nx")
+        self.assertEqual(c, "`ab user x`")
+
+    def test_comment_neutralises_file_names(self):
+        evil = "toolkit/`@team` x.py"
+        api = FakeApi(files=[{"filename": evil}])
+        bot.run(api, {"pull_request": {"number": 7}}, CFG, False)
+        body = api.writes[0][2]["body"]
+        self.assertNotIn("@", body)
+        self.assertIn("`toolkit/team x.py`", body)
 
 
 class Events(unittest.TestCase):
@@ -185,8 +244,8 @@ class Writes(unittest.TestCase):
                 raise bot.ApiError(409, "sha changed")
             return {}
         api.request = req
-        with self.assertRaises(bot.ApiError):
-            bot.run(api, self.EVENT, CFG, False)
+        res = bot.run(api, self.EVENT, CFG, False)
+        self.assertEqual(res[0]["decision"], "error")
         self.assertEqual(order, ["PUT"])
 
     def test_no_dispatch_on_refusal(self):
@@ -201,8 +260,65 @@ class Writes(unittest.TestCase):
         self.assertEqual((m1, m2), ("POST", "DELETE"))
         self.assertTrue(p1.endswith("/issues/7/comments"))
         self.assertTrue(b1["body"].endswith(bot.FOOTER))
-        self.assertIn("concluded failure", b1["body"])
+        self.assertIn("concluded `failure`", b1["body"])
         self.assertTrue(p2.endswith("/labels/merge%3Aready"))
+
+    def test_wait_is_silent_and_keeps_label(self):
+        for runs in ([run_(1, status="queued")], [run_(1, name="other")]):
+            api = FakeApi(runs=runs)
+            res = bot.run(api, self.EVENT, CFG, False)
+            self.assertEqual(res[0]["decision"], "wait")
+            self.assertEqual(api.writes, [])
+
+    def test_head_changed_before_merge_does_not_merge(self):
+        api = FakeApi()
+        api.fresh = make_pr(head={"sha": "new", "repo": {"full_name": REPO}})
+        res = bot.run(api, self.EVENT, CFG, False)
+        self.assertEqual(res[0]["decision"], "refuse")
+        self.assertFalse(any(w[0] == "PUT" for w in api.writes))
+
+    def test_base_changed_before_merge_does_not_merge(self):
+        api = FakeApi()
+        api.fresh = make_pr(base={"ref": "main", "repo": {"full_name": REPO}})
+        bot.run(api, self.EVENT, CFG, False)
+        self.assertFalse(any(w[0] == "PUT" for w in api.writes))
+
+    def test_closed_pr_skipped_without_writes(self):
+        api = FakeApi(pr=make_pr(state="closed"))
+        res = bot.run(api, self.EVENT, CFG, False)
+        self.assertEqual(res[0]["decision"], "skip")
+        self.assertEqual(api.writes, [])
+
+    def test_label_removal_404_tolerated(self):
+        api = FakeApi(runs=[run_(1, conclusion="failure")])
+        calls = []
+        def req(method, path, body=None):
+            calls.append(method)
+            if method == "DELETE":
+                raise bot.ApiError(404, "no label")
+            return {}
+        api.request = req
+        res = bot.run(api, self.EVENT, CFG, False)
+        self.assertEqual(res[0]["decision"], "refuse")
+        self.assertEqual(calls, ["POST", "DELETE"])
+
+    def test_error_on_one_pr_does_not_stop_others(self):
+        api = FakeApi()
+        prs = [make_pr(number=7), make_pr(number=8)]
+        bot.find_prs = lambda a, e: prs
+        self.addCleanup(lambda: setattr(bot, "find_prs", orig))
+        seen = []
+        def ev(a, pr, cfg):
+            seen.append(pr["number"])
+            if pr["number"] == 7:
+                raise bot.ApiError(500, "boom")
+            return "skip", ["x"]
+        orig_ev = bot.evaluate
+        bot.evaluate = ev
+        self.addCleanup(lambda: setattr(bot, "evaluate", orig_ev))
+        res = bot.run(api, self.EVENT, CFG, False)
+        self.assertEqual(seen, [7, 8])
+        self.assertEqual([r["decision"] for r in res], ["error", "skip"])
 
     def test_dry_run_does_no_writes(self):
         for runs in (None, [run_(1, conclusion="failure")]):
