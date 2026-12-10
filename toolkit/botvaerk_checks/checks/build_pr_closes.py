@@ -1,7 +1,8 @@
 """The PR description closes exactly the issue named by the branch.
 
 Branch claude/<type>-<N>-<topic> needs 'Closes #N' (or Fixes/Resolves) in the body and no other
-closed issue. Dependabot branches pass; a branch without an issue number is skipped.
+closed issue. Dependabot branches pass; a branch without an issue number is skipped,
+unless the body closes an issue (then it fails).
 """
 import re
 
@@ -24,10 +25,17 @@ class PrCloses:
         if ref.startswith("dependabot/"):
             return Result(self.id, Status.PASS, evidence=f"branch {ref}")
         m = BRANCH.match(ref)
+        closed = sorted(set(CLOSE.findall(body)))
         if not m:
+            if closed:
+                return Result(
+                    self.id, Status.FAIL,
+                    (f"PR closes #{closed[0]} but the branch names no issue; "
+                     f"rename the branch to claude/<type>-{closed[0]}-<topic>",),
+                    f"branch {ref}, closes {closed}",
+                )
             return Result(self.id, Status.SKIP, ("branch names no issue number",), f"branch {ref}")
         n = m.group(1)
-        closed = sorted(set(CLOSE.findall(body)))
         errs = [] if n in closed else [f"branch names issue #{n}, so the PR description must contain 'Closes #{n}'"]
         errs += [f"PR closes #{o} but the branch names #{n}; one PR closes one issue" for o in closed if o != n]
         return Result(self.id, Status.FAIL if errs else Status.PASS, tuple(errs), f"branch {ref}, closes {closed}")
