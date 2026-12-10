@@ -1,0 +1,22 @@
+# Botvaerk's own caller of the reusable refresh-open-prs workflow (the repo has no pins: same-repo ref, current commit).
+# Runs from the pushed branch's own copy of this file. A push by GITHUB_TOKEN (the merge bot) starts nothing, so the
+# merge bot's post_merge_workflow (or a person) can start it with workflow_dispatch on the moved branch.
+name: refresh prs
+
+on:
+  push:
+    branches: [main, "batch/**", "rc/**"]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  refresh:
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    uses: ./.github/workflows/refresh-open-prs.yml
+    with:
+      toolkit_ref: ${{ github.sha }}
+      dispatch_workflows: repo-checks.yml

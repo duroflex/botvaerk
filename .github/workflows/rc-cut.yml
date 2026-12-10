@@ -1,0 +1,89 @@
+# Reusable "cut rc" (toolkit/docs/rc-flow.md). Callers run it by hand or from an agent (workflow_dispatch).
+# Creates rc/<date> from main (idempotent) and opens a `batch/* -> rc/<date>` PR, labelled merge:ready, for every batch
+# whose outcome issue has all sub-issues closed (REST sub-issues API, not a label; zero or an API error = not ready).
+# The merge bot then merges the PRs when their checks are green.
+# PRs opened with the Actions GITHUB_TOKEN start no pull_request workflows (GitHub rule), so the script dispatches the
+# workflows in `check_workflows` on each batch branch itself and comments on the PR.
+name: rc cut
+
+on:
+  workflow_call:
+    inputs:
+      toolkit_ref:
+        description: Ref (commit SHA) of duroflex/botvaerk to take the scripts from. Same ref the caller pins this workflow at.
+        type: string
+        required: true
+      date:
+        description: rc date yyyy-mm-dd (empty = today, UTC)
+        type: string
+        required: false
+        default: ""
+      only:
+        description: Only these batch branches, space separated (empty = every ready batch)
+        type: string
+        required: false
+        default: ""
+      dry_run:
+        description: Only report, change nothing
+        type: boolean
+        required: false
+        default: false
+      check_workflows:
+        description: "Space separated workflow files (caller's .github/workflows, bare names) to dispatch on each batch branch: the required checks of the merge bot. Each needs workflow_dispatch on the branch."
+        type: string
+        required: false
+        default: ""
+      pr_input_workflows:
+        description: The subset of check_workflows that takes the PR number as input `pr` (the merge gate caller).
+        type: string
+        required: false
+        default: ""
+      label:
+        description: Label that asks the merge bot to merge.
+        type: string
+        required: false
+        default: "merge:ready"
+
+permissions: {}
+
+jobs:
+  cut:
+    name: cut rc
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write        # create the rc/<date> branch
+      pull-requests: write   # open the PRs and label them
+      issues: write          # sub-issues of the outcome issues (read), the PR comment about the dispatch (write)
+      actions: write         # dispatch the required workflows on the batch branch, read their runs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ inputs.toolkit_ref }}
+          path: .botvaerk-toolkit
+          persist-credentials: false
+
+      - name: Cut the release candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DATE: ${{ inputs.date }}
+          ONLY: ${{ inputs.only }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          CHECK_WORKFLOWS: ${{ inputs.check_workflows }}
+          PR_INPUT_WORKFLOWS: ${{ inputs.pr_input_workflows }}
+          LABEL: ${{ inputs.label }}
+          PYTHONPATH: .botvaerk-toolkit/toolkit
+        run: |
+          args=(--check-workflows "$CHECK_WORKFLOWS" --pr-input-workflows "$PR_INPUT_WORKFLOWS" --label "$LABEL")
+          [ -n "$DATE" ] && args+=(--date "$DATE")
+          [ "$DRY_RUN" = "true" ] && args+=(--dry-run)
+          if [ -n "$ONLY" ]; then
+            # shellcheck disable=SC2206
+            set -f   # no glob expansion of the branch names
+            only=($ONLY)
+            set +f
+            args+=(--only "${only[@]}")
+          fi
+          python3 -m botvaerk_rc.cut_rc "${args[@]}"

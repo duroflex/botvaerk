@@ -56,6 +56,10 @@ class LocalContext:
         return [p for _, _, p in self._numstat]
 
     @functools.cached_property
+    def tree(self):
+        return sorted(p for p in self._git("ls-files", "-z").split("\0") if p)
+
+    @functools.cached_property
     def diff_stat(self):
         return {"additions": sum(a for a, _, _ in self._numstat),
                 "deletions": sum(d for _, d, _ in self._numstat), "files": len(self._numstat)}

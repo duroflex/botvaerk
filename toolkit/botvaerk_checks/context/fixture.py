@@ -12,6 +12,7 @@ class FixtureContext:
         self.comments = d.get("comments", [])
         self.labels = d.get("labels", [])
         self.changed_files = d.get("changed_files", [])
+        self.tree = sorted(d.get("tree", []))
         self.diff_stat = d.get("diff_stat", {})
         self.check_runs = d.get("check_runs", [])
         self.workflow_runs = d.get("workflow_runs", [])

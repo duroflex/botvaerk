@@ -138,3 +138,87 @@ class AliasAndLocalTest(unittest.TestCase):
         self.assertEqual(run("claude/feat-1-x", "origin/main", None).status, Status.PASS)
         self.assertEqual(run("claude/feat-1-x", "origin/batch/1").status, Status.PASS)
         self.assertEqual(run("claude/feat-1-x", "origin/claude/feat-2-y", None).status, Status.FAIL)
+
+
+PROT = [".github/workflows/*", ".botvaerk/*", "toolkit/*"]
+PROT_RULES = [{"head": "claude/*", "bases": ["batch/*", "main"], "base_paths": {"main": PROT}},
+              {"head": "batch/*", "bases": ["rc/*"]}, {"head": "rc/*", "bases": ["main"]}]
+
+
+def run_files(head, base, files, rules=PROT_RULES):
+    data = pr(head)
+    data["pr"].update(base_ref=base, user="duroflex")
+    data["config"] = cfg(rules)
+    data["changed_files"] = files
+    return BaseAllowed().run(FixtureContext(data))
+
+
+class ProtectedPathsToMainTest(unittest.TestCase):
+    def test_workflow_change_to_main_passes(self):
+        r = run_files("claude/chore-1-ci", "main", [".github/workflows/x.yml", "scripts/x.py"])
+        self.assertEqual(r.status, Status.PASS, r.findings)
+        self.assertIn("protected files 1", r.evidence)
+
+    def test_each_protected_path_passes(self):
+        for f in [".botvaerk/config.json", "toolkit/botvaerk_checks/api.py"]:
+            self.assertEqual(run_files("claude/chore-1-ci", "main", [f]).status, Status.PASS, f)
+
+    def test_no_protected_change_to_main_fails(self):
+        r = run_files("claude/feat-1-x", "main", ["src/a.py", "docs/x.md"])
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("target a batch/* branch", r.findings[0])
+
+    def test_no_files_to_main_fails(self):
+        self.assertEqual(run_files("claude/feat-1-x", "main", []).status, Status.FAIL)
+
+    def test_batch_unaffected(self):
+        self.assertEqual(run_files("claude/feat-1-x", "batch/a", ["src/a.py"]).status, Status.PASS)
+
+    def test_stacking_still_blocked(self):
+        self.assertEqual(run_files("claude/feat-1-x", "claude/feat-2-y", [".github/workflows/x.yml"]).status,
+                         Status.FAIL)
+
+    def test_without_base_paths_main_is_plain_allowed(self):
+        rules = [{"head": "claude/*", "bases": ["main"]}]
+        self.assertEqual(run_files("claude/feat-1-x", "main", ["a.py"], rules).status, Status.PASS)
+
+    def test_malformed_base_paths(self):
+        for bp in ("x", {"main": []}, {"main": "toolkit/*"}):
+            rules = [{"head": "claude/*", "bases": ["main"], "base_paths": bp}]
+            self.assertEqual(run_files("claude/feat-1-x", "main", ["a.py"], rules).status, Status.FAIL, bp)
+
+    def test_head_cannot_widen_protected_paths(self):
+        d = tempfile.mkdtemp()
+        trusted, head = os.path.join(d, "trusted"), os.path.join(d, "head")
+        write(os.path.join(trusted, ".botvaerk/config.json"), json.dumps(cfg(PROT_RULES)))
+        write(os.path.join(head, ".botvaerk/config.json"), json.dumps(
+            cfg([{"head": "claude/*", "bases": ["main"], "base_paths": {"main": ["*"]}}])))
+        data = pr("claude/feat-1-x")
+        data["pr"].update(base_ref="main", user="duroflex")
+        data["changed_files"] = ["src/a.py"]
+        fx = fixture_file(d, data)
+        rc, out, err = cli3("run", "--event", "pr", "--fixture", fx, "--format", "json", "--only",
+                            "build.base-allowed", "--trusted-root", trusted, "--data-root", head)
+        self.assertEqual(rc, 1, err)
+
+
+class RealConfigTest(unittest.TestCase):
+    """The repo's own .botvaerk/config.json as trusted root: claude/* to main needs a protected changed file."""
+
+    ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
+
+    def go(self, files):
+        d = tempfile.mkdtemp()
+        data = pr("claude/fix-126-x")
+        data["pr"].update(base_ref="main", user="duroflex")
+        data["changed_files"] = files
+        rc, out, err = cli3("run", "--event", "pr", "--fixture", fixture_file(d, data), "--format", "json",
+                            "--only", "build.base-allowed", "--trusted-root", self.ROOT)
+        return {r["check_id"]: r["status"] for r in json.loads(out)}["build.base-allowed"]
+
+    def test_toolkit_change_to_main_passes(self):
+        self.assertEqual(self.go(["toolkit/x.py"]), "PASS")
+
+    def test_no_changed_files_to_main_fails(self):
+        self.assertEqual(self.go([]), "FAIL")
+        self.assertEqual(self.go(["src/a.py"]), "FAIL")
