@@ -64,6 +64,10 @@ jobs:
           # Dependabot keeps its own names.
           case "$HEAD_REF" in dependabot/*) echo "ok: dependabot branch"; exit 0 ;; esac
 
+          # RC flow heads (batch -> rc, rc -> main, main -> batch sync) are named by the bot, never claude/*. Which base each
+          # may target is judged by build.base-allowed (allowed_bases), not here.
+          case "$HEAD_REF" in batch/*|rc/*|main) echo "ok: RC flow branch"; exit 0 ;; esac
+
           case "$HEAD_REF" in
             "$PREFIX"*) ;;
             *) fail "Branch '$HEAD_REF' must start with '$PREFIX' (or be a dependabot branch). Expected ${PREFIX}<type>-<issue>-<topic> or ${PREFIX}<type>-<topic>" ;;
