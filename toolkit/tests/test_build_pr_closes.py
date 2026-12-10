@@ -31,5 +31,13 @@ class PrClosesTest(unittest.TestCase):
         self.assertEqual(r.status, Status.SKIP)
         self.assertTrue(r.findings[0])
 
+    def test_fail_closes_but_branch_names_no_issue(self):
+        r = run("claude/docs-tidy", "Closes #7")
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertEqual(
+            r.findings,
+            ("PR closes #7 but the branch names no issue; rename the branch to claude/<type>-7-<topic>",),
+        )
+
     def test_skip_no_pr(self):
         self.assertEqual(PrCloses().run(FixtureContext()).status, Status.SKIP)
