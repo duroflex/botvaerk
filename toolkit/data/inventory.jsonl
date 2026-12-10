@@ -9,7 +9,7 @@
 {"id": "any.self-check-stamp", "stage": "any", "kind": "D", "check": "any.self-check-stamp", "stamp": null, "planned": true, "step": "Self-check stamp format: Self-check: PASS (<checklist>, <tier>, <date>)"}
 {"id": "build.a11y", "stage": "build", "kind": "D", "check": "build.a11y", "stamp": null, "planned": false, "step": "a11y report 0 serious/critical for user-facing changes"}
 {"id": "build.actions-pinned", "stage": "build", "kind": "D", "check": "build.actions-pinned", "stamp": null, "planned": false, "step": "Actions pinned by full SHA"}
-{"id": "build.adr-required", "stage": "build", "kind": "D", "check": "build.adr-required", "stamp": null, "planned": true, "step": "New dependency, chart or lockfile change links an ADR"}
+{"id": "build.adr-required", "stage": "build", "kind": "D", "check": "build.adr-required", "stamp": null, "planned": false, "step": "New dependency, chart or lockfile change links an ADR"}
 {"id": "build.adr-sections", "stage": "build", "kind": "D", "check": "build.adr-sections", "stamp": null, "planned": true, "step": "ADR has all required sections"}
 {"id": "build.base-allowed", "stage": "build", "kind": "D", "check": "build.base-allowed", "stamp": null, "planned": false, "step": "Base branch allowed for the head (no stacked PRs)"}
 {"id": "build.base-is-main", "stage": "build", "kind": "D", "check": "build.base-is-main", "stamp": null, "planned": false, "step": "Alias of build.base-allowed, kept one minor version"}
@@ -20,8 +20,8 @@
 {"id": "build.evidence-real", "stage": "build", "kind": "J", "check": null, "stamp": "any.self-check-stamp", "planned": true, "step": "Evidence is real output"}
 {"id": "build.mutation", "stage": "build", "kind": "D", "check": "build.mutation", "stamp": null, "planned": true, "step": "Mutation score at or above threshold on changed code"}
 {"id": "build.no-shared-append", "stage": "build", "kind": "D", "check": "build.no-shared-append", "stamp": null, "planned": false, "step": "No edit to files listed as shared append-points"}
-{"id": "build.operator-steps", "stage": "build", "kind": "D", "check": "build.operator-steps", "stamp": null, "planned": true, "step": "Operator steps listed when files match the profile table"}
-{"id": "build.plan", "stage": "build", "kind": "D", "check": "build.plan", "stamp": null, "planned": true, "step": "Build plan comment with Built by: before the PR"}
+{"id": "build.operator-steps", "stage": "build", "kind": "D", "check": "build.operator-steps", "stamp": null, "planned": false, "step": "Operator steps listed when files match the profile table"}
+{"id": "build.plan", "stage": "build", "kind": "D", "check": "build.plan", "stamp": null, "planned": false, "step": "Build plan comment with Built by: before the PR"}
 {"id": "build.pr-area", "stage": "build", "kind": "D", "check": "build.pr-area", "stamp": null, "planned": true, "step": "PR carries same area: label as issue"}
 {"id": "build.pr-attribution", "stage": "build", "kind": "D", "check": "build.pr-attribution", "stamp": null, "planned": true, "step": "PR attribution lines first"}
 {"id": "build.pr-closes", "stage": "build", "kind": "D", "check": "build.pr-closes", "stamp": null, "planned": false, "step": "PR body Closes #N equals branch issue, only one"}
@@ -29,14 +29,15 @@
 {"id": "build.pr-size", "stage": "build", "kind": "D", "check": "build.pr-size", "stamp": null, "planned": true, "step": "PR under 400 changed lines, generated paths excluded"}
 {"id": "build.pr-title", "stage": "build", "kind": "D", "check": "build.pr-title", "stamp": null, "planned": true, "step": "PR title <type>: ..."}
 {"id": "build.protected-path-pure", "stage": "build", "kind": "D", "check": "build.protected-path-pure", "stamp": null, "planned": false, "step": "Protected-path rules are evaluated by a pure function"}
-{"id": "build.review", "stage": "build", "kind": "D", "check": "build.review", "stamp": null, "planned": true, "step": "Independent Review comment with reviewer differing from builder"}
+{"id": "build.review", "stage": "build", "kind": "D", "check": "build.review", "stamp": null, "planned": false, "step": "Independent Review comment with reviewer differing from builder"}
 {"id": "build.review-content", "stage": "build", "kind": "J", "check": null, "stamp": "any.self-check-stamp", "planned": true, "step": "Independent review by a fresh agent"}
-{"id": "build.review-stamps", "stage": "build", "kind": "D", "check": "build.review-stamps", "stamp": null, "planned": true, "step": "Security check and Compliance check comments present"}
+{"id": "build.review-stamps", "stage": "build", "kind": "D", "check": "build.review-stamps", "stamp": null, "planned": false, "step": "Security check and Compliance check comments present"}
 {"id": "build.rule-change-notice", "stage": "build", "kind": "D", "check": "build.rule-change-notice", "stamp": null, "planned": false, "step": "PR that changes rules (.botvaerk/checks, config.json, profile.md) is flagged; it is judged by the base rules"}
 {"id": "build.secret-scan", "stage": "build", "kind": "external", "check": null, "stamp": null, "planned": true, "step": "Secret file names and gitleaks (existing secret-scan workflow)"}
 {"id": "build.security-compliance", "stage": "build", "kind": "J", "check": null, "stamp": "any.self-check-stamp", "planned": true, "step": "Security and compliance checks done"}
 {"id": "build.supply-chain-pin", "stage": "build", "kind": "D", "check": "build.supply-chain-pin", "stamp": null, "planned": false, "step": "Third-party artifact: owner yes, exact revision and SHA-256, mirrored"}
 {"id": "build.test-jobs-map", "stage": "build", "kind": "D", "check": "build.test-jobs-map", "stamp": null, "planned": false, "step": "Named test jobs per level ran"}
+{"id": "build.toolkit-change-reason", "stage": "build", "kind": "D", "check": "build.toolkit-change-reason", "stamp": null, "planned": false, "step": "A PR that changes toolkit/ states why the toolkit must change"}
 {"id": "build.versions", "stage": "build", "kind": "D", "check": "build.versions", "stamp": null, "planned": true, "step": "Versions match"}
 {"id": "deliver.ops-handover", "stage": "deliver", "kind": "D", "check": "deliver.ops-handover", "stamp": null, "planned": true, "step": "Ops hand-over: watch, SLO, runbook, records"}
 {"id": "deliver.owner-yes", "stage": "deliver", "kind": "D", "check": "deliver.owner-yes", "stamp": null, "planned": false, "step": "Owner authorised the release"}
