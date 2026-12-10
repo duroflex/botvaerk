@@ -577,7 +577,6 @@ class MergeMethods(unittest.TestCase):
     def test_method_uses_fresh_head_ref(self):
         api = FakeApi()  # event PR head ref "feat"
         api.fresh = make_pr(head={"sha": "abc", "ref": "main", "repo": {"full_name": REPO}})
-        api.pr_gets = 1
         bot.run(api, {"pull_request": {"number": 7}}, dict(CFG, merge_methods=[self.RULE]), False)
         self.assertEqual(api.writes[0][2]["merge_method"], "merge")
 
