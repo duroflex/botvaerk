@@ -131,16 +131,28 @@ def code(text, limit=120):
     return "`" + (t[:limit] or "-") + "`"
 
 
+BOT_LOGIN = "github-actions[bot]"
+
+
+def started_by_bot(run):
+    """True if the run's actor and triggering_actor (each one that is present, at least one) are the Actions bot, so a
+    human dispatch or a human re-run of a bot dispatch does not count."""
+    logins = [(run.get(k) or {}).get("login") for k in ("actor", "triggering_actor") if run.get(k)]
+    return bool(logins) and all(login == BOT_LOGIN for login in logins)
+
+
 def in_scope(run, repo, number, head_ref, accept_dispatch=False):
     """A run counts for this PR only if it is a pull_request(_target) run of this repo's own head that belongs to the
     PR (listed in run.pull_requests or on the PR's head branch). Push and workflow_run-triggered runs are ignored.
     With accept_dispatch (opt-in), a workflow_dispatch run of this repo on the PR's head branch also counts; such a
-    run lists no pull_requests, so the branch must match and be non-empty (the caller already filters by head sha)."""
+    run lists no pull_requests, so the branch must match and be non-empty (the caller already filters by head sha), and
+    the run must have been started by the Actions bot itself (a human with Actions write could otherwise dispatch)."""
     event = run.get("event")
     if (run.get("head_repository") or {}).get("full_name") != repo:
         return False
     if event == "workflow_dispatch":
-        return bool(accept_dispatch) and bool(head_ref) and run.get("head_branch") == head_ref
+        return (bool(accept_dispatch) and bool(head_ref) and run.get("head_branch") == head_ref
+                and started_by_bot(run))
     if event not in PR_EVENTS:
         return False
     if number in [p.get("number") for p in run.get("pull_requests") or []]:
@@ -149,10 +161,14 @@ def in_scope(run, repo, number, head_ref, accept_dispatch=False):
 
 
 def latest_runs(runs, repo, number, head_ref, accept_dispatch=False):
-    """In-scope runs only (see in_scope), then the latest per workflow_id (highest run_number, then created_at)."""
+    """In-scope runs only (see in_scope), then the latest per workflow_id (highest run_number, then created_at).
+    A workflow_id that has any in-scope pull_request(_target) run is judged on those runs only: a dispatch run never
+    supersedes (hides) a pull_request run, whatever its run number."""
+    scoped = [r for r in runs if in_scope(r, repo, number, head_ref, accept_dispatch)]
+    has_pr_run = {r.get("workflow_id") for r in scoped if r.get("event") != "workflow_dispatch"}
     best = {}
-    for r in runs:
-        if not in_scope(r, repo, number, head_ref, accept_dispatch):
+    for r in scoped:
+        if r.get("event") == "workflow_dispatch" and r.get("workflow_id") in has_pr_run:
             continue
         key = r.get("workflow_id")
         rank = (r.get("run_number") or 0, r.get("created_at") or "")
@@ -342,7 +358,7 @@ def main(argv=None):
     ap.add_argument("--post-merge-workflow", default=env("INPUT_POST_MERGE_WORKFLOW", ""))
     ap.add_argument("--merge-methods", default=env("INPUT_MERGE_METHODS", ""))
     ap.add_argument("--accept-dispatch-runs", default=env("INPUT_ACCEPT_DISPATCH_RUNS", ""),
-                    help="true to also count workflow_dispatch runs on the PR head branch (default false)")
+                    help="true to also count workflow_dispatch runs started by github-actions[bot] on the PR head branch (default false)")
     ap.add_argument("--event-path", default=env("GITHUB_EVENT_PATH", ""))
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)

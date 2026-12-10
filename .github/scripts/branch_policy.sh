@@ -6,6 +6,7 @@
 #   PREFIX              default "claude/"
 #   TYPES               comma list, default "feat,fix,chore,docs,eval,sec"
 #   REQUIRE_ISSUE_TYPES comma list, default "feat,fix"
+#   SAME_REPO           "true" when the PR head repository is this repository (RC flow heads are exempt only then)
 # Exit 0 = pass, 1 = fail (with ::error:: lines).
 set -u
 
@@ -20,6 +21,13 @@ fail() { echo "::error title=branch policy::$1 ($DOC)"; exit 1; }
 
 # Dependabot keeps its own names.
 case "$HEAD_REF" in dependabot/*) echo "ok: dependabot branch"; exit 0 ;; esac
+
+# RC flow heads (batch -> rc, rc -> main, main -> batch sync) are named by the bot, never claude/*. Which base each
+# may target is judged by build.base-allowed (allowed_bases), not here.
+# Only when the head lives in this repository (SAME_REPO=true): a fork's own main or batch/* is still judged.
+if [ "${SAME_REPO:-}" = "true" ]; then
+  case "$HEAD_REF" in batch/*|rc/*|main) echo "ok: RC flow branch"; exit 0 ;; esac
+fi
 
 case "$HEAD_REF" in
   "$PREFIX"*) ;;

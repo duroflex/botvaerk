@@ -55,6 +55,13 @@ class LocalContextTest(unittest.TestCase):
         self.assertEqual(c.profile.bullets("P"), ["one"])
         self.assertEqual((c.label_events, c.comments, c.issue), ([], [], None))
 
+    def test_tree_lists_tracked_files_sorted(self):
+        d = make_repo()
+        write(d, "untracked.md", "x")
+        c = LocalContext(base="main", cwd=d)
+        self.assertEqual(c.tree, [".botvaerk/config.json", ".botvaerk/profile.md", "base.txt", "new.txt"])
+        self.assertIs(c.tree, c.tree)
+
     def test_default_body_empty_and_load(self):
         d = make_repo()
         self.assertEqual(LocalContext(base="main", cwd=d).pr["body"], "")
@@ -74,7 +81,7 @@ class LocalContextTest(unittest.TestCase):
         seen = {}
 
         class Probe:
-            id = "any.probe"; stage = "any"; events = frozenset({"local"}); requires = frozenset()
+            id = "any.probe"; owner = "qa"; stage = "any"; events = frozenset({"local"}); requires = frozenset()
 
             def run(self, ctx):
                 from botvaerk_checks.api import Result, Status

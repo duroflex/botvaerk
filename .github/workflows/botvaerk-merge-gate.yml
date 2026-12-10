@@ -1,0 +1,37 @@
+# Botvaerk's own use of its RC flow (toolkit/docs/rc-flow.md): the merge gate, required check `gate / merge-gate` of the
+# merge bot. Calls the reusable workflow of this repo by relative path (no pin); the toolkit scripts come from `main`.
+# `pull_request`, not pull_request_target: the job only reads, and takes the rules from the BASE commit.
+# `labeled` re-runs it when merge:ready is added, so sub-issues and QA comments are read again at merge request time.
+# `workflow_dispatch`: PRs opened by the merge bot get no pull_request run, so cut/sync dispatch this on the PR's head
+# branch with input `pr`. The run-name names the PR: the dispatch helper skips a dispatch only if a run already judged THIS PR.
+name: merge gate
+
+run-name: "merge gate #${{ inputs.pr || github.event.pull_request.number }}"
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled]
+    branches: [main, "batch/**", "rc/**"]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Number of the PR to judge (digits only)"
+        type: string
+        required: true
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  gate:
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    uses: ./.github/workflows/rc-merge-gate.yml
+    with:
+      pr: ${{ inputs.pr || github.event.pull_request.number }}
+      toolkit_ref: main
