@@ -6,6 +6,7 @@ on:
     types: [opened, edited, reopened, synchronize]
   push:
     branches: [main]
+  workflow_dispatch:  # refresh-open-prs runs it on a PR branch after the base moved (a token push starts no pull_request run)
 
 permissions: {}
 
