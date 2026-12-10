@@ -1,5 +1,7 @@
 """Context loaders, chosen by flag."""
 from .fixture import FixtureContext
+from .github import GitHubContext
+from .local import LocalContext
 
 
 def load(kind, **opts):
@@ -7,6 +9,10 @@ def load(kind, **opts):
         if not opts.get("fixture"):
             raise ValueError("--fixture FILE is required")
         return FixtureContext.from_file(opts["fixture"])
-    if kind in ("github", "local"):
-        raise ValueError(f"context '{kind}' is not yet implemented")
+    if kind == "github":
+        if not opts.get("repo") or opts.get("pr") is None:
+            raise ValueError("--repo O/N and --pr N are required for --context github")
+        return GitHubContext(opts["repo"], opts["pr"])
+    if kind == "local":
+        return LocalContext(base=opts.get("base") or "origin/main", body_file=opts.get("body_file"))
     raise ValueError(f"unknown context '{kind}'")

@@ -1,0 +1,45 @@
+# Example caller, saved in a project as .github/workflows/merge-bot.yml.
+# Pin BOTH the workflow ref and toolkit_ref to the same botvaerk tag or commit SHA (botvaerk has no pins of its own).
+# pull_request_target runs the copy of this file on the default branch and never checks out PR code, so a PR cannot
+# edit it and be judged by its own version. workflow_run also always runs from the default branch.
+# (Plain pull_request would run the PR's own merge-commit copy of this file, which is why it is not used.)
+# No `checks` permission is needed: the bot reads Actions runs and jobs (actions scope).
+# A PR whose mergeable state GitHub has not computed after a few retries makes the bot wait silently (exit 0, label
+# kept, no comment). Re-adding the label (remove, then add merge:ready) retries.
+# A required name that no completed run reported is refused with a comment (typo or matrix name), not waited for.
+name: merge bot
+
+on:
+  workflow_run:
+    workflows: ["repo checks", "changelog fragments"]   # the PR-check workflows
+    types: [completed]
+  pull_request_target:
+    types: [labeled]
+
+permissions: {}
+
+jobs:
+  merge:
+    if: github.event_name == 'workflow_run' || github.event.label.name == 'merge:ready'
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    uses: duroflex/botvaerk/.github/workflows/merge-bot.yml@<pinned-sha-or-tag>
+    with:
+      toolkit_ref: <same-pinned-sha-or-tag>
+      target_branches: batch/*
+      required_checks: |
+        repo checks
+        changelog fragments
+      # Optional extra prefixes the bot must never merge (added to workflows, actions, CODEOWNERS, .botvaerk, toolkit):
+      protected_paths: |
+        scripts/check_fragments.py
+      post_merge_workflow: batch.yml
+      # Optional: merge method per base/head glob pair, first match wins, default squash (only squash or merge):
+      # merge_methods: |
+      #   [{"base":"batch/*","head":"main","method":"merge"}]
+      # Optional, default false: also count workflow_dispatch runs on the PR head branch and head SHA. For PRs the bot
+      # opened itself (GITHUB_TOKEN starts no pull_request runs), so the required workflows are dispatched on the head
+      # branch. Forks, other branches, push and workflow_run runs never count.
+      # accept_dispatch_runs: true
