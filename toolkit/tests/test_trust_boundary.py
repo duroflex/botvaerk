@@ -9,7 +9,7 @@ PROJ = '''
 %s
 from botvaerk_checks.api import Result, Status
 class C:
-    id = "project.x"; stage = "any"; events = frozenset({"pr"}); requires = frozenset()
+    id = "project.x"; owner = "qa"; stage = "any"; events = frozenset({"pr"}); requires = frozenset()
     def run(self, ctx): return Result(self.id, Status.%s, %s)
 CHECKS = [C()]
 '''
@@ -60,11 +60,36 @@ class TrustBoundaryTest(unittest.TestCase):
         self.assertFalse(os.path.exists(self.sentinel))
 
     def test_bad_trusted_config_is_clean_error(self):
-        write(os.path.join(self.trusted, ".botvaerk/config.json"), json.dumps({"bogus": 1}))
+        write(os.path.join(self.trusted, ".botvaerk/config.json"), "{not json")
         rc, out, err = self.run_cli("--trusted-root", self.trusted)
         self.assertEqual(rc, 2)
         self.assertIn("error:", err)
         self.assertNotIn("Traceback", err)
+
+    def test_non_object_trusted_config_is_clean_error(self):
+        for bad in ("[1,2]", '"x"', '{"params": []}'):
+            write(os.path.join(self.trusted, ".botvaerk/config.json"), bad)
+            rc, out, err = self.run_cli("--trusted-root", self.trusted)
+            self.assertEqual(rc, 2, bad)
+            self.assertTrue(err.startswith("error: "), err)
+            self.assertNotIn("Traceback", err)
+
+    def test_unknown_trusted_config_key_is_a_note_not_an_error(self):
+        write(os.path.join(self.trusted, ".botvaerk/config.json"),
+              json.dumps({"owner": "owner", "release_sources": [], "bogus": 1}))
+        rc, out, err = self.run_cli("--trusted-root", self.trusted, "--data-root", self.head)
+        self.assertEqual(rc, 1, err)  # the verdict (project.x FAIL), never 2
+        self.assertEqual(err.count("note: ignoring unknown config key(s): bogus, release_sources (known: "), 1)
+        self.assertNotIn("error:", err)
+
+    def test_no_note_without_unknown_keys(self):
+        rc, out, err = self.run_cli("--trusted-root", self.trusted, "--data-root", self.head)
+        self.assertNotIn("note:", err)
+
+    def test_head_config_unknown_keys_are_not_reported(self):
+        write(os.path.join(self.head, ".botvaerk/config.json"), json.dumps({"release_sources": []}))
+        rc, out, err = self.run_cli("--trusted-root", self.trusted, "--data-root", self.head)
+        self.assertNotIn("note:", err)
 
     def test_git_guard_keys_accepted(self):
         from botvaerk_checks.config import Config

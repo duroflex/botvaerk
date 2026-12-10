@@ -15,6 +15,7 @@ BRANCH = re.compile(r"^claude/[a-z]+-(\d+)-")
 class PrCloses:
     id = "build.pr-closes"
     stage = "build"
+    owner = "developer"
     events = frozenset({"pr", "local"})
     requires = frozenset({"pr"})
 

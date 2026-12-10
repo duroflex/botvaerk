@@ -15,6 +15,7 @@ START = re.compile(r"^\s*(?:#+\s*)?Tenant isolation\b[\s:\-–—*]*(?P<rest>.*)
 class Tenant:
     id = "ready.tenant"
     stage = "ready"
+    owner = "compliance"
     events = frozenset({"stage-move", "local"})
     requires = frozenset({"issue"})
 

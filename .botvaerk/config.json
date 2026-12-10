@@ -1,0 +1,17 @@
+{
+  "owner": "duroflex",
+  "protected_branches": ["main", "release", "batch/*", "rc/*"],
+  "params": {
+    "build.base-allowed": {
+      "allowed_bases": [
+        {"head": "claude/*", "bases": ["batch/*", "main"],
+         "base_paths": {"main": [".github/workflows/*", ".github/actions/*", ".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS", ".botvaerk/*", "toolkit/*"]},
+         "else_hint": "target a batch/* branch (only PRs that change workflows, .botvaerk/ or toolkit/ go straight to main, for the owner)"},
+        {"head": "batch/*", "bases": ["rc/*"]},
+        {"head": "main", "bases": ["batch/*"], "author": "github-actions[bot]"},
+        {"head": "rc/*", "bases": ["main"]},
+        {"head": "dependabot/*", "bases": ["main"], "author": "dependabot[bot]"}
+      ]
+    }
+  }
+}
