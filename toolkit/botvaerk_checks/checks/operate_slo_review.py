@@ -33,6 +33,8 @@ class SloReview:
         if not dates:
             return Result(self.id, Status.FAIL, ("no 'SLO review' comment found; write the SLO review",), "0 reviews")
         age = (today - max(dates)).days
+        if age < 0:
+            return Result(self.id, Status.FAIL, (f"the SLO review is dated {max(dates)}, in the future; date it when it was written",), f"latest {max(dates)}")
         if age > max_age:
             return Result(self.id, Status.FAIL, (f"the last SLO review is {age} days old (max {max_age}); write a new one",), f"latest {max(dates)}")
         return Result(self.id, Status.PASS, evidence=f"latest {max(dates)}, {age} days old")

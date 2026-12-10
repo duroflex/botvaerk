@@ -10,6 +10,10 @@ from ..api import Result, Status
 SECTION = re.compile(r"^(#{1,6})\s*Release note\b.*$", re.I | re.M)
 ROLLBACK = re.compile(r"^\W*Rollback\b[^:\n]*:?\s*(.*)$", re.I | re.M)
 
+NEGATION = re.compile(
+    r"^\W*(none|n/?a|no|nope|nej|nothing|tbd|todo|-+|not\s+(possible|applicable|needed|available)|"
+    r"(can'?t|cannot|impossible|no\s+rollback|ikke\s+mulig)\b)", re.I)
+
 
 def section(text):
     m = SECTION.search(text or "")
@@ -39,12 +43,21 @@ class ReleaseNote:
                     where = w
                     break
         if text is None:
-            return Result(self.id, Status.SKIP, (f"no release note yet: no file {path} and no '### Release note' section",))
+            msg = f"no release note: no file {path} and no '### Release note' section; write one"
+            if ctx.pr or ctx.issue or ctx.comments:
+                return Result(self.id, Status.FAIL, (msg,))
+            return Result(self.id, Status.SKIP, (f"nothing to check yet: {msg}",))
         if not text.strip():
             return Result(self.id, Status.FAIL, ("the release note is empty; say what changed and for whom",), where)
         m = ROLLBACK.search(text)
-        if not m or not (m.group(1).strip() or text[m.end():].strip()):
-            return Result(self.id, Status.FAIL, ("add a 'Rollback step:' line with one step to undo this release",), where)
+        step = ""
+        if m:
+            step = m.group(1).strip() or next((l.strip() for l in text[m.end():].splitlines() if l.strip()), "")
+        if not step or NEGATION.match(step):
+            return Result(self.id, Status.FAIL, ("add a 'Rollback step:' line with one real step to undo this release (not 'none' or 'not possible')",), where)
+        version = ctx.config.params(self.id).get("version")
+        if version and str(version) not in text:
+            return Result(self.id, Status.FAIL, (f"the release note does not mention the current release {version}",), where)
         return Result(self.id, Status.PASS, evidence=where)
 
 

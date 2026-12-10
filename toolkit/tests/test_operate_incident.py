@@ -36,3 +36,10 @@ class IncidentTest(unittest.TestCase):
         r = run("", labels=("bug",))
         self.assertEqual(r.status, Status.SKIP)
         self.assertTrue(r.findings[0])
+
+
+class IncidentRegressionLinkTest(unittest.TestCase):
+    def test_fail_na_and_pass_links(self):
+        self.assertEqual(run(FULL.replace("tests/test_migration.py", "n/a")).status, Status.FAIL)
+        for v in ("#30", "https://github.com/o/r/pull/3", "tests/test_x.py"):
+            self.assertEqual(run(FULL.replace("tests/test_migration.py", v)).status, Status.PASS, v)

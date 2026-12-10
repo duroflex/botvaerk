@@ -29,7 +29,10 @@ class OpsHandoverTest(unittest.TestCase):
     def test_fail_empty_section(self):
         self.assertEqual(run("### Ops hand-over\n\n## Next\nx").status, Status.FAIL)
 
-    def test_skip_no_section(self):
-        r = run("nothing")
+    def test_fail_missing_with_pr(self):
+        self.assertEqual(run("nothing").status, Status.FAIL)
+
+    def test_skip_empty_context(self):
+        r = OpsHandover().run(FixtureContext({}))
         self.assertEqual(r.status, Status.SKIP)
         self.assertTrue(r.findings[0])

@@ -36,3 +36,17 @@ class ReleaseNoteTest(unittest.TestCase):
         r = run()
         self.assertEqual(r.status, Status.SKIP)
         self.assertTrue(r.findings[0])
+
+
+class ReleaseNoteQaTest(unittest.TestCase):
+    def test_fail_missing_with_pr(self):
+        self.assertEqual(run(pr={"head_ref": "x", "body": "nothing"}).status, Status.FAIL)
+
+    def test_fail_negated_rollback(self):
+        for step in ("not possible", "none", "N/A", "cannot be undone"):
+            self.assertEqual(run(files={"RELEASE_NOTES.md": f"v1 new\nRollback: {step}"}).status, Status.FAIL, step)
+
+    def test_version_checked(self):
+        cfg = {"params": {"deliver.release-note": {"version": "1.4.0"}}}
+        self.assertEqual(run(config=cfg, files={"RELEASE_NOTES.md": "v1.3 new\nRollback: revert"}).status, Status.FAIL)
+        self.assertEqual(run(config=cfg, files={"RELEASE_NOTES.md": "v1.4.0 new\nRollback: revert"}).status, Status.PASS)

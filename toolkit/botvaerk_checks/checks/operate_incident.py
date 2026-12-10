@@ -7,7 +7,7 @@ import re
 
 from ..api import Result, Status
 
-LINK = re.compile(r"https?://\S+|#\d+|\S+/\S+")
+LINK = re.compile(r"https?://[^\s/]+\.\S+|#\d+|[\w./-]*[\w-]\.\w{1,6}\b")
 
 
 def field(text, *names):

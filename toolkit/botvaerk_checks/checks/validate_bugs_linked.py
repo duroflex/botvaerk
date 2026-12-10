@@ -40,7 +40,10 @@ class BugsLinked:
         where = c.get("url") or "latest QA report comment"
         if items is None:
             return Result(self.id, Status.FAIL, ("add a 'Bugs found' line to the QA report, with #N references or 'none'",), where)
-        if [i.lower() for i in items] == ["none"]:
+        if items and items[0].lower() == "none":
+            refs = [i for i in items[1:] if re.search(r"#\d+", i)]
+            if refs:
+                return Result(self.id, Status.FAIL, (f"'Bugs found' says none but also lists {', '.join(refs)}; write 'none' or list the bugs, not both",), where)
             return Result(self.id, Status.PASS, evidence=f"{where}: none")
         if not items:
             return Result(self.id, Status.FAIL, ("'Bugs found' is empty; list #N references or write 'none'",), where)

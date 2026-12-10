@@ -34,3 +34,13 @@ class BugsLinkedTest(unittest.TestCase):
         r = run("just a comment")
         self.assertEqual(r.status, Status.SKIP)
         self.assertTrue(r.findings[0])
+
+
+class BugsNoneTest(unittest.TestCase):
+    def test_fail_none_with_refs(self):
+        r = run("### QA report (#7)\nBugs found: none\n- #12\n")
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("none", r.findings[0])
+
+    def test_pass_none_plain(self):
+        self.assertEqual(run("### QA report (#7)\nBugs found: none\nOverall: PASS #7").status, Status.PASS)

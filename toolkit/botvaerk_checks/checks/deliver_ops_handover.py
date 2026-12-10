@@ -38,7 +38,10 @@ class OpsHandover:
             keys = {"watch": "What to watch", "SLO": "SLO", "runbook": "Runbook", "records": "Records updated"}
             errs = tuple(f"'Ops hand-over' must name {k}: add a '{label}:' line with content" for k, label in keys.items() if not has(body, label))
             return Result(self.id, Status.FAIL if errs else Status.PASS, errs, where)
-        return Result(self.id, Status.SKIP, ("no 'Ops hand-over' section in comments or PR body yet",))
+        msg = "no 'Ops hand-over' section in comments or PR body; write one"
+        if ctx.pr or ctx.issue or ctx.comments:
+            return Result(self.id, Status.FAIL, (msg,))
+        return Result(self.id, Status.SKIP, (f"nothing to check yet: {msg}",))
 
 
 CHECKS = [OpsHandover()]

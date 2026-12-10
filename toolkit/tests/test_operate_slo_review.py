@@ -32,3 +32,10 @@ class SloReviewTest(unittest.TestCase):
         r = run("2026-12-01T09:00:00Z", profile="")
         self.assertEqual(r.status, Status.SKIP)
         self.assertTrue(r.findings[0])
+
+
+class SloFutureTest(unittest.TestCase):
+    def test_fail_future(self):
+        r = run("2026-12-20T09:00:00Z")
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("future", r.findings[0])
