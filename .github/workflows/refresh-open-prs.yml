@@ -38,6 +38,11 @@ on:
         type: string
         required: false
         default: ""
+      protected_paths:
+        description: Optional comma separated path globs that are never a trivial change for the QA self-check (default workflows, actions, CODEOWNERS, .botvaerk, toolkit).
+        type: string
+        required: false
+        default: ""
       toolkit_ref:
         description: Ref of duroflex/botvaerk to take the script from. Set it to the same ref the caller pins this workflow at.
         type: string
@@ -70,6 +75,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           INPUT_MODE: ${{ (github.event_name == 'workflow_run' || github.event_name == 'pull_request_target') && 'guard' || 'refresh' }}
           INPUT_IGNORE_WORKFLOWS: ${{ inputs.ignore_workflows }}
+          INPUT_PROTECTED_PATHS: ${{ inputs.protected_paths }}
           INPUT_QA_GATES: ${{ inputs.qa_gates }}
           INPUT_BRANCH: ${{ github.ref_name }}
           INPUT_DISPATCH_WORKFLOWS: ${{ inputs.dispatch_workflows }}

@@ -307,6 +307,13 @@ class Guard(unittest.TestCase):
         api.files = [{"filename": "logo.png", "additions": 0, "deletions": 0}]
         self.assertEqual(self.judge(api, qa=gates)["decision"], "drafted")
 
+    def test_guard_protected_paths_come_from_the_project(self):
+        mark = {"body": "QA: self-check (trivial)"}
+        api = self.api([wrun(1)], comments=[mark])
+        api.files = [{"filename": "scripts/x.py", "additions": 1, "deletions": 0}]
+        cfg = {"qa_gates": ["validate\u2192deliver"], "protected_paths": ["scripts/*"], "sleep": lambda s: None}
+        self.assertEqual(rf.guard(api, EVENT, cfg)[0]["decision"], "drafted")
+
     def test_no_qa_required_when_gates_empty(self):
         self.assertEqual(self.judge(self.api([wrun(1)]))["decision"], "ok")
 
@@ -465,7 +472,7 @@ class Main(unittest.TestCase):
         code, r = self.run_main([], {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO, "INPUT_BRANCH": "batch/x",
                                      "INPUT_DISPATCH_WORKFLOWS": "a.yml\nb.yml", "INPUT_MAX_PRS": "5"})
         self.assertEqual(code, 0)
-        self.assertEqual(r.call_args[0][1:], ("batch/x", {"dispatch_workflows": ["a.yml", "b.yml"], "max_prs": 5, "update_branch": False, "qa_gates": [], "ignore_workflows": []}))
+        self.assertEqual(r.call_args[0][1:], ("batch/x", {"dispatch_workflows": ["a.yml", "b.yml"], "max_prs": 5, "update_branch": False, "qa_gates": [], "ignore_workflows": [], "protected_paths": []}))
 
     def test_bad_max_and_missing_env_exit_2(self):
         base = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO, "GITHUB_REF_NAME": "main"}

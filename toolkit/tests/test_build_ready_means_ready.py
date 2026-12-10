@@ -72,6 +72,8 @@ class ReadyMeansReadyTest(unittest.TestCase):
         self.assertEqual(go([dict(FAIL), mark]).status, Status.FAIL)  # a FAIL verdict is never overridden
         self.assertEqual(go([dict(mark, body="not eligible for QA: self-check (trivial)")]).status, Status.FAIL)  # own line only
         self.assertEqual(go([dict(mark, body="Looks fine.\nQA: self-check (trivial)\n")]).status, Status.PASS)
+        verdictless = {"created_at": "2026-01-01T00:00:02Z", "body": "### Gate: Validate → Deliver  (#1)\nChecked by: qa"}
+        self.assertEqual(go([FAIL, verdictless, mark]).status, Status.FAIL)  # a verdict-less gate comment does not reset FAIL
         self.assertEqual(go([mark], files=("docs/ci.yml", ".github/workflows/ci.yml")).status, Status.FAIL)  # rename = 2 paths
         self.assertEqual(go([mark], pr=dict(tiny, additions=0)).status, Status.FAIL)  # binary or empty: 0 lines
 

@@ -44,7 +44,7 @@ def problems(draft, mergeable, comments, qa_gates, trivial=False):
             if m and (gc.norm(f"{m.group(1)}→{m.group(2)}") in {gc.norm(g) for g in qa_gates}
                       or gc.norm(m.group(2)) in {gc.norm(g) for g in qa_gates}):
                 v = gc.VERDICT.search(c.get("body") or "")
-                latest = (v.group(1).upper() if v else None)
+                latest = v.group(1).upper() if v else (latest or "NONE")  # a verdict-less gate comment never resets a verdict
         if latest is None and trivial and any(
                 (ln.strip() == TRIVIAL_MARK) for c in comments or [] for ln in (c.get("body") or "").splitlines()):
             return out  # trivial diff, self-check recorded on a line of its own; a FAIL verdict is never overridden

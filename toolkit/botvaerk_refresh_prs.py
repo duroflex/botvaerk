@@ -12,6 +12,7 @@ Options (or env INPUT_BRANCH, INPUT_DISPATCH_WORKFLOWS, INPUT_UPDATE_BRANCH, INP
   --dispatch-workflows  comma or newline separated workflow file names (need `on: workflow_dispatch`) run on every updated PR branch
   --mode                refresh (default; push to the base) or guard (a check finished on a PR head; reads --event-path)
   --ignore-workflows    optional comma list of workflow names or file names whose red run does not draft a PR (red by design)
+  --protected-paths     optional comma list of path globs that are never a trivial change (default: workflows, actions, CODEOWNERS, .botvaerk, toolkit)
   --qa-gates            optional comma list of gate destinations that count as QA, e.g. validate→deliver; empty = QA gate not required
   --event-path          default $GITHUB_EVENT_PATH (guard mode)
   --update-branch       true: merge the base into the PR with update-branch and dispatch the workflows (bot commits
@@ -240,8 +241,8 @@ def guard_one(api, pr, cfg):
     if cfg["qa_gates"]:
         files = api.paged(f"/repos/{api.repo}/pulls/{pr['number']}/files")  # the check measures the diff, not the author
         names = [n for f in files for n in (f["filename"], f.get("previous_filename")) if n]  # a rename lists both paths
-        trivial = rmr.is_trivial(names, sum(f.get("additions", 0) + f.get("deletions", 0) for f in files))
-        # guard uses the built-in protected paths and 10 lines; the engine check reads the project's params
+        trivial = rmr.is_trivial(names, sum(f.get("additions", 0) + f.get("deletions", 0) for f in files),
+                                 cfg.get("protected_paths") or rmr.PROTECTED)
     problems += rmr.problems(False, mergeable, pr_comments(api, pr) if cfg["qa_gates"] else [], cfg["qa_gates"], trivial)
     if not problems:
         if mergeable is True and not api.dry_run:
@@ -299,6 +300,7 @@ def main(argv=None):
     ap.add_argument("--max-prs", default=env("INPUT_MAX_PRS") or str(DEFAULT_MAX))
     ap.add_argument("--mode", default=env("INPUT_MODE") or "refresh", choices=("refresh", "guard"))
     ap.add_argument("--ignore-workflows", default=env("INPUT_IGNORE_WORKFLOWS", ""))
+    ap.add_argument("--protected-paths", default=env("INPUT_PROTECTED_PATHS", ""))
     ap.add_argument("--qa-gates", default=env("INPUT_QA_GATES", ""))
     ap.add_argument("--event-path", default=env("GITHUB_EVENT_PATH", ""))
     ap.add_argument("--update-branch", default=env("INPUT_UPDATE_BRANCH", ""))
@@ -317,7 +319,8 @@ def main(argv=None):
         return 2
     cfg = {"dispatch_workflows": mb.split_list(a.dispatch_workflows), "max_prs": max_prs,
            "update_branch": a.update_branch.strip().lower() in ("true", "1", "yes"),
-           "qa_gates": mb.split_list(a.qa_gates), "ignore_workflows": mb.split_list(a.ignore_workflows)}
+           "qa_gates": mb.split_list(a.qa_gates), "ignore_workflows": mb.split_list(a.ignore_workflows),
+           "protected_paths": mb.split_list(a.protected_paths)}
     try:
         api = mb.Api(token, repo, a.dry_run)
         if a.mode == "guard":
