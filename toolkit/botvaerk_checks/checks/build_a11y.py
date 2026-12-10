@@ -15,6 +15,7 @@ BAD = {"serious", "critical"}
 class A11y:
     id = "build.a11y"
     stage = "build"
+    owner = "ux"
     events = frozenset({"pr", "local"})
     requires = frozenset({"changed_files"})
 

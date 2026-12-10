@@ -9,7 +9,7 @@ import pkgutil
 import sys
 
 from . import checks as checks_pkg
-from . import report, waivers
+from . import report, roles, waivers
 from .config import KEYS, Config, ConfigError, Profile
 from .api import Result, Status
 from .context import load as load_context
@@ -51,6 +51,9 @@ def discover(project_dir=".botvaerk/checks"):
         for c in getattr(mod, "CHECKS", []):
             if is_project and not c.id.startswith("project."):
                 raise RunnerError(f"project check id '{c.id}' must start with 'project.'")
+            owner = getattr(c, "owner", None)
+            if owner not in roles.ROLE_IDS:
+                raise RunnerError(f"check '{c.id}' has owner {owner!r}; owner must be one of: {', '.join(sorted(roles.ROLE_IDS))}")
             if c.id in found:
                 raise RunnerError(f"duplicate check id '{c.id}'")
             found[c.id] = c
@@ -138,14 +141,14 @@ def main(argv=None):
         all_checks = discover(project_dir)
         if a.cmd == "list":
             for c in all_checks:
-                print(f"{c.id}\t{c.stage}\t{','.join(sorted(c.events))}")
+                print(f"{c.id}\t{c.stage}\t{c.owner}\t{','.join(sorted(c.events))}")
             return 0
         if a.cmd == "explain":
             c = next((c for c in all_checks if c.id == a.id), None)
             if not c:
                 print(f"error: unknown check '{a.id}'", file=sys.stderr)
                 return 2
-            print(f"id: {c.id}\nstage: {c.stage}\nevents: {', '.join(sorted(c.events))}\n"
+            print(f"id: {c.id}\nstage: {c.stage}\nowner: {c.owner}\nevents: {', '.join(sorted(c.events))}\n"
                   f"requires: {', '.join(sorted(c.requires))}\n\n{_doc_para(c)}")
             return 0
         ctx = load_context(a.context, fixture=a.fixture, repo=a.repo, pr=a.pr, base=a.base,
@@ -168,8 +171,9 @@ def main(argv=None):
         return 2
     finally:
         stack.close()
-    md = report.markdown(results)
-    print(report.as_json(results) if a.format == "json" else md)
+    owners = {c.id: c.owner for c in all_checks}
+    md = report.markdown(results, owners)
+    print(report.as_json(results, owners) if a.format == "json" else md)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as f:

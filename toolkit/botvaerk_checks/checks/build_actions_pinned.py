@@ -17,6 +17,7 @@ def is_workflow(path):
 class ActionsPinned:
     id = "build.actions-pinned"
     stage = "build"
+    owner = "sre"
     events = frozenset({"pr", "local"})
     requires = frozenset({"changed_files"})
 
