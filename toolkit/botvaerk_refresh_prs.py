@@ -189,8 +189,8 @@ def refresh_one(api, pr, base, cfg):
         if api.dry_run:
             return "up-to-date", []
         clear_conflict(api, pr)
-        if not cfg.get("update_branch"):
-            return "up-to-date", []
+        # heal, whatever update_branch says: the owner (or anyone) already brought the PR up to date, but a required
+        # workflow has no run at all on the head (a push by a token starts none). A dispatch is not a push to the PR.
         todo = missing_runs(api, head, all_workflows(cfg))
         if not todo:
             return "up-to-date", []

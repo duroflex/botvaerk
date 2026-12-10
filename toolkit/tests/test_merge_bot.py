@@ -702,6 +702,10 @@ class CloseIssues(unittest.TestCase):
         self.assertEqual(bot.closing_issues("Closes #5\nfixes #6, Resolves: #7 and closes #5"), [5, 6, 7])
         self.assertEqual(bot.closing_issues("Refs #9, see #10, o/r#11, Closes o/r#12, <!-- Closes #13 -->"), [])
         self.assertEqual(bot.closing_issues(None), [])
+        for body in ("```\nCloses #5\n```", "~~~\nCloses #5\n~~~", "`Closes #6`", "> Closes #7", "  > Fixes #7",
+                     "Closes\n#17", "issue-closes #19", "```\nunterminated\nCloses #5"):
+            self.assertEqual(bot.closing_issues(body), [], body)
+        self.assertEqual(bot.closing_issues("```\nx\n```\nCloses #8, `code`\n> Fixes #9"), [8])
         self.assertEqual(bot.closing_issues("unfixes #4, Closes#4"), [])
 
     def test_closes_named_issues_with_a_comment_linking_the_pr(self):
@@ -756,13 +760,41 @@ class CancelledSuperseded(unittest.TestCase):
         r["conclusion"] = "cancelled"
         return r, j
 
-    def test_cancelled_run_replaced_by_a_newer_run_waits(self):
-        # a newer dispatch run of the same workflow took over (not in scope), the PR run was cancelled
-        old = self.cancelled(1)
-        newer = run_(2, status="in_progress", event="workflow_dispatch", prs=())
-        d, r = decide(FakeApi(runs=[old, newer]))
+    ACCEPT = dict(CFG, accept_dispatch_runs=True)
+
+    def test_cancelled_run_replaced_by_a_newer_in_scope_pr_run_waits(self):
+        newer = run_(2, status="in_progress")
+        d, r = decide(FakeApi(runs=[self.cancelled(1), newer]))
         self.assertEqual(d, "wait")
-        self.assertIn("cancelled", r[0])
+
+    def test_cancelled_pr_run_replaced_by_a_dispatch_run_in_progress_waits(self):
+        newer = run_(2, status="in_progress", event="workflow_dispatch", prs=())
+        d, r = decide(FakeApi(runs=[self.cancelled(1), newer]), self.ACCEPT)
+        self.assertEqual(d, "wait")
+        self.assertIn("still", r[0])  # the dispatch run is judged
+
+    def test_cancelled_pr_run_replaced_by_a_completed_success_dispatch_run_passes(self):
+        newer = run_(2, event="workflow_dispatch", prs=())
+        self.assertEqual(decide(FakeApi(runs=[self.cancelled(1), newer]), self.ACCEPT)[0], "merge")
+
+    def test_cancelled_pr_run_replaced_by_a_failed_dispatch_run_refuses(self):
+        newer = run_(2, conclusion="failure", event="workflow_dispatch", prs=())
+        d, r = decide(FakeApi(runs=[self.cancelled(1), newer]), self.ACCEPT)
+        self.assertEqual(d, "refuse")
+        self.assertIn("failure", r[0])
+
+    def test_dispatch_run_not_accepted_cannot_replace_a_cancelled_run(self):
+        # never wait for a run the bot would not read: refuse visibly, as before
+        newer = run_(2, status="in_progress", event="workflow_dispatch", prs=())
+        self.assertEqual(decide(FakeApi(runs=[self.cancelled(1), newer]))[0], "refuse")
+
+    def test_dispatch_run_older_than_a_cancelled_pr_run_does_not_replace_it(self):
+        old = run_(1, event="workflow_dispatch", prs=())
+        self.assertEqual(decide(FakeApi(runs=[old, self.cancelled(2)]), self.ACCEPT)[0], "refuse")
+
+    def test_dispatch_run_still_never_hides_a_live_pr_run(self):
+        pr_run = run_(1, conclusion="failure")
+        self.assertEqual(decide(FakeApi(runs=[pr_run, run_(2, event="workflow_dispatch", prs=())]), self.ACCEPT)[0], "refuse")
 
     def test_cancelled_run_with_nothing_newer_still_refuses(self):
         self.assertEqual(decide(FakeApi(runs=[self.cancelled(1)]))[0], "refuse")

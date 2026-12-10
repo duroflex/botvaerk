@@ -2,6 +2,8 @@
 # The bot does not push to PR branches by default: a github-actions[bot] commit starts pull_request runs that wait for a
 # person with write access to approve them (GitHub, 2026-05-21). update_branch: true opts in to the bot merge + dispatch.
 # A caller runs it on push to main, batch/* and rc/* and pins this file's ref. Logic: toolkit/botvaerk_refresh_prs.py.
+# Without update_branch, a PR that is up to date but has no run of a listed workflow on its head (the owner's push came from
+# a token, which starts none) still gets those workflows dispatched (a dispatch is not a push to the PR branch).
 # A token push starts no workflows, so the required workflows are dispatched on each updated PR branch
 # (they need `on: workflow_dispatch`). A conflict gets the label needs:base-merge and a comment for the owning thread.
 # Ready means ready: a PR that conflicts, has a red workflow run or (with qa_gates) lacks a QA PASS gate is converted to

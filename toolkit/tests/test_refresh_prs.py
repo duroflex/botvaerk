@@ -437,13 +437,25 @@ class NotifyOwner(unittest.TestCase):
 
     def test_up_to_date_with_label_clears_it(self):
         api = FakeApi([make_pr(5, labels=["needs:base-merge"])], behind={5: 0})
+        api.old_runs["sha5"] = [{"path": ".github/workflows/repo-checks.yml"}]
         self.assertEqual(go(api, NOTIFY)[5]["decision"], "up-to-date")
         self.assertEqual([w[0] for w in api.writes], ["DELETE"])
 
-    def test_up_to_date_sends_nothing_and_heals_nothing(self):
+    def test_up_to_date_with_all_runs_present_sends_nothing(self):
         api = FakeApi([make_pr(5)], behind={5: 0})
+        api.old_runs["sha5"] = [{"path": ".github/workflows/repo-checks.yml"}]
         self.assertEqual(go(api, NOTIFY)[5]["decision"], "up-to-date")
         self.assertEqual(api.writes, [])
+
+    def test_up_to_date_but_checks_never_started_is_dispatched_without_update_branch(self):
+        # the owner brought the PR up to date (a push by a token starts no workflows): dispatch is not a push to the PR
+        api = FakeApi([make_pr(5)], behind={5: 0})
+        r = go(api, dict(NOTIFY, dispatch_workflows=[], dispatch_pr_workflows=["repo-checks.yml", "gate.yml"]))[5]
+        self.assertEqual(r["decision"], "redispatched")
+        self.assertFalse([w for w in api.writes if w[0] == "PUT"])
+        posts = [w for w in api.writes if "/dispatches" in w[1]]
+        self.assertEqual(len(posts), 2)
+        self.assertEqual(posts[0][2], {"ref": "claude/feat-5-x", "inputs": {"pr": "5"}})
 
     def test_workflow_and_script_default_to_no_bot_push(self):
         import os

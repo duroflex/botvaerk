@@ -25,7 +25,7 @@ def base_api(release=None, tag_sha=None, open_pr=None, pr_error=None):
     api.on("GET", "repos/o/r/compare/main...rc/2026-12-10", {"total_commits": 1, "commits": [
         {"sha": "b" * 40, "commit": {"message": "Batch batch/5-a into rc (#12)\n\nbody"}}]})
     api.on("GET", "repos/o/r/commits/", [{"number": 12, "merged_at": "x", "head": {"ref": "batch/5-a"}}])
-    api.on("GET", "repos/o/r/releases", [{**release, "tag_name": "rc-2026-12-10"}] if release else [])
+    api.on("GET", "repos/o/r/releases", [{"immutable": False, **release, "tag_name": "rc-2026-12-10"}] if release else [])
     api.on("GET", "repos/o/r/git/ref/tags/", {"object": {"sha": tag_sha}} if tag_sha else ApiError(404, "x"))
     api.on("POST", "repos/o/r/releases", {"id": 9, "html_url": "https://github.com/o/r/releases/tag/rc-2026-12-10"})
     api.on("PATCH", "repos/o/r/releases/", {"id": 9, "html_url": "https://github.com/o/r/releases/tag/rc-2026-12-10"})
@@ -368,6 +368,7 @@ class ImmutableApi(FakeApi):
         self.releases = [dict(r) for r in releases]
         self.next_id = 100
         self.uploaded = []   # (tag, names)
+        self.tags = set()    # tag refs that exist without a release
         self.prs = []
 
     def request(self, method, path, body=None):
@@ -396,6 +397,8 @@ class ImmutableApi(FakeApi):
                 r["immutable"] = True   # publishing makes it immutable
             return r
         if method == "GET" and path.startswith(base + "git/ref/tags/"):
+            if path.rsplit("/", 1)[1] in self.tags:
+                return {"object": {"sha": "f" * 40}}
             raise ApiError(404, "Not Found")
         if method == "GET" and path.startswith(base + "compare/"):
             return {"commits": []}
@@ -486,6 +489,57 @@ class ImmutableReleaseTest(unittest.TestCase):
         self.assertEqual(code, 0, msgs)
         self.assertEqual(len(api.releases), 3)
         self.assertFalse(api.releases[2]["draft"])
+
+    def test_a_published_release_without_the_immutable_field_is_taken(self):
+        api = ImmutableApi([{"id": 1, "tag_name": "rc-2026-12-10", "draft": False, "assets": []}])
+        for r in api.releases:
+            r.pop("immutable", None)
+        code, msgs, _ = self.run_it(api)
+        self.assertEqual(code, 0, msgs)
+        self.assertEqual(api.uploaded[0][0], "rc-2026-12-10.2")
+        self.assertEqual([c for c in api.calls if c[0] == "PATCH" and c[1].endswith("/releases/1")], [])
+
+    def test_a_published_release_that_says_it_is_mutable_is_reused(self):
+        api = ImmutableApi([{"id": 1, "tag_name": "rc-2026-12-10", "draft": False, "immutable": False, "assets": []}])
+        self.assertEqual(rp.choose_release(api, "2026-12-10")[0], "rc-2026-12-10")
+
+    def test_a_tag_left_by_a_deleted_release_is_skipped(self):
+        api = ImmutableApi()
+        api.tags = {"rc-2026-12-10", "rc-2026-12-10.2"}
+        code, msgs, _ = self.run_it(api)
+        self.assertEqual(code, 0, msgs)
+        self.assertEqual([r["tag_name"] for r in api.releases], ["rc-2026-12-10.3"])
+
+    def test_a_tag_lookup_error_is_not_guessed(self):
+        class Boom(ImmutableApi):
+            def request(self, method, path, body=None):
+                if method == "GET" and "git/ref/tags/" in path:
+                    raise ApiError(500, "boom")
+                return super().request(method, path, body)
+        with self.assertRaises(ApiError):
+            rp.choose_release(Boom(), "2026-12-10")
+
+    def test_a_failed_pr_leaves_the_release_a_draft(self):
+        api = ImmutableApi()
+        orig = api.request
+        def request(method, path, body=None):
+            if method == "POST" and path.endswith("/pulls"):
+                raise ApiError(422, "no PR")
+            return orig(method, path, body)
+        api.request = request
+        code, msgs, _ = self.run_it(api)
+        self.assertEqual(code, 1)
+        self.assertTrue(api.releases[0]["draft"])
+        self.assertTrue(any("DRAFT" in m and "PR" in m for m in msgs), msgs)
+        api.request = orig   # the next run opens the PR and publishes
+        self.assertEqual(self.run_it(api)[0], 0)
+        self.assertFalse(api.releases[0]["draft"])
+
+    def test_rc_build_has_a_concurrency_group_per_ref(self):
+        wf = open(os.path.join(os.path.dirname(__file__), "..", "..", ".github", "workflows", "rc-build.yml"), encoding="utf-8").read()
+        block = wf[wf.index("\nconcurrency:"):wf.index("\njobs:")]
+        self.assertIn("inputs.ref || github.ref", block)
+        self.assertIn("cancel-in-progress: false", block)
 
     def test_uploading_to_a_published_release_is_what_the_fake_refuses(self):
         api = ImmutableApi([{"id": 1, "tag_name": "rc-x", "draft": False, "immutable": True, "assets": []}])

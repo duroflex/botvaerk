@@ -263,15 +263,30 @@ def find_release(api, tag):
 
 
 def choose_release(api, date):
-    """(tag, release or None). The tag is rc-<date>, unless that release is already published AND immutable (GitHub then
-    refuses any change and any upload): then rc-<date>.2, rc-<date>.3, ... the first one that is not."""
-    n = 1
-    while True:
+    """(tag, release or None). The tag is rc-<date>, unless it is taken: then rc-<date>.2, rc-<date>.3, ... the first
+    one that is not. Taken = a published release that is immutable or does not say (a missing `immutable` field is
+    treated as immutable: GitHub then refuses any change and any upload), or a tag with NO release at all (left behind
+    by a deleted release; an immutable tag name can never be used again)."""
+    for n in range(1, 100):
         tag = f"rc-{date}" if n == 1 else f"rc-{date}.{n}"
         rel = find_release(api, tag)
-        if not (rel and not rel.get("draft") and rel.get("immutable")):
-            return tag, rel
-        n += 1
+        if rel:
+            if not (not rel.get("draft") and rel.get("immutable", True)):
+                return tag, rel
+        elif not tag_exists(api, tag):
+            return tag, None
+    raise ApiError(0, f"no free release tag for rc-{date} up to .99")
+
+
+def tag_exists(api, tag):
+    """True when the tag ref exists. Only a definite 404 means no; any other error propagates (never guess)."""
+    try:
+        api.get(f"repos/{{repo}}/git/ref/tags/{tag}")
+    except ApiError as e:
+        if e.status == 404:
+            return False
+        raise
+    return True
 
 
 def publish_release(api, tag, sha, title, body, rel=None):
@@ -388,7 +403,9 @@ def run(api, ref, sha, run_url, parts, results, assets, out_dir, uploader=None, 
     else:
         pr_url = pr_note
         msgs.append(f"PR: {pr_note}")
-    if upload_ok:   # publish LAST: an immutable release takes no upload after this. A failed upload leaves the draft.
+    if upload_ok and n is None:
+        problems.append(f"the rc -> main PR could not be opened, so the release {tag} is left as an unpublished DRAFT; run again to retry")
+    elif upload_ok:   # publish LAST: an immutable release takes no upload after this. A failed upload leaves the draft.
         report = render_body(date, sha, rows, commits, note, run_url, assets, pr_url=pr_url, stale=stale)
         api.request("PATCH", f"repos/{{repo}}/releases/{rel['id']}", {"body": report, "draft": False, "prerelease": True})
     else:

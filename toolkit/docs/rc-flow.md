@@ -243,7 +243,7 @@ Repositories with immutable releases refuse every upload to a release once it is
 4. Open or refresh the `rc/<date> -> main` PR (it links `releases/tag/<tag>`, which exists once published).
 5. PATCH `draft: false` (the only call after the uploads). If an upload failed, the release stays an unpublished draft, the run is red and says so; the next run finds the draft in the list and reuses it.
 
-If `rc-<date>` is already **published and immutable** (the rc branch was built again the same day), the tag `rc-<date>.2` is used, then `.3`, and so on: the first one that is a draft, missing or not immutable. The PR and the report name the tag in use.
+If `rc-<date>` is already **published and immutable** (the rc branch was built again the same day), the tag `rc-<date>.2` is used, then `.3`, and so on: the first one that is a draft, missing or explicitly not immutable. A published release whose answer has no `immutable` field counts as immutable, and so does a tag that exists without any release (left by a deleted release; such a tag can never be used again). If the `rc -> main` PR cannot be opened or refreshed, the release is NOT published (it stays a draft and the run is red); a re-run retries. `rc-build.yml` runs one build per rc ref at a time (concurrency group `botvaerk-rc-build-<repo>-<ref>`, no cancelling); a caller's own group needs a different name. The PR and the report name the tag in use.
 
 ## Merge bot: issues and cancelled runs
 
