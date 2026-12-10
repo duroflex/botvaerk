@@ -29,6 +29,7 @@ def find(comments, link):
 class OwnerApproval:
     id = "any.owner-approval"
     stage = "any"
+    owner = "flow"
     events = frozenset({"stage-move", "local"})
     requires = frozenset({"comments"})
 

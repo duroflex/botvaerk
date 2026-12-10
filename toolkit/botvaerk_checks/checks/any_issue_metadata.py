@@ -10,6 +10,7 @@ DEFAULT_TYPES = ["Feature", "Bug", "Task"]
 class IssueMetadata:
     id = "any.issue-metadata"
     stage = "any"
+    owner = "flow"
     events = frozenset({"stage-move", "weekly", "local"})
     requires = frozenset({"issue"})
 
