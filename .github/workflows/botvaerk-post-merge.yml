@@ -1,0 +1,46 @@
+# What runs after the merge bot merged a PR (toolkit/docs/rc-flow.md, "post-merge router"). The bot supports ONE
+# post_merge_workflow and dispatches it on the base branch (a merge by GITHUB_TOKEN triggers nothing by itself),
+# so this small router decides by branch:
+#   batch/*  -> nothing to run: the PR checks ran on the PR before it merged (a repo with a reusable PR-check workflow
+#               would call it here on the batch head)
+#   rc/*     -> the rc workflow (botvaerk-rc.yml), which builds, reports and publishes the pre-release
+# Limit: this file must exist on the target branch, so batches cut before it landed get a warning from the bot.
+name: post merge
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Branch to check, batch/<issue>-<topic> or rc/<date> (empty = the branch this run was dispatched on)"
+        type: string
+        default: ""
+
+concurrency:
+  group: post-merge-${{ inputs.target || github.ref_name }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  route:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write   # dispatch the rc workflow
+    steps:
+      - name: Batch or rc?
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET: ${{ inputs.target || github.ref_name }}
+        run: |
+          batch_re='^batch/[0-9]+-[A-Za-z0-9._-]+$'
+          rc_re='^rc/([0-9]{4}-[0-9]{2}-[0-9]{2})$'
+          if [[ "$TARGET" =~ $batch_re ]]; then
+            echo "batch branch $TARGET: its PR checks ran before the merge, nothing more to run"
+          elif [[ "$TARGET" =~ $rc_re ]] && [ "$(date -u -d "${BASH_REMATCH[1]}" +%F 2>/dev/null)" = "${BASH_REMATCH[1]}" ]; then
+            gh workflow run botvaerk-rc.yml --ref "$TARGET" -f ref="$TARGET"
+          else
+            echo "::error::'$TARGET' is neither batch/<issue>-<topic> nor rc/<real date>"; exit 1
+          fi
