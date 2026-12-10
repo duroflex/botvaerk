@@ -1,0 +1,9 @@
+{
+  "id": "any.gate-comment",
+  "stage": "any",
+  "kind": "D",
+  "check": "any.gate-comment",
+  "stamp": null,
+  "planned": false,
+  "step": "Gate comment format, verdict, checked-by differs from author, owner yes linked on owner gates"
+}

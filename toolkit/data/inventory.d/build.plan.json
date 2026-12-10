@@ -1,0 +1,9 @@
+{
+  "id": "build.plan",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.plan",
+  "stamp": null,
+  "planned": false,
+  "step": "Build plan comment with Built by: before the PR"
+}

@@ -1,0 +1,9 @@
+{
+  "check": "build.no-file-overlap",
+  "id": "build.no-file-overlap",
+  "kind": "D",
+  "planned": false,
+  "stage": "build",
+  "stamp": null,
+  "step": "No two open PRs change the same file (WARN): one PR per coherent change"
+}

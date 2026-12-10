@@ -1,0 +1,9 @@
+{
+  "id": "any.outcome-link",
+  "stage": "any",
+  "kind": "D",
+  "check": "any.outcome-link",
+  "stamp": null,
+  "planned": false,
+  "step": "Issue in an outcome is a sub-issue of its outcome"
+}

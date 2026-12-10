@@ -1,0 +1,9 @@
+{
+  "id": "validate.qa-report",
+  "stage": "validate",
+  "kind": "D",
+  "check": "validate.qa-report",
+  "stamp": null,
+  "planned": false,
+  "step": "QA report: verdict and evidence per AC, QA by differs from Built by"
+}

@@ -1,0 +1,9 @@
+{
+  "id": "build.pr-attribution",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.pr-attribution",
+  "stamp": null,
+  "planned": false,
+  "step": "PR attribution lines first"
+}

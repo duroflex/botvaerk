@@ -23,6 +23,7 @@ class LocalContext:
         self.check_runs = []
         self.workflow_runs = []
         self.label_events = []
+        self.open_pr_files = {}  # needs GitHub
 
     def _git(self, *args):
         p = subprocess.run(["git", *args], cwd=self.cwd, capture_output=True, text=True)
@@ -36,7 +37,7 @@ class LocalContext:
 
     @functools.cached_property
     def _numstat(self):
-        rows = [l.split("\t", 2) for l in self._git("diff", "--numstat", self._merge_base, "HEAD").splitlines()]
+        rows = [l.split("\t", 2) for l in self._git("diff", "--numstat", "--no-renames", self._merge_base, "HEAD").splitlines()]
         return [(0 if a == "-" else int(a), 0 if d == "-" else int(d), p) for a, d, p in rows]
 
     @functools.cached_property

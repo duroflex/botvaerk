@@ -1,0 +1,9 @@
+{
+  "id": "build.rule-change-notice",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.rule-change-notice",
+  "stamp": null,
+  "planned": false,
+  "step": "PR that changes rules (.botvaerk/checks, config.json, profile.md) is flagged; it is judged by the base rules"
+}

@@ -116,7 +116,7 @@ class AliasAndLocalTest(unittest.TestCase):
         write(os.path.join(trusted, ".botvaerk/config.json"), json.dumps(CFG))
         write(os.path.join(head, ".botvaerk/config.json"), "{}")
         data = pr("claude/feat-1-x", body="Closes #1")
-        data["pr"].update(base_ref="batch/1", user="duroflex")
+        data["pr"].update(base_ref="batch/1", user="duroflex", draft=True)  # a draft is skipped by build.ready-means-ready
         fx = fixture_file(d, data)
         rc, out, err = cli3("run", "--event", "pr", "--fixture", fx, "--format", "json",
                             "--trusted-root", trusted, "--data-root", head)

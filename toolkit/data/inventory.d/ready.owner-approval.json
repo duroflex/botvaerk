@@ -1,0 +1,9 @@
+{
+  "id": "ready.owner-approval",
+  "stage": "ready",
+  "kind": "D",
+  "check": "any.owner-approval",
+  "stamp": null,
+  "planned": false,
+  "step": "Owner approved spec (any.owner-approval on Ready to Build gate)"
+}

@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import tempfile
@@ -36,35 +37,36 @@ class InventoryTest(unittest.TestCase):
             self.assertRegex(s["id"], ID_RE)
             self.assertEqual(s["id"].split(".")[0], s["stage"], s["id"])
 
-    def test_rows_sorted_by_id(self):
+    def test_one_file_per_row(self):
+        names = sorted(os.listdir(inventory.DEFAULT_PATH))
+        self.assertEqual(sorted(names), sorted(s["id"] + ".json" for s in self.steps))
+        self.assertFalse(os.path.exists(os.path.join(inventory.DEFAULT_PATH, "..", "inventory.jsonl")))
+        for n in names:
+            with open(os.path.join(inventory.DEFAULT_PATH, n), encoding="utf-8") as f:
+                self.assertNotIn("schema", json.load(f), n)
+
+    def test_load_returns_rows_sorted_by_id(self):
         ids = [s["id"] for s in self.steps]
         self.assertEqual(ids, sorted(ids))
 
-    def test_file_format(self):
-        with open(inventory.DEFAULT_PATH, encoding="utf-8") as f:
-            lines = f.read().splitlines()
-        self.assertEqual(lines[0], '{"schema":"botvaerk-inventory/1"}')
-        self.assertEqual(len(lines), len(self.steps) + 1)
-        for line in lines[1:]:
-            self.assertFalse(line.endswith(","), line)
-
-    def test_load_rejects_bad_files(self):
-        head = '{"schema":"botvaerk-inventory/1"}\n'
-        row = '{"id": "%s"}\n'
+    def test_load_rejects_bad_dirs(self):
+        row = '{"id": "a.x"}'
         cases = {
-            "bad schema": '{"schema":"x"}\n',
-            "unsorted": head + row % "b.x" + row % "a.x",
-            "duplicate": head + row % "a.x" + row % "a.x",
-            "trailing comma": head + '{"id": "a.x"},\n',
-            "not object": head + "[1]\n",
+            "id/name mismatch": {"b.x.json": row},
+            "not json": {"a.x.json": "{nope"},
+            "not object": {"a.x.json": "[1]"},
+            "no id": {"a.x.json": "{}"},
+            "stray file": {"a.x.json": row, "notes.txt": "x"},
         }
-        for name, text in cases.items():
+        for name, files in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as d:
-                p = os.path.join(d, "i.jsonl")
-                with open(p, "w", encoding="utf-8") as f:
-                    f.write(text)
+                for fn, text in files.items():
+                    with open(os.path.join(d, fn), "w", encoding="utf-8") as f:
+                        f.write(text)
                 with self.assertRaises(inventory.InventoryError):
-                    inventory.load(p)
+                    inventory.load(d)
+        with self.assertRaises(inventory.InventoryError):
+            inventory.load("/nonexistent/inventory.d")
 
     def test_kind_rules(self):
         for s in self.steps:

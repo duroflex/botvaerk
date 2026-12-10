@@ -1,0 +1,9 @@
+{
+  "id": "build.pr-title",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.pr-title",
+  "stamp": null,
+  "planned": false,
+  "step": "PR title <type>: ..."
+}

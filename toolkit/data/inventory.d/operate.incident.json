@@ -1,0 +1,9 @@
+{
+  "id": "operate.incident",
+  "stage": "operate",
+  "kind": "D",
+  "check": "operate.incident",
+  "stamp": null,
+  "planned": false,
+  "step": "Incident report fields, regression test link, source:operate follow-ups"
+}

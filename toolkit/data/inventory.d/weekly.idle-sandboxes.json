@@ -1,0 +1,9 @@
+{
+  "id": "weekly.idle-sandboxes",
+  "stage": "weekly",
+  "kind": "D",
+  "check": "weekly.idle-sandboxes",
+  "stamp": null,
+  "planned": true,
+  "step": "Idle sandbox PRs"
+}
