@@ -1,5 +1,5 @@
 # Reusable merge bot. Callers trigger it on workflow_run (completed) and pull_request (labeled) and pin this file's ref.
-# Decision logic: toolkit/botvaerk_merge_bot.py (squash merge of a PR labelled merge:ready when all checks hold).
+# Decision logic: toolkit/botvaerk_merge_bot.py (merge of a PR labelled merge:ready when all checks hold; squash by default, per-rule via merge_methods).
 # No cron: event-driven only.
 name: merge bot
 
@@ -21,6 +21,11 @@ on:
         default: ""
       post_merge_workflow:
         description: Workflow file name dispatched on the base branch after a merge (a token merge triggers nothing itself).
+        type: string
+        required: false
+        default: ""
+      merge_methods:
+        description: 'Optional JSON list of {"base": "<glob>", "head": "<glob>", "method": "squash|merge"}. First rule matching the PR base and head ref wins; no match or empty means squash. Rebase is not allowed.'
         type: string
         required: false
         default: ""
@@ -63,4 +68,5 @@ jobs:
           INPUT_REQUIRED_CHECKS: ${{ inputs.required_checks }}
           INPUT_PROTECTED_PATHS: ${{ inputs.protected_paths }}
           INPUT_POST_MERGE_WORKFLOW: ${{ inputs.post_merge_workflow }}
+          INPUT_MERGE_METHODS: ${{ inputs.merge_methods }}
         run: python3 .botvaerk-toolkit/toolkit/botvaerk_merge_bot.py

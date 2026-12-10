@@ -492,5 +492,95 @@ class Writes(unittest.TestCase):
         self.assertEqual(bot.split_list("a, b\nc,,"), ["a", "b", "c"])
 
 
+class MergeMethods(unittest.TestCase):
+    RULE = {"base": "batch/*", "head": "main", "method": "merge"}
+
+    def test_pick_matches_base_and_head(self):
+        self.assertEqual(bot.pick_merge_method([self.RULE], "batch/x", "main"), "merge")
+
+    def test_pick_default_squash_without_rules(self):
+        self.assertEqual(bot.pick_merge_method([], "batch/x", "main"), "squash")
+
+    def test_pick_non_matching_is_squash(self):
+        self.assertEqual(bot.pick_merge_method([self.RULE], "batch/x", "feat"), "squash")
+        self.assertEqual(bot.pick_merge_method([self.RULE], "other", "main"), "squash")
+
+    def test_pick_first_rule_wins(self):
+        rules = [{"base": "batch/*", "head": "*", "method": "squash"}, self.RULE]
+        self.assertEqual(bot.pick_merge_method(rules, "batch/x", "main"), "squash")
+        self.assertEqual(bot.pick_merge_method(list(reversed(rules)), "batch/x", "main"), "merge")
+
+    def test_parse_valid_and_empty(self):
+        self.assertEqual(bot.parse_merge_methods(json.dumps([self.RULE])), [self.RULE])
+        self.assertEqual(bot.parse_merge_methods(""), [])
+        self.assertEqual(bot.parse_merge_methods(None), [])
+        self.assertEqual(bot.parse_merge_methods("  \n"), [])
+
+    BAD = ["not json", "{}", '"merge"', "[1]", '["x"]',
+           '[{"base":"a","head":"b"}]', '[{"base":"a","method":"merge"}]', '[{"head":"a","method":"merge"}]',
+           '[{"base":1,"head":"b","method":"merge"}]', '[{"base":"a","head":"b","method":null}]',
+           '[{"base":"a","head":"b","method":"rebase"}]', '[{"base":"a","head":"b","method":"Squash"}]',
+           '[{"base":"a","head":"b","method":"fast-forward"}]']
+
+    def test_parse_refuses_bad_input(self):
+        for v in self.BAD:
+            with self.subTest(v=v), self.assertRaises(ValueError):
+                bot.parse_merge_methods(v)
+
+    def test_main_exits_2_before_api(self):
+        import os, tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump({"pull_request": {"number": 7}}, f)
+        self.addCleanup(os.unlink, f.name)
+        env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO}
+        for v in self.BAD:
+            with self.subTest(v=v), mock.patch.dict(os.environ, env), \
+                    mock.patch.object(bot, "Api", side_effect=AssertionError("API touched")), \
+                    mock.patch.object(bot, "run", side_effect=AssertionError("run called")):
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    self.assertEqual(bot.main(["--event-path", f.name, "--merge-methods", v]), 2)
+                self.assertIn("merge_methods", err.getvalue())
+        with mock.patch.dict(os.environ, dict(env, INPUT_MERGE_METHODS='[{"base":"a","head":"b","method":"rebase"}]')), \
+                redirect_stderr(io.StringIO()):
+            self.assertEqual(bot.main(["--event-path", f.name]), 2)
+
+    def test_main_passes_parsed_rules_to_cfg(self):
+        import os, tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump({"pull_request": {"number": 7}}, f)
+        self.addCleanup(os.unlink, f.name)
+        seen = []
+        env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO, "INPUT_MERGE_METHODS": json.dumps([self.RULE])}
+        with mock.patch.dict(os.environ, env), mock.patch.object(bot, "run", lambda a, e, c, d: seen.append(c) or []):
+            bot.main(["--event-path", f.name])
+            bot.main(["--event-path", f.name, "--merge-methods", ""])
+        self.assertEqual([c["merge_methods"] for c in seen], [[self.RULE], []])
+
+    def put_body(self, rules, head="main", base="batch/x"):
+        pr = make_pr(base={"ref": base, "repo": {"full_name": REPO}},
+                     head={"sha": "abc", "ref": head, "repo": {"full_name": REPO}})
+        api = FakeApi(pr=pr)
+        res = bot.run(api, {"pull_request": {"number": 7}}, dict(CFG, merge_methods=rules), False)
+        self.assertEqual(res[0]["decision"], "merge")
+        method, path, body = api.writes[0]
+        self.assertEqual((method, path), ("PUT", f"/repos/{REPO}/pulls/7/merge"))
+        return body
+
+    def test_put_body_uses_matching_rule(self):
+        self.assertEqual(self.put_body([self.RULE]), {"merge_method": "merge", "sha": "abc"})
+
+    def test_put_body_squash_when_no_match_or_no_rules(self):
+        self.assertEqual(self.put_body([self.RULE], head="feat"), {"merge_method": "squash", "sha": "abc"})
+        self.assertEqual(self.put_body([]), {"merge_method": "squash", "sha": "abc"})
+
+    def test_method_uses_fresh_head_ref(self):
+        api = FakeApi()  # event PR head ref "feat"
+        api.fresh = make_pr(head={"sha": "abc", "ref": "main", "repo": {"full_name": REPO}})
+        api.pr_gets = 1
+        bot.run(api, {"pull_request": {"number": 7}}, dict(CFG, merge_methods=[self.RULE]), False)
+        self.assertEqual(api.writes[0][2]["merge_method"], "merge")
+
+
 if __name__ == "__main__":
     unittest.main()
