@@ -14,7 +14,7 @@ Read `.botvaerk/profile.md` first; it overrides defaults here (test commands, CI
 | **Integration** | Two or more real parts work together (code and database, service and queue, API and client). | every PR, in CI | Developer |
 | **End to end (e2e)** | The whole system does what a user needs, in the test environment, against an acceptance criterion. | in Build as scripts, in Validate by QA | QA |
 
-Every acceptance criterion must be measurable by a program: a test, or a metric with a threshold and a pass or fail. Each is proven by evidence from a real run (pasted output, metric value, log), never by assertion or reading the code. Express UX or subjective points as a measurable proxy (task completes in N steps, a11y check passes), or keep the human-judgment part as a note outside the criteria.
+Every acceptance criterion must be measurable by a program: a test, or a metric with a threshold and a pass or fail. Each is proven by evidence from a real run (pasted output, metric value, log), never by assertion or reading the code. Express UX or subjective points as a measurable proxy (task completes in N steps, a11y check passes). **UX and tone are the one exception:** such a criterion passes Ready when it names a **written rubric** (the criteria, each answerable yes or no, in the Spec or the design system) and states that a reviewer other than the author checks it against the rubric and records the verdict per rubric line; a rubric check is still evidence, not a feeling. Anything else subjective is a note outside the criteria.
 
 A threshold or target the owner set is used exactly as stated in tests and metrics. Changing it (even by a few points to make a run pass) goes back to the owner, who decides.
 
@@ -56,7 +56,7 @@ Integration level: for every endpoint, query and tool that takes an ID or return
 QA runs in a **separate agent or thread** from the one that wrote the code, and on **a different model where the project has more than one**. Whoever wrote the code shares its blind spots. See the `qa` skill. The `stage-gates` script fails a PR without a test plan that names a level per criterion, without evidence, or without an independent QA report. The `test-report` script prints tests per level (the CI job to level map is the profile's "Test jobs in CI map": a fenced json block such as `{"unit": ["checks"], "integration": [], "e2e": []}`) and QA status per merged PR. When CI runs on `pull_request` only (the merge commit has no check runs) or the checks run inside the release workflow, pass `--run-id N` so the report reads that run's jobs (`checks / checks` matches a mapped `checks`); without it a head commit with no check runs is listed under Gaps.
 
 ## Exit checks
-- [ ] Each acceptance criterion is program-measurable (test or metric with threshold), proven by pasted real run output
+- [ ] Each acceptance criterion is program-measurable (test or metric with threshold), proven by pasted real run output; a UX or tone criterion is checked by a reviewer against its written rubric, verdict per line
 - [ ] Test plan names a level and data per acceptance criterion
 - [ ] Tests at each level named in the plan pass in CI
 - [ ] Bug fix has a test that failed first

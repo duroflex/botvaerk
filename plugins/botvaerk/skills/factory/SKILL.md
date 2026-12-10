@@ -77,7 +77,7 @@ New → Ready → Build → Validate → Deliver → Operate
 - **In:** an issue with a chosen solution.
 - **Does:** `spec` and `ux` skills, plus `architect` and `compliance` for the questions they own.
 - **Hand-over:** Spec.
-- **Exit checklist (Definition of Ready):** user story; acceptance criteria that a program can measure (each names its test or metric and threshold; one that cannot, or cannot be proven by real run evidence, fails Ready; subjective points become a measurable proxy or a non-criterion note); out of scope; non-functional needs (security, privacy, compliance, ops and SLO); test plan that names the level per criterion (`testing` skill); UX notes; design sketch if needed; ADR link for any new tech; small enough for one PR.
+- **Exit checklist (Definition of Ready):** user story; acceptance criteria that a program can measure (each names its test or metric and threshold; one that cannot, or cannot be proven by real run evidence, fails Ready; subjective points become a measurable proxy or a non-criterion note, except UX and tone, which pass with a written rubric that a reviewer other than the author checks); out of scope; non-functional needs (security, privacy, compliance, ops and SLO); test plan that names the level per criterion (`testing` skill); UX notes; design sketch if needed; ADR link for any new tech; small enough for one PR.
 - **Gate:** the owner approves the spec.
 
 ### 3. Build: make it, and prove it meets the bar

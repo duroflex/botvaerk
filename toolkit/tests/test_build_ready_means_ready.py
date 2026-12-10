@@ -49,6 +49,24 @@ class ReadyMeansReadyTest(unittest.TestCase):
         self.assertEqual(run({"draft": False, "mergeable": True}, [], {"qa_gates": []}).status, Status.PASS)
         self.assertEqual(run({"draft": False, "mergeable": True}, [OTHER], {"qa_gates": ["build→validate"]}).status, Status.PASS)
 
+    def test_trivial_self_check_counts_only_for_a_measured_trivial_diff(self):
+        mark = {"created_at": "2026-01-01T00:00:03Z", "body": "QA: self-check (trivial)"}
+        tiny = {"draft": False, "mergeable": True, "additions": 6, "deletions": 3}
+        def go(pr, files):
+            cfg = {"params": {"build.ready-means-ready": {"qa_gates": ["validate→deliver"]}}}
+            return ReadyMeansReady().run(FixtureContext({"pr": pr, "comments": [mark], "changed_files": files, "config": cfg}))
+        self.assertEqual(go(tiny, ["README.md"]).status, Status.PASS)
+        self.assertEqual(go(dict(tiny, additions=11, deletions=0), ["README.md"]).status, Status.FAIL)  # 11 lines
+        self.assertEqual(go(tiny, ["a.md", "b.md"]).status, Status.FAIL)  # 2 files
+        self.assertEqual(go(tiny, ["toolkit/x.py"]).status, Status.FAIL)  # protected path
+        self.assertEqual(go(tiny, []).status, Status.FAIL)
+        self.assertEqual(go({"draft": False, "mergeable": True}, ["README.md"]).status, Status.FAIL)  # size unknown
+
+    def test_trivial_mark_without_measuring_does_not_count_for_a_real_change(self):
+        big = {"draft": False, "mergeable": True, "additions": 300, "deletions": 0}
+        mark = {"created_at": "2026-01-01T00:00:03Z", "body": "QA: self-check (trivial)"}
+        self.assertEqual(run(big, [mark]).status, Status.FAIL)
+
     def test_no_pr_skips(self):
         self.assertEqual(run(None).status, Status.SKIP)
 

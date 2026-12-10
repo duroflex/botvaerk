@@ -9,6 +9,8 @@ on:
   workflow_run:  # a check finished on a PR head: a PR that went red by itself goes back to draft
     workflows: ["repo checks", "changelog fragments"]
     types: [completed]
+  pull_request_target:  # a PR marked ready again (or pushed) is judged at once; nothing from the PR is checked out
+    types: [ready_for_review, synchronize]
   workflow_dispatch:
 
 permissions: {}

@@ -50,8 +50,8 @@ jobs:
     name: refresh open prs
     # Only the newest push to a branch matters: an older run is cancelled.
     concurrency:
-      group: refresh-open-prs-${{ github.repository }}-${{ github.event.workflow_run.head_sha || github.ref }}
-      cancel-in-progress: ${{ github.event_name != 'workflow_run' }}
+      group: refresh-open-prs-${{ github.repository }}-${{ github.event.workflow_run.head_sha || github.event.pull_request.head.sha || github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -68,7 +68,7 @@ jobs:
       - name: Update open PRs and dispatch checks
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          INPUT_MODE: ${{ github.event_name == 'workflow_run' && 'guard' || 'refresh' }}
+          INPUT_MODE: ${{ (github.event_name == 'workflow_run' || github.event_name == 'pull_request_target') && 'guard' || 'refresh' }}
           INPUT_IGNORE_WORKFLOWS: ${{ inputs.ignore_workflows }}
           INPUT_QA_GATES: ${{ inputs.qa_gates }}
           INPUT_BRANCH: ${{ github.ref_name }}

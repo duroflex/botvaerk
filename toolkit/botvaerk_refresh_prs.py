@@ -31,7 +31,7 @@ Per open PR whose base (the update-branch steps below are the opt-in mode) is th
 Ready means ready: a PR that conflicts is converted to draft with a reason comment (GraphQL convertPullRequestToDraft,
 works with GITHUB_TOKEN), and so is a non-draft PR on which a workflow run is red, that conflicts, or (with qa_gates) that
 has no QA PASS gate. A draft PR is never touched again; its owner merges the base, fixes it and marks it ready.
-Guard mode (--event-path of a workflow_run or check_suite event, or INPUT_MODE=guard) judges the PRs whose head is the
+Guard mode (--event-path of a workflow_run, check_suite or pull_request(_target) event, or INPUT_MODE=guard) judges the PRs whose head is the
 event's head_sha, so a PR that goes red by itself is caught too.
 Output: one JSON object per PR: {"pr", "decision", "reasons": [...]}. Exit 1 only if an API call failed for some PR.
 """
@@ -126,10 +126,10 @@ def clear_conflict(api, pr):
 def pr_mergeable(api, n, cfg):
     """GitHub's mergeable flag; None while it is computed, so ask a few times."""
     mergeable = api.get(f"/repos/{api.repo}/pulls/{n}").get("mergeable")
-    for _ in range(3):
+    for _ in range(6):
         if mergeable is not None:
             break
-        cfg.get("sleep", time.sleep)(2)
+        cfg.get("sleep", time.sleep)(5)
         mergeable = api.get(f"/repos/{api.repo}/pulls/{n}").get("mergeable")
     return mergeable
 
@@ -234,16 +234,16 @@ def guard_one(api, pr, cfg):
     ok, why = eligible(pr, api.repo)
     if not ok:
         return "skip", [why]
-    full = api.get(f"/repos/{api.repo}/pulls/{pr['number']}")
-    mergeable = full.get("mergeable")
-    for _ in range(3):
-        if mergeable is not None:
-            break
-        cfg.get("sleep", time.sleep)(2)
-        mergeable = api.get(f"/repos/{api.repo}/pulls/{pr['number']}").get("mergeable")
+    mergeable = pr_mergeable(api, pr['number'], cfg)
     problems = red_runs(api, pr, cfg)
-    problems += rmr.problems(False, mergeable, pr_comments(api, pr) if cfg["qa_gates"] else [], cfg["qa_gates"])
+    trivial = False
+    if cfg["qa_gates"]:
+        files = api.paged(f"/repos/{api.repo}/pulls/{pr['number']}/files")  # the check measures the diff, not the author
+        trivial = rmr.is_trivial([f["filename"] for f in files], sum(f.get("additions", 0) + f.get("deletions", 0) for f in files))
+    problems += rmr.problems(False, mergeable, pr_comments(api, pr) if cfg["qa_gates"] else [], cfg["qa_gates"], trivial)
     if not problems:
+        if mergeable is True and not api.dry_run:
+            clear_conflict(api, pr)  # ready again and conflict-free: the label has done its job
         return "ok", []
     if not api.dry_run:
         to_draft(api, pr, problems)
@@ -251,7 +251,8 @@ def guard_one(api, pr, cfg):
 
 
 def guard(api, event, cfg):
-    sha = ((event.get("workflow_run") or event.get("check_suite") or {}).get("head_sha")) or ""
+    sha = ((event.get("workflow_run") or event.get("check_suite") or {}).get("head_sha")
+           or ((event.get("pull_request") or {}).get("head") or {}).get("sha") or "")
     if not sha:
         return [{"pr": None, "decision": "skip", "reasons": ["event carries no head_sha"]}]
     results = []

@@ -32,6 +32,8 @@ class FakeApi:
     def paged(self, path, key=None):
         if "/issues/" in path and path.endswith("/comments"):
             return self.comments.get(int(path.split("/issues/")[1].split("/")[0]), [])
+        if path.endswith("/files"):
+            return getattr(self, "files", [{"filename": "a.py", "additions": 50, "deletions": 0}])
         if "/actions/runs?head_sha=" in path:
             sha = rf.urllib.parse.unquote(path.split("head_sha=")[1])
             return [{"path": f".github/workflows/{r['workflow']}"} for r in self.runs if r["sha"] == sha] + self.old_runs.get(sha, [])
@@ -77,10 +79,10 @@ class FakeApi:
                               "conclusion": self.judge(self.prs[n]) if self.judge else "success"})
         if path == "/graphql":
             n = int(body["variables"]["id"][3:])
-            self.prs[n]["draft"] = True
-            self.drafted.append(n)
             if self.graphql_error:
                 return {"errors": [{"message": "Resource not accessible by integration"}]}
+            self.prs[n]["draft"] = True
+            self.drafted.append(n)
             return {"data": {"convertPullRequestToDraft": {"pullRequest": {"isDraft": True}}}}
         if method == "DELETE":
             n = int(path.split("/issues/")[1].split("/")[0])
@@ -283,6 +285,18 @@ class Guard(unittest.TestCase):
         self.assertEqual(self.judge(self.api([wrun(1)]), qa=["validate\u2192deliver"])["decision"], "drafted")
         self.assertEqual(self.judge(self.api([wrun(1)], comments=[QA_PASS, QA_FAIL]), qa=["validate\u2192deliver"])["decision"], "drafted")
 
+    def test_trivial_self_check_is_measured_by_the_guard(self):
+        mark = {"body": "QA: self-check (trivial)"}
+        gates = ["validate\u2192deliver"]
+        api = self.api([wrun(1)], comments=[mark])
+        api.files = [{"filename": "README.md", "additions": 2, "deletions": 1}]
+        self.assertEqual(self.judge(api, qa=gates)["decision"], "ok")
+        api = self.api([wrun(1)], comments=[mark])  # default fixture diff is 50 lines: not trivial
+        self.assertEqual(self.judge(api, qa=gates)["decision"], "drafted")
+        api = self.api([wrun(1)], comments=[mark])
+        api.files = [{"filename": "toolkit/x.py", "additions": 1, "deletions": 0}]
+        self.assertEqual(self.judge(api, qa=gates)["decision"], "drafted")
+
     def test_no_qa_required_when_gates_empty(self):
         self.assertEqual(self.judge(self.api([wrun(1)]))["decision"], "ok")
 
@@ -324,6 +338,16 @@ class Guard(unittest.TestCase):
         api = self.api([wrun(1, "failure", name="merge gate")])
         r = rf.guard(api, EVENT, {"qa_gates": [], "ignore_workflows": ["merge gate"], "sleep": lambda s: None})[0]
         self.assertEqual(r["decision"], "ok")
+
+    def test_pull_request_event_uses_the_pr_head(self):  # marked ready again or pushed: judged at once
+        api = self.api([wrun(1, "failure")])
+        r = rf.guard(api, {"pull_request": {"head": {"sha": "sha5"}}}, {"qa_gates": [], "sleep": lambda s: None})[0]
+        self.assertEqual((r["decision"], api.drafted), ("drafted", [5]))
+
+    def test_ready_pr_with_label_gets_it_cleared_when_clean(self):
+        api = self.api([wrun(1)], pr=make_pr(5, labels=["needs:base-merge"]))
+        self.assertEqual(self.judge_raw(api)["decision"], "ok")
+        self.assertIn("DELETE", [w[0] for w in api.writes])
 
     def test_dry_run_drafts_nothing(self):
         api = self.api([wrun(1, "failure")])

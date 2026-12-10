@@ -144,6 +144,16 @@ class GitHubContext:
                 "files": r.get("changed_files", 0)}
 
     @functools.cached_property
+    def open_pr_files(self):
+        """{number: [paths]} for the other open PRs of this repo (at most 20, lowest numbers first)."""
+        out = {}
+        for p in sorted(self._pages(f"repos/{self.repo}/pulls?state=open"), key=lambda x: x["number"]):
+            if p["number"] == self.number or len(out) >= 20:
+                continue
+            out[p["number"]] = [f["filename"] for f in self._pages(f"repos/{self.repo}/pulls/{p['number']}/files")]
+        return out
+
+    @functools.cached_property
     def check_runs(self):
         runs = self._pages(f"repos/{self.repo}/commits/{self._head_sha}/check-runs", key="check_runs")
         return runs  # raw GitHub fields (id, name, status, conclusion, started_at, completed_at, check_suite, details_url, app)
