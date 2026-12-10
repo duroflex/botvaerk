@@ -8,7 +8,10 @@ Usage:
 a fenced json block mapping each level to CI job (check run) names:
   {"unit": ["checks"], "integration": ["db tests"], "e2e": ["playwright"]}
 Fixture keys: head_sha, check_runs, prs (list of {pr, issue, comments, pr_comments, events, repo_owner}).
-Merged PRs in the range come from squash commit subjects ending in '(#N)'.
+Merged PRs in the range are resolved per commit via repos/{repo}/commits/{sha}/pulls; when that gives
+nothing, the subject is parsed: squash '(#N)' at the end, or merge commit 'Merge pull request #N'.
+A number that is not a pull request (404, e.g. '(#N)' naming an issue) is skipped and listed under Gaps.
+Fixture may also hold 'gaps' (list of strings).
 """
 import argparse
 import json
@@ -19,6 +22,7 @@ import stage_gates as sg
 
 LEVELS = sg.LEVELS
 SQUASH = re.compile(r"\(#(\d+)\)\s*$")
+MERGE = re.compile(r"^Merge pull request #(\d+)\b")
 MAP_HEAD = re.compile(r"^\s{0,3}#{1,6}\s+Test jobs in CI map\s*$", re.I | re.M)
 
 
@@ -137,7 +141,7 @@ def pr_table(rows):
     return out, gaps
 
 
-def build_report(mapping, runs, head, rows, title=""):
+def build_report(mapping, runs, head, rows, title="", extra_gaps=()):
     lines = [f"# Test report{title}", "", f"Head commit: `{head or 'unknown'}`", "", "## Tests per level", ""]
     t, g1 = level_table(mapping, runs)
     lines += t + ["", "## Merged PRs", ""]
@@ -148,22 +152,53 @@ def build_report(mapping, runs, head, rows, title=""):
         lines.append("No merged PRs found in the range.")
         g2 = []
     lines += ["", "## Gaps", ""]
-    gaps = g1 + g2
+    gaps = g1 + g2 + list(extra_gaps)
     lines += [f"- {g}" for g in gaps] or ["None."]
     return "\n".join(lines) + "\n"
+
+
+def subject_pr_numbers(message):
+    """PR numbers named by a commit subject: squash '(#N)' or 'Merge pull request #N'."""
+    subject = (message.splitlines() or [""])[0]
+    m = SQUASH.search(subject) or MERGE.search(subject)
+    return [int(m.group(1))] if m else []
+
+
+def commit_pr_numbers(repo, commit, api):
+    """(numbers, from_subject). Prefer the commit->pulls API; fall back to the subject."""
+    try:
+        pulls = api(f"repos/{repo}/commits/{commit['sha']}/pulls")
+    except SystemExit:
+        pulls = None
+    if isinstance(pulls, list) and pulls:
+        return [p["number"] for p in pulls if p.get("merged_at") or p.get("state") == "closed"], False
+    return subject_pr_numbers(commit["commit"]["message"]), True
+
+
+def collect_prs(repo, commits, api, fetch):
+    """Return (pr contexts, gaps). A number that is not a pull request never crashes the run."""
+    prs, gaps, seen = [], [], set()
+    for c in commits:
+        nums, _ = commit_pr_numbers(repo, c, api)
+        for n in nums:
+            if n in seen:
+                continue
+            seen.add(n)
+            try:
+                prs.append(fetch(repo, n))
+            except SystemExit as e:
+                if "404" not in str(e):
+                    raise
+                gaps.append(f"#{n} referenced in a commit subject is not a pull request")
+    return prs, gaps
 
 
 def from_github(repo, ref_from, ref_to):
     cmp_ = sg.gh_api(f"repos/{repo}/compare/{ref_from}...{ref_to}")
     head = sg.gh_api(f"repos/{repo}/commits/{ref_to}")["sha"]
     runs = sg.gh_list(f"repos/{repo}/commits/{head}/check-runs", "check_runs")
-    prs, seen = [], set()
-    for c in cmp_.get("commits", []):
-        m = SQUASH.search(c["commit"]["message"].splitlines()[0])
-        if m and int(m.group(1)) not in seen:
-            seen.add(int(m.group(1)))
-            prs.append(sg.fetch_pr_context(repo, int(m.group(1))))
-    return head, runs, prs
+    prs, gaps = collect_prs(repo, cmp_.get("commits", []), sg.gh_api, sg.fetch_pr_context)
+    return head, runs, prs, gaps
 
 
 def main(argv=None):
@@ -178,13 +213,13 @@ def main(argv=None):
     if a.fixture:
         with open(a.fixture) as f:
             fx = json.load(f)
-        head, runs, prs = fx.get("head_sha"), fx.get("check_runs", []), fx.get("prs", [])
+        head, runs, prs, gaps = fx.get("head_sha"), fx.get("check_runs", []), fx.get("prs", []), fx.get("gaps", [])
     elif a.repo and a.ref_from and a.ref_to:
-        head, runs, prs = from_github(a.repo, a.ref_from, a.ref_to)
+        head, runs, prs, gaps = from_github(a.repo, a.ref_from, a.ref_to)
     else:
         ap.error("give --repo, --from and --to, or --fixture")
     title = f" {a.ref_from}..{a.ref_to}" if a.ref_from and a.ref_to else ""
-    print(build_report(mapping, runs, head, [pr_row(i) for i in prs], title), end="")
+    print(build_report(mapping, runs, head, [pr_row(i) for i in prs], title, gaps), end="")
     return 0
 
 

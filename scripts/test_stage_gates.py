@@ -158,6 +158,46 @@ class TestReport(unittest.TestCase):
                 f.write('# P\n## Test jobs in CI map\ntext\n```json\n{"unit": ["checks"]}\n```\n## Next\n```json\n{"x": 1}\n```\n')
             self.assertEqual(tr.load_map(p), {"unit": ["checks"]})
 
+    @staticmethod
+    def _commit(sha, subject):
+        return {"sha": sha, "commit": {"message": subject + "\n\nbody"}}
+
+    def test_subject_parsing_squash_and_merge(self):
+        self.assertEqual(tr.subject_pr_numbers("Add thing (#12)"), [12])
+        self.assertEqual(tr.subject_pr_numbers("Merge pull request #205 from o/claude/x\n\nbody"), [205])
+        self.assertEqual(tr.subject_pr_numbers("plain commit"), [])
+
+    def test_collect_prs_merge_commits_not_a_pr_and_api(self):
+        commits = [self._commit("a", "Merge pull request #205 from o/b"),
+                   self._commit("b", "Fix (#186)"),
+                   self._commit("c", "Squash (#7)"),
+                   self._commit("d", "branch commit of 205"),
+                   self._commit("e", "no ref")]
+
+        def api(path):
+            if path.endswith("/commits/c/pulls"):
+                return [{"number": 7, "merged_at": "2026-01-01"}]
+            if path.endswith("/commits/d/pulls"):
+                return [{"number": 205, "merged_at": "2026-01-01"}]
+            raise SystemExit(f"gh api {path} failed: 404")
+
+        def fetch(repo, n):
+            if n == 186:
+                raise SystemExit(f"gh api repos/{repo}/pulls/{n} failed: HTTP 404")
+            return {"fetched": n}
+
+        prs, gaps = tr.collect_prs("o/r", commits, api, fetch)
+        self.assertEqual(sorted(p["fetched"] for p in prs), [7, 205])
+        self.assertEqual(gaps, ["#186 referenced in a commit subject is not a pull request"])
+        out = tr.build_report(self.MAP, self.RUNS, "abc", [], "", gaps)
+        self.assertIn("- #186 referenced in a commit subject is not a pull request", out)
+
+    def test_collect_prs_other_errors_still_raise(self):
+        def fetch(repo, n):
+            raise SystemExit("gh api failed: 500")
+        with self.assertRaises(SystemExit):
+            tr.collect_prs("o/r", [self._commit("a", "x (#1)")], lambda p: [], fetch)
+
     def test_cli_fixture(self):
         with tempfile.TemporaryDirectory() as d:
             m, fx = os.path.join(d, "m.json"), os.path.join(d, "fx.json")
