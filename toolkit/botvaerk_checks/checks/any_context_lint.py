@@ -100,6 +100,7 @@ def _pathlike(t, need_slash=True, dotdot=False):
 class ContextLint:
     id = "any.context-lint"
     stage = "any"
+    owner = "flow"
     events = frozenset({"weekly", "local"})
     requires = frozenset({"tree"})
 
