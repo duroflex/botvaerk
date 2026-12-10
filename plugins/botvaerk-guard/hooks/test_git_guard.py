@@ -118,6 +118,112 @@ class GitGuard(unittest.TestCase):
             self.assertEqual(self.run_hook(f"git -C {self.wt} push origin trunk", project_dir=proj), 2)
             self.assertEqual(self.run_hook(f"git -C {self.wt} push origin release", project_dir=proj), 0)
 
+    # globs in protected_branches (batch/*, rc/*) and every merge form
+    def with_globs(self):
+        proj = tempfile.TemporaryDirectory()
+        self.addCleanup(proj.cleanup)
+        os.makedirs(os.path.join(proj.name, ".botvaerk"))
+        with open(os.path.join(proj.name, ".botvaerk", "config.json"), "w") as f:
+            json.dump({"protected_branches": ["main", "release", "batch/*", "rc/*"]}, f)
+        return proj.name
+
+    def test_push_to_protected_globs(self):
+        p = self.with_globs()
+        blocked = [
+            "git push origin batch/x", "git push origin HEAD:batch/x", "git push origin HEAD:refs/heads/batch/x",
+            "git push https://github.com/o/r.git HEAD:batch/x", "git push git@github.com:o/r.git HEAD:rc/1",
+            "git push origin +claude/feat-1-x:batch/x", "git push origin +HEAD:rc/2", "git push origin :batch/x",
+            "git push --delete origin batch/x", "git push origin main", "bash -c 'git push origin HEAD:batch/x'",
+        ]
+        for cmd in blocked:
+            self.assertEqual(self.run_hook(f"git -C {self.wt} {cmd[4:]}" if cmd.startswith("git ") else cmd,
+                                           project_dir=p), 2, cmd)
+
+    def test_push_own_branch_allowed_with_globs(self):
+        p = self.with_globs()
+        for cmd in ["git push -u origin claude/fix-x", "git push origin HEAD:claude/fix-x", "git push",
+                    "git push origin HEAD", "git push -u origin claude/fix-x:claude/fix-x"]:
+            self.assertEqual(self.run_hook(cmd, cwd=self.wt, project_dir=p), 0, cmd)
+
+    def test_push_from_protected_glob_branch(self):
+        p = self.with_globs()
+        git(self.main, "branch", "batch/y")
+        wt = os.path.join(self.tmp.name, "repo-batch")
+        git(self.main, "worktree", "add", "-q", wt, "batch/y")
+        for cmd in ["git push", "git push origin", "git push -u origin HEAD", "git commit -m x"]:
+            self.assertEqual(self.run_hook(cmd, cwd=wt, project_dir=p), 2, cmd)
+
+    def test_merge_forms_blocked(self):
+        for cmd in [
+            "gh pr merge 5 --squash", "gh -R o/r pr merge 5",
+            "gh api -X PUT repos/o/r/pulls/5/merge", "gh api --method POST repos/o/r/pulls/5/merge",
+            "gh api repos/o/r/pulls/5/merge -f merge_method=squash", "gh api repos/o/r/pulls/5/merge",
+            "gh api -X DELETE repos/o/r/pulls/5/merge",
+            "gh api -X POST repos/o/r/merges -f base=batch/x -f head=claude/fix-x",
+            "gh api repos/o/r/merges -f base=batch/x -f head=claude/fix-x",
+            "gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:\"x\"}) { clientMutationId } }'",
+            "curl -X PUT https://api.github.com/repos/o/r/pulls/5/merge",
+            "curl --request PUT -H 'Authorization: token x' https://api.github.com/repos/o/r/pulls/5/merge",
+            "curl -X POST -d '{}' https://api.github.com/repos/o/r/merges",
+            "curl https://api.github.com/repos/o/r/pulls/5/merge",
+            "wget --method=PUT https://api.github.com/repos/o/r/pulls/5/merge",
+            "wget --post-data='{}' https://api.github.com/repos/o/r/merges",
+            "bash -c 'curl -X PUT https://api.github.com/repos/o/r/pulls/5/merge'",
+            "sh -c \"wget --method=POST https://api.github.com/repos/o/r/merges\"",
+            "cd /tmp && curl -sS -X PUT https://api.github.com/repos/o/r/pulls/5/merge",
+        ]:
+            self.assertBlocked(cmd, cwd=self.wt)
+
+    def test_non_merge_api_allowed(self):
+        for cmd in ["gh api repos/o/r/pulls/5", "gh api repos/o/r/pulls/5/comments -f body=x",
+                    "gh pr view 5", "curl https://api.github.com/repos/o/r/pulls/5",
+                    "curl -X POST https://api.github.com/repos/o/r/issues/5/comments -d '{}'"]:
+            self.assertAllowed(cmd, cwd=self.wt)
+
+    def test_push_bypasses_blocked(self):
+        p = self.with_globs()
+        for cmd in ["push origin HEAD:heads/batch/x", "push origin HEAD:refs/heads/batch/x", "push origin HEAD:heads/main",
+                    "push origin refs/heads/*:refs/heads/*", "push origin HEAD:refs/heads/batch/*", "push origin 'claude/*:batch/*'",
+                    "push --all origin", "push --mirror origin", "push origin @:main", "push origin @:batch/x",
+                    "push -uf origin claude/fix-x", "push -fu origin claude/fix-x", "push -f origin claude/fix-x",
+                    "-c remote.origin.push=HEAD:batch/x push origin", "-c remote.origin.push=refs/heads/main push",
+                    "-c remote.origin.push=+refs/heads/*:refs/heads/* push origin"]:
+            self.assertEqual(self.run_hook(f"git -C {self.wt} {cmd}", project_dir=p), 2, cmd)
+
+    def test_push_bypass_fixes_keep_own_pushes(self):
+        p = self.with_globs()
+        for cmd in ["git push -u origin claude/fix-x", "git push --force-with-lease origin claude/fix-x",
+                    "git push -u --force-with-lease origin claude/fix-x", "git push origin @:claude/fix-x",
+                    "git push origin HEAD:heads/claude/fix-x", "git -c user.name=x commit -m y",
+                    "git -c remote.origin.push=HEAD:claude/fix-x push origin", "git push -o ci.skip origin claude/fix-x"]:
+            self.assertEqual(self.run_hook(cmd, cwd=self.wt, project_dir=p), 0, cmd)
+
+    def test_merge_bypasses_blocked(self):
+        for cmd in [
+            "gh pr -R o/r merge 5", "gh pr --repo=o/r merge 5", "gh pr --repo o/r merge 5", "gh pr -Ro/r merge 5",
+            "gh api -p corsair repos/o/r/pulls/5/merge -X PUT", "gh api --preview x repos/o/r/pulls/5/merge",
+            "gh api repositories/123/pulls/5/merge -X PUT", "gh api -X POST repositories/123/merges -f base=a",
+            "curl -X PUT 'https://api.github.com/repos/o/r/pulls/{5,6}/merge'",
+            "curl -X PUT 'https://api.github.com/repos/o/r/pulls/[5-6]/merge'",
+            "curl -g -X PUT 'https://api.github.com/repos/o/r/{merges}'",
+            "curl -X POST https://api.github.com/graphql -d '{\"query\":\"mutation{mergePullRequest(input:{})}\"}'",
+            "wget --post-data='{\"query\":\"mutation{enablePullRequestAutoMerge(input:{})}\"}' https://api.github.com/graphql",
+            "curl -X PUT https://api.github.com/repositories/1/pulls/5/merge",
+            '"gh" pr merge 5', "'gh' pr merge 5", "gh\tpr\tmerge 5", "\\gh pr merge 5",
+            "timeout 20 gh pr merge 5", "timeout -s KILL 20 gh pr merge 5", "echo 5 | xargs gh pr merge",
+            "echo 5 | xargs -I{} gh pr merge {}", "eval 'gh pr merge 5'", "eval gh pr merge 5",
+            "sudo timeout 5 curl -X PUT https://api.github.com/repos/o/r/pulls/5/merge",
+        ]:
+            self.assertBlocked(cmd, cwd=self.wt)
+
+    def test_must_allow_cases(self):
+        for cmd in ["git push -u origin claude/fix-x", "git commit -m x", "gh pr create --title t --body b",
+                    "gh pr -R o/r view 5", "gh pr view 5", "timeout 20 git status", "echo hi | xargs echo",
+                    "eval 'echo hi'", "gh api -p x repos/o/r/pulls/5", "curl https://api.github.com/repositories/1/pulls/5",
+                    "curl 'https://api.github.com/repos/o/r/pulls/{5,6}'",
+                    "curl -X POST https://api.github.com/graphql -d '{\"query\":\"{viewer{login}}\"}'"]:
+            self.assertAllowed(cmd, cwd=self.wt)
+
 
 if __name__ == "__main__":
     unittest.main()
