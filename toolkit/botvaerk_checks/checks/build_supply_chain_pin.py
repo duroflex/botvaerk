@@ -19,6 +19,7 @@ OWNER_YES = re.compile(rf"owner[- ]yes\b.*{LINK}|{LINK}.*owner[- ]yes\b", re.I)
 class SupplyChainPin:
     id = "build.supply-chain-pin"
     stage = "build"
+    owner = "sre"
     events = frozenset({"pr", "local"})
     requires = frozenset({"changed_files", "pr"})
 

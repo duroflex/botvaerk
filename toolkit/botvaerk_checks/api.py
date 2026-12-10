@@ -9,6 +9,7 @@ class Status(str, Enum):
     FAIL = "FAIL"
     SKIP = "SKIP"
     WAIVED = "WAIVED"
+    WARN = "WARN"  # shown in the summary, never blocks (exit code counts FAIL only)
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,7 @@ class Result:
 class Check(Protocol):
     id: str  # "<stage>.<name>"; project ids start "project."
     stage: str  # new | ready | build | validate | deliver | operate | any
+    owner: str  # one of roles.ROLE_IDS; the role that owns the rule
     events: frozenset  # subset of {pr, stage-move, release, weekly, main-failure, local}
     requires: frozenset  # facets the check needs
 
