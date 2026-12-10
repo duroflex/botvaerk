@@ -53,14 +53,14 @@ Integration level: for every endpoint, query and tool that takes an ID or return
 4. Formal proofs only for small, critical pieces (for example a permission check or a state machine); not as a general practice.
 
 ## QA is independent
-QA runs in a **separate agent or thread** from the one that wrote the code, and on **a different model where the project has more than one**. Whoever wrote the code shares its blind spots. See the `qa` skill.
+QA runs in a **separate agent or thread** from the one that wrote the code, and on **a different model where the project has more than one**. Whoever wrote the code shares its blind spots. See the `qa` skill. The `stage-gates` script fails a PR without a test plan that names a level per criterion, without evidence, or without an independent QA report. The `test-report` script prints tests per level (the CI job to level map is the profile's "Test jobs in CI map": a fenced json block such as `{"unit": ["checks"], "integration": [], "e2e": []}`) and QA status per merged PR. When CI runs on `pull_request` only (the merge commit has no check runs) or the checks run inside the release workflow, pass `--run-id N` so the report reads that run's jobs (`checks / checks` matches a mapped `checks`); without it a head commit with no check runs is listed under Gaps.
 
 ## Exit checks
 - [ ] Each acceptance criterion is program-measurable (test or metric with threshold), proven by pasted real run output
 - [ ] Test plan names a level and data per acceptance criterion
 - [ ] Tests at each level named in the plan pass in CI
 - [ ] Bug fix has a test that failed first
-- [ ] Each level has a CI job listed in the profile
+- [ ] Each level has a CI job listed in the profile, and in its "Test jobs in CI map"
 - [ ] Mutation and property tests ran on the changed code and meet the threshold from the profile or owner
 - [ ] Invariant hunt done: each invariant encoded as a property test or assertion, no open counterexample
 - [ ] E2E tool chosen by the profile for the platform
