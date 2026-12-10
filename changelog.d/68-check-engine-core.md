@@ -1,0 +1,1 @@
+- Check engine core (`toolkit/`): stdlib-only `botvaerk_checks` runner with the stable Check/Context contract, fixture context, owner-only waivers, and the first check `build.pr-closes`.
