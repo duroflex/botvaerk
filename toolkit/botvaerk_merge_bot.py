@@ -131,23 +131,28 @@ def code(text, limit=120):
     return "`" + (t[:limit] or "-") + "`"
 
 
-def in_scope(run, repo, number, head_ref):
+def in_scope(run, repo, number, head_ref, accept_dispatch=False):
     """A run counts for this PR only if it is a pull_request(_target) run of this repo's own head that belongs to the
-    PR (listed in run.pull_requests or on the PR's head branch). Push and workflow_run-triggered runs are ignored."""
-    if run.get("event") not in PR_EVENTS:
-        return False
+    PR (listed in run.pull_requests or on the PR's head branch). Push and workflow_run-triggered runs are ignored.
+    With accept_dispatch (opt-in), a workflow_dispatch run of this repo on the PR's head branch also counts; such a
+    run lists no pull_requests, so the branch must match and be non-empty (the caller already filters by head sha)."""
+    event = run.get("event")
     if (run.get("head_repository") or {}).get("full_name") != repo:
+        return False
+    if event == "workflow_dispatch":
+        return bool(accept_dispatch) and bool(head_ref) and run.get("head_branch") == head_ref
+    if event not in PR_EVENTS:
         return False
     if number in [p.get("number") for p in run.get("pull_requests") or []]:
         return True
     return bool(head_ref) and run.get("head_branch") == head_ref
 
 
-def latest_runs(runs, repo, number, head_ref):
+def latest_runs(runs, repo, number, head_ref, accept_dispatch=False):
     """In-scope runs only (see in_scope), then the latest per workflow_id (highest run_number, then created_at)."""
     best = {}
     for r in runs:
-        if not in_scope(r, repo, number, head_ref):
+        if not in_scope(r, repo, number, head_ref, accept_dispatch):
             continue
         key = r.get("workflow_id")
         rank = (r.get("run_number") or 0, r.get("created_at") or "")
@@ -210,7 +215,8 @@ def evaluate(api, pr, cfg):
         sha = pr["head"]["sha"]
         runs = api.paged(f"/repos/{repo}/actions/runs?head_sha={sha}", "workflow_runs")
         jobs = []
-        scoped = latest_runs(runs, repo, pr["number"], (pr["head"] or {}).get("ref"))
+        scoped = latest_runs(runs, repo, pr["number"], (pr["head"] or {}).get("ref"),
+                             cfg.get("accept_dispatch_runs", False))
         for r in scoped:
             jobs += api.paged(f"/repos/{repo}/actions/runs/{r['id']}/jobs", "jobs")
         runs_done = bool(scoped) and all(r.get("status") == "completed" for r in scoped)
@@ -335,6 +341,8 @@ def main(argv=None):
     ap.add_argument("--protected-paths", default=env("INPUT_PROTECTED_PATHS", ""))
     ap.add_argument("--post-merge-workflow", default=env("INPUT_POST_MERGE_WORKFLOW", ""))
     ap.add_argument("--merge-methods", default=env("INPUT_MERGE_METHODS", ""))
+    ap.add_argument("--accept-dispatch-runs", default=env("INPUT_ACCEPT_DISPATCH_RUNS", ""),
+                    help="true to also count workflow_dispatch runs on the PR head branch (default false)")
     ap.add_argument("--event-path", default=env("GITHUB_EVENT_PATH", ""))
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
@@ -351,7 +359,8 @@ def main(argv=None):
         event = json.load(f)
     cfg = {"target_branches": split_list(a.target_branches), "required_checks": split_list(a.required_checks),
            "protected_paths": split_list(a.protected_paths),
-           "post_merge_workflow": a.post_merge_workflow.strip(), "merge_methods": merge_methods}
+           "post_merge_workflow": a.post_merge_workflow.strip(), "merge_methods": merge_methods,
+           "accept_dispatch_runs": a.accept_dispatch_runs.strip().lower() in ("true", "1", "yes")}
     try:
         results = run(Api(token, repo, a.dry_run), event, cfg, a.dry_run)
     except Exception as e:
