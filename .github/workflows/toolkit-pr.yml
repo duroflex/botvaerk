@@ -52,4 +52,6 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           EVENT: ${{ inputs.event }}
         run: |
-          python3 -m botvaerk_checks run --event "${EVENT:-pr}" --context github --repo "$REPO" --pr "$PR_NUMBER" --project-checks "$GITHUB_WORKSPACE/.botvaerk/checks"
+          python3 -m botvaerk_checks run --event "${EVENT:-pr}" --context github --repo "$REPO" --pr "$PR_NUMBER" --project-checks "$GITHUB_WORKSPACE/.botvaerk/checks" | tee "$RUNNER_TEMP/toolkit.out"
+          # a check that kills the process (os._exit) would otherwise look like a pass
+          grep -Eq '^[0-9]+ checks, 0 failed$' "$RUNNER_TEMP/toolkit.out"
