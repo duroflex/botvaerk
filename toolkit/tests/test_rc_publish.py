@@ -25,7 +25,7 @@ def base_api(release=None, tag_sha=None, open_pr=None, pr_error=None):
     api.on("GET", "repos/o/r/compare/main...rc/2026-12-10", {"total_commits": 1, "commits": [
         {"sha": "b" * 40, "commit": {"message": "Batch batch/5-a into rc (#12)\n\nbody"}}]})
     api.on("GET", "repos/o/r/commits/", [{"number": 12, "merged_at": "x", "head": {"ref": "batch/5-a"}}])
-    api.on("GET", "repos/o/r/releases/tags/", release if release else ApiError(404, "Not Found"))
+    api.on("GET", "repos/o/r/releases", [{**release, "tag_name": "rc-2026-12-10"}] if release else [])
     api.on("GET", "repos/o/r/git/ref/tags/", {"object": {"sha": tag_sha}} if tag_sha else ApiError(404, "x"))
     api.on("POST", "repos/o/r/releases", {"id": 9, "html_url": "https://github.com/o/r/releases/tag/rc-2026-12-10"})
     api.on("PATCH", "repos/o/r/releases/", {"id": 9, "html_url": "https://github.com/o/r/releases/tag/rc-2026-12-10"})
@@ -209,6 +209,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual(code, 0, msgs)
         rel = api.made("POST", "repos/o/r/releases")[0][2]
         self.assertEqual((rel["tag_name"], rel["target_commitish"], rel["prerelease"]), ("rc-2026-12-10", SHA, True))
+        self.assertTrue(rel["draft"])   # created as a draft, published last
         self.assertIn("#12 (batch/5-a)", rel["body"])
         pr = api.made("POST", "repos/o/r/pulls")[0][2]
         self.assertEqual((pr["head"], pr["base"]), ("rc/2026-12-10", "main"))
@@ -216,7 +217,9 @@ class RunTest(unittest.TestCase):
         self.assertIn("releases/tag/rc-2026-12-10", pr["body"])
         self.assertEqual(api.made("POST", "repos/o/r/issues/50/labels")[0][2], {"labels": ["rc"]})
         self.assertEqual(uploads[0][0], "rc-2026-12-10")
-        self.assertIn("pull/50", api.made("PATCH", "repos/o/r/releases/9")[0][2]["body"])
+        last = api.made("PATCH", "repos/o/r/releases/9")[-1][2]
+        self.assertIn("pull/50", last["body"])
+        self.assertIs(last["draft"], False)
 
     def test_no_attribution_without_a_login_and_bad_login_refused(self):
         api = base_api()
@@ -255,7 +258,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual(api.made("DELETE", "repos/o/r/"), [])
         self.assertEqual(api.made("POST", "repos/o/r/releases"), [])
         self.assertEqual(api.made("PATCH", "repos/o/r/git/refs/tags/rc-2026-12-10")[0][2], {"sha": SHA, "force": True})
-        body = api.made("PATCH", "repos/o/r/releases/9")[0][2]["body"]
+        body = api.made("PATCH", "repos/o/r/releases/9")[-1][2]["body"]
         self.assertIn("EARLIER run", body)
         self.assertIn("`old.zip`", body)
         self.assertNotIn("`rc-report-2026-12-10.md`", body)
@@ -274,7 +277,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual(api.writes(), [])
 
     def test_transient_release_lookup_error_fails_instead_of_creating(self):
-        api = base_api().first("GET", "repos/o/r/releases/tags/", ApiError(500, "boom"))
+        api = base_api().first("GET", "repos/o/r/releases", ApiError(500, "boom"))
         with self.assertRaises(ApiError):
             go(api, {**OK, **self.SKIP})
         self.assertEqual(api.made("POST", "repos/o/r/releases"), [])
@@ -354,6 +357,141 @@ class RunTest(unittest.TestCase):
             api.on("GET", "repos/o/r/commits/", [])
             rows, _ = rp.collect_commits(api, "rc/2026-12-10")
             self.assertTrue(rows[0][1])
+
+
+class ImmutableApi(FakeApi):
+    """Stateful fake of the releases API of a repo with immutable releases: a published release is immutable,
+    an upload to it answers 422, a draft takes uploads, and `releases/tags/<tag>` hides drafts."""
+
+    def __init__(self, releases=()):
+        super().__init__()
+        self.releases = [dict(r) for r in releases]
+        self.next_id = 100
+        self.uploaded = []   # (tag, names)
+        self.prs = []
+
+    def request(self, method, path, body=None):
+        path = path.replace("{repo}", self.repo)
+        self.calls.append((method, path, body))
+        base = "repos/o/r/"
+        if method == "GET" and path.startswith(base + "releases/tags/"):
+            tag = path.rsplit("/", 1)[1]
+            for r in self.releases:
+                if r["tag_name"] == tag and not r["draft"]:
+                    return r
+            raise ApiError(404, "Not Found")
+        if method == "GET" and path.startswith(base + "releases"):
+            return [dict(r) for r in self.releases]
+        if method == "POST" and path == base + "releases":
+            self.next_id += 1
+            r = {"id": self.next_id, "assets": [], "immutable": False, **body}
+            self.releases.append(r)
+            return r
+        if method == "PATCH" and path.startswith(base + "releases/"):
+            r = next(x for x in self.releases if x["id"] == int(path.rsplit("/", 1)[1]))
+            if not r["draft"]:
+                raise ApiError(422, "Cannot update an immutable release")
+            r.update(body)
+            if not r["draft"]:
+                r["immutable"] = True   # publishing makes it immutable
+            return r
+        if method == "GET" and path.startswith(base + "git/ref/tags/"):
+            raise ApiError(404, "Not Found")
+        if method == "GET" and path.startswith(base + "compare/"):
+            return {"commits": []}
+        if method == "GET" and path.startswith(base + "pulls?"):
+            return list(self.prs)
+        if method == "POST" and path == base + "pulls":
+            self.prs.append({"number": 50})
+            return {"number": 50}
+        if method in ("PATCH", "POST") and (path.startswith(base + "pulls/") or path.startswith(base + "issues/")):
+            return {}
+        raise ApiError(404, f"no fake route for {method} {path}")
+
+    def uploader(self, tag, paths, repo=""):
+        for r in self.releases:
+            if r["tag_name"] == tag:
+                if not r["draft"]:
+                    raise ApiError(0, "upload failed: HTTP 422: Cannot upload assets to an immutable release")
+                self.uploaded.append((tag, [os.path.basename(p) for p in paths]))
+                return
+        raise ApiError(0, "upload failed: no release")
+
+
+class ImmutableReleaseTest(unittest.TestCase):
+    OK = {"tests": "success", "report": "skipped", "app": "skipped"}
+
+    def run_it(self, api, results=None, assets=(), uploader=None):
+        return go(api, results or self.OK, assets, uploader=uploader or api.uploader)
+
+    def test_fresh_release_is_a_draft_while_uploading_and_published_last(self):
+        api = ImmutableApi()
+        code, msgs, _ = self.run_it(api)
+        self.assertEqual(code, 0, msgs)
+        rel = api.releases[0]
+        self.assertFalse(rel["draft"])
+        self.assertEqual(api.uploaded, [("rc-2026-12-10", ["rc-report-2026-12-10.md"])])
+        publish = [c for c in api.calls if c[0] == "PATCH" and c[1].startswith("repos/o/r/releases/")]
+        self.assertIs(publish[-1][2]["draft"], False)
+        # the PR was opened before the publish, and nothing came after the publish
+        order = [(c[0], c[1]) for c in api.writes()]
+        self.assertLess(order.index(("POST", "repos/o/r/pulls")), order.index(publish[-1][:2]))
+        self.assertEqual(api.writes()[-1][:2], publish[-1][:2])
+
+    def test_assets_go_up_before_the_publish(self):
+        api = ImmutableApi()
+        with tempfile.TemporaryDirectory() as d:
+            code, msgs, _ = self.run_it(api, {**self.OK, "app": "success"}, [("app", touch(d, "app.zip"))])
+        self.assertEqual(code, 0, msgs)
+        self.assertEqual(api.uploaded[0][1], ["rc-report-2026-12-10.md", "app.zip"])
+
+    def test_a_failed_upload_leaves_the_draft_unpublished(self):
+        api = ImmutableApi()
+        def boom(tag, paths, repo=""):
+            raise ApiError(0, "upload failed: network")
+        code, msgs, _ = self.run_it(api, uploader=boom)
+        self.assertEqual(code, 1)
+        self.assertTrue(api.releases[0]["draft"])
+        self.assertTrue(any("DRAFT" in m for m in msgs))
+
+    def test_a_rerun_finds_the_draft_via_the_list_and_reuses_it(self):
+        api = ImmutableApi()
+        def boom(tag, paths, repo=""):
+            raise ApiError(0, "upload failed: network")
+        self.run_it(api, uploader=boom)
+        # releases/tags/<tag> does not see the draft, the list does
+        with self.assertRaises(ApiError):
+            api.get("repos/o/r/releases/tags/rc-2026-12-10")
+        code, msgs, _ = self.run_it(api)
+        self.assertEqual(code, 0, msgs)
+        self.assertEqual(len(api.releases), 1)
+        self.assertFalse(api.releases[0]["draft"])
+
+    def test_a_published_immutable_release_gets_the_next_suffix(self):
+        api = ImmutableApi([{"id": 1, "tag_name": "rc-2026-12-10", "draft": False, "immutable": True, "assets": []}])
+        code, msgs, _ = self.run_it(api)
+        self.assertEqual(code, 0, msgs)
+        self.assertEqual([r["tag_name"] for r in api.releases], ["rc-2026-12-10", "rc-2026-12-10.2"])
+        self.assertFalse(api.releases[1]["draft"])
+        self.assertEqual(api.uploaded[0][0], "rc-2026-12-10.2")
+        self.assertIn("rc-2026-12-10.2", api.made("POST", "repos/o/r/pulls")[0][2]["body"])
+        self.assertEqual([c for c in api.calls if c[0] == "PATCH" and c[1].endswith("/releases/1")], [])
+
+    def test_the_suffix_counts_up_and_reuses_a_draft(self):
+        api = ImmutableApi([
+            {"id": 1, "tag_name": "rc-2026-12-10", "draft": False, "immutable": True, "assets": []},
+            {"id": 2, "tag_name": "rc-2026-12-10.2", "draft": False, "immutable": True, "assets": []},
+            {"id": 3, "tag_name": "rc-2026-12-10.3", "draft": True, "immutable": False, "assets": []}])
+        code, msgs, _ = self.run_it(api)
+        self.assertEqual(code, 0, msgs)
+        self.assertEqual(len(api.releases), 3)
+        self.assertFalse(api.releases[2]["draft"])
+
+    def test_uploading_to_a_published_release_is_what_the_fake_refuses(self):
+        api = ImmutableApi([{"id": 1, "tag_name": "rc-x", "draft": False, "immutable": True, "assets": []}])
+        with self.assertRaises(ApiError) as cm:
+            api.uploader("rc-x", ["a"])
+        self.assertIn("immutable", str(cm.exception))
 
 
 class MainTest(unittest.TestCase):

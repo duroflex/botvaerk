@@ -18,6 +18,11 @@ on:
         type: string
         required: false
         default: ""
+      dispatch_pr_workflows:
+        description: "Comma or newline separated workflow file names dispatched like dispatch_workflows, but with the input `pr` set to the PR number (for workflows that judge one PR: repo checks, changelog fragments, secret scan, the merge gate)."
+        type: string
+        required: false
+        default: ""
       update_branch:
         description: "true: the bot merges the base into each PR (update-branch) and dispatches dispatch_workflows. Default false: a bot commit makes pull_request checks wait for a person's approval, so the owner is told to merge the base instead."
         type: string
@@ -79,6 +84,7 @@ jobs:
           INPUT_QA_GATES: ${{ inputs.qa_gates }}
           INPUT_BRANCH: ${{ github.ref_name }}
           INPUT_DISPATCH_WORKFLOWS: ${{ inputs.dispatch_workflows }}
+          INPUT_DISPATCH_PR_WORKFLOWS: ${{ inputs.dispatch_pr_workflows }}
           INPUT_UPDATE_BRANCH: ${{ inputs.update_branch }}
           INPUT_MAX_PRS: ${{ inputs.max_prs }}
         run: python3 .botvaerk-toolkit/toolkit/botvaerk_refresh_prs.py

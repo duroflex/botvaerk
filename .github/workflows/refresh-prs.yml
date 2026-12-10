@@ -24,4 +24,9 @@ jobs:
     uses: ./.github/workflows/refresh-open-prs.yml
     with:
       toolkit_ref: ${{ github.sha }}
-      dispatch_workflows: repo-checks.yml
+      # every required check of botvaerk-merge-bot.yml; each takes the input `pr` (test_refresh_prs checks the list covers them)
+      dispatch_pr_workflows: |
+        repo-checks.yml
+        changelog-fragments.yml
+        secret-scan.yml
+        botvaerk-merge-gate.yml

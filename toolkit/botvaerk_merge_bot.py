@@ -18,6 +18,9 @@ Options (or env INPUT_TARGET_BRANCHES, INPUT_REQUIRED_CHECKS, INPUT_PROTECTED_PA
   --event-path        default $GITHUB_EVENT_PATH
   --dry-run           print the decision as JSON, send no writes (GETs only)
 Output: one JSON object per PR: {"pr", "decision", "reasons": [...]}.
+After a merge of a claude/* PR into a batch/* branch the bot closes the issues the PR body names with Closes/Fixes/Resolves #N
+(GitHub only does that for the default branch), each with a comment linking the PR.
+A cancelled run that a newer run of the same workflow replaced is a wait, never a refusal.
 decision: merge|merged|refuse|wait|skip|error. wait (checks queued/running or not started, mergeable unknown) is
 silent: no comment, label kept. A required name that no completed in-scope run reported is a refusal (typo, matrix name).
 merged = merged, but with a warning reason (post-merge dispatch failed); exit stays 0 and the warning goes to stderr.
@@ -27,6 +30,7 @@ import argparse
 import fnmatch
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -177,6 +181,62 @@ def latest_runs(runs, repo, number, head_ref, accept_dispatch=False):
     return [r for _, r in best.values()]
 
 
+def run_rank(run):
+    return (run.get("run_number") or 0, run.get("created_at") or "")
+
+
+def superseded(run, runs):
+    """True for a CANCELLED run when a newer run of the same workflow exists on the same head commit: GitHub cancelled
+    it because the newer run took over (concurrency), so it says nothing about the PR; the newer run decides."""
+    if run.get("conclusion") != "cancelled":
+        return False
+    return any(o.get("workflow_id") == run.get("workflow_id") and o.get("id") != run.get("id")
+               and run_rank(o) > run_rank(run) for o in runs)
+
+
+CLOSING_RE = re.compile(r"(?<![\w/#])(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)[:\s]+#(\d{1,9})\b",
+                        re.IGNORECASE)
+COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+
+
+def closing_issues(body):
+    """Issue numbers named by `Closes/Fixes/Resolves #N` (and the other GitHub forms) in a PR body, in order, once each.
+    HTML comments are ignored; `owner/repo#N` (another repository) is not matched."""
+    seen = []
+    for m in CLOSING_RE.finditer(COMMENT_RE.sub("", body or "")):
+        n = int(m.group(1))
+        if n not in seen:
+            seen.append(n)
+    return seen
+
+
+def close_linked_issues(api, pr, base):
+    """The merge went into a batch branch, not the default branch, so GitHub does not close the issues itself. Close each
+    issue the PR body names (only open issues of this repo that are not PRs), with a comment linking the PR.
+    Returns warnings; never raises (the PR is already merged)."""
+    n = pr["number"]
+    url = f"https://github.com/{api.repo}/pull/{n}"
+    warnings = []
+    for issue in closing_issues(pr.get("body")):
+        if issue == n:
+            continue
+        try:
+            cur = api.get(f"/repos/{api.repo}/issues/{issue}")
+            if cur.get("pull_request") or cur.get("state") != "open":
+                continue
+            api.request("POST", f"/repos/{api.repo}/issues/{issue}/comments", {
+                "body": f"Closed by {url}, merged into {code(base)} by the merge bot." + FOOTER})
+            api.request("PATCH", f"/repos/{api.repo}/issues/{issue}", {"state": "closed", "state_reason": "completed"})
+        except ApiError as e:
+            if e.status != 404:   # no such issue: nothing to close
+                warnings.append(f"merged, but closing issue #{issue} failed: {code(e)}")
+        except Exception as e:  # report, do not fail: the PR is merged
+            warnings.append(f"merged, but closing issue #{issue} failed: {code(e)}")
+    for w in warnings:
+        print("warning: " + w, file=sys.stderr)
+    return warnings
+
+
 def check_status(jobs, required, runs_done=False):
     """(failures, waits) for required job names. A name must exist; EVERY job with that name must be
     completed+success. Not completed is a wait; a completed non-success is a failure. A missing name is a wait while
@@ -233,9 +293,14 @@ def evaluate(api, pr, cfg):
         jobs = []
         scoped = latest_runs(runs, repo, pr["number"], (pr["head"] or {}).get("ref"),
                              cfg.get("accept_dispatch_runs", False))
+        dropped = [r for r in scoped if superseded(r, runs)]
+        scoped = [r for r in scoped if r not in dropped]
+        for r in dropped:   # cancelled by a newer run of the same workflow: wait for that one, never refuse
+            waits.append(f"workflow run {code(r.get('name') or r.get('workflow_id'))} was cancelled and a newer run of it "
+                         "exists; waiting for that run")
         for r in scoped:
             jobs += api.paged(f"/repos/{repo}/actions/runs/{r['id']}/jobs", "jobs")
-        runs_done = bool(scoped) and all(r.get("status") == "completed" for r in scoped)
+        runs_done = bool(scoped) and not dropped and all(r.get("status") == "completed" for r in scoped)
         f, w = check_status(jobs, cfg["required_checks"], runs_done)
         failures += f
         waits += w
@@ -298,6 +363,9 @@ def merge(api, pr, cfg):
         return False, problems
     method = pick_merge_method(cfg.get("merge_methods", []), base, (fresh.get("head") or {}).get("ref"))
     api.request("PUT", f"/repos/{api.repo}/pulls/{n}/merge", {"merge_method": method, "sha": sha})
+    warnings = []
+    if fnmatch.fnmatchcase(base, "batch/*") and fnmatch.fnmatchcase((fresh.get("head") or {}).get("ref") or "", "claude/*"):
+        warnings += close_linked_issues(api, fresh, base)
     wf = cfg.get("post_merge_workflow")
     if wf:
         try:
@@ -305,8 +373,8 @@ def merge(api, pr, cfg):
         except Exception as e:  # the PR is already merged: report, do not fail
             warning = f"merged, but dispatching post_merge_workflow {code(wf)} failed: {code(e)}"
             print("warning: " + warning, file=sys.stderr)
-            return True, [warning]
-    return True, []
+            warnings.append(warning)
+    return True, warnings
 
 
 def find_prs(api, event):

@@ -11,7 +11,7 @@ claude/<type>-<issue>-<topic> --bot--> batch/<outcome-issue>-<topic> --bot--> rc
 |---|---|---|---|
 | 1 | `claude/*` -> `batch/<issue>-<topic>` | merge bot | the project's required checks, the merge gate (incl. independent QA report), label `merge:ready` |
 | 2 | `batch/*` -> `rc/<date>` | merge bot | opened by **cut rc** only for a batch whose outcome issue has every sub-issue closed; the gate reads the sub-issues again |
-| 3 | `rc/<date>` -> `main` | **the owner only** | the rc workflow finished and published the pre-release `rc-<date>` with its report |
+| 3 | `rc/<date>` -> `main` | **the owner only** | the rc workflow finished and published the pre-release `rc-<date>` with its report | 
 | after | `main` -> each open `batch/*` | merge bot (merge commit) | opened by **sync batches** after an rc landed; merged batches and the rc branch are deleted |
 
 Rollback: revert the rc's squash commit on `main`.
@@ -232,6 +232,23 @@ to keep in step). Follow-ups left over from the bootstrap PR:
 
 - Since #99 `repo-checks.yml` also runs `build.base-allowed` with the base commit as trusted root (same as the gate), so the bootstrap PR cannot be judged by its own rules there either.
 - The `batch` branch of the router runs nothing after a merge (the PR checks ran before it).
+
+## Publishing: draft first, immutable releases (rc_publish)
+
+Repositories with immutable releases refuse every upload to a release once it is published (HTTP 422 "Cannot upload assets to an immutable release"), and a published immutable release and its tag can never change. So `rc_publish` works in this order and publishes **last**:
+
+1. Look the release up in the **list of releases** (`GET /releases`), not `releases/tags/<tag>`: that endpoint hides drafts, so a draft left by an earlier run would be missed and created twice.
+2. Create it, or PATCH the existing one, as a **draft** (`draft: true`, `prerelease: true`). A draft has no tag yet; publishing creates it from `target_commitish`. A re-run moves the tag of a published, not immutable release as before.
+3. Upload the report and every asset (`gh release upload --clobber`).
+4. Open or refresh the `rc/<date> -> main` PR (it links `releases/tag/<tag>`, which exists once published).
+5. PATCH `draft: false` (the only call after the uploads). If an upload failed, the release stays an unpublished draft, the run is red and says so; the next run finds the draft in the list and reuses it.
+
+If `rc-<date>` is already **published and immutable** (the rc branch was built again the same day), the tag `rc-<date>.2` is used, then `.3`, and so on: the first one that is a draft, missing or not immutable. The PR and the report name the tag in use.
+
+## Merge bot: issues and cancelled runs
+
+- A PR that merges into `batch/*` does not close its issues (GitHub closes them only on the default branch). After the bot merges a `claude/*` PR into a `batch/*` branch it closes every open issue the PR body names with `Closes`, `Fixes` or `Resolves #N` (and the other GitHub forms), with a comment linking the PR. Pull requests, closed issues, the PR itself and other repositories (`owner/repo#N`) are left alone; a failure to close is a warning, never a failed merge.
+- A required run that was **cancelled** while a newer run of the same workflow exists on the same commit is a wait, not a refusal: GitHub cancelled it because the newer run took over. The merge gate's concurrency group now includes `github.event_name`, so a `pull_request` run and a `workflow_dispatch` run for the same PR no longer cancel each other.
 
 ## Known gaps in the flow itself
 
