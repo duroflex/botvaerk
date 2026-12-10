@@ -10,6 +10,7 @@ import sys
 
 from . import checks as checks_pkg
 from . import report, waivers
+from .config import Config, ConfigError, Profile
 from .api import Result, Status
 from .context import load as load_context
 
@@ -90,21 +91,39 @@ def discover(project_dir=".botvaerk/checks", root=None):
     return [found[k] for k in sorted(found)]
 
 
+class TrustedView:
+    """Context whose config and profile come from the trusted root; everything else is delegated."""
+
+    def __init__(self, ctx, config, profile):
+        self._ctx, self.config, self.profile = ctx, config, profile
+
+    def __getattr__(self, name):
+        return getattr(self._ctx, name)
+
+
+def _fail(check_id, finding, evidence=""):
+    return Result(check_id, Status.FAIL, (finding,), evidence)
+
+
 def run_check(check, ctx):
-    reason, notes = waivers.find(check.id, ctx.config, getattr(ctx, "label_events", []))
+    reason, notes = waivers.find(check.id, ctx.config, ctx.label_events, ctx.labels)
     if reason:
-        return Result(check.id, Status.WAIVED, (), f"waived: {reason}")
+        return Result(check.id, Status.WAIVED, (), "; ".join([f"waived: {reason}", *notes]))
     try:
         with _no_hard_exit():
             r = check.run(ctx)
         if not isinstance(r, Result):
-            raise TypeError(f"returned {type(r).__name__}, not Result")
-        if r.status is Status.SKIP and not any(f.strip() for f in r.findings):
+            r = _fail(check.id, f"check crashed: returned {type(r).__name__}, not Result")
+        elif r.check_id != check.id:
+            r = _fail(check.id, f"check returned a Result for '{r.check_id}', not '{check.id}'", r.evidence)
+        elif not isinstance(r.status, Status):
+            r = _fail(check.id, f"check returned status {r.status!r}, not a Status", r.evidence)
+        elif r.status is Status.SKIP and not any(f.strip() for f in r.findings):
             r = Result(r.check_id, Status.FAIL, ("check skipped without a reason",), r.evidence)
     except KeyboardInterrupt:
         raise
-    except BaseException as e:  # a crashing or exiting check (SystemExit included) must fail the run, never pass it
-        r = Result(check.id, Status.FAIL, (f"check crashed: {type(e).__name__}: {e}",))
+    except BaseException as e:  # a crashing check (even SystemExit) must fail the run, never pass it
+        r = _fail(check.id, f"check crashed: {type(e).__name__}: {e}")
     if notes:
         r = dataclasses.replace(r, evidence="; ".join(filter(None, [r.evidence, *notes])))
     return r
@@ -131,12 +150,20 @@ def main(argv=None):
     r.add_argument("--format", choices=["md", "json"], default="md")
     r.add_argument("--context", default="fixture", choices=["fixture", "github", "local"])
     r.add_argument("--fixture")
+    r.add_argument("--trusted-root", help="base checkout: rules, config, profile and project checks come only from here")
+    r.add_argument("--data-root", help="head checkout: data only, never imported")
     sub.add_parser("list")
     e = sub.add_parser("explain")
     e.add_argument("id")
     a = p.parse_args(argv)
     try:
-        all_checks = discover(a.project_checks, root=os.path.dirname(os.path.dirname(os.path.abspath(a.project_checks))))
+        trusted = getattr(a, "trusted_root", None)
+        if a.cmd == "run" and a.event == "pr" and not trusted:
+            print("error: --event pr requires --trusted-root", file=sys.stderr)
+            return 2
+        project_dir = os.path.join(trusted, ".botvaerk", "checks") if trusted else a.project_checks
+        project_root = trusted or os.path.dirname(os.path.dirname(os.path.abspath(a.project_checks)))
+        all_checks = discover(project_dir, root=project_root)
         if a.cmd == "list":
             for c in all_checks:
                 print(f"{c.id}\t{c.stage}\t{','.join(sorted(c.events))}")
@@ -149,15 +176,19 @@ def main(argv=None):
             print(f"id: {c.id}\nstage: {c.stage}\nevents: {', '.join(sorted(c.events))}\n"
                   f"requires: {', '.join(sorted(c.requires))}\n\n{_doc_para(c)}")
             return 0
-        ctx = load_context(a.context, fixture=a.fixture)
-    except (RunnerError, ValueError, OSError) as ex:
+        ctx = load_context(a.context, fixture=a.fixture, data_root=a.data_root)
+        if trusted:
+            base = os.path.join(trusted, ".botvaerk")
+            ctx = TrustedView(ctx, Config.load(os.path.join(base, "config.json"), root=trusted),
+                              Profile.load(os.path.join(base, "profile.md"), root=trusted))
+        selected = select(all_checks, a.event, a.stage, a.only)
+        if not selected:
+            print(f"error: no checks selected (event={a.event}, stage={a.stage}, only={a.only})", file=sys.stderr)
+            return 2
+        results = [run_check(c, ctx) for c in selected]
+    except (RunnerError, ConfigError, ValueError, OSError) as ex:
         print(f"error: {ex}", file=sys.stderr)
         return 2
-    selected = select(all_checks, a.event, a.stage, a.only)
-    if not selected:
-        print(f"error: no checks selected (event={a.event}, stage={a.stage}, only={a.only})", file=sys.stderr)
-        return 2
-    results = [run_check(c, ctx) for c in selected]
     md = report.markdown(results)
     print(report.as_json(results) if a.format == "json" else md)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")

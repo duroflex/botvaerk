@@ -76,3 +76,9 @@ Add `botvaerk_checks/parts/<kind>.py` with `KIND = "my-kind"`, `FIELDS = ("field
 ### Versioning
 
 The manifest schema is additive within a major version: old manifests keep passing on newer toolkits of the same major. A new part kind = a new file and a minor bump of `VERSION`. A manifest with a newer major (`botvaerk-manifest/2`) is refused with "needs a newer toolkit", never passed silently. A major bump ships `doctor --migrate`; today only v1 exists, so `--migrate` exits 2 saying there is nothing to migrate.
+
+## Trust boundary of `run`
+
+In CI a PR must not judge itself. `run --event pr` requires `--trusted-root DIR` (the base checkout) and exits 2 without it. With `--trusted-root`, project checks (`<trusted>/.botvaerk/checks`, overriding `--project-checks`), `config.json` and `profile.md` are read only from there and replace whatever the context supplies; a missing `config.json` means built-in defaults, no waivers, owner "". `--data-root DIR` (the head checkout) is handed to the context loader as data; no code under it is ever imported. A PR that changes rules is judged by the old rules; `build.rule-change-notice` lists such files in its evidence. The git-guard keys `allowed_types`, `branch_prefix`, `protected_branches` are accepted in `config.json` and ignored by the engine.
+
+    python3 -m botvaerk_checks run --event pr --trusted-root trusted --data-root head --context github

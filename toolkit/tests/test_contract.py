@@ -1,3 +1,4 @@
+import os
 import socket
 import unittest
 from unittest import mock
@@ -15,6 +16,11 @@ class ContractTest(unittest.TestCase):
     def test_every_check_honours_contract(self):
         checks = runner.discover(project_dir=None)
         self.assertTrue(checks)
+        proj = os.environ.get("BOTVAERK_PROJECT_CHECKS")
+        if proj is None and os.path.isdir(".botvaerk/checks"):
+            proj = ".botvaerk/checks"
+        if proj:
+            checks = runner.discover(project_dir=proj)
         with mock.patch.object(socket, "socket", no_network), \
                 mock.patch.object(socket, "create_connection", no_network):
             for c in checks:
@@ -26,3 +32,12 @@ class ContractTest(unittest.TestCase):
                     self.assertIn(r.status, (Status.PASS, Status.FAIL, Status.SKIP))
                     if r.status is Status.SKIP:
                         self.assertTrue(any(f.strip() for f in r.findings))
+
+    def test_every_builtin_check_has_a_test_file(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        cdir = os.path.join(here, "..", "botvaerk_checks", "checks")
+        for f in sorted(os.listdir(cdir)):
+            if f.endswith(".py") and not f.startswith("_"):
+                with self.subTest(check=f):
+                    self.assertTrue(os.path.isfile(os.path.join(here, f"test_{f[:-3]}.py")),
+                                    f"missing toolkit/tests/test_{f[:-3]}.py")

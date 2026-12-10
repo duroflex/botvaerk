@@ -1,0 +1,1 @@
+- Add the stage bot: a script (`scripts/stage_bot.py`, workflow template in `docs/stage-bot/`) moves an issue to `stage:validate` with a gate stub when its PR merges, reopens issues closed below Deliver without a PASS gate or owner waiver, and flags a missing Type, `area:` label or assignee. One line in the `flow` skill.
