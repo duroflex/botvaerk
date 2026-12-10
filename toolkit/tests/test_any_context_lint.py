@@ -98,6 +98,59 @@ class ContextLintTest(unittest.TestCase):
         self.assertEqual(r.status, Status.FAIL)
         self.assertIn("docs/a.md:1", r.findings[0])
 
+    def _fails(self, files, extra=(), params=None, needle=None):
+        r = run(files, BASE + list(extra) + list(files), params)
+        self.assertEqual(r.status, Status.FAIL, r.findings)
+        if needle:
+            self.assertTrue(any(needle in x for x in r.findings), r.findings)
+        return r
+
+    def _passes(self, files, extra=(), params=None):
+        r = run(files, BASE + list(extra) + list(files), params)
+        self.assertEqual(r.status, Status.PASS, r.findings)
+
+    def test_dotdot_link_alive_and_dead(self):
+        self._passes({"docs/a.md": "[r](../src/app.py) [r](./../src/app.py#x)"})
+        self._fails({"docs/a.md": "[r](../src/gone.py)"}, needle="../src/gone.py")
+
+    def test_dotdot_escaping_root(self):
+        self._fails({"a.md": "[r](../x.md)"}, needle="outside the repository")
+        self._fails({"docs/a.md": "[r](../../x.md)"}, needle="outside the repository")
+
+    def test_backtick_relative_to_doc_dir(self):
+        self._passes({"rag/CHECKLIST.md": "`tests/test_c.py`"}, extra=["rag/tests/test_c.py"])
+        self._fails({"rag/CHECKLIST.md": "`tests/gone.py`"}, extra=["rag/tests/test_c.py"], needle="tests/gone.py")
+
+    def test_link_in_inline_code_skipped(self):
+        self._passes({"a.md": "write `[text](nope.md)` like so"})
+        self._fails({"a.md": "`x` [text](nope.md)"})
+
+    def test_fences(self):
+        self._passes({"a.md": "- item\n\n    ```\n    `src/gone.py`\n    ```\n"})
+        self._passes({"a.md": "````\n```python\n`src/gone.py`\n```\n````\n"})
+        self._passes({"a.md": "~~~\n`src/gone.py`\n```\n`src/gone.py`\n~~~\n"})
+        self._fails({"a.md": "```\ncode\n```\n`src/gone.py`\n"})
+
+    def test_indented_code_block(self):
+        self._passes({"a.md": "text\n\n    `src/gone.py`\n"})
+        self._fails({"a.md": "- item\n\n    `src/gone.py` continues the item\n"})
+
+    def test_reference_definition_and_html(self):
+        self._passes({"a.md": "[r]: src/app.py\n[f]: https://x.dk/y\n"})
+        self._fails({"a.md": "[r]: gone.md \"t\"\n"}, needle="gone.md")
+        self._fails({"a.md": "<a href=\"gone.md\">x</a>"}, needle="gone.md")
+        self._fails({"a.md": "<img src='img/gone.png'>"}, needle="img/gone.png")
+        self._passes({"docs/a.md": "<img src=\"img/a.png\">"})
+
+    def test_param_shapes(self):
+        for key in ("ignore_paths", "ignore_targets", "deprecated_phrases"):
+            for bad in ("x/*", 5, {"a": 1}):
+                r = self._fails({"a.md": "hi"}, params={key: bad}, needle=key)
+        self._fails({"a.md": "`src/gone.py`"}, params={"ignore_targets": "*"}, needle="src/gone.py")
+        self._fails({"a.md": "hi"}, params={"ignore_targets": [None, "x/*"]}, needle="null entries")
+        self._fails({"a.md": "legacy"}, params={"deprecated_phrases": [None, "legacy"]}, needle="null entries")
+        self._fails({"a.md": "hi"}, params={"deprecated_phrases": [5]}, needle="deprecated_phrases")
+
     def test_backtick_resolves_from_root_not_file_dir(self):
         self.assertEqual(run({"docs/a.md": "`docs/guide.md`"}, BASE + ["docs/a.md"]).status, Status.PASS)
 
