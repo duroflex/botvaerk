@@ -1,0 +1,1 @@
+- CI and repo hygiene checks (`toolkit/`): `build.ci-green`, `build.test-jobs-map`, `build.actions-pinned`, `build.no-shared-append`, `build.a11y` and `build.supply-chain-pin`, each one file with PASS, FAIL and SKIP tests.
