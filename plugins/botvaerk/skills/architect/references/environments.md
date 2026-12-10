@@ -1,9 +1,6 @@
----
-name: environments
-description: "Environment tiers playbook. Use when deciding where something runs, what stability a tier promises, promoting a change between tiers, or adding a tier."
----
-
 # Environment tiers
+
+_Environments are a knowledge domain, not a role. The Architect owns the environment pattern (tiers, targets, promotion); DevSecOps/SRE runs the environments and sandboxes ([sandbox](../../devsecops/references/sandbox.md))._
 
 Read `.botvaerk/profile.md` first. It lists the tiers the project has, and it overrides the numbers here.
 

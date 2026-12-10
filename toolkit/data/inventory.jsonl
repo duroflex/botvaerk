@@ -1,4 +1,5 @@
 {"schema":"botvaerk-inventory/1"}
+{"id": "any.context-lint", "stage": "any", "kind": "D", "check": "any.context-lint", "stamp": null, "planned": false, "step": "Docs carry no stale phrases or dead doc paths (context lint)"}
 {"id": "any.gate-comment", "stage": "any", "kind": "D", "check": "any.gate-comment", "stamp": null, "planned": false, "step": "Gate comment format, verdict, checked-by differs from author, owner yes linked on owner gates"}
 {"id": "any.issue-metadata", "stage": "any", "kind": "D", "check": "any.issue-metadata", "stamp": null, "planned": false, "step": "Issue has Type, one area:, one stage:, assignee"}
 {"id": "any.label-after-gate", "stage": "any", "kind": "external", "check": null, "stamp": null, "planned": true, "step": "Label moved only after a PASS/WAIVED gate (stage bot)"}
@@ -27,6 +28,7 @@
 {"id": "build.pr-evidence", "stage": "build", "kind": "D", "check": "build.pr-evidence", "stamp": null, "planned": false, "step": "Evidence block with real output present"}
 {"id": "build.pr-size", "stage": "build", "kind": "D", "check": "build.pr-size", "stamp": null, "planned": true, "step": "PR under 400 changed lines, generated paths excluded"}
 {"id": "build.pr-title", "stage": "build", "kind": "D", "check": "build.pr-title", "stamp": null, "planned": true, "step": "PR title <type>: ..."}
+{"id": "build.protected-path-pure", "stage": "build", "kind": "D", "check": "build.protected-path-pure", "stamp": null, "planned": false, "step": "Protected-path rules are evaluated by a pure function"}
 {"id": "build.review", "stage": "build", "kind": "D", "check": "build.review", "stamp": null, "planned": true, "step": "Independent Review comment with reviewer differing from builder"}
 {"id": "build.review-content", "stage": "build", "kind": "J", "check": null, "stamp": "any.self-check-stamp", "planned": true, "step": "Independent review by a fresh agent"}
 {"id": "build.review-stamps", "stage": "build", "kind": "D", "check": "build.review-stamps", "stamp": null, "planned": true, "step": "Security check and Compliance check comments present"}

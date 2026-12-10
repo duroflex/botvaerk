@@ -1,0 +1,42 @@
+# Cut a release candidate for Botvaerk (toolkit/docs/rc-flow.md). Manual, or dispatched by an agent
+# (`gh workflow run botvaerk-cut-rc.yml`). Calls the reusable rc-cut.yml of this repo.
+name: cut rc
+
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "rc date yyyy-mm-dd (empty = today, UTC)"
+        type: string
+        default: ""
+      only:
+        description: "Only these batch branches, space separated (empty = every ready batch)"
+        type: string
+        default: ""
+      dry_run:
+        description: "Only report, change nothing"
+        type: boolean
+        default: false
+
+concurrency:
+  group: cut-rc
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  cut:
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: write
+    uses: ./.github/workflows/rc-cut.yml
+    with:
+      toolkit_ref: main
+      date: ${{ inputs.date }}
+      only: ${{ inputs.only }}
+      dry_run: ${{ inputs.dry_run }}
+      # the required workflows of the merge bot; each has workflow_dispatch with input `pr` and a run-name naming the PR
+      check_workflows: botvaerk-merge-gate.yml repo-checks.yml changelog-fragments.yml secret-scan.yml
+      pr_input_workflows: botvaerk-merge-gate.yml repo-checks.yml changelog-fragments.yml secret-scan.yml

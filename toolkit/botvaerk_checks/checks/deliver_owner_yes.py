@@ -49,6 +49,7 @@ def approved(comments, owner, words):
 class DeliverOwnerYes:
     id = "deliver.owner-yes"
     stage = "deliver"
+    owner = "qa"
     events = frozenset({"release"})
     requires = frozenset({"comments"})
 

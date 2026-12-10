@@ -1,0 +1,253 @@
+# RC flow: batch branches, release candidates, main
+
+A reusable release flow for a repo where agents open many small PRs and the owner wants to review only the release PR.
+Standard library Python plus GitHub Actions, no third-party dependencies, no pins of its own.
+
+```
+claude/<type>-<issue>-<topic> --bot--> batch/<outcome-issue>-<topic> --bot--> rc/<yyyy-mm-dd> --owner--> main
+```
+
+| Step | PR | Who merges | Gate |
+|---|---|---|---|
+| 1 | `claude/*` -> `batch/<issue>-<topic>` | merge bot | the project's required checks, the merge gate (incl. independent QA report), label `merge:ready` |
+| 2 | `batch/*` -> `rc/<date>` | merge bot | opened by **cut rc** only for a batch whose outcome issue has every sub-issue closed; the gate reads the sub-issues again |
+| 3 | `rc/<date>` -> `main` | **the owner only** | the rc workflow finished and published the pre-release `rc-<date>` with its report |
+| after | `main` -> each open `batch/*` | merge bot (merge commit) | opened by **sync batches** after an rc landed; merged batches and the rc branch are deleted |
+
+Rollback: revert the rc's squash commit on `main`.
+
+## What is in the box
+
+Scripts are the package `toolkit/botvaerk_rc/` (run as `PYTHONPATH=toolkit python3 -m botvaerk_rc.<module>`); reusable
+workflows are `.github/workflows/rc-*.yml` (`on: workflow_call`).
+
+| Script | Reusable workflow | What it does |
+|---|---|---|
+| `cut_rc` | `rc-cut.yml` | creates `rc/<date>` from `main` (idempotent) and opens a `batch/* -> rc/<date>` PR, labelled `merge:ready`, for every batch whose outcome issue has all sub-issues closed (REST sub-issues API, never a label; zero sub-issues or an API error = not ready). Then dispatches `check_workflows` on the batch branch. |
+| `sync_batches` | `rc-sync-batches.yml` | on a push to `main`: proves the push is a merged `rc/*` PR (anything else does nothing, a failed lookup fails the run), deletes the batches that went into it (only if their tip is still the merged head) and the rc branch, and opens a `main -> batch` PR with `merge:ready` for every other batch. A merge conflict opens an issue naming the outcome issue instead of the label. Never rebases or force-pushes. |
+| `merge_gate` | `rc-merge-gate.yml` | the merge-time rules the check engine does not cover: `batch/* -> rc/*` needs all sub-issues closed; `claude/* -> batch/*` needs an independent QA report (optional, `require_qa`). The workflow first runs the engine's `build.base-allowed`. |
+| `rc_plan`, `rc_publish` | `rc-build.yml` | validates the rc ref and the part list and pins the commit; runs the caller's parts on the rc commit with a read-only token; publishes the report, the pre-release `rc-<date>` and the `rc/<date> -> main` PR. |
+| `gh_dispatch`, `gh_rest` | | start the required workflows on a PR the bot opened itself; a tiny `gh api` wrapper that tests replace by a fake. |
+
+### Why the bot dispatches workflows
+
+PRs and pushes made with the Actions `GITHUB_TOKEN` start no workflows (a GitHub rule, against loops). So the PRs that
+`cut_rc` and `sync_batches` open get no `pull_request` run, and a merge by the merge bot triggers nothing. The scripts
+therefore **dispatch** (`workflow_dispatch`) the workflows listed in `check_workflows` on the PR's head branch, and the
+merge bot counts those runs when its caller sets `accept_dispatch_runs: true`. The router below does the same for the
+post-merge step. Consequences:
+
+- every workflow in `check_workflows` needs a `workflow_dispatch` trigger **on the head branch** (the file there is the one that runs). A missing file or trigger is reported as `FAILED` in the PR comment and fails the run: the merge bot would wait forever for a check that never started.
+- a workflow that judges one PR (the merge gate) is also listed in `pr_input_workflows`: it gets the input `pr` and must name the PR in its display title (`run-name: ... #<N>`), so two PRs sharing a head SHA (two sync PRs share `main`) are not mixed up.
+- batch branches cut before the `workflow_dispatch` trigger landed in `repo-checks.yml`, `changelog-fragments.yml` and `secret-scan.yml` lack it on the head branch and must have `main` merged in first, or the dispatch is reported as `FAILED`.
+- a dispatched run is skipped when a `pull_request` or `workflow_dispatch` run for that head SHA, branch (and PR number) already exists.
+- Botvaerk's own `repo-checks.yml`, `changelog-fragments.yml` and `secret-scan.yml` take the input `pr` like the gate (`run-name` names the PR, digits-only check, a stale dispatch or a closed PR is refused, the PR is read through the API). On a dispatch the checkout is the head branch, but the rules and scripts still come from the PR's base sha (`trusted-base`). Differences from a `pull_request` run: the head branch is tested, not the merge result; `repo checks` judges the PR description only for `claude/*` heads; `gitleaks` scans the full history of the branch.
+
+## Trust model
+
+- The gate judges a PR with the config of its **BASE commit** (`.botvaerk/config.json` from a checkout of the base SHA, exported as the engine's `--trusted-root`), never the head, so a PR cannot loosen its own rules. It runs on `pull_request`, not `pull_request_target`, and only reads.
+- Scripts come from `duroflex/botvaerk` at `toolkit_ref`, a ref the caller pins (same ref as the workflow itself, like `merge-bot.yml`). A PR to the project cannot change them.
+- The merge bot never merges a PR touching `.github/workflows/**`, `.botvaerk/**` or `toolkit/`; those go **directly to `main`** as the owner's PRs (`claude/*` -> `main` is allowed by `base-allowed` only for exactly those paths, via `base_paths`). So the caller workflows and the rules cannot be changed by the bot's own PRs.
+- Least privilege: every reusable workflow has `permissions: {}` at the top and grants per job only what it needs (see Permissions). Actions are pinned by commit SHA with the version in a comment.
+- In `rc-build.yml` code from the rc commit runs only in the `build` jobs with `contents: read`. The `publish` job holds the write rights and runs only the pinned toolkit; it accepts regular files that match the part's `asset_glob` from the artifact, no links, no other names. A part's result is **not** taken from the artifact (rc code could forge an `outcome` file): the build step fails its job by the command's exit code, and `publish` (with `actions: read`) reads every part job's conclusion from the Actions API (`--run-id`). That conclusion wins over any file; the file can only make a result worse, and `skipped` counts only for a part that declares `if_exists`. The build matrix as a whole (`needs.build.result`) must also be `success`. A part that said success but left its promised files out is graded FAIL, and a part with no result is FAIL, never a quiet skip.
+- Fail closed everywhere: an unreadable issue, an API error, a missing config on the base, a bad date or branch name is a failure, never a pass.
+
+## Permissions
+
+| Workflow | Job rights | Why |
+|---|---|---|
+| `rc-merge-gate.yml` | `contents`, `pull-requests`, `issues`: read | PR, comments, sub-issues |
+| `rc-cut.yml` | `contents: write`, `pull-requests: write`, `issues: write`, `actions: write` | create the rc branch; open and label PRs; read sub-issues, comment; dispatch and read runs |
+| `rc-sync-batches.yml` | same four | delete branches; open PRs; conflict issues; dispatch |
+| `rc-build.yml` | `plan`, `build`: `contents: read`; `publish`: `contents: write`, `pull-requests: write`, `actions: read` | pre-release and tag; rc -> main PR; read the part jobs' conclusions |
+| router (below) | `actions: write` | dispatch the rc workflow |
+
+A reusable workflow cannot get more than its caller grants, so the **calling job** must list these rights.
+Repository setting needed: Settings -> Actions -> General -> "Allow GitHub Actions to create and approve pull requests".
+The labels `merge:ready` and `rc` are created by GitHub on first use if missing.
+
+## Inputs
+
+`toolkit_ref` is required everywhere: the commit SHA of `duroflex/botvaerk` that holds `toolkit/botvaerk_rc/`.
+
+- **`rc-merge-gate.yml`**: `pr` (digits; `inputs.pr || github.event.pull_request.number`), `toolkit_ref`, `drop_config_keys` (space separated top-level keys to remove from the exported config; only needed for engines older than #124, which reject unknown keys; default none), `require_qa` (default `true`).
+- **`rc-cut.yml`**: `toolkit_ref`, `date` (default today UTC), `only` (space separated batch branches), `dry_run`, `check_workflows`, `pr_input_workflows`, `label` (default `merge:ready`).
+- **`rc-sync-batches.yml`**: `toolkit_ref`, `sha` (the `main` commit; `inputs.sha || github.sha`), `check_workflows`, `pr_input_workflows`, `label`.
+- **`rc-build.yml`**: `toolkit_ref`, `ref` (empty = the branch the caller ran on), `parts`, `extra_results`, `attribution_login` (GitHub login for the `claude-projects-attribution` comment in the rc PR body; empty = none), `pr_label` (default `rc`).
+
+### Parts (the pluggable build)
+
+`rc-build.yml` knows nothing about your stack. You hand it a JSON list of **parts**, each one command:
+
+```json
+[{"name": "tests", "label": "Unit tests", "required": true, "command": "make test"},
+ {"name": "apk", "label": "Android debug APK", "command": "cd android && ./gradlew assembleDebug && cp app/build/outputs/apk/debug/*.apk \"$RC_OUT\"",
+  "if_exists": "android/gradlew", "asset_glob": "*.apk"}]
+```
+
+- `name` `[a-z0-9_-]`, `label`, `required` (default false), `command` (required; bash; run in the repo root of the rc commit; `RC_OUT` is the folder for files to attach, `RC_SHA` the commit; the command comes through env, never into a script).
+- `if_exists`: path that must exist, else the part is **SKIPPED: no <path> in this commit** (an optional part that is not there yet; never shown as a pass).
+- `asset_glob`: files the part must leave in `RC_OUT` (attached to the pre-release). Success without them is FAIL.
+- A required part that is not `success` makes the rc RED: the pre-release and the PR are still published, marked "RED, do not merge", and the run ends red.
+- Checks the caller runs as its own jobs (for example a reusable PR-check workflow) go in `extra_results` as `name=outcome` lines (`${{ format('checks={0}', needs.checks.result) }}`); they are always required. Note they may have run on a newer commit than the build pinned; keep the rc branch quiet while it builds (the router's concurrency group does).
+
+## Caller example (child repo)
+
+Pin `toolkit_ref` and the `uses:` ref to the same commit SHA of `duroflex/botvaerk` (below `<sha>`). Bump both together.
+
+```yaml
+# .github/workflows/merge-gate.yml   (required check name for the bot: "gate / merge-gate")
+name: merge gate
+run-name: merge gate #${{ inputs.pr || github.event.pull_request.number }}
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled]
+    branches: [main, "batch/**", "rc/**"]
+  workflow_dispatch:
+    inputs:
+      pr: {description: "PR number (digits)", type: string, required: true}
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
+permissions: {}
+jobs:
+  gate:
+    permissions: {contents: read, pull-requests: read, issues: read}
+    uses: duroflex/botvaerk/.github/workflows/rc-merge-gate.yml@<sha>
+    with:
+      pr: ${{ inputs.pr || github.event.pull_request.number }}
+      toolkit_ref: <sha>
+```
+
+```yaml
+# .github/workflows/cut-rc.yml
+name: cut rc
+on:
+  workflow_dispatch:
+    inputs:
+      date: {type: string, default: ""}
+      only: {type: string, default: ""}
+      dry_run: {type: boolean, default: false}
+concurrency: {group: cut-rc, cancel-in-progress: false}
+permissions: {}
+jobs:
+  cut:
+    permissions: {contents: write, pull-requests: write, issues: write, actions: write}
+    uses: duroflex/botvaerk/.github/workflows/rc-cut.yml@<sha>
+    with:
+      toolkit_ref: <sha>
+      date: ${{ inputs.date }}
+      only: ${{ inputs.only }}
+      dry_run: ${{ inputs.dry_run }}
+      check_workflows: "pr-checks.yml security.yml merge-gate.yml"   # each needs workflow_dispatch
+      pr_input_workflows: "merge-gate.yml"
+```
+
+`sync-batches.yml` is the same shape: `on: push: branches: [main]` plus a `workflow_dispatch` with a `sha` input, calling `rc-sync-batches.yml` with `sha: ${{ inputs.sha || github.sha }}`. The `rc` caller is a `workflow_dispatch` workflow with an optional `ref` input calling `rc-build.yml` (job permissions `contents: write`, `pull-requests: write`, `actions: read`) with your `parts`.
+
+The merge bot caller (see `examples/merge-bot/merge-bot-caller.yml`) lists the gate and your checks:
+
+```yaml
+    with:
+      toolkit_ref: <sha>
+      target_branches: |
+        batch/*
+        rc/*
+      required_checks: |
+        checks
+        gate / merge-gate          # a job in a reusable workflow is reported as "<caller job id> / <called job name>"
+      accept_dispatch_runs: true
+      merge_methods: '[{"base":"batch/*","head":"main","method":"merge"}]'   # sync PRs need a merge commit
+      post_merge_workflow: post-merge.yml
+```
+
+### The post-merge router
+
+The merge bot supports **one** `post_merge_workflow` and dispatches it on the base branch after a merge (a token merge triggers nothing itself). One small workflow routes by branch:
+
+```yaml
+# .github/workflows/post-merge.yml
+name: post merge
+on:
+  workflow_dispatch:
+    inputs:
+      target: {description: "batch/<issue>-<topic> or rc/<date> (empty = the dispatched branch)", type: string, default: ""}
+concurrency: {group: "post-merge-${{ inputs.target || github.ref_name }}", cancel-in-progress: false}
+permissions: {}
+jobs:
+  route:
+    runs-on: ubuntu-latest
+    permissions: {contents: read, actions: write}
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET: ${{ inputs.target || github.ref_name }}
+        run: |
+          batch_re='^batch/[0-9]+-[A-Za-z0-9._-]+$'
+          rc_re='^rc/([0-9]{4}-[0-9]{2}-[0-9]{2})$'
+          if [[ "$TARGET" =~ $batch_re ]]; then
+            echo "batch: run your PR checks here, or nothing"
+          elif [[ "$TARGET" =~ $rc_re ]] && [ "$(date -u -d "${BASH_REMATCH[1]}" +%F 2>/dev/null)" = "${BASH_REMATCH[1]}" ]; then
+            gh workflow run rc.yml --ref "$TARGET" -f ref="$TARGET"
+          else
+            echo "::error::'$TARGET' is neither batch/<issue>-<topic> nor rc/<real date>"; exit 1
+          fi
+```
+
+For a batch the router can instead call your reusable PR-check workflow on the batch head (`uses: ./.github/workflows/checks.yml` with `ref: ${{ needs.route.outputs.target }}`). Botvaerk's own router (`botvaerk-post-merge.yml`) is the working copy.
+
+## How a child repo adopts it
+
+1. **Rules on `main` first** (this is the bootstrap, see below): add `.botvaerk/config.json` with `build.base-allowed` rules, merged to `main` by the owner:
+   ```json
+   {"owner": "<login>", "params": {"build.base-allowed": {"allowed_bases": [
+     {"head": "claude/*", "bases": ["batch/*", "main"],
+      "base_paths": {"main": [".github/workflows/*", ".github/actions/*", ".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS", ".botvaerk/*", "toolkit/*"]},
+      "else_hint": "target a batch/* branch"},
+     {"head": "batch/*", "bases": ["rc/*"]},
+     {"head": "main", "bases": ["batch/*"], "author": "github-actions[bot]"},
+     {"head": "rc/*", "bases": ["main"]},
+     {"head": "dependabot/*", "bases": ["main"], "author": "dependabot[bot]"}]}}}
+   ```
+   The `base_paths` list is the set of paths the merge bot refuses to merge itself: a `claude/*` PR may go straight to `main` only when it changes one of them (the owner reviews and merges it), every other PR must target a batch. The `main` -> `batch/*` rule (author `github-actions[bot]`) lets the sync PRs through. Engines since #124 ignore unknown top-level keys of the config, so project-only keys need no handling; `drop_config_keys` is only for engines older than #124 (their strict loader rejects unknown keys).
+2. Add the caller workflows (gate, merge bot, cut rc, sync batches, post-merge, rc) pinned to one botvaerk SHA. Every workflow in `check_workflows` needs `workflow_dispatch` (and, if it judges one PR, `run-name` with the PR number).
+3. Set required status checks on the **batch** branches and `rc/*` (a ruleset on `batch/**` and `rc/**`): your checks plus `gate / merge-gate`. Do not require checks on `main` that the `rc -> main` PR can never get: it is opened with the Actions token, so no `pull_request` run starts on it (see Known gaps); the pre-release report is its evidence. Require them on `main` only if you dispatch them on the rc branch yourself.
+4. Settings: allow squash and merge commits (sync PRs), delete head branches on merge, allow Actions to create pull requests.
+5. Start a batch: one outcome issue = one `batch/<issue>-<topic>` branch from fresh `main` with a first commit. Agents target the batch. Add `merge:ready` to ask the bot to merge. Cut an RC with the cut workflow (or `python3 -m botvaerk_rc.cut_rc --dry-run` locally with a `gh` login) when sub-issues are closed.
+
+## Bootstrap: the first PR is red by design
+
+The gate reads its rules from the **base** branch. The PR that adds the flow to a repo cannot be judged by rules that are
+not on `main` yet, so on that PR:
+
+- `gate / merge-gate` is **red** (or never runs): the base commit has no `.botvaerk/config.json` (the export step fails closed with "must exist on the BASE commit") and no `rc-merge-gate.yml` / `toolkit/botvaerk_rc` at `toolkit_ref: main`. Do not waive or loosen this. The owner merges the bootstrap PR through the platform (admin merge or by waiving the required check once), because the bot never merges a PR that touches workflows or `.botvaerk/` anyway.
+- Once `.botvaerk/config.json` is on `main`, `build.base-allowed` also fails every `claude/* -> main` PR (rule 1 allows `main` only for PRs that change a protected path). That is the point of the flow. Existing open PRs targeting `main` that touch no protected path must be retargeted to a batch branch (or merged first).
+- After the merge, everything is judged by the rules on `main`. Later changes to the rules are PRs to `main` by the owner, judged by the old rules (`build.rule-change-notice` lists them).
+
+## Known gaps in Botvaerk's own adoption
+
+Botvaerk calls its own reusable workflows by relative path (`uses: ./.github/workflows/rc-*.yml`, `toolkit_ref: main`; no pins
+to keep in step). Follow-ups left over from the bootstrap PR:
+
+- Since #99 `repo-checks.yml` also runs `build.base-allowed` with the base commit as trusted root (same as the gate), so the bootstrap PR cannot be judged by its own rules there either.
+- The `batch` branch of the router runs nothing after a merge (the PR checks ran before it).
+
+## Known gaps in the flow itself
+
+- The `rc/<date> -> main` PR is opened by `rc_publish` with the Actions token, so it gets no `pull_request` checks and nothing dispatches them: the `publish` job deliberately holds only `contents: write`, `pull-requests: write` and `actions: read`, never `actions: write`, so that the job that publishes cannot start arbitrary workflows. The evidence for the owner is the pre-release report (every part's result, read from the Actions API). A follow-up can add an opt-in `check_workflows` input to `rc-build.yml` (needs `actions: write` on publish).
+
+## Limits
+
+- GITHUB_TOKEN merges and PRs trigger no workflows, so the bot dispatches (see above). The dispatched file must exist on the head branch: a batch cut before the flow landed must first get `main` merged in (`sync_batches` does this on the next rc).
+- Every agent usually posts as one GitHub login, so the QA gate proves a `### QA report` comment exists and names another model than `Built by:`, not who wrote it. It is a stopgap for `scripts/stage_gates.py`; switch it off with `require_qa: false` when you have a better gate.
+- The `rc -> main` PR is opened with the Actions token, so no `pull_request` checks run on it; the pre-release report is its evidence.
+- Jobs of a reusable workflow are named `<caller job id> / <called job name>` in the check list; the merge bot matches that exact string.
+- The flow assumes the default branch is `main` and the names `batch/<issue>-<topic>` and `rc/<yyyy-mm-dd>`.
+
+## Test it
+
+```
+python3 -m unittest discover -s toolkit/tests -t toolkit      # includes test_rc_*.py, no network
+PYTHONPATH=toolkit python3 -m botvaerk_rc.cut_rc --dry-run     # needs gh and GH_REPO
+```

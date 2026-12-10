@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Tiny GitHub REST helper for the RC flow scripts. Standard library only, uses the `gh` CLI.
+
+The scripts take an `api` object (request/get/paged) so unit tests inject a fake and never touch the network.
+Auth is whatever `gh` has: in Actions that is GH_TOKEN = the per-run GITHUB_TOKEN. GraphQL is never used.
+"""
+import json
+import os
+import re
+import subprocess
+
+
+class ApiError(Exception):
+    def __init__(self, status, message=""):
+        super().__init__(f"HTTP {status}: {message}")
+        self.status = status
+        self.message = message
+
+
+class GhApi:
+    def __init__(self, repo=None, run=subprocess.run):
+        self.repo = repo or os.environ.get("GH_REPO") or os.environ.get("GITHUB_REPOSITORY", "")
+        self._run = run
+
+    def request(self, method, path, body=None):
+        """Return the parsed JSON answer ({} for an empty one). `{repo}` in path is filled in."""
+        path = path.replace("{repo}", self.repo)
+        cmd = ["gh", "api", "-X", method, path]
+        if body is not None:
+            cmd += ["--input", "-"]
+        try:
+            out = self._run(cmd, input=json.dumps(body) if body is not None else None,
+                            capture_output=True, text=True, timeout=120)
+        except (subprocess.SubprocessError, OSError) as e:
+            raise ApiError(0, str(e)[:200]) from None
+        if out.returncode != 0:
+            err = (out.stderr or out.stdout or "").strip()
+            m = re.search(r"HTTP (\d{3})", err)
+            raise ApiError(int(m.group(1)) if m else 0, err[:300])
+        try:
+            return json.loads(out.stdout) if out.stdout.strip() else {}
+        except ValueError as e:
+            raise ApiError(0, f"bad JSON: {e}") from None
+
+    def get(self, path):
+        return self.request("GET", path)
+
+    def paged(self, path, key=None):
+        """All items of a list endpoint (`key` for answers shaped {key: [...]})."""
+        sep = "&" if "?" in path else "?"
+        out, page = [], 1
+        while True:
+            data = self.request("GET", f"{path}{sep}per_page=100&page={page}")
+            items = data.get(key, []) if key else data
+            if not isinstance(items, list):
+                raise ApiError(0, f"{path}: expected a list")
+            out.extend(items)
+            if len(items) < 100:
+                return out
+            page += 1
