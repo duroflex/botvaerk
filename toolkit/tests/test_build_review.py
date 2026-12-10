@@ -1,0 +1,32 @@
+import unittest
+
+from botvaerk_checks.api import Status
+from botvaerk_checks.checks.build_review import Review
+from botvaerk_checks.context.fixture import FixtureContext
+
+PLAN = {"user": "bot", "body": "Built by: dev-agent"}
+
+
+def run(comments):
+    return Review().run(FixtureContext({"pr": {"head_ref": "x"}, "comments": comments}))
+
+
+class ReviewTest(unittest.TestCase):
+    def test_pass_reviewed_by(self):
+        self.assertEqual(run([PLAN, {"user": "bot", "body": "### Review\nReviewed by: fresh-agent\nok"}]).status, Status.PASS)
+
+    def test_pass_comment_user(self):
+        self.assertEqual(run([PLAN, {"user": "reviewer", "body": "### Review\nok"}]).status, Status.PASS)
+
+    def test_fail_missing(self):
+        self.assertEqual(run([PLAN]).status, Status.FAIL)
+
+    def test_fail_same_reviewer(self):
+        r = run([PLAN, {"user": "x", "body": "### Review\nReviewed by: Dev-Agent"}])
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("differ", r.findings[0])
+
+    def test_skip_no_builder(self):
+        r = run([{"user": "a", "body": "### Review"}])
+        self.assertEqual(r.status, Status.SKIP)
+        self.assertTrue(r.findings[0])
