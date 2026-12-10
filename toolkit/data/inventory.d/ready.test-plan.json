@@ -1,0 +1,9 @@
+{
+  "id": "ready.test-plan",
+  "stage": "ready",
+  "kind": "D",
+  "check": "ready.test-plan",
+  "stamp": null,
+  "planned": false,
+  "step": "Test plan names a level per AC"
+}

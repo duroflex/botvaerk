@@ -1,0 +1,9 @@
+{
+  "id": "build.versions",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.versions",
+  "stamp": null,
+  "planned": true,
+  "step": "Versions match"
+}

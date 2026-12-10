@@ -1,0 +1,9 @@
+{
+  "id": "any.context-lint",
+  "stage": "any",
+  "kind": "D",
+  "check": "any.context-lint",
+  "stamp": null,
+  "planned": false,
+  "step": "Docs carry no stale phrases or dead doc paths (context lint)"
+}

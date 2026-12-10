@@ -1,0 +1,9 @@
+{
+  "id": "build.actions-pinned",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.actions-pinned",
+  "stamp": null,
+  "planned": false,
+  "step": "Actions pinned by full SHA"
+}

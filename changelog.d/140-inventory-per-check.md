@@ -1,0 +1,1 @@
+Inventory is now one file per check at `toolkit/data/inventory.d/<check-id>.json` (`inventory.jsonl` removed), so parallel PRs no longer conflict; new check `build.no-shared-registry` fails PRs that edit a file listed in the `shared_registries` param; tests guard that a new check needs only new files (#140).

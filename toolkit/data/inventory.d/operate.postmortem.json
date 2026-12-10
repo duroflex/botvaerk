@@ -1,0 +1,9 @@
+{
+  "id": "operate.postmortem",
+  "stage": "operate",
+  "kind": "J",
+  "check": null,
+  "stamp": "any.self-check-stamp",
+  "planned": true,
+  "step": "Postmortem conclusions"
+}

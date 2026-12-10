@@ -1,0 +1,9 @@
+{
+  "id": "build.pr-evidence",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.pr-evidence",
+  "stamp": null,
+  "planned": true,
+  "step": "Evidence block with real output present"
+}

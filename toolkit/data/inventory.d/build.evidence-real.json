@@ -1,0 +1,9 @@
+{
+  "id": "build.evidence-real",
+  "stage": "build",
+  "kind": "J",
+  "check": null,
+  "stamp": "any.self-check-stamp",
+  "planned": true,
+  "step": "Evidence is real output"
+}

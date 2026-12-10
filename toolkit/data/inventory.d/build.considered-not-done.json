@@ -1,0 +1,9 @@
+{
+  "id": "build.considered-not-done",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.adr-sections",
+  "stamp": null,
+  "planned": true,
+  "step": "Considered-and-not-done recorded for each dimension"
+}

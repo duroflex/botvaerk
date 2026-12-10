@@ -1,0 +1,9 @@
+{
+  "id": "build.base-allowed",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.base-allowed",
+  "stamp": null,
+  "planned": false,
+  "step": "Base branch allowed for the head (no stacked PRs)"
+}

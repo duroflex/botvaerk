@@ -1,0 +1,9 @@
+{
+  "id": "deliver.release-note",
+  "stage": "deliver",
+  "kind": "D",
+  "check": "deliver.release-note",
+  "stamp": null,
+  "planned": false,
+  "step": "Release note present"
+}

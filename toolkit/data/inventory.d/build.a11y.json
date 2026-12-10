@@ -1,0 +1,9 @@
+{
+  "id": "build.a11y",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.a11y",
+  "stamp": null,
+  "planned": false,
+  "step": "a11y report 0 serious/critical for user-facing changes"
+}

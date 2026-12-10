@@ -1,0 +1,9 @@
+{
+  "id": "deliver.owner-yes",
+  "stage": "deliver",
+  "kind": "D",
+  "check": "deliver.owner-yes",
+  "stamp": null,
+  "planned": false,
+  "step": "Owner authorised the release"
+}

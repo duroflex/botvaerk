@@ -1,0 +1,9 @@
+{
+  "id": "build.base-is-main",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.base-is-main",
+  "stamp": null,
+  "planned": false,
+  "step": "Alias of build.base-allowed, kept one minor version"
+}

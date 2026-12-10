@@ -1,0 +1,9 @@
+{
+  "id": "build.no-shared-registry",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.no-shared-registry",
+  "stamp": null,
+  "planned": false,
+  "step": "No edit to files listed as shared registries (one new file per item)"
+}

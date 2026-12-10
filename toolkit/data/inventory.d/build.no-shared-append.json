@@ -1,0 +1,9 @@
+{
+  "id": "build.no-shared-append",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.no-shared-append",
+  "stamp": null,
+  "planned": false,
+  "step": "No edit to files listed as shared append-points"
+}

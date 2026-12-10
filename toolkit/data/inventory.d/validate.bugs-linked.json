@@ -1,0 +1,9 @@
+{
+  "id": "validate.bugs-linked",
+  "stage": "validate",
+  "kind": "D",
+  "check": "validate.bugs-linked",
+  "stamp": null,
+  "planned": false,
+  "step": "Bugs found are filed and linked"
+}

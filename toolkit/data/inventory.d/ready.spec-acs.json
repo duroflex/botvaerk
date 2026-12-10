@@ -1,0 +1,9 @@
+{
+  "id": "ready.spec-acs",
+  "stage": "ready",
+  "kind": "D",
+  "check": "ready.spec-acs",
+  "stamp": null,
+  "planned": true,
+  "step": "Every AC has an id and names a test or metric with threshold"
+}
