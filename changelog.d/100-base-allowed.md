@@ -1,0 +1,1 @@
+- New check build.base-allowed: the PR base must be allowed for its head via `allowed_bases` rules (integration branches `batch/*`, `rc/*`), claude/* never onto claude/*; build.base-is-main stays as an alias; the guard hook accepts globs in protected_branches and blocks every agent merge form (gh, API, curl, wget).

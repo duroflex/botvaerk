@@ -118,6 +118,68 @@ class GitGuard(unittest.TestCase):
             self.assertEqual(self.run_hook(f"git -C {self.wt} push origin trunk", project_dir=proj), 2)
             self.assertEqual(self.run_hook(f"git -C {self.wt} push origin release", project_dir=proj), 0)
 
+    # globs in protected_branches (batch/*, rc/*) and every merge form
+    def with_globs(self):
+        proj = tempfile.TemporaryDirectory()
+        self.addCleanup(proj.cleanup)
+        os.makedirs(os.path.join(proj.name, ".botvaerk"))
+        with open(os.path.join(proj.name, ".botvaerk", "config.json"), "w") as f:
+            json.dump({"protected_branches": ["main", "release", "batch/*", "rc/*"]}, f)
+        return proj.name
+
+    def test_push_to_protected_globs(self):
+        p = self.with_globs()
+        blocked = [
+            "git push origin batch/x", "git push origin HEAD:batch/x", "git push origin HEAD:refs/heads/batch/x",
+            "git push https://github.com/o/r.git HEAD:batch/x", "git push git@github.com:o/r.git HEAD:rc/1",
+            "git push origin +claude/feat-1-x:batch/x", "git push origin +HEAD:rc/2", "git push origin :batch/x",
+            "git push --delete origin batch/x", "git push origin main", "bash -c 'git push origin HEAD:batch/x'",
+        ]
+        for cmd in blocked:
+            self.assertEqual(self.run_hook(f"git -C {self.wt} {cmd[4:]}" if cmd.startswith("git ") else cmd,
+                                           project_dir=p), 2, cmd)
+
+    def test_push_own_branch_allowed_with_globs(self):
+        p = self.with_globs()
+        for cmd in ["git push -u origin claude/fix-x", "git push origin HEAD:claude/fix-x", "git push",
+                    "git push origin HEAD", "git push -u origin claude/fix-x:claude/fix-x"]:
+            self.assertEqual(self.run_hook(cmd, cwd=self.wt, project_dir=p), 0, cmd)
+
+    def test_push_from_protected_glob_branch(self):
+        p = self.with_globs()
+        git(self.main, "branch", "batch/y")
+        wt = os.path.join(self.tmp.name, "repo-batch")
+        git(self.main, "worktree", "add", "-q", wt, "batch/y")
+        for cmd in ["git push", "git push origin", "git push -u origin HEAD", "git commit -m x"]:
+            self.assertEqual(self.run_hook(cmd, cwd=wt, project_dir=p), 2, cmd)
+
+    def test_merge_forms_blocked(self):
+        for cmd in [
+            "gh pr merge 5 --squash", "gh -R o/r pr merge 5",
+            "gh api -X PUT repos/o/r/pulls/5/merge", "gh api --method POST repos/o/r/pulls/5/merge",
+            "gh api repos/o/r/pulls/5/merge -f merge_method=squash", "gh api repos/o/r/pulls/5/merge",
+            "gh api -X DELETE repos/o/r/pulls/5/merge",
+            "gh api -X POST repos/o/r/merges -f base=batch/x -f head=claude/fix-x",
+            "gh api repos/o/r/merges -f base=batch/x -f head=claude/fix-x",
+            "gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:\"x\"}) { clientMutationId } }'",
+            "curl -X PUT https://api.github.com/repos/o/r/pulls/5/merge",
+            "curl --request PUT -H 'Authorization: token x' https://api.github.com/repos/o/r/pulls/5/merge",
+            "curl -X POST -d '{}' https://api.github.com/repos/o/r/merges",
+            "curl https://api.github.com/repos/o/r/pulls/5/merge",
+            "wget --method=PUT https://api.github.com/repos/o/r/pulls/5/merge",
+            "wget --post-data='{}' https://api.github.com/repos/o/r/merges",
+            "bash -c 'curl -X PUT https://api.github.com/repos/o/r/pulls/5/merge'",
+            "sh -c \"wget --method=POST https://api.github.com/repos/o/r/merges\"",
+            "cd /tmp && curl -sS -X PUT https://api.github.com/repos/o/r/pulls/5/merge",
+        ]:
+            self.assertBlocked(cmd, cwd=self.wt)
+
+    def test_non_merge_api_allowed(self):
+        for cmd in ["gh api repos/o/r/pulls/5", "gh api repos/o/r/pulls/5/comments -f body=x",
+                    "gh pr view 5", "curl https://api.github.com/repos/o/r/pulls/5",
+                    "curl -X POST https://api.github.com/repos/o/r/issues/5/comments -d '{}'"]:
+            self.assertAllowed(cmd, cwd=self.wt)
+
 
 if __name__ == "__main__":
     unittest.main()

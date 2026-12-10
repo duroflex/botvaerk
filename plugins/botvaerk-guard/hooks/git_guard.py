@@ -1,11 +1,17 @@
 """Claude Code PreToolUse hook: enforce the branch strategy (see the `branching` skill) on git/gh commands.
 
 Blocks (exit 2, reason on stderr, which Claude sees):
-  - committing or merging while on a protected branch (default main, release)
-  - pushing to a protected branch, and plain --force (use --force-with-lease on your own branch)
+  - committing or merging while on a protected branch (default main, release; entries may be globs such
+    as batch/* or rc/*, matched with fnmatch)
+  - pushing to a protected branch (any form: `origin main`, `<url> HEAD:batch/x`, `HEAD:refs/heads/batch/x`,
+    `+src:batch/x`, `--delete`, or a bare `git push` while a protected branch is checked out), and plain
+    --force (use --force-with-lease on your own branch). Pushing your own claude/* branch stays allowed.
   - creating a branch not named <prefix><type>-<issue>-<topic> or <prefix><type>-<topic> (lowercase, digits, -);
     types in require_issue_types (default feat, fix) must name the issue number
-  - merging a pull request (only the owner merges)
+  - merging a pull request in any form: `gh pr merge`, `gh api .../pulls/N/merge` (any method),
+    `gh api .../merges` (POST), a GraphQL mergePullRequest, and `curl`/`wget` against
+    .../pulls/N/merge or .../merges (any method, also inside `bash -c`). Only the owner or the project's
+    merge bot merges, never the agent
   - a `git push` or `gh pr create` that is otherwise allowed, when the toolkit's local checks FAIL: it runs
     `python3 -m botvaerk_checks run --event local --format md --context local --base origin/main` (PYTHONPATH =
     the toolkit dir, cwd = where the command runs), once per push / PR creation in the command line (also
@@ -22,6 +28,7 @@ BOTVAERK_TOOLKIT is the fallback; neither set = no pre-push checks). Everything 
 protection covers that.
 """
 
+import fnmatch
 import json
 import os
 import re
@@ -104,12 +111,17 @@ def run_toolkit(where: str | None, extra: list | None = None) -> None:
 
 
 CFG = load_config()
-PROTECTED = set(CFG["protected_branches"])
+PROTECTED = list(CFG["protected_branches"])
 PREFIX = CFG["branch_prefix"]
 TYPES = CFG["allowed_types"]
 ISSUE_TYPES = CFG["require_issue_types"]
 TOPIC = r"[a-z0-9]+(-[a-z0-9]+)*"
 NAME = re.compile("^" + re.escape(PREFIX) + "(" + "|".join(re.escape(t) for t in TYPES) + r")-(?:([0-9]+)-)?(" + TOPIC + ")$")
+
+
+def is_protected(branch: str) -> bool:
+    """True when `branch` equals or matches (fnmatch glob) a protected_branches entry."""
+    return bool(branch) and any(fnmatch.fnmatchcase(branch, p) for p in PROTECTED)
 
 
 def name_problem(name: str) -> str | None:
@@ -220,10 +232,13 @@ def gh_args(words: list[str]) -> list[str]:
 
 
 def api_post_pulls(args: list[str]) -> str | None:
-    """For `gh api ...`: 'create' if it POSTs to repos/o/r/pulls, 'merge' if it PUTs pulls/N/merge, else None."""
+    """For `gh api ...`: 'create' if it POSTs to repos/o/r/pulls; 'merge' for any call to pulls/N/merge, a POST to
+    repos/o/r/merges or a GraphQL mergePullRequest; else None."""
     if not args or args[0] != "api":
         return None
     rest = args[1:]
+    if any("mergePullRequest" in w or "enablePullRequestAutoMerge" in w for w in rest):
+        return "merge"
     method = None
     has_fields = False
     endpoint = None
@@ -249,7 +264,9 @@ def api_post_pulls(args: list[str]) -> str | None:
     if not endpoint:
         return None
     endpoint = endpoint.split("?")[0].strip("/")
-    if re.search(r"(^|/)repos/[^/]+/[^/]+/pulls/[0-9]+/merge$", endpoint) and method in ("PUT", "POST"):
+    if re.search(r"(^|/)repos/[^/]+/[^/]+/pulls/[0-9]+/merge$", endpoint):
+        return "merge"
+    if re.search(r"(^|/)repos/[^/]+/[^/]+/merges$", endpoint) and (method == "POST" or (method is None and has_fields)):
         return "merge"
     if re.search(r"(^|/)repos/[^/]+/[^/]+/pulls$", endpoint) and (method == "POST" or (method is None and has_fields)):
         return "create"
@@ -276,6 +293,23 @@ def pr_body_args(words: list[str], where: str | None) -> list[str]:
 _body_tmp: list = []
 
 
+MERGE_URL = re.compile(r"/repos/[^/\s]+/[^/\s]+/(pulls/[0-9]+/merge|merges)(?:[/?#'\"]|$)")
+
+
+def _push_refs(rest: list[str]) -> list[str]:
+    """Refspecs of a `git push` (words after the remote, which may be a name or a URL)."""
+    pos: list[str] = []
+    i = 0
+    while i < len(rest):
+        w = rest[i]
+        if w in ("--repo", "-o", "--push-option", "--receive-pack", "--exec"):
+            i += 1
+        elif not w.startswith("-") or w == "--":
+            pos.append(w)
+        i += 1
+    return pos[1:]
+
+
 def _check(cmd: str, cwd: str | None, runs: list) -> None:
     here = cwd or os.getcwd()  # where the next simple command runs; None = unknown
     for words in segments(cmd):
@@ -293,6 +327,10 @@ def _check(cmd: str, cwd: str | None, runs: list) -> None:
                     _check(words[i + 1], here, runs)
                     break
             continue
+        if prog in ("curl", "wget"):
+            if any(MERGE_URL.search(w) for w in words[1:]):
+                block("agents never merge pull requests; the owner or the project's merge bot merges.")
+            continue
         if prog == "gh":
             args = gh_args(words)
             kind = None
@@ -303,7 +341,7 @@ def _check(cmd: str, cwd: str | None, runs: list) -> None:
             else:
                 kind = api_post_pulls(args)
             if kind == "merge":
-                block("agents never merge pull requests; the owner merges.")
+                block("agents never merge pull requests; the owner or the project's merge bot merges.")
             if kind == "create":
                 runs.append((here, pr_body_args(args, here) if args[:2] == ["pr", "create"] else []))
             continue
@@ -324,19 +362,20 @@ def _check(cmd: str, cwd: str | None, runs: list) -> None:
         sub, rest = args[0], args[1:]
         # unknown directory: fall back to the session's directory (the stricter behaviour)
         branch = current_branch(where) if where else current_branch()
-        if sub in ("commit", "merge", "cherry-pick", "revert", "am") and branch in PROTECTED:
+        if sub in ("commit", "merge", "cherry-pick", "revert", "am") and is_protected(branch):
             block(f"you're on '{branch}'. Start a branch from a fresh main: "
                   f"git fetch origin main && git switch -c {PREFIX}<type>-<topic> origin/main")
         if sub == "push":
             if "--force" in rest or "-f" in rest:
                 block("plain --force can overwrite others' work; use --force-with-lease on your own branch.")
-            for r in rest:
-                target = r.split(":")[-1].removeprefix("refs/heads/").lstrip("+")
-                if target == "HEAD":
-                    target = branch
-                if target in PROTECTED:
-                    block(f"never push to '{target}'. Push your {PREFIX}... branch and open a PR.")
-            if not [r for r in rest if not r.startswith("-")][1:] and branch in PROTECTED:
+            refs = _push_refs(rest)
+            for r in refs:
+                dst = r.split(":")[-1].removeprefix("+").removeprefix("refs/heads/")
+                if dst == "HEAD":
+                    dst = branch
+                if is_protected(dst):
+                    block(f"never push to '{dst}'. Push your {PREFIX}... branch and open a PR.")
+            if not refs and is_protected(branch):
                 block(f"you're on '{branch}'; pushing it is not allowed.")
             runs.append((where, []))
         new = None
@@ -360,7 +399,7 @@ def main() -> int:
     except Exception:
         return 0
     cmd = (data.get("tool_input") or {}).get("command") or ""
-    if "git" in cmd or "gh " in cmd:
+    if "git" in cmd or "gh " in cmd or "curl" in cmd or "wget" in cmd:
         check(cmd, data.get("cwd"))
     return 0
 
