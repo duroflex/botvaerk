@@ -37,6 +37,7 @@ class Context(Protocol):
     labels: list  # current label names
     label_events: list  # chronological dicts {label, actor, action}; action "labeled" | "unlabeled" (default "labeled")
     changed_files: list
+    tree: list  # sorted repo-relative paths of all tracked files
     diff_stat: dict
     check_runs: list
     profile: object  # config.Profile
