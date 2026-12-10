@@ -1,0 +1,1 @@
+- Lifecycle artifact checks (`toolkit/`): `validate.bugs-linked`, `deliver.release-note`, `deliver.ops-handover`, `operate.incident` and `operate.slo-review`, each with PASS, FAIL and SKIP tests.

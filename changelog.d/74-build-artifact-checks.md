@@ -1,0 +1,1 @@
+- Build artifact checks (`toolkit/`): `build.plan`, `build.adr-required`, `build.review-stamps`, `build.review`, `build.operator-steps` and `build.toolkit-change-reason` verify the plan, ADR, security/compliance stamps, independent review, operator steps and toolkit-change reason.
