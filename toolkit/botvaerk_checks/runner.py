@@ -1,5 +1,6 @@
 """Discover checks, filter, apply waivers, run, report. CLI entry: main()."""
 import argparse
+import contextlib
 import dataclasses
 import importlib
 import importlib.util
@@ -12,6 +13,8 @@ from . import report, waivers
 from .config import Config, ConfigError, Profile
 from .api import Result, Status
 from .context import load as load_context
+from .context.github import GhError
+from .context.local import trusted_root_from_merge_base
 
 
 EVENTS = ("pr", "stage-move", "release", "weekly", "main-failure", "local")
@@ -82,8 +85,8 @@ def run_check(check, ctx):
             r = _fail(check.id, f"check returned status {r.status!r}, not a Status", r.evidence)
         elif r.status is Status.SKIP and not any(f.strip() for f in r.findings):
             r = Result(r.check_id, Status.FAIL, ("check skipped without a reason",), r.evidence)
-    except KeyboardInterrupt:
-        raise
+    except (KeyboardInterrupt, GhError):
+        raise  # a failed API call is a usage/infra error (exit 2), not a verdict on the check
     except BaseException as e:  # a crashing check (even SystemExit) must fail the run, never pass it
         r = _fail(check.id, f"check crashed: {type(e).__name__}: {e}")
     if notes:
@@ -122,8 +125,12 @@ def main(argv=None):
     e = sub.add_parser("explain")
     e.add_argument("id")
     a = p.parse_args(argv)
+    stack = contextlib.ExitStack()  # owns any temp trusted root; closed on every exit path
     try:
         trusted = getattr(a, "trusted_root", None)
+        if a.cmd == "run" and a.context == "local" and not trusted:
+            # Local runs must not judge themselves either: rules come from the merge-base, not the working tree.
+            trusted = stack.enter_context(trusted_root_from_merge_base(a.base or "origin/main"))
         if a.cmd == "run" and a.event == "pr" and not trusted:
             print("error: --event pr requires --trusted-root", file=sys.stderr)
             return 2
@@ -152,9 +159,11 @@ def main(argv=None):
             print(f"error: no checks selected (event={a.event}, stage={a.stage}, only={a.only})", file=sys.stderr)
             return 2
         results = [run_check(c, ctx) for c in selected]
-    except (RunnerError, ConfigError, ValueError, OSError) as ex:
+    except (RunnerError, ConfigError, ValueError, OSError, GhError) as ex:
         print(f"error: {ex}", file=sys.stderr)
         return 2
+    finally:
+        stack.close()
     md = report.markdown(results)
     print(report.as_json(results) if a.format == "json" else md)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
