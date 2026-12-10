@@ -1,0 +1,9 @@
+{
+  "id": "build.ci-green",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.ci-green",
+  "stamp": null,
+  "planned": false,
+  "step": "CI green"
+}

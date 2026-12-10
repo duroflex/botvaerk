@@ -1,0 +1,9 @@
+{
+  "id": "deliver.ops-handover",
+  "stage": "deliver",
+  "kind": "D",
+  "check": "deliver.ops-handover",
+  "stamp": null,
+  "planned": false,
+  "step": "Ops hand-over: watch, SLO, runbook, records"
+}

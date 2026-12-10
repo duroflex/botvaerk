@@ -1,0 +1,9 @@
+{
+  "id": "build.mutation",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.mutation",
+  "stamp": null,
+  "planned": true,
+  "step": "Mutation score at or above threshold on changed code"
+}

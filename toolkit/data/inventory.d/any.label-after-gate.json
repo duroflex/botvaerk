@@ -1,0 +1,9 @@
+{
+  "id": "any.label-after-gate",
+  "stage": "any",
+  "kind": "external",
+  "check": null,
+  "stamp": null,
+  "planned": true,
+  "step": "Label moved only after a PASS/WAIVED gate (stage bot)"
+}

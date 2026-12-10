@@ -1,0 +1,9 @@
+{
+  "id": "ready.spec",
+  "stage": "ready",
+  "kind": "D",
+  "check": "ready.spec",
+  "stamp": null,
+  "planned": true,
+  "step": "Spec headings present"
+}

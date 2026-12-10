@@ -1,0 +1,9 @@
+{
+  "id": "build.review",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.review",
+  "stamp": null,
+  "planned": false,
+  "step": "Independent Review comment with reviewer differing from builder"
+}

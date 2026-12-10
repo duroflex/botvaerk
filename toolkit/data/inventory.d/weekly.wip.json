@@ -1,0 +1,9 @@
+{
+  "id": "weekly.wip",
+  "stage": "weekly",
+  "kind": "D",
+  "check": "weekly.wip",
+  "stamp": null,
+  "planned": true,
+  "step": "WIP over limit"
+}

@@ -1,0 +1,9 @@
+{
+  "id": "build.security-compliance",
+  "stage": "build",
+  "kind": "J",
+  "check": null,
+  "stamp": "any.self-check-stamp",
+  "planned": true,
+  "step": "Security and compliance checks done"
+}

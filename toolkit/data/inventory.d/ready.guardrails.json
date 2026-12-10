@@ -1,0 +1,9 @@
+{
+  "id": "ready.guardrails",
+  "stage": "ready",
+  "kind": "D",
+  "check": "ready.guardrails",
+  "stamp": null,
+  "planned": false,
+  "step": "Guardrail record (6 layers) for AI-area issues"
+}

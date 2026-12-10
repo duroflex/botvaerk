@@ -1,0 +1,9 @@
+{
+  "id": "ready.tenant",
+  "stage": "ready",
+  "kind": "D",
+  "check": "ready.tenant",
+  "stamp": null,
+  "planned": false,
+  "step": "Tenant isolation answer"
+}

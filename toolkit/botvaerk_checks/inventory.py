@@ -1,14 +1,14 @@
-"""Loader for the always-do step inventory (JSON Lines).
+"""Loader for the always-do step inventory: one JSON file per row.
 
-Line 1 is the header ``{"schema":"botvaerk-inventory/1"}``; every following
-line is one row object, sorted by ``id`` (ASCII) so new rows are inserted in
-place and parallel PRs touch different lines.
+``data/inventory.d/<id>.json`` holds one row object whose ``id`` equals the file name (without
+``.json``). A new check adds a new file, so parallel PRs never edit the same file. The schema
+marker lives here, not in the files.
 """
 import json
 import os
 
 SCHEMA = "botvaerk-inventory/1"
-DEFAULT_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "inventory.jsonl")
+DEFAULT_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "inventory.d")
 
 
 class InventoryError(ValueError):
@@ -16,29 +16,23 @@ class InventoryError(ValueError):
 
 
 def load(path=DEFAULT_PATH):
-    with open(path, encoding="utf-8") as f:
-        lines = f.read().splitlines()
-    if not lines:
-        raise InventoryError("empty inventory")
-    try:
-        head = json.loads(lines[0])
-    except ValueError as e:
-        raise InventoryError(f"line 1: {e}") from None
-    if head != {"schema": SCHEMA}:
-        raise InventoryError(f"line 1: header must be {{\"schema\":\"{SCHEMA}\"}}")
+    """Return the rows of every ``*.json`` file in the directory, sorted by id (ASCII)."""
+    if not os.path.isdir(path):
+        raise InventoryError(f"inventory directory not found: {path}")
     rows = []
-    for n, line in enumerate(lines[1:], start=2):
+    for name in sorted(os.listdir(path)):
+        if name.startswith("."):
+            continue
+        if not name.endswith(".json"):
+            raise InventoryError(f"{name}: only <id>.json files are allowed")
         try:
-            row = json.loads(line)
+            with open(os.path.join(path, name), encoding="utf-8") as f:
+                row = json.load(f)
         except ValueError as e:
-            raise InventoryError(f"line {n}: {e}") from None
+            raise InventoryError(f"{name}: {e}") from None
         if not isinstance(row, dict) or "id" not in row:
-            raise InventoryError(f"line {n}: must be one object with an id")
+            raise InventoryError(f"{name}: must be one object with an id")
+        if row["id"] + ".json" != name:
+            raise InventoryError(f"{name}: id {row['id']!r} must match the file name")
         rows.append(row)
-    ids = [r["id"] for r in rows]
-    if len(ids) != len(set(ids)):
-        dup = sorted({i for i in ids if ids.count(i) > 1})
-        raise InventoryError(f"duplicate ids: {dup}")
-    if ids != sorted(ids):
-        raise InventoryError("rows must be sorted by id (ASCII)")
-    return rows
+    return sorted(rows, key=lambda r: r["id"])

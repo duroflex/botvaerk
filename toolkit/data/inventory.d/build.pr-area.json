@@ -1,0 +1,9 @@
+{
+  "id": "build.pr-area",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.pr-area",
+  "stamp": null,
+  "planned": false,
+  "step": "PR carries same area: label as issue"
+}

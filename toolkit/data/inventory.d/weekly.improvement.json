@@ -1,0 +1,9 @@
+{
+  "id": "weekly.improvement",
+  "stage": "weekly",
+  "kind": "J",
+  "check": null,
+  "stamp": "any.self-check-stamp",
+  "planned": true,
+  "step": "Pick one improvement to file"
+}

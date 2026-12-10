@@ -1,0 +1,9 @@
+{
+  "id": "any.issue-metadata",
+  "stage": "any",
+  "kind": "D",
+  "check": "any.issue-metadata",
+  "stamp": null,
+  "planned": false,
+  "step": "Issue has Type, one area:, one stage:, assignee"
+}

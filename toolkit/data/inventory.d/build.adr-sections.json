@@ -1,0 +1,9 @@
+{
+  "id": "build.adr-sections",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.adr-sections",
+  "stamp": null,
+  "planned": true,
+  "step": "ADR has all required sections"
+}
