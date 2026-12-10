@@ -10,7 +10,7 @@ from .helpers import cli, cli3, fixture_file, pr
 CHECK = '''
 from botvaerk_checks.api import Result, Status
 class C:
-    id = "%s"; stage = "any"; events = frozenset({"pr"}); requires = frozenset()
+    id = "%s"; stage = "any"; events = frozenset({"pr", "local"}); requires = frozenset()
     def run(self, ctx): %s
 CHECKS = [C()]
 '''
@@ -41,14 +41,14 @@ class RunnerTest(unittest.TestCase):
     def test_run_exit_codes(self):
         ok = fixture_file(self.d, pr("claude/feat-1-x", "Closes #1"), "ok.json")
         bad = fixture_file(self.d, pr("claude/feat-1-x", ""), "bad.json")
-        args = ["--project-checks", self.none, "run", "--event", "pr", "--only", "build.pr-closes"]
+        args = ["--project-checks", self.none, "run", "--event", "local", "--only", "build.pr-closes"]
         self.assertEqual(cli(*args, "--fixture", ok)[0], 0)
         self.assertEqual(cli(*args, "--fixture", bad)[0], 1)
         self.assertEqual(cli(*args, "--context", "github")[0], 2)
 
     def test_outputs(self):
         f = fixture_file(self.d, pr("claude/feat-1-x", ""))
-        args = ["--project-checks", self.none, "run", "--event", "pr", "--only", "build.pr-closes", "--fixture", f]
+        args = ["--project-checks", self.none, "run", "--event", "local", "--only", "build.pr-closes", "--fixture", f]
         _, md = cli(*args)
         self.assertIn("| build.pr-closes | FAIL |", md)
         _, js = cli(*args, "--format", "json")
@@ -59,7 +59,7 @@ class RunnerTest(unittest.TestCase):
         s = os.path.join(self.d, "summary.md")
         os.environ["GITHUB_STEP_SUMMARY"] = s
         try:
-            cli("--project-checks", self.none, "run", "--event", "pr", "--fixture", f)
+            cli("--project-checks", self.none, "run", "--event", "local", "--fixture", f)
         finally:
             del os.environ["GITHUB_STEP_SUMMARY"]
         with open(s) as f:
@@ -78,14 +78,14 @@ class RunnerTest(unittest.TestCase):
     def test_crash_becomes_fail(self):
         pd = self.project("project.boom", "raise ValueError('x')")
         f = fixture_file(self.d, {})
-        rc, out = cli("--project-checks", pd, "run", "--event", "pr", "--only", "project.boom", "--fixture", f)
+        rc, out = cli("--project-checks", pd, "run", "--event", "local", "--only", "project.boom", "--fixture", f)
         self.assertEqual(rc, 1)
         self.assertIn("check crashed: ValueError: x", out)
 
     def test_skip_without_reason_fails(self):
         pd = self.project("project.mute", "return Result(self.id, Status.SKIP)")
         f = fixture_file(self.d, {})
-        rc, _ = cli("--project-checks", pd, "run", "--event", "pr", "--only", "project.mute", "--fixture", f)
+        rc, _ = cli("--project-checks", pd, "run", "--event", "local", "--only", "project.mute", "--fixture", f)
         self.assertEqual(rc, 1)
 
     def run_args(self, *extra, pd=None):
@@ -132,7 +132,7 @@ class RunnerTest(unittest.TestCase):
     def test_non_object_fixture_is_2(self):
         for data in ([], "x", 3, None):
             f = fixture_file(self.d, data)
-            rc, _, err = cli3(*self.run_args("--event", "pr", "--fixture", f))
+            rc, _, err = cli3(*self.run_args("--event", "local", "--fixture", f))
             self.assertEqual(rc, 2, data)
             self.assertIn("JSON object", err)
 

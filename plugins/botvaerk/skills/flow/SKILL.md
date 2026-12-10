@@ -21,6 +21,7 @@ Hat: **Flow manager**, the Lean and Kanban "agile manager". Stages: all. You loo
 - Over the WIP limit: stop pulling, help finish. Do not raise the limit to hide a jam.
 - A FAIL stops the line: handle it before new work in that stage.
 - Check that the gate was checked by a different hat than the author.
+- **The stage bot enforces three of these as a script** (`docs/stage-bot/` in the Botværk repo): a merged PR moves its issue to `stage:validate` with a gate stub; closing an issue below Deliver needs a PASS gate or an owner waiver, else the bot reopens it; an issue without Type, `area:` label or assignee is flagged. Do not move labels by hand to get around it.
 
 ## Spot trouble
 - `blocked` items: is the reason current? Who can unblock?
@@ -29,6 +30,7 @@ Hat: **Flow manager**, the Lean and Kanban "agile manager". Stages: all. You loo
 - Shift-left escapes: a problem found in Validate or Operate that an earlier stage could have caught.
 
 ## Flow review (weekly, or after each outcome)
+0. **Read the weekly flow report** the `flow-report` workflow posts on the pinned "Flow report" issue (`docs/flow-report/` in the Botværk repo). It is a script, not your memory: per role, which issues skipped their artifact. If the project has no such workflow, adding it is the first improvement.
 1. **Collect numbers** (Small model): cycle time per stage and end to end, throughput, blocked time, FAIL and rework count, shift-left escapes, SLO status (from Operate).
 2. **Read them** (Top model): where does work wait? What repeats?
 3. **Pick ONE improvement** and file it as an issue: to Botværk if the fix is generic, to the project if specific. If an escape was found, the improvement is the missing check in the earliest stage.
