@@ -18,7 +18,7 @@ fresh main ──▶ claude/<type>-<issue>-<topic> ──PR (checks green)──
 2. **Names:** `claude/<type>-<issue>-<topic>`, lowercase, naming the GitHub issue the work closes, e.g. `claude/feat-57-split-parser`. No issue (small chores): `claude/<type>-<topic>`. Types: `feat`, `fix`, `chore`, `docs`, `eval`, `sec`. Never keep a tool-assigned name; push to a proper name before opening the PR. Dependabot keeps `dependabot/...`.
 3. **Short-lived:** hours, not days. Before opening or updating a PR, bring it up to date with the latest remote `main` by rebasing (or merging, if the branch is shared).
 4. **Small:** over about 400 changed lines (excluding generated files), split it.
-5. **Never** push to `main` or `release`, never plain `--force` (only `--force-with-lease` on your own branch), never merge a PR; `batch/*` and `rc/*` are protected too (never push to them directly), and the platform (branch protection) and the merge bot are the real guard, the hook only catches the forms it can see (agents merge only into integration branches through the project's merge bot, see rule 9). **Only the merger in the profile merges**, always with **squash**.
+5. **Never** push to `main` or `release`, never plain `--force` (only `--force-with-lease` on your own branch), never merge a PR; `batch/*` and `rc/*` are protected too (never push to them directly), and the platform (branch protection) and the merge bot are the real guard, the hook only catches the forms it can see (agents merge only into integration branches through the project's merge bot, see rule 9). **Only the merger in the profile merges**, with **squash**, except main-to-`batch/*` syncs, which the merge bot merges with a merge commit (its `merge_methods` input) so later PRs do not conflict.
 6. **Parallel agents** each use their own git worktree, in a sibling folder named `<repo>-<topic>` on its own `claude/<type>-<topic>` branch made from the latest remote `main`, never two agents in one folder. Point each git command at that worktree's folder; the hook reads the branch of that worktree. Remove the worktree after merge.
 7. **Mergeable before "ready".** Before calling a PR ready, read GitHub's mergeable state and the list of other open PRs' files: no conflicts with the latest `main`, no overlap. Resolve or coordinate first; never report it ready with conflicts.
 8. **Avoid shared append-points across parallel PRs.** Files that many PRs edit in the same place (changelog, shared workflow, index, list or table) cause conflicts. Give each PR its own file instead: a changelog fragment, a new workflow file for a new CI check, one file per item; generate indexes rather than editing them by hand. When planning several PRs at once, first list the files each will touch and look for overlap; split, reorder or merge the overlapping work before starting.
@@ -56,11 +56,11 @@ The owner adds the branch policy check to the project's CI and, where the plan a
 ## New-repo setup checklist
 When a repo is created or adopted, check once (and list what the owner must do):
 - The default branch is the intended one (usually `main`) and is the one the rules and CI target.
-- Delete head branches automatically on merge; squash merging only.
+- Delete head branches automatically on merge; squash merging (plus merge commits only if the merge bot has a `merge` rule).
 - Rulesets on `main` and `release` where the plan allows; else say plainly that the owner merging only green PRs is the guard.
 - The branch policy check is added and required; the `stage:` labels exist.
 
 ## One-time platform settings (owner)
-- PR settings: allow only squash merging; delete head branches automatically.
+- PR settings: allow squash merging; also allow merge commits if the merge bot uses a `merge` rule (GitHub answers 405 otherwise); delete head branches automatically.
 - Rule for `main`: require a PR, require the status checks, require up-to-date branches, block force pushes, no bypass.
 - Rule for `release`: only the release workflow may push; block force pushes.

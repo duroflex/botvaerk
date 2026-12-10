@@ -36,3 +36,6 @@ jobs:
       protected_paths: |
         scripts/check_fragments.py
       post_merge_workflow: batch.yml
+      # Optional: merge method per base/head glob pair, first match wins, default squash (only squash or merge):
+      # merge_methods: |
+      #   [{"base":"batch/*","head":"main","method":"merge"}]

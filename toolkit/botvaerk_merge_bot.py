@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Botvaerk merge bot: squash-merge a labelled PR when deterministic checks pass.
+"""Botvaerk merge bot: merge a labelled PR (squash by default, per-rule squash|merge) when deterministic checks pass.
 
 Standard library only. All PR text (titles, bodies, branch names) is untrusted data:
 it is only compared or printed, never evaluated and never handed to a shell.
 
 Environment: GITHUB_TOKEN, GITHUB_REPOSITORY (owner/name), GITHUB_EVENT_PATH.
-Options (or env INPUT_TARGET_BRANCHES, INPUT_REQUIRED_CHECKS, INPUT_PROTECTED_PATHS, INPUT_POST_MERGE_WORKFLOW):
+Options (or env INPUT_TARGET_BRANCHES, INPUT_REQUIRED_CHECKS, INPUT_PROTECTED_PATHS, INPUT_POST_MERGE_WORKFLOW, INPUT_MERGE_METHODS):
   --target-branches   comma or newline separated globs, e.g. "batch/*"
   --required-checks   comma or newline separated exact job names (Actions runs API; no checks scope needed)
   --protected-paths   optional comma or newline separated path prefixes that make a PR unmergeable by the bot,
                       added to the built-in list (e.g. scripts/check_fragments.py)
   --post-merge-workflow  workflow file name dispatched on the base branch after a merge
+  --merge-methods     optional JSON list of {"base": "<glob>", "head": "<glob>", "method": "squash|merge"}; the first
+                      rule whose globs match the PR's base and head ref wins, no match (or empty) means squash.
+                      Only squash and merge exist (never rebase). Invalid input exits 2 before any API call.
+                      Example: [{"base": "batch/*", "head": "main", "method": "merge"}]
   --event-path        default $GITHUB_EVENT_PATH
   --dry-run           print the decision as JSON, send no writes (GETs only)
 Output: one JSON object per PR: {"pr", "decision", "reasons": [...]}.
@@ -84,6 +88,41 @@ class Api:
 
 def split_list(value):
     return [p.strip() for p in (value or "").replace("\n", ",").split(",") if p.strip()]
+
+
+MERGE_METHODS = ("squash", "merge")
+
+
+def parse_merge_methods(value):
+    """Parse the merge_methods JSON into a validated rule list. Empty/blank is []. Raises ValueError on any problem
+    (bad JSON, not a list, rule not an object, base/head/method missing or not a string, unknown method)."""
+    if not (value or "").strip():
+        return []
+    try:
+        rules = json.loads(value)
+    except ValueError as e:
+        raise ValueError(f"merge_methods is not valid JSON: {e}") from None
+    if not isinstance(rules, list):
+        raise ValueError("merge_methods must be a JSON list")
+    out = []
+    for i, r in enumerate(rules):
+        if not isinstance(r, dict):
+            raise ValueError(f"merge_methods rule {i} must be an object")
+        for k in ("base", "head", "method"):
+            if not isinstance(r.get(k), str):
+                raise ValueError(f"merge_methods rule {i}: {k!r} is missing or not a string")
+        if r["method"] not in MERGE_METHODS:
+            raise ValueError(f"merge_methods rule {i}: method must be one of {', '.join(MERGE_METHODS)}")
+        out.append({"base": r["base"], "head": r["head"], "method": r["method"]})
+    return out
+
+
+def pick_merge_method(rules, base, head):
+    """First rule whose base and head globs match wins; no match is squash."""
+    for r in rules or []:
+        if fnmatch.fnmatchcase(base or "", r["base"]) and fnmatch.fnmatchcase(head or "", r["head"]):
+            return r["method"]
+    return "squash"
 
 
 def code(text, limit=120):
@@ -235,7 +274,8 @@ def merge(api, pr, cfg):
     problems += base_reasons(api, base, cfg) if base else ["base branch unknown"]
     if problems:
         return False, problems
-    api.request("PUT", f"/repos/{api.repo}/pulls/{n}/merge", {"merge_method": "squash", "sha": sha})
+    method = pick_merge_method(cfg.get("merge_methods", []), base, (fresh.get("head") or {}).get("ref"))
+    api.request("PUT", f"/repos/{api.repo}/pulls/{n}/merge", {"merge_method": method, "sha": sha})
     wf = cfg.get("post_merge_workflow")
     if wf:
         try:
@@ -294,9 +334,15 @@ def main(argv=None):
     ap.add_argument("--required-checks", default=env("INPUT_REQUIRED_CHECKS", ""))
     ap.add_argument("--protected-paths", default=env("INPUT_PROTECTED_PATHS", ""))
     ap.add_argument("--post-merge-workflow", default=env("INPUT_POST_MERGE_WORKFLOW", ""))
+    ap.add_argument("--merge-methods", default=env("INPUT_MERGE_METHODS", ""))
     ap.add_argument("--event-path", default=env("GITHUB_EVENT_PATH", ""))
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
+    try:
+        merge_methods = parse_merge_methods(a.merge_methods)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
     token, repo = env("GITHUB_TOKEN"), env("GITHUB_REPOSITORY")
     if not token or not repo or not a.event_path:
         print("GITHUB_TOKEN, GITHUB_REPOSITORY and an event path are required", file=sys.stderr)
@@ -305,7 +351,7 @@ def main(argv=None):
         event = json.load(f)
     cfg = {"target_branches": split_list(a.target_branches), "required_checks": split_list(a.required_checks),
            "protected_paths": split_list(a.protected_paths),
-           "post_merge_workflow": a.post_merge_workflow.strip()}
+           "post_merge_workflow": a.post_merge_workflow.strip(), "merge_methods": merge_methods}
     try:
         results = run(Api(token, repo, a.dry_run), event, cfg, a.dry_run)
     except Exception as e:
