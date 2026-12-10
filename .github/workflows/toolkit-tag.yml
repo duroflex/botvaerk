@@ -12,6 +12,10 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: toolkit-tag
+  cancel-in-progress: false
+
 jobs:
   tag:
     name: tag

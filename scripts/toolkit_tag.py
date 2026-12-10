@@ -11,10 +11,13 @@ code and the HTTP status tell the cases apart:
   - any other error            -> fail (never guess "missing")
 An annotated tag object is followed to the commit it points at; any other object type fails.
 
-When creating the lightweight tag fails, the request is repeated with `gh api -i` and the HTTP status line, the
-permission/request/rate-limit headers and the body are printed (the token value is always masked). Then the fallbacks run
-in order, stopping at the first that works: (1) an annotated tag object plus a ref to it, (2) a pre-release, which creates
-the tag as a side effect. Whatever worked, the tag must then resolve to exactly --sha, else the run fails and nothing is deleted.
+After ANY failed create the ref is read again first: a create can half-succeed. If it now exists at --sha the run succeeds
+(created by an earlier attempt); at another sha it fails with no side effects. Otherwise the request is repeated with
+`gh api -i` and the HTTP status line, the permission/request/rate-limit headers and the body are printed (the token value is
+always masked, lines starting with "::" are neutralised). The fallbacks run ONLY when that status is exactly 403 and the ref
+is still absent, in order, stopping at the first that works: (1) an annotated tag object plus a ref to it, (2) a pre-release,
+which creates the tag as a side effect. Any other status (422, 5xx, none) fails with the evidence and no fallback. Whatever
+worked, the tag must then resolve to exactly --sha, else the run fails and nothing is deleted.
 """
 import argparse
 import json
@@ -38,10 +41,10 @@ def gh_get(gh, path):
         try:
             return "ok", json.loads(r.stdout)
         except ValueError:
-            raise Failure(f"unreadable answer for {path}: {r.stdout[:200]!r}")
+            raise Failure(scrub(f"unreadable answer for {path}: {r.stdout[:200]!r}"))
     if "HTTP 404" in r.stderr:
         return "missing", None
-    raise Failure(f"gh api {path} failed (exit {r.returncode}): {(r.stderr or r.stdout).strip()[:300]}")
+    raise Failure(scrub(f"gh api {path} failed (exit {r.returncode}): {(r.stderr or r.stdout).strip()[:300]}"))
 
 
 def resolve_commit(gh, repo, obj):
@@ -51,7 +54,7 @@ def resolve_commit(gh, repo, obj):
         if kind == "commit":
             return sha
         if kind != "tag":
-            raise Failure(f"tag points at a {kind!r} object, not a commit")
+            raise Failure(scrub(f"tag points at a {kind!r} object, not a commit"))
         state, tag = gh_get(gh, f"repos/{repo}/git/tags/{sha}")
         if state != "ok":
             raise Failure(f"annotated tag object {sha} not found")
@@ -71,6 +74,15 @@ def mask(text):
     return re.sub(r"(?im)^(authorization:).*$", r"\1 ***", text)
 
 
+def neutralise(text):
+    """Stop GitHub Actions workflow commands (::cmd::, ##[cmd]) in untrusted text from being interpreted."""
+    return "\n".join(" \u200b" + l if l.lstrip().startswith(("::", "##[")) else l for l in text.split("\n"))
+
+
+def scrub(text):
+    return neutralise(mask(text))
+
+
 def gh_post(gh, path, fields=None, payload=None, include=False):
     """POST through gh; returns the finished process. payload (a dict) is sent as the JSON body."""
     cmd = [gh, "api"] + (["-i"] if include else []) + [path]
@@ -83,9 +95,14 @@ def gh_post(gh, path, fields=None, payload=None, include=False):
     return subprocess.run(cmd, capture_output=True, text=True, input=stdin)
 
 
+WORKFLOWS_HINT = ("likely cause: GitHub refuses refs that point at a commit carrying .github/workflows changes when the token "
+                  "lacks the `workflows` permission (GITHUB_TOKEN never has it): tag a commit without workflow changes, "
+                  "or use a GitHub App / fine-grained token with workflows:write")
+
+
 def print_evidence(r, out):
     """Print status line, the interesting headers and the body of a `gh api -i` answer (masked)."""
-    text = mask(r.stdout or "")
+    text = scrub(r.stdout or "")
     head, _, body = text.replace("\r\n", "\n").partition("\n\n")
     lines = head.split("\n")
     out("::group::HTTP evidence for the failed create")
@@ -95,7 +112,10 @@ def print_evidence(r, out):
         out(f"{h}: {seen.get(h, '(absent)')}")
     out(f"body: {body.strip()[:1000] or '(empty)'}")
     if r.stderr.strip():
-        out(f"stderr: {mask(r.stderr).strip()[:500]}")
+        out(f"stderr: {scrub(r.stderr).strip()[:500]}")
+    perms = seen.get("x-accepted-github-permissions", "")
+    if status_of(r) == 403 and (not perms or "workflows" in perms):
+        out(WORKFLOWS_HINT)
     out("::endgroup::")
 
 
@@ -107,7 +127,7 @@ def status_of(r):
 def fallback_annotated(gh, repo, tag, sha, out):
     r = gh_post(gh, f"repos/{repo}/git/tags", payload={"tag": tag, "message": tag, "object": sha, "type": "commit"})
     if r.returncode != 0:
-        out(f"fallback annotated tag: creating the tag object failed: {mask(r.stderr or r.stdout).strip()[:300]}")
+        out(f"fallback annotated tag: creating the tag object failed: {scrub(r.stderr or r.stdout).strip()[:300]}")
         return False
     try:
         obj = json.loads(r.stdout)["sha"]
@@ -116,7 +136,7 @@ def fallback_annotated(gh, repo, tag, sha, out):
         return False
     r = gh_post(gh, f"repos/{repo}/git/refs", fields={"ref": f"refs/tags/{tag}", "sha": obj})
     if r.returncode != 0:
-        out(f"fallback annotated tag: creating the ref failed: {mask(r.stderr or r.stdout).strip()[:300]}")
+        out(f"fallback annotated tag: creating the ref failed: {scrub(r.stderr or r.stdout).strip()[:300]}")
         return False
     return True
 
@@ -128,7 +148,7 @@ def fallback_release(gh, repo, tag, sha, out):
         "generate_release_notes": False,
         "body": f"Botvaerk toolkit v{version}. See CHANGELOG.md for what changed. Children pin the commit SHA of tag {tag}."})
     if r.returncode != 0:
-        out(f"fallback release: failed: {mask(r.stderr or r.stdout).strip()[:300]}")
+        out(f"fallback release: failed: {scrub(r.stderr or r.stdout).strip()[:300]}")
         return False
     return True
 
@@ -137,7 +157,7 @@ def summary(text):
     path = os.environ.get("GITHUB_STEP_SUMMARY")
     if path:
         with open(path, "a") as f:
-            f.write(text + "\n")
+            f.write(mask(text) + "\n")
 
 
 def verify(gh, repo, tag, sha):
@@ -149,6 +169,14 @@ def verify(gh, repo, tag, sha):
         raise Failure(f"{tag} resolves to {got}, expected {sha}. Nothing was deleted; fix by hand.")
 
 
+def existing_at(gh, repo, tag, sha, ref):
+    """True if the existing tag resolves to sha; raise Failure (never move it) if it resolves elsewhere."""
+    existing = resolve_commit(gh, repo, ref.get("object") or {})
+    if existing == sha:
+        return True
+    raise Failure(f"Tag {tag} already exists at {existing}, not {sha}. Tags are never moved; bump toolkit/VERSION to a new version.")
+
+
 def run(repo, version_file, sha, gh="gh", out=print):
     with open(version_file) as f:
         version = "".join(f.read().split())
@@ -157,27 +185,45 @@ def run(repo, version_file, sha, gh="gh", out=print):
     if not SHA_RE.match(sha or ""):
         raise Failure(f"--sha must be a full 40-hex commit sha, got: {sha}")
     tag = f"toolkit-v{version}"
-    state, ref = gh_get(gh, f"repos/{repo}/git/ref/tags/{tag}")
+    ref_url = f"repos/{repo}/git/ref/tags/{tag}"
+    state, ref = gh_get(gh, ref_url)
     if state == "ok":
-        existing = resolve_commit(gh, repo, ref.get("object") or {})
-        if existing == sha:
+        if existing_at(gh, repo, tag, sha, ref):
             out(f"Tag {tag} already points at {sha}; nothing to do.")
             return
-        raise Failure(f"Tag {tag} already exists at {existing}, not {sha}. Tags are never moved; bump toolkit/VERSION to a new version.")
     ref_path = f"repos/{repo}/git/refs"
     fields = {"ref": f"refs/tags/{tag}", "sha": sha}
+
+    def appeared():
+        """True if the ref now exists at sha (a failed create can half-succeed); fails loudly at another sha."""
+        state, ref = gh_get(gh, ref_url)
+        if state != "ok":
+            return False
+        existing_at(gh, repo, tag, sha, ref)
+        method = "created by an earlier attempt (idempotent)"
+        out(f"Created {tag} at {sha} using: {method}")
+        summary(f"toolkit tag `{tag}` exists at `{sha}` (method: {method})")
+        return True
+
     r = gh_post(gh, ref_path, fields)
     if r.returncode == 0:
         out(f"Created {tag} at {sha}")
         summary(f"toolkit tag `{tag}` created at `{sha}` (method: lightweight tag via git/refs)")
         return
-    out(f"creating {tag} failed: {mask(r.stderr or r.stdout).strip()[:300]}")
+    out(f"creating {tag} failed: {scrub(r.stderr or r.stdout).strip()[:300]}")
+    if appeared():
+        return
     r = gh_post(gh, ref_path, fields, include=True)
     print_evidence(r, out)
     method = None
     if r.returncode == 0 and (status_of(r) or 201) < 300:
         method = "lightweight tag via git/refs (second attempt)"
     else:
+        if appeared():
+            return
+        if status_of(r) != 403:
+            summary(f"toolkit tag `{tag}` FAILED: create answered HTTP {status_of(r) or 'unknown'}, not 403; no fallback was tried. See the job log for the HTTP evidence.")
+            raise Failure(f"could not create {tag}: status {status_of(r) or 'unknown'} is not a 403 permission refusal, so no fallback was tried; see the evidence above")
         for name, fn in (("annotated tag object + ref (git/tags)", fallback_annotated), ("pre-release (releases)", fallback_release)):
             out(f"Trying fallback: {name}")
             if fn(gh, repo, tag, sha, out):
@@ -189,7 +235,7 @@ def run(repo, version_file, sha, gh="gh", out=print):
     try:
         verify(gh, repo, tag, sha)
     except Failure as e:
-        summary(f"toolkit tag `{tag}` FAILED verification after method: {method}. {e}")
+        summary(f"toolkit tag `{tag}` FAILED verification after method: {method}. {scrub(str(e))}")
         raise
     out(f"Created {tag} at {sha} using: {method}")
     summary(f"toolkit tag `{tag}` created at `{sha}` (method: {method})")
@@ -205,7 +251,7 @@ def main(argv=None):
     try:
         run(a.repo, a.version_file, a.sha, a.gh)
     except (Failure, OSError) as e:
-        print(f"::error::{e}")
+        print(f"::error::{scrub(str(e))}")
         return 1
     return 0
 

@@ -23,8 +23,9 @@ if "-f" in args or "--input" in args:
     key = "create-i:" + path if "-i" in args else "create:" + path
     if "sha=" + "e" * 40 in args:
         key = "create-annotated-ref"
-    rc, out, err = answers.get(key, answers.get("create:" + path, answers.get("create", [0, "{}", ""])))
-    if rc == 0:
+    ans = answers.get(key, answers.get("create:" + path, answers.get("create", [0, "{}", ""])))
+    rc, out, err = ans[:3]
+    if rc == 0 or (len(ans) > 3 and ans[3]):
         open(state, "w").close()
 else:
     default = [1, '{"message":"Not Found"}', "gh: Not Found (HTTP 404)"]
@@ -191,6 +192,156 @@ class ToolkitTag(unittest.TestCase):
         self.assertNotIn(token, out)
         self.assertNotIn(token, self.summary)
         self.assertIn("***", out)
+
+    # ---- QA round 2 ----
+    def releases_or_tags(self, creates):
+        return [c for c in creates if "repos/o/r/releases" in c or "repos/o/r/git/tags" in c]
+
+    def test_half_success_first_create_errors_but_ref_exists_same_sha(self):
+        answers = {REF: NOT_FOUND, self.CREATE: [1, "{}", "gh: Server Error (HTTP 502)", True], "after:" + REF: found(SHA)}
+        rc, out, creates = self.go(answers)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("created by an earlier attempt", out)
+        self.assertEqual(self.releases_or_tags(creates), [])
+        self.assertEqual(len(creates), 1)
+
+    def test_half_success_ref_at_other_sha_fails_without_side_effects(self):
+        answers = {REF: NOT_FOUND, self.CREATE: [1, "{}", "gh: Server Error (HTTP 502)", True], "after:" + REF: found(OTHER)}
+        rc, out, creates = self.go(answers)
+        self.assertEqual(rc, 1)
+        self.assertIn("never moved", out)
+        self.assertEqual(self.releases_or_tags(creates), [])
+        self.assertEqual(len(creates), 1)
+
+    def test_retry_half_success_is_detected_before_fallbacks(self):
+        answers = self.denied_refs()
+        answers["create-i:repos/o/r/git/refs"] = [1, self.HEADERS, "", True]
+        answers["after:" + REF] = found(SHA)
+        rc, out, creates = self.go(answers)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.releases_or_tags(creates), [])
+
+    def test_422_on_retry_no_fallback(self):
+        answers = self.denied_refs()
+        answers["create-i:repos/o/r/git/refs"] = [1, "HTTP/2.0 422 Unprocessable Entity\n\n{\"message\":\"Reference already exists\"}", ""]
+        rc, out, creates = self.go(answers)
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.releases_or_tags(creates), [])
+        self.assertIn("422", out)
+        self.assertIn("no fallback", out)
+        self.assertIn("FAILED", self.summary)
+
+    def test_5xx_no_fallback(self):
+        answers = self.denied_refs()
+        answers["create-i:repos/o/r/git/refs"] = [1, "HTTP/2.0 503 Service Unavailable\n\n{}", ""]
+        rc, out, creates = self.go(answers)
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.releases_or_tags(creates), [])
+
+    def test_no_status_no_fallback(self):
+        answers = self.denied_refs()
+        answers["create-i:repos/o/r/git/refs"] = [1, "", "gh: connection reset"]
+        rc, out, creates = self.go(answers)
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.releases_or_tags(creates), [])
+
+    def test_second_attempt_success_counts_as_created(self):
+        answers = self.denied_refs()
+        answers["create-i:repos/o/r/git/refs"] = [0, "HTTP/2.0 201 Created\n\n{}", ""]
+        answers["after:" + REF] = found(SHA)
+        rc, out, creates = self.go(answers)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.releases_or_tags(creates), [])
+        self.assertIn("second attempt", out)
+        self.assertIn("second attempt", self.summary)
+
+    def test_authorization_header_masked_without_token_env(self):
+        answers = self.denied_refs()
+        answers["create-i:repos/o/r/git/refs"] = [1, self.HEADERS + "Authorization: Bearer ghs_leaky\n", "Authorization: token ghs_leaky2"]
+        answers["create:repos/o/r/git/tags"] = [1, "{}", ""]
+        answers["create:repos/o/r/releases"] = [1, "{}", ""]
+        env = {k: "" for k in ("GH_TOKEN", "GITHUB_TOKEN")}
+        rc, out, creates = self.go(answers, extra_env=env)
+        self.assertNotIn("ghs_leaky", out)
+
+    def test_evidence_stderr_is_masked(self):
+        token = "tok-in-stderr-123"
+        answers = self.denied_refs()
+        answers["create-i:repos/o/r/git/refs"][2] = "gh: bad " + token
+        answers["create:repos/o/r/git/tags"] = [1, "{}", ""]
+        answers["create:repos/o/r/releases"] = [1, "{}", ""]
+        rc, out, creates = self.go(answers, extra_env={"GH_TOKEN": token})
+        self.assertIn("stderr: gh: bad ***", out)
+        self.assertNotIn(token, out)
+
+    def test_first_failure_message_is_masked(self):
+        token = "tok-first-failure-1"
+        answers = self.denied_refs()
+        answers[self.CREATE] = [1, "{}", "gh: nope " + token + " (HTTP 403)"]
+        rc, out, creates = self.go(answers, extra_env={"GH_TOKEN": token})
+        self.assertIn("creating toolkit-v1.2.3 failed: gh: nope ***", out)
+        self.assertNotIn(token, out)
+
+    def test_gh_get_failure_and_error_annotation_masked(self):
+        token = "tok-in-get-failure-1"
+        rc, out, creates = self.go({REF: [1, "{}", "gh: boom " + token + " (HTTP 500)"]}, extra_env={"GH_TOKEN": token})
+        self.assertEqual(rc, 1)
+        self.assertIn("::error::", out)
+        self.assertNotIn(token, out)
+
+    def test_resolve_commit_failure_masked(self):
+        token = "tok-in-resolve-1"
+        tagobj = "c" * 40
+        answers = {REF: found(tagobj, "tag"), f"repos/o/r/git/tags/{tagobj}": [1, "{}", "gh: " + token + " (HTTP 500)"]}
+        rc, out, creates = self.go(answers, extra_env={"GH_TOKEN": token})
+        self.assertEqual(rc, 1)
+        self.assertNotIn(token, out)
+
+    def test_failed_verification_summary_masked(self):
+        token = "tok-in-verify-1"
+        answers = self.denied_refs()
+        answers["create-i:repos/o/r/git/refs"] = [0, "HTTP/2.0 201 Created\n\n{}", ""]
+        answers["after:" + REF] = [1, "{}", "gh: " + token + " (HTTP 500)"]
+        rc, out, creates = self.go(answers, extra_env={"GH_TOKEN": token})
+        self.assertEqual(rc, 1)
+        self.assertIn("FAILED verification", self.summary)
+        self.assertNotIn(token, self.summary)
+        self.assertNotIn(token, out)
+
+    def test_workflow_commands_in_gh_output_are_neutralised(self):
+        answers = self.denied_refs()
+        answers["create-i:repos/o/r/git/refs"] = [1, "HTTP/2.0 500 x\n\n{}\n::error::injected\n::add-mask::x", "::warning::from stderr"]
+        rc, out, creates = self.go(answers)
+        for line in out.split("\n"):
+            if line.startswith("::"):
+                self.assertTrue(line.startswith(("::error::could not", "::error::Could", "::group::", "::endgroup::")), line)
+        self.assertNotIn("\n::add-mask::", out)
+        answers = {REF: [1, "{}", "x\n::set-output::boom"]}
+        rc, out, creates = self.go(answers)
+        self.assertNotIn("\n::set-output::", out)
+
+    def test_hint_for_missing_workflows_permission(self):
+        answers = self.denied_refs()
+        answers["create-i:repos/o/r/git/refs"] = [1, "HTTP/2.0 403 Forbidden\nX-Accepted-Github-Permissions: \n\n{}", ""]
+        answers["create:repos/o/r/git/tags"] = [1, "{}", ""]
+        answers["create:repos/o/r/releases"] = [1, "{}", ""]
+        rc, out, creates = self.go(answers)
+        self.assertIn("lacks the `workflows` permission", out)
+        self.assertIn("workflows:write", out)
+
+    def test_no_hint_when_permissions_header_is_contents_only(self):
+        answers = self.denied_refs()
+        answers["create:repos/o/r/git/tags"] = [1, "{}", ""]
+        answers["create:repos/o/r/releases"] = [1, "{}", ""]
+        rc, out, creates = self.go(answers)
+        self.assertNotIn("lacks the `workflows` permission", out)
+
+
+class WorkflowFile(unittest.TestCase):
+    def test_concurrency_group(self):
+        with open(os.path.join(HERE, "..", ".github", "workflows", "toolkit-tag.yml")) as f:
+            text = f.read()
+        self.assertIn("concurrency:\n  group: toolkit-tag\n  cancel-in-progress: false", text)
 
 
 if __name__ == "__main__":
