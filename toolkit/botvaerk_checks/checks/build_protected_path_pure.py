@@ -14,6 +14,7 @@ DEFAULT = [".github/workflows/*", ".github/actions/*", ".github/CODEOWNERS", "CO
 
 class ProtectedPathPure:
     id = "build.protected-path-pure"
+    owner = "developer"
     stage = "build"
     events = frozenset({"pr", "local"})
     requires = frozenset({"changed_files"})
