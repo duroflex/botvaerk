@@ -4,8 +4,8 @@ import json
 import os
 import re
 
-# allowed_types/branch_prefix/protected_branches belong to the git guard hook; the engine ignores them.
-KEYS = {"owner", "params", "waivers", "allowed_types", "branch_prefix", "protected_branches"}
+# allowed_types/branch_prefix/protected_branches belong to the git guard hook and release_sources to the release gate; the engine ignores them.
+KEYS = {"owner", "params", "waivers", "allowed_types", "branch_prefix", "protected_branches", "release_sources"}
 
 
 class ConfigError(ValueError):

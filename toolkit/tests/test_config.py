@@ -31,6 +31,13 @@ class ConfigTest(unittest.TestCase):
             c = Config.load(path)
         self.assertEqual((c.owner, c.params("a.b"), c.waiver("a.c"), c.waiver("z.c")), ("dad", {"n": 3}, "why", None))
 
+    def test_release_sources_key_loads(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "config.json")
+            json.dump({"owner": "dad", "release_sources": ["rag/**"]}, open(path, "w"))
+            c = Config.load(path)
+        self.assertEqual(c.owner, "dad")
+
     def test_unknown_key_fails(self):
         with self.assertRaises(ConfigError) as cm:
             Config({"ownr": "x"})
