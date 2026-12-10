@@ -7,16 +7,22 @@ Why: a PR that merged into a base can turn another open PR red (PR 122 added a c
 A token merge or push starts no workflows, so the bot also dispatches the required workflows on each updated PR branch.
 
 Environment: GITHUB_TOKEN, GITHUB_REPOSITORY (owner/name).
-Options (or env INPUT_BRANCH, INPUT_DISPATCH_WORKFLOWS, INPUT_MAX_PRS):
+Options (or env INPUT_BRANCH, INPUT_DISPATCH_WORKFLOWS, INPUT_UPDATE_BRANCH, INPUT_MAX_PRS):
   --branch              the branch that moved (default $INPUT_BRANCH, then $GITHUB_REF_NAME)
   --dispatch-workflows  comma or newline separated workflow file names (need `on: workflow_dispatch`) run on every updated PR branch
   --mode                refresh (default; push to the base) or guard (a check finished on a PR head; reads --event-path)
   --ignore-workflows    optional comma list of workflow names or file names whose red run does not draft a PR (red by design)
   --qa-gates            optional comma list of gate destinations that count as QA, e.g. validate→deliver; empty = QA gate not required
   --event-path          default $GITHUB_EVENT_PATH (guard mode)
+  --update-branch       true: merge the base into the PR with update-branch and dispatch the workflows (bot commits
+                        need a person's approval to run pull_request checks); default false: tell the owner instead
   --max-prs             cap per run, default 20 (lowest PR numbers first, the rest is reported as skipped)
   --dry-run             print the decisions as JSON, send no writes (GETs only)
-Per open PR whose base is the branch (same repo only, drafts and heads named `main` skipped; main-to-batch syncs stay with sync-batches):
+Default: the bot never pushes to a PR branch. A commit authored by github-actions[bot] starts pull_request runs that wait for a
+user with write access to approve them (GitHub, 2026-05-21), so the required checks stay pending until a person clicks. The
+owner of the PR (the agent that pushes it, whose pushes run checks normally) is told instead: one comment per base tip plus
+the label needs:base-merge. With --update-branch (input update_branch: true) the bot merges the base itself, as below.
+Per open PR whose base (the update-branch steps below are the opt-in mode) is the branch (same repo only, drafts and heads named `main` skipped; main-to-batch syncs stay with sync-batches):
   not behind the base        -> up-to-date (a workflow with no run on the head, e.g. after a cancelled refresh, is dispatched: redispatched)
   update-branch (merge commit, expected_head_sha) accepted -> updated, then the workflows are dispatched on the PR branch
   conflict, or a token may not write the base's workflow files -> conflict: label needs:base-merge + one comment; the
@@ -117,6 +123,35 @@ def clear_conflict(api, pr):
                 raise
 
 
+def pr_mergeable(api, n, cfg):
+    """GitHub's mergeable flag; None while it is computed, so ask a few times."""
+    mergeable = api.get(f"/repos/{api.repo}/pulls/{n}").get("mergeable")
+    for _ in range(3):
+        if mergeable is not None:
+            break
+        cfg.get("sleep", time.sleep)(2)
+        mergeable = api.get(f"/repos/{api.repo}/pulls/{n}").get("mergeable")
+    return mergeable
+
+
+def notify_owner(api, pr, base, behind):
+    """No push by the bot: ask the owner to merge the base. One comment per base tip, found by a marker."""
+    n = pr["number"]
+    tip = (api.get(f"/repos/{api.repo}/branches/{q(base)}").get("commit") or {}).get("sha", "")
+    if not tip:
+        raise RuntimeError(f"cannot read the tip of {base}")
+    marker = f"<!-- refresh-base:{tip} -->"
+    if not any(lb.get("name") == LABEL for lb in pr.get("labels") or []):
+        api.request("POST", f"/repos/{api.repo}/issues/{n}/labels", {"labels": [LABEL]})
+    if any(marker in (c.get("body") or "") for c in api.paged(f"/repos/{api.repo}/issues/{n}/comments")):
+        return "notified", ["owner already told about this base commit"]
+    body = (f"{marker}\n`{mb.code(base)}` moved to {tip[:12]} and this PR is {behind} commit(s) behind it. Owner: merge "
+            f"`{mb.code(base)}` into this branch (a merge commit) and push; your push runs the checks against the new base. "
+            f"The bot does not push to PR branches (its commits would wait for a person to approve the checks).{FOOTER}")
+    api.request("POST", f"/repos/{api.repo}/issues/{n}/comments", {"body": body})
+    return "notify-owner", [f"{behind} commit(s) behind {base}; owner told"]
+
+
 def dispatch(api, head, workflows):
     problems = []
     for wf in workflows:
@@ -143,6 +178,8 @@ def refresh_one(api, pr, base, cfg):
         if api.dry_run:
             return "up-to-date", []
         clear_conflict(api, pr)
+        if not cfg.get("update_branch"):
+            return "up-to-date", []
         todo = missing_runs(api, head, cfg["dispatch_workflows"])
         if not todo:
             return "up-to-date", []
@@ -150,6 +187,12 @@ def refresh_one(api, pr, base, cfg):
         return ("error", problems) if problems else ("redispatched", [f"no run for {', '.join(todo)} on {head['sha'][:12]}"])
     if api.dry_run:
         return "would-update", [f"behind by {cmp_['behind_by']}"]
+    if not cfg.get("update_branch"):
+        mergeable = pr_mergeable(api, n, cfg)
+        if mergeable is False:  # Ready means ready: a conflicting PR must not sit in the review queue (#93)
+            mark_conflict(api, pr, base, f"GitHub reports a merge conflict, {cmp_['behind_by']} commit(s) behind")
+            return "conflict", ["merge conflict with " + mb.code(base)]
+        return notify_owner(api, pr, base, cmp_["behind_by"])
     try:
         api.request("PUT", f"/repos/{api.repo}/pulls/{n}/update-branch", {"expected_head_sha": head["sha"]})
     except mb.ApiError as e:
@@ -255,6 +298,7 @@ def main(argv=None):
     ap.add_argument("--ignore-workflows", default=env("INPUT_IGNORE_WORKFLOWS", ""))
     ap.add_argument("--qa-gates", default=env("INPUT_QA_GATES", ""))
     ap.add_argument("--event-path", default=env("GITHUB_EVENT_PATH", ""))
+    ap.add_argument("--update-branch", default=env("INPUT_UPDATE_BRANCH", ""))
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
     token, repo = env("GITHUB_TOKEN"), env("GITHUB_REPOSITORY")
@@ -269,6 +313,7 @@ def main(argv=None):
         print("error: max_prs must be a positive integer", file=sys.stderr)
         return 2
     cfg = {"dispatch_workflows": mb.split_list(a.dispatch_workflows), "max_prs": max_prs,
+           "update_branch": a.update_branch.strip().lower() in ("true", "1", "yes"),
            "qa_gates": mb.split_list(a.qa_gates), "ignore_workflows": mb.split_list(a.ignore_workflows)}
     try:
         api = mb.Api(token, repo, a.dry_run)

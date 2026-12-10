@@ -30,6 +30,8 @@ class FakeApi:
         self.comments, self.drafted, self.graphql_error = {}, [], False
 
     def paged(self, path, key=None):
+        if "/issues/" in path and path.endswith("/comments"):
+            return self.comments.get(int(path.split("/issues/")[1].split("/")[0]), [])
         if "/actions/runs?head_sha=" in path:
             sha = rf.urllib.parse.unquote(path.split("head_sha=")[1])
             return [{"path": f".github/workflows/{r['workflow']}"} for r in self.runs if r["sha"] == sha] + self.old_runs.get(sha, [])
@@ -86,7 +88,7 @@ class FakeApi:
         return {}
 
 
-CFG = {"dispatch_workflows": ["repo-checks.yml"], "max_prs": 20, "sleep": lambda s: None}
+CFG = {"dispatch_workflows": ["repo-checks.yml"], "max_prs": 20, "sleep": lambda s: None, "update_branch": True}  # bot-merge mode
 
 
 def go(api, cfg=None, branch="main"):
@@ -331,6 +333,21 @@ class Guard(unittest.TestCase):
 
 
 class Regression93(unittest.TestCase):
+    def test_default_mode_drafts_a_conflicting_behind_pr_without_pushing(self):
+        """In the default (no bot push) mode the conflict is read from GitHub's mergeable flag."""
+        api = FakeApi([dict(make_pr(93, ref="claude/feat-93-child"), mergeable=False)])
+        r = go(api, dict(CFG, update_branch=False))[93]
+        self.assertEqual(r["decision"], "conflict")
+        self.assertEqual(api.drafted, [93])
+        self.assertFalse([w for w in api.writes if w[0] == "PUT"])
+
+    def test_default_mode_mergeable_unknown_then_clean_notifies(self):
+        api = FakeApi([dict(make_pr(5), mergeable=None)])
+        seq = iter([None, True])
+        orig = api.get
+        api.get = lambda path: dict(orig(path), mergeable=next(seq)) if path.endswith("/pulls/5") else orig(path)
+        self.assertEqual(go(api, dict(CFG, update_branch=False))[5]["decision"], "notify-owner")
+
     def test_stacked_child_conflicts_after_parent_squash_goes_to_draft(self):
         """#93 sat in Dad's queue conflicting: it was stacked on #91 and 91's squash merge rewrote the history."""
         err = mb.ApiError(422, "merge conflict between base and head")
@@ -340,6 +357,66 @@ class Regression93(unittest.TestCase):
         self.assertEqual(api.drafted, [93])
         self.assertTrue(api.prs[93]["draft"])
         self.assertIn("converted to draft", next(w for w in api.writes if w[1].endswith("/comments"))[2]["body"])
+
+
+NOTIFY = dict(CFG, update_branch=False)
+
+
+class NotifyOwner(unittest.TestCase):
+    """Rule (#137): the bot never pushes to a PR branch by default; a bot commit makes pull_request checks wait for approval."""
+
+    def test_default_never_calls_update_branch_or_dispatch(self):
+        api = FakeApi([make_pr(5)])
+        r = go(api, NOTIFY)[5]
+        self.assertEqual(r["decision"], "notify-owner")
+        self.assertFalse([w for w in api.writes if w[0] == "PUT" or "/dispatches" in w[1]])
+        self.assertEqual(api.runs, [])
+
+    def test_comment_and_label_once_per_base_tip(self):
+        api = FakeApi([make_pr(5)])
+        go(api, NOTIFY)
+        posts = [w for w in api.writes if w[0] == "POST"]
+        self.assertEqual([w[1].rsplit("/", 1)[1] for w in posts], ["labels", "comments"])
+        body = posts[1][2]["body"]
+        self.assertIn("<!-- refresh-base:" + "b" * 40 + " -->", body)
+        self.assertIn("merge", body)
+        api.comments[5] = [{"body": body}]  # next push, same base tip: nothing new
+        api.prs[5]["labels"] = [{"name": "needs:base-merge"}]
+        api.writes.clear()
+        self.assertEqual(go(api, NOTIFY)[5]["decision"], "notified")
+        self.assertEqual(api.writes, [])
+
+    def test_label_restored_when_marker_exists_and_label_removed(self):
+        api = FakeApi([make_pr(5)])
+        api.comments[5] = [{"body": "<!-- refresh-base:" + "b" * 40 + " --> x"}]
+        self.assertEqual(go(api, NOTIFY)[5]["decision"], "notified")
+        self.assertEqual([w[1].rsplit("/", 1)[1] for w in api.writes], ["labels"])
+
+    def test_up_to_date_with_label_clears_it(self):
+        api = FakeApi([make_pr(5, labels=["needs:base-merge"])], behind={5: 0})
+        self.assertEqual(go(api, NOTIFY)[5]["decision"], "up-to-date")
+        self.assertEqual([w[0] for w in api.writes], ["DELETE"])
+
+    def test_up_to_date_sends_nothing_and_heals_nothing(self):
+        api = FakeApi([make_pr(5)], behind={5: 0})
+        self.assertEqual(go(api, NOTIFY)[5]["decision"], "up-to-date")
+        self.assertEqual(api.writes, [])
+
+    def test_workflow_and_script_default_to_no_bot_push(self):
+        import os
+        wf = open(os.path.join(os.path.dirname(__file__), "..", "..", ".github", "workflows", "refresh-open-prs.yml"),
+                  encoding="utf-8").read()
+        block = wf[wf.index("      update_branch:"):wf.index("      max_prs:")]
+        self.assertIn('default: "false"', block)
+        with mock.patch.dict("os.environ", {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO, "GITHUB_REF_NAME": "main"}, clear=True), \
+                redirect_stdout(io.StringIO()), mock.patch.object(rf, "run", return_value=[]) as r:
+            rf.main([])
+        self.assertFalse(r.call_args[0][2]["update_branch"])
+        with mock.patch.dict("os.environ", {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO, "GITHUB_REF_NAME": "main",
+                                            "INPUT_UPDATE_BRANCH": "true"}, clear=True), \
+                redirect_stdout(io.StringIO()), mock.patch.object(rf, "run", return_value=[]) as r:
+            rf.main([])
+        self.assertTrue(r.call_args[0][2]["update_branch"])
 
 
 class Main(unittest.TestCase):
@@ -354,7 +431,7 @@ class Main(unittest.TestCase):
         code, r = self.run_main([], {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO, "INPUT_BRANCH": "batch/x",
                                      "INPUT_DISPATCH_WORKFLOWS": "a.yml\nb.yml", "INPUT_MAX_PRS": "5"})
         self.assertEqual(code, 0)
-        self.assertEqual(r.call_args[0][1:], ("batch/x", {"dispatch_workflows": ["a.yml", "b.yml"], "max_prs": 5, "qa_gates": [], "ignore_workflows": []}))
+        self.assertEqual(r.call_args[0][1:], ("batch/x", {"dispatch_workflows": ["a.yml", "b.yml"], "max_prs": 5, "update_branch": False, "qa_gates": [], "ignore_workflows": []}))
 
     def test_bad_max_and_missing_env_exit_2(self):
         base = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO, "GITHUB_REF_NAME": "main"}

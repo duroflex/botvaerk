@@ -1,11 +1,12 @@
 # Example caller, saved in a project as .github/workflows/refresh-open-prs.yml.
 # Pin BOTH the workflow ref and toolkit_ref to the same botvaerk tag or commit SHA (botvaerk has no pins of its own).
-# On every push to these branches each open PR on that branch gets the base merged in (merge commit, never a rebase)
-# and the listed workflows dispatched on its branch, so a PR that a base change turned red fails visibly.
-# A conflict (or a base change to workflow files, which a token may not merge) gets the label needs:base-merge and a
-# comment for the owning thread. PRs waiting for a human merge are refreshed too.
-# The listed workflows need `on: workflow_dispatch`. A push made with GITHUB_TOKEN (e.g. by the merge bot) starts no
-# workflow, so also add `workflow_dispatch` here and have the merge bot's post_merge_workflow start this caller.
+# On every push to these branches each open PR on that branch gets one comment and the label needs:base-merge, so its
+# owner merges the base into the branch and the owner's push runs the checks (a PR that a base change turned red fails
+# visibly). The bot does NOT push to PR branches: a github-actions[bot] commit starts pull_request runs that wait for a
+# person with write access to approve them (GitHub, 2026-05-21). Set update_branch: "true" only where that is acceptable;
+# the bot then merges the base (update-branch) and dispatches dispatch_workflows (which need `on: workflow_dispatch`).
+# A push made with GITHUB_TOKEN (e.g. by the merge bot) starts no workflow, so also add `workflow_dispatch` here and have
+# the merge bot's post_merge_workflow start this caller.
 name: refresh open prs
 
 on:

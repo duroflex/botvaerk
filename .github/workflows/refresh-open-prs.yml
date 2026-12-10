@@ -1,4 +1,6 @@
-# Reusable. After a branch moves, bring every open PR on it up to date (merge commit) and re-run its required checks.
+# Reusable. After a branch moves, tell the owner of every open PR on it to merge the base (comment + label needs:base-merge).
+# The bot does not push to PR branches by default: a github-actions[bot] commit starts pull_request runs that wait for a
+# person with write access to approve them (GitHub, 2026-05-21). update_branch: true opts in to the bot merge + dispatch.
 # A caller runs it on push to main, batch/* and rc/* and pins this file's ref. Logic: toolkit/botvaerk_refresh_prs.py.
 # A token push starts no workflows, so the required workflows are dispatched on each updated PR branch
 # (they need `on: workflow_dispatch`). A conflict gets the label needs:base-merge and a comment for the owning thread.
@@ -14,7 +16,13 @@ on:
       dispatch_workflows:
         description: "Comma or newline separated workflow file names (each with `on: workflow_dispatch`) dispatched on every updated PR branch, e.g. the repo's required checks."
         type: string
-        required: true
+        required: false
+        default: ""
+      update_branch:
+        description: "true: the bot merges the base into each PR (update-branch) and dispatches dispatch_workflows. Default false: a bot commit makes pull_request checks wait for a person's approval, so the owner is told to merge the base instead."
+        type: string
+        required: false
+        default: "false"
       max_prs:
         description: Most PRs handled per run (lowest numbers first).
         type: string
@@ -65,5 +73,6 @@ jobs:
           INPUT_QA_GATES: ${{ inputs.qa_gates }}
           INPUT_BRANCH: ${{ github.ref_name }}
           INPUT_DISPATCH_WORKFLOWS: ${{ inputs.dispatch_workflows }}
+          INPUT_UPDATE_BRANCH: ${{ inputs.update_branch }}
           INPUT_MAX_PRS: ${{ inputs.max_prs }}
         run: python3 .botvaerk-toolkit/toolkit/botvaerk_refresh_prs.py
