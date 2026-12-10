@@ -1,4 +1,4 @@
-# Reusable merge bot. Callers trigger it on workflow_run (completed) and pull_request (labeled) and pin this file's ref.
+# Reusable merge bot. Callers trigger it on workflow_run (completed) only (the label arrives through merge-request.yml, whose completion is a workflow_run) and pin this file's ref. Never on pull_request: that would run the PR's own copy of the caller.
 # Decision logic: toolkit/botvaerk_merge_bot.py (merge of a PR labelled merge:ready when all checks hold; squash by default, per-rule via merge_methods).
 # No cron: event-driven only.
 name: merge bot

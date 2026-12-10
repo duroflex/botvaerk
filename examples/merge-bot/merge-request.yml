@@ -1,0 +1,19 @@
+# Wakes the merge bot when a PR gets a label (merge:ready). The merge bot caller listens on this workflow's completion
+# (`workflow_run`), which always runs the default-branch copy of the caller and never checks out PR code. This replaces the
+# merge bot's old `pull_request_target: labeled` trigger, which GitHub blocks by default in public repos (since 2026-12-02).
+# The job does nothing itself; the bot reads the PR, its label and its checks through the API.
+name: merge request
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions: {}
+
+jobs:
+  request:
+    name: merge request
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: echo "label event on this PR; the merge bot judges it when this run completes"

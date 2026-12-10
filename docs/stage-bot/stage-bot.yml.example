@@ -3,26 +3,26 @@
 name: stage bot
 
 on:
-  pull_request_target:
-    types: [closed]
+  push:   # a merge to the default branch; pull_request_target is blocked by default in public repos (2026-12-02)
+    branches: [main]
   issues:
     types: [opened, reopened, closed]
 
 permissions: {}
 
 concurrency:
-  group: stage-bot-${{ github.event.issue.number || github.event.pull_request.number }}
+  group: stage-bot-${{ github.event.issue.number || github.sha }}
   cancel-in-progress: false
 
 jobs:
   stage-bot:
     name: stage bot
-    if: github.event_name == 'issues' || github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
       issues: write
+      pull-requests: read   # finds the merged PR of a pushed commit
     steps:
       - uses: actions/checkout@<full-commit-sha> # pin to a full commit SHA
         with:

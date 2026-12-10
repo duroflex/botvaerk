@@ -17,7 +17,7 @@ Files (not part of the plugin): `scripts/stage_bot.py`, `scripts/botvaerk_gh.py`
 
 ## Safety
 - Least privilege: `issues: write`, nothing else. No third-party action beyond checkout, no network except the GitHub API.
-- `pull_request_target` runs the default-branch copy of the script and never checks out PR code.
+- It runs on `push` to the default branch (the merged PR is read from the commit through the API) and on issue events. It never checks out PR code. `pull_request_target` is not used: GitHub blocks it by default in public repos since 2026-12-02.
 - The bot recognises its markers only in comments written by the Actions bot (`STAGE_BOT_LOGIN`, default `github-actions[bot]`).
 - Input is untrusted: PR bodies are only parsed for issue numbers; comment text the bot writes contains no user content.
 
