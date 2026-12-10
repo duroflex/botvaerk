@@ -50,3 +50,13 @@ class ProtectedPathPureTest(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertIn("WARN", out)
         self.assertIn("1 warnings", out)
+
+
+class MergeBotParityTest(unittest.TestCase):
+    def test_defaults_cover_merge_bot_paths(self):
+        for f in [".github/actions/x/action.yml", "CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS"]:
+            self.assertEqual(run([f, "src/a.py"]).status, Status.WARN, f)
+
+    def test_string_param_is_rejected(self):
+        c = {"params": {"build.protected-path-pure": {"protected_paths": "toolkit/*"}}}
+        self.assertEqual(run(["toolkit/a", "src/b"], c).status, Status.FAIL)

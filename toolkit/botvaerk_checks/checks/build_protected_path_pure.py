@@ -2,13 +2,14 @@
 
 Such PRs go straight to main and the owner reviews them, so unrelated files are easy to miss. This is a
 WARN (shown in the summary, never blocks): a workflow change often comes with its script.
-Param `protected_paths`: path globs (default .github/workflows/*, .botvaerk/*, toolkit/*).
+Param `protected_paths`: path globs (default: the paths the merge bot refuses).
 """
 from fnmatch import fnmatchcase
 
 from ..api import Result, Status
 
-DEFAULT = [".github/workflows/*", ".botvaerk/*", "toolkit/*"]
+DEFAULT = [".github/workflows/*", ".github/actions/*", ".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS",
+           ".botvaerk/*", "toolkit/*"]  # same set the merge bot refuses
 
 
 class ProtectedPathPure:
@@ -19,6 +20,8 @@ class ProtectedPathPure:
 
     def run(self, ctx):
         globs = ctx.config.params(self.id).get("protected_paths") or DEFAULT
+        if not isinstance(globs, list) or not all(isinstance(g, str) for g in globs):
+            return Result(self.id, Status.FAIL, ("protected_paths must be a list of path globs",))
         files = list(ctx.changed_files or [])
         prot = [f for f in files if any(fnmatchcase(f, g) for g in globs)]
         other = [f for f in files if f not in prot]
