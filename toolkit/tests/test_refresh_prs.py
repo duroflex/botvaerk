@@ -460,6 +460,27 @@ class NotifyOwner(unittest.TestCase):
         self.assertTrue(r.call_args[0][2]["update_branch"])
 
 
+class CallerWiring(unittest.TestCase):
+    """#144: pull_request_target runs end in startup_failure in this repo; the guard listens on pull_request."""
+
+    def read(self, *parts):
+        import os
+        with open(os.path.join(os.path.dirname(__file__), "..", "..", *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_callers_use_pull_request_not_target_and_a_base_toolkit(self):
+        for path in ((".github", "workflows", "refresh-prs.yml"), ("examples", "refresh-open-prs", "refresh-open-prs-caller.yml")):
+            text = self.read(*path)
+            self.assertNotIn("pull_request_target:", text, path)
+            self.assertIn("  pull_request:", text, path)
+        self.assertIn("github.event.pull_request.base.sha || github.sha", self.read(".github", "workflows", "refresh-prs.yml"))
+
+    def test_reusable_workflow_maps_pull_request_to_guard(self):
+        wf = self.read(".github", "workflows", "refresh-open-prs.yml")
+        self.assertIn("github.event_name == 'pull_request')", wf)
+        self.assertNotIn("pull_request_target", wf.replace("# ", ""))  # no stale mention
+
+
 class Main(unittest.TestCase):
     def run_main(self, argv, env):
         out = io.StringIO()

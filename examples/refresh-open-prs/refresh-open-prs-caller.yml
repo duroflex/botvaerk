@@ -15,7 +15,7 @@ on:
   workflow_run:  # a check finished on a PR head: judge that PR (red, conflict or no QA PASS -> draft)
     workflows: ["repo checks"]   # the PR-check workflows
     types: [completed]
-  pull_request_target:  # a PR marked ready again (or pushed) is judged at once; nothing from the PR is checked out
+  pull_request:  # a PR marked ready again (or pushed) is judged at once (the target variant ends in startup_failure here, #144)
     types: [ready_for_review, synchronize]
   workflow_dispatch:
 
