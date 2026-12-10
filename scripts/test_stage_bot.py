@@ -1,0 +1,190 @@
+"""Tests for stage_bot.py. Run: python3 -m unittest discover -s scripts"""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import stage_bot as sb  # noqa: E402
+
+OWNERS = {"dad"}
+
+
+def issue(n, labels=(), state="open", reason=None, type_="Task", assignees=("dad",)):
+    return {"number": n, "state": state, "state_reason": reason, "type": {"name": type_} if type_ else None,
+            "labels": [{"name": l} for l in labels], "assignees": [{"login": a} for a in assignees]}
+
+
+class Fake:
+    def __init__(self, issues, comments=None, events=None):
+        self.issues = {i["number"]: i for i in issues}
+        self.comments = comments or {}
+        self.events = events or {}
+        self.writes = []
+
+    def get(self, path):
+        return self.issues[int(path.split("/")[1])]
+
+    def paginate(self, path):
+        n = int(path.split("/")[1])
+        return list((self.events if path.endswith("/events") else self.comments).get(n, []))
+
+    def post(self, path, data=None):
+        self.writes.append(("POST", path, data))
+        n = int(path.split("/")[1]) if path.startswith("issues/") else None
+        if path.endswith("/comments"):
+            self.comments.setdefault(n, []).append({"id": len(self.writes), "body": data["body"], "user": {"login": "bot"}})
+        if path.endswith("/labels") and n:
+            self.issues[n]["labels"] += [{"name": x} for x in data["labels"]]
+
+    def patch(self, path, data=None):
+        self.writes.append(("PATCH", path, data))
+        if path.startswith("issues/comments/"):
+            cid = int(path.split("/")[2])
+            for cs in self.comments.values():
+                for c in cs:
+                    if c["id"] == cid:
+                        c["body"] = data["body"]
+        elif "state" in data:
+            self.issues[int(path.split("/")[1])]["state"] = data["state"]
+
+    def delete(self, path):
+        self.writes.append(("DELETE", path))
+        n = int(path.split("/")[1])
+        name = path.split("/labels/")[1].replace("%3A", ":")
+        self.issues[n]["labels"] = [l for l in self.issues[n]["labels"] if l["name"] != name]
+
+    def kinds(self, kind, needle=""):
+        return [w for w in self.writes if w[0] == kind and needle in w[1]]
+
+
+def merged_pr(body, base="main"):
+    return {"action": "closed", "pull_request": {"merged": True, "number": 70, "body": body,
+                                                  "base": {"ref": base}, "merge_commit_sha": "abc1234def"}}
+
+
+def gate(verdict, login="qa"):
+    return {"id": 99, "user": {"login": login}, "body": f"### Gate: Validate → Deliver  (#1)\nVerdict: {verdict}\n"}
+
+
+class MergedPr(unittest.TestCase):
+    def test_moves_to_validate_with_stub_once(self):
+        f = Fake([issue(5, ["stage:build", "area:x"])])
+        sb.handle(f, "pull_request", merged_pr("Closes #5"), OWNERS, "deliver", "main")
+        names = [l["name"] for l in f.issues[5]["labels"]]
+        self.assertIn("stage:validate", names)
+        self.assertNotIn("stage:build", names)
+        stubs = [c for c in f.comments[5] if sb.STUB_MARK in c["body"]]
+        self.assertEqual(len(stubs), 1)
+        self.assertIn("Verdict: PENDING", stubs[0]["body"])
+        n_writes = len(f.writes)
+        sb.handle(f, "pull_request", merged_pr("Closes #5"), OWNERS, "deliver", "main")
+        self.assertEqual(len([c for c in f.comments[5] if sb.STUB_MARK in c["body"]]), 1)
+        self.assertEqual(len(f.kinds("POST", "5/labels")), 1)
+        self.assertEqual(len(f.writes), n_writes)
+
+    def test_does_not_move_back_from_deliver(self):
+        f = Fake([issue(5, ["stage:deliver", "area:x"])])
+        sb.handle(f, "pull_request", merged_pr("Fixes #5"), OWNERS, "deliver", "main")
+        self.assertEqual(f.kinds("POST", "5/labels"), [])
+        self.assertEqual(f.comments.get(5, []), [])
+
+    def test_unmerged_or_other_base_ignored(self):
+        f = Fake([issue(5, ["stage:build"])])
+        ev = merged_pr("Closes #5")
+        ev["pull_request"]["merged"] = False
+        sb.handle(f, "pull_request", ev, OWNERS, "deliver", "main")
+        sb.handle(f, "pull_request", merged_pr("Closes #5", base="release"), OWNERS, "deliver", "main")
+        self.assertEqual(f.writes, [])
+
+    def test_merge_closed_issue_is_reopened_until_gate(self):
+        f = Fake([issue(5, ["stage:build", "area:x"], state="closed", reason="completed")])
+        sb.handle(f, "pull_request", merged_pr("Closes #5"), OWNERS, "deliver", "main")
+        self.assertEqual(f.issues[5]["state"], "open")
+
+
+class CloseGuard(unittest.TestCase):
+    def closed(self, f):
+        sb.handle(f, "issues", {"action": "closed", "issue": {"number": 1}}, OWNERS, "deliver")
+        return f.issues[1]["state"]
+
+    def test_reopens_without_gate_once(self):
+        f = Fake([issue(1, ["stage:build", "area:x"], state="closed", reason="completed")])
+        self.assertEqual(self.closed(f), "open")
+        self.assertEqual(len([c for c in f.comments[1] if sb.GUARD_MARK in c["body"]]), 1)
+        f.issues[1]["state"] = "closed"
+        self.closed(f)
+        self.assertEqual(len([c for c in f.comments[1] if sb.GUARD_MARK in c["body"]]), 1)
+
+    def test_stub_is_not_a_gate(self):
+        f = Fake([issue(1, ["stage:validate", "area:x"], state="closed", reason="completed")],
+                 {1: [{"id": 1, "user": {"login": "bot"}, "body": sb.gate_stub(1, 70, "abc1234")}]})
+        self.assertEqual(self.closed(f), "open")
+
+    def test_pass_gate_allows_close(self):
+        f = Fake([issue(1, ["stage:validate", "area:x"], state="closed", reason="completed")], {1: [gate("PASS")]})
+        self.assertEqual(self.closed(f), "closed")
+
+    def test_waived_only_counts_from_owner(self):
+        f = Fake([issue(1, ["stage:build", "area:x"], state="closed", reason="completed")], {1: [gate("WAIVED", "qa")]})
+        self.assertEqual(self.closed(f), "open")
+        f = Fake([issue(1, ["stage:build", "area:x"], state="closed", reason="completed")], {1: [gate("WAIVED", "dad")]})
+        self.assertEqual(self.closed(f), "closed")
+
+    def test_waiver_label_only_from_owner(self):
+        ev = lambda who: {1: [{"event": "labeled", "label": {"name": "gate:waived"}, "actor": {"login": who}}]}
+        f = Fake([issue(1, ["stage:build", "gate:waived", "area:x"], state="closed", reason="completed")], events=ev("bot"))
+        self.assertEqual(self.closed(f), "open")
+        f = Fake([issue(1, ["stage:build", "gate:waived", "area:x"], state="closed", reason="completed")], events=ev("dad"))
+        self.assertEqual(self.closed(f), "closed")
+
+    def test_not_planned_and_deliver_stay_closed(self):
+        f = Fake([issue(1, ["stage:build", "area:x"], state="closed", reason="not_planned")])
+        self.assertEqual(self.closed(f), "closed")
+        f = Fake([issue(1, ["stage:deliver", "area:x"], state="closed", reason="completed")])
+        self.assertEqual(self.closed(f), "closed")
+
+    def test_no_stage_label_needs_gate(self):
+        f = Fake([issue(1, ["area:x"], state="closed", reason="completed")])
+        self.assertEqual(self.closed(f), "open")
+
+    def test_min_stage_validate(self):
+        f = Fake([issue(1, ["stage:validate", "area:x"], state="closed", reason="completed")])
+        sb.handle(f, "issues", {"action": "closed", "issue": {"number": 1}}, OWNERS, "validate")
+        self.assertEqual(f.issues[1]["state"], "closed")
+
+
+class Metadata(unittest.TestCase):
+    def test_missing_all(self):
+        f = Fake([issue(1, [], type_=None, assignees=())])
+        sb.handle(f, "issues", {"action": "opened", "issue": {"number": 1}}, OWNERS, "deliver")
+        body = f.comments[1][0]["body"]
+        for word in ("Type", "area:", "assignee"):
+            self.assertIn(word, body)
+
+    def test_complete_issue_no_comment(self):
+        f = Fake([issue(1, ["area:x"])])
+        sb.handle(f, "issues", {"action": "opened", "issue": {"number": 1}}, OWNERS, "deliver")
+        self.assertEqual(f.writes, [])
+
+    def test_comment_updated_in_place_not_duplicated(self):
+        f = Fake([issue(1, [], type_=None, assignees=())])
+        ev = {"action": "opened", "issue": {"number": 1}}
+        sb.handle(f, "issues", ev, OWNERS, "deliver")
+        sb.handle(f, "issues", ev, OWNERS, "deliver")
+        self.assertEqual(len(f.comments[1]), 1)
+        f.issues[1]["assignees"] = [{"login": "dad"}]
+        sb.handle(f, "issues", ev, OWNERS, "deliver")
+        self.assertEqual(len(f.comments[1]), 1)
+        self.assertNotIn("assignee", f.comments[1][0]["body"])
+
+
+class Parse(unittest.TestCase):
+    def test_closed_issues(self):
+        self.assertEqual(sb.closed_issues("Closes #3, fixes #4 and resolved #3. See #9"), [3, 4])
+
+    def test_highest_stage_wins(self):
+        self.assertEqual(sb.stage_of(issue(1, ["stage:build", "stage:validate"])), "validate")
+
+
+if __name__ == "__main__":
+    unittest.main()

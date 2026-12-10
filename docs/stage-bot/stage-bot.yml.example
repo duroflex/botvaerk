@@ -1,0 +1,38 @@
+# Template: copy to .github/workflows/stage-bot.yml in your project.
+# Check out Botværk at a full commit SHA (pin in YOUR project, never in Botværk) to get the script.
+name: stage bot
+
+on:
+  pull_request_target:
+    types: [closed]
+  issues:
+    types: [opened, reopened, closed]
+
+permissions: {}
+
+concurrency:
+  group: stage-bot-${{ github.event.issue.number || github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  stage-bot:
+    name: stage bot
+    if: github.event_name == 'issues' || github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@<full-commit-sha> # pin to a full commit SHA
+        with:
+          repository: duroflex/botvaerk
+          ref: <botvaerk-commit-sha>              # pin to a full commit SHA
+          persist-credentials: false
+      - name: Move merged issues to validate, guard closing, check metadata
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STAGE_BOT_OWNERS: <owner-login>          # who may waive (comma list); default: repository owner
+          # STAGE_BOT_CLOSE_MIN_STAGE: validate    # default deliver; set what your profile really uses
+        run: python3 scripts/stage_bot.py
