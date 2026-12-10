@@ -39,6 +39,7 @@ class Context(Protocol):
     changed_files: list
     diff_stat: dict
     check_runs: list
+    workflow_runs: list  # raw Actions run dicts of the head sha: id, workflow_id, path, name, check_suite_id, run_attempt, status, conclusion
     profile: object  # config.Profile
     config: object  # config.Config
 

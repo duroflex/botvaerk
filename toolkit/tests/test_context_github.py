@@ -8,6 +8,8 @@ from botvaerk_checks.context.github import GhNotFound, GitHubContext
 from tests.helpers import cli3
 
 R = "o/n"
+RUN = {"id": 1, "name": "ci", "status": "completed", "conclusion": "success", "started_at": "s",
+       "completed_at": "e", "check_suite": {"id": 2}, "details_url": "d", "app": {"slug": "gh"}}
 
 
 def fake(extra=None, calls=None):
@@ -20,13 +22,14 @@ def fake(extra=None, calls=None):
         f"repos/{R}/issues/7": {"number": 7, "title": "I", "body": "b", "type": {"name": "Feature"},
                                 "labels": [{"name": "l"}], "assignees": [{"login": "u"}],
                                 "parent_issue_url": f"https://api.github.com/repos/{R}/issues/2"},
-        f"repos/{R}/issues/5/comments": [{"user": {"login": "x"}, "body": "c", "created_at": "t", "html_url": "u1"}],
+        f"repos/{R}/issues/5/comments": [{"user": {"login": "x"}, "author_association": "OWNER", "body": "c", "created_at": "t", "html_url": "u1"}],
         f"repos/{R}/issues/7/comments": [{"user": {"login": "y"}, "body": "d", "created_at": "t", "html_url": "u2"}],
         f"repos/{R}/issues/5/events": [{"event": "labeled", "label": {"name": "gate:waived"}, "actor": {"login": "own"}},
                                        {"event": "closed"}],
         f"repos/{R}/issues/7/events": [],
         f"repos/{R}/pulls/5/files": [{"filename": "a.py"}, {"filename": "b.py"}],
-        f"repos/{R}/commits/abc/check-runs": {"check_runs": [{"name": "ci", "status": "completed", "conclusion": "success"}]},
+        f"repos/{R}/commits/abc/check-runs": {"check_runs": [RUN]},
+        f"repos/{R}/actions/runs?head_sha=abc": {"workflow_runs": [{"id": 9, "workflow_id": 1, "check_suite_id": 3}]},
         f"repos/{R}/contents/.botvaerk/config.json?ref=abc": b64(json.dumps({"owner": "own"})),
         f"repos/{R}/contents/.botvaerk/profile.md?ref=abc": b64("# Hi\n- x\n"),
         f"repos/{R}/contents/f.txt?ref=abc": b64("hello"),
@@ -36,7 +39,7 @@ def fake(extra=None, calls=None):
     def gh(path):
         if calls is not None:
             calls.append(path)
-        base = path.split("?per_page=")[0] if "per_page=" in path else path
+        base = path.split("&per_page=")[0].split("?per_page=")[0]
         if base not in table:
             raise GhNotFound(path)
         return table[base]
@@ -55,15 +58,39 @@ class GitHubContextTest(unittest.TestCase):
         self.assertEqual(c.issue, {"number": 7, "title": "I", "body": "b", "type": "Feature", "labels": ["l"],
                                    "assignees": ["u"], "parent": 2})
         self.assertEqual([x["user"] for x in c.comments], ["x", "y"])
-        self.assertEqual(c.check_runs, [{"name": "ci", "status": "completed", "conclusion": "success"}])
+        self.assertEqual(c.check_runs, [RUN])
+        self.assertEqual(c.workflow_runs, [{"id": 9, "workflow_id": 1, "check_suite_id": 3}])
         self.assertEqual(c.changed_files, ["a.py", "b.py"])
         self.assertEqual(c.diff_stat, {"additions": 3, "deletions": 1, "files": 2})
         self.assertEqual(c.label_events, [{"label": "gate:waived", "actor": "own", "action": "labeled"}])
         self.assertEqual(c.read("f.txt"), "hello")
         self.assertIsNone(c.read("nope"))
-        self.assertEqual(c.config.owner, "own")
-        self.assertEqual(c.profile.bullets("Hi"), ["x"])
-        self.assertEqual(c.labels, ["a"])
+        self.assertEqual(c.labels, ["a", "l"])
+
+    def test_config_and_profile_are_defaults_not_head(self):
+        c, calls = self.ctx()
+        self.assertEqual(c.config.owner, "")
+        self.assertFalse(c.config.waiver("any.thing"))
+        self.assertEqual(c.profile.bullets("Hi"), [])
+        self.assertFalse([p for p in calls if ".botvaerk" in p])
+
+    def test_comments_keep_fields_and_source(self):
+        c, _ = self.ctx()
+        self.assertEqual(c.comments[0], {"user": "x", "author_association": "OWNER", "body": "c",
+                                         "created_at": "t", "url": "u1", "source": "pr"})
+        self.assertEqual([x["source"] for x in c.comments], ["pr", "issue"])
+
+    def test_issue_from_body_closes_and_branch_wins(self):
+        pr = fake()(f"repos/{R}/pulls/5")
+        extra = {f"repos/{R}/issues/9": {"number": 9, "title": "N", "labels": [{"name": "z"}]},
+                 f"repos/{R}/issues/9/comments": [], f"repos/{R}/issues/9/events": []}
+        other = dict(pr, head={"ref": "feature/x", "sha": "abc"}, body="text\nfixes #9 and Closes #7")
+        c = GitHubContext(R, 5, gh=fake({**extra, f"repos/{R}/pulls/5": other}))
+        self.assertEqual(c.issue["number"], 9)
+        self.assertEqual(c.labels, ["a", "z"])
+        both = dict(pr, body="Resolves #9")
+        c = GitHubContext(R, 5, gh=fake({**extra, f"repos/{R}/pulls/5": both}))
+        self.assertEqual(c.issue["number"], 7)
 
     def test_lazy_single_call_for_pr(self):
         c, calls = self.ctx()
@@ -91,6 +118,14 @@ class GitHubContextTest(unittest.TestCase):
         c = GitHubContext(R, 5, gh=gh)
         self.assertEqual(len(c.changed_files), 101)
         self.assertTrue(all("per_page=100" in p for p in seen if "files" in p))
+
+    def test_gh_error_is_exit_2(self):
+        from unittest import mock
+        from botvaerk_checks.context.github import GhError
+        with mock.patch("botvaerk_checks.context.github.gh_json", side_effect=GhError("boom")):
+            rc, _, err = cli3("run", "--event", "local", "--context", "github", "--repo", R, "--pr", "5")
+        self.assertEqual(rc, 2)
+        self.assertIn("error: boom", err)
 
     def test_usage_errors(self):
         for kw in ({"repo": "bad", "pr": 1}, {"repo": R, "pr": None}):

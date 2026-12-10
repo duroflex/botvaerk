@@ -14,6 +14,8 @@ OVERALL = re.compile(r"^[\s>*\-]*\**Overall:\**[ \t]*(.*?)[ \t]*$", re.I | re.M)
 ONE_LINE_PLAN = re.compile(r"^[\s>*\-]*\**Test\s*plan:\**[ \t]*(.*)$", re.I)
 INLINE_AC = re.compile(r"\bAC\s?\d+\b", re.I)
 KEY_LINE = re.compile(r"^[\s>*\-]*\**[A-Za-z][A-Za-z ]{1,30}:")
+# The gate's own check runs (stage-gates job, toolkit workflow job "toolkit pr"); matched exactly, never by substring.
+SELF_CHECK_NAMES = ("stage-gates", "stage gates", "toolkit pr")
 PENDING = ("queued", "in_progress", "waiting", "pending", "requested")
 PLAN_HEAD = re.compile(r"test\s*plan", re.I)
 AC_HEAD = re.compile(r"acceptance\s*criteria", re.I)
@@ -187,15 +189,78 @@ def qa_summary(issue, comments):
     return {"verdict": verdict, "independent": independent, "errs": errs}
 
 
+def workflow_of(r):
+    """Which workflow a check run belongs to: 'workflow'/'workflow_id' (set by scope_check_runs or a fixture), else
+    its check suite id ('check_suite': {id} or 'check_suite_id'), else None."""
+    for k in ("workflow", "workflow_id"):
+        if r.get(k) is not None:
+            return ("wf", r[k])
+    cs = r.get("check_suite")
+    cs = cs.get("id") if isinstance(cs, dict) else cs
+    cs = cs if cs is not None else r.get("check_suite_id")
+    return ("suite", cs) if cs is not None else None
+
+
 def latest_per_name(check_runs):
-    """Keep only the newest check run per name (a re-run supersedes the earlier run), by start time then id."""
+    """Keep only the newest check run per (workflow, name) (a re-run supersedes the earlier run), by start time then id.
+    The same name in different workflows stays separate."""
     latest = {}
     for r in check_runs:
         key = (r.get("started_at") or r.get("completed_at") or "", r.get("id") or 0)
-        n = r.get("name", "?")
+        n = (workflow_of(r), r.get("name", "?"))
         if n not in latest or key >= latest[n][0]:
             latest[n] = (key, r)
     return [r for _, r in latest.values()]
+
+
+def workflow_key(run):
+    """Workflow identity of an Actions run (workflow_id, else path, else name); a run without any is its own workflow."""
+    for k in ("workflow_id", "path", "name"):
+        if run.get(k) is not None:
+            return run[k]
+    return ("run", run.get("id"))
+
+
+def latest_runs_per_workflow(workflow_runs):
+    """Actions runs, keeping only the latest run (highest id, then run_attempt) of each workflow."""
+    best = {}
+    for r in workflow_runs:
+        k = workflow_key(r)
+        rank = (r.get("id") or 0, r.get("run_attempt") or 0)
+        if k not in best or rank >= best[k][0]:
+            best[k] = (rank, r)
+    return [r for _, r in best.values()]
+
+
+def scope_check_runs(check_runs, workflow_runs):
+    """Map each check run to its workflow through the Actions runs of the head sha (check_suite_id, or the run id in
+    details_url for earlier attempts), drop runs of superseded workflow runs, and tag the rest with 'workflow'.
+    Check runs that match no Actions run (other apps) are kept as they are."""
+    by_suite = {r["check_suite_id"]: r for r in workflow_runs if r.get("check_suite_id") is not None}
+    by_id = {r.get("id"): r for r in workflow_runs}
+    newest = {workflow_key(r): r.get("id") for r in latest_runs_per_workflow(workflow_runs)}
+    out, seen = [], set()
+    for c in check_runs:
+        suite = workflow_of(c)
+        run = by_suite.get(suite[1]) if suite and suite[0] == "suite" else None
+        if run is None:
+            m = re.search(r"/actions/runs/(\d+)", c.get("details_url") or "")
+            run = by_id.get(int(m.group(1))) if m else None
+        if run is None:
+            out.append(c)
+            continue
+        k = workflow_key(run)
+        if newest[k] != run.get("id"):
+            continue
+        seen.add(run.get("id"))
+        out.append(dict(c, workflow=k))
+    # A newest run that is still queued/in progress and has no check runs yet must not let the older (failed) run
+    # disappear silently: report it as pending.
+    for r in latest_runs_per_workflow(workflow_runs):
+        if r.get("status") in PENDING and r.get("id") not in seen:
+            out.append({"id": 0, "name": r.get("name") or f"workflow {workflow_key(r)}", "status": r.get("status"),
+                        "conclusion": None, "workflow": workflow_key(r)})
+    return out
 
 
 def check_test_plan(issue, comments):
@@ -211,12 +276,14 @@ def check_test_plan(issue, comments):
     return errs
 
 
-def check_ci(check_runs, skip=("toolkit pr", "stage-gates", "stage gates")):
-    """Findings for failed or unfinished latest-per-name check runs, ignoring runs whose name contains a skip entry."""
+def check_ci(check_runs, workflow_runs=(), skip=SELF_CHECK_NAMES):
+    """Findings for failed or unfinished latest-per-(workflow, name) check runs, ignoring the gate's own runs
+    (matched by exact name, case-insensitive)."""
+    skip = {n.lower() for n in skip}
     errs = []
-    for r in latest_per_name(check_runs):
+    for r in latest_per_name(scope_check_runs(check_runs, list(workflow_runs))):
         name = r.get("name") or "?"
-        if any(s in name.lower() for s in skip):
+        if name.lower() in skip:
             continue
         if r.get("status") in PENDING:
             errs.append(f"check run not finished on the head commit: {name} ({r.get('status')}); re-run the check when it is done")

@@ -13,6 +13,7 @@ from ..config import Config, Profile
 
 PER_PAGE = 100
 BRANCH_ISSUE = re.compile(r"^claude/[A-Za-z]+-(\d+)(?:-|$)")
+BODY_CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)", re.IGNORECASE)
 
 
 class GhError(RuntimeError):
@@ -75,7 +76,10 @@ class GitHubContext:
 
     @functools.cached_property
     def _issue_number(self):
-        m = BRANCH_ISSUE.match(self.pr["head_ref"])
+        m = BRANCH_ISSUE.match(self.pr["head_ref"])  # branch number wins over the body
+        if m:
+            return int(m.group(1))
+        m = BODY_CLOSES.search(self.pr["body"])
         return int(m.group(1)) if m else None
 
     @functools.cached_property
@@ -102,15 +106,20 @@ class GitHubContext:
     @functools.cached_property
     def comments(self):
         out = []
-        for n in self._issue_numbers():
+        sources = [(self.number, "pr")] + ([(self._issue_number, "issue")] if self.issue is not None else [])
+        for n, source in sources:
             for c in self._pages(f"repos/{self.repo}/issues/{n}/comments"):
-                out.append({"user": (c.get("user") or {}).get("login", ""), "body": c.get("body") or "",
-                            "created_at": c.get("created_at", ""), "url": c.get("html_url", "")})
+                out.append({"user": (c.get("user") or {}).get("login", ""),
+                            "author_association": c.get("author_association", ""),
+                            "body": c.get("body") or "", "created_at": c.get("created_at", ""),
+                            "url": c.get("html_url", ""), "source": source})
         return out
 
     @functools.cached_property
     def labels(self):
-        return list(self.pr["labels"])
+        """Union of the PR's labels and the linked issue's labels (names, order kept, no duplicates)."""
+        names = list(self.pr["labels"]) + (self.issue["labels"] if self.issue else [])
+        return list(dict.fromkeys(names))
 
     @functools.cached_property
     def changed_files(self):
@@ -125,7 +134,11 @@ class GitHubContext:
     @functools.cached_property
     def check_runs(self):
         runs = self._pages(f"repos/{self.repo}/commits/{self._head_sha}/check-runs", key="check_runs")
-        return [{"name": r["name"], "status": r.get("status"), "conclusion": r.get("conclusion")} for r in runs]
+        return runs  # raw GitHub fields (id, name, status, conclusion, started_at, completed_at, check_suite, details_url, app)
+
+    @functools.cached_property
+    def workflow_runs(self):
+        return self._pages(f"repos/{self.repo}/actions/runs?head_sha={self._head_sha}", key="workflow_runs")
 
     @functools.cached_property
     def label_events(self):
@@ -150,11 +163,8 @@ class GitHubContext:
             return None
         return base64.b64decode(r.get("content", "")).decode("utf-8", errors="replace")
 
-    @functools.cached_property
-    def config(self):
-        text = self.read(".botvaerk/config.json")
-        return Config(json.loads(text) if text else None)
-
-    @functools.cached_property
-    def profile(self):
-        return Profile(self.read(".botvaerk/profile.md") or "")
+    # Trust boundary: config and profile are NEVER read from the PR head (a PR must not judge itself).
+    # The runner supplies trusted ones via --trusted-root; these built-in defaults apply otherwise.
+    # `read(path)` stays head-based and returns data only.
+    config = Config()
+    profile = Profile("")

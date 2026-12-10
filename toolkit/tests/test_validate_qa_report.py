@@ -82,6 +82,11 @@ class ValidateQaReportTest(unittest.TestCase):
             self.assertEqual(run(QA.replace("model-b", alias), issue=issue).status, Status.FAIL, alias)
         self.assertEqual(run(QA.replace("model-b", "claude-opus-5-5"), issue=issue).status, Status.PASS)
 
+    def test_fail_pr_without_linked_issue(self):
+        r = ValidateQaReport().run(FixtureContext({"pr": {"head_ref": "claude/docs-tidy", "body": "tidy"}}))
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("no linked issue", r.findings[0])
+
     def test_skip_no_issue(self):
         r = ValidateQaReport().run(FixtureContext())
         self.assertEqual(r.status, Status.SKIP)

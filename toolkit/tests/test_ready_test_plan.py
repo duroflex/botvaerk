@@ -54,3 +54,8 @@ class ReadyTestPlanTest(unittest.TestCase):
         r = ReadyTestPlan().run(FixtureContext())
         self.assertEqual(r.status, Status.SKIP)
         self.assertTrue(r.findings[0])
+
+    def test_fail_pr_without_linked_issue(self):
+        r = ReadyTestPlan().run(FixtureContext({"pr": {"head_ref": "claude/docs-tidy", "body": "tidy"}}))
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("no linked issue", r.findings[0])

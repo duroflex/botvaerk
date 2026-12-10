@@ -1,7 +1,10 @@
 """LocalContext: a Context backed by git and the working tree (for the pre-push hook)."""
 import functools
 import os
+import contextlib
+import shutil
 import subprocess
+import tempfile
 
 from ..config import Config, Profile
 
@@ -18,6 +21,7 @@ class LocalContext:
         self.comments = []
         self.labels = []
         self.check_runs = []
+        self.workflow_runs = []
         self.label_events = []
 
     def _git(self, *args):
@@ -70,3 +74,28 @@ class LocalContext:
     @functools.cached_property
     def profile(self):
         return Profile.load(os.path.join(self.cwd, ".botvaerk/profile.md"))
+
+
+@contextlib.contextmanager
+def trusted_root_from_merge_base(base="origin/main", cwd="."):
+    """Yield a temp dir holding `.botvaerk/` as of `git merge-base BASE HEAD`; removed on exit.
+
+    If the merge-base has no `.botvaerk`, the dir is empty (built-in defaults apply).
+    """
+    def git(*args, raw=False):
+        p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=not raw)
+        if p.returncode != 0:
+            err = p.stderr if not raw else p.stderr.decode(errors="replace")
+            raise ValueError(f"git {' '.join(args)} failed: {err.strip()}")
+        return p.stdout
+    mb = git("merge-base", base, "HEAD").strip()
+    root = tempfile.mkdtemp(prefix="botvaerk-trusted-")
+    try:
+        if git("ls-tree", "-r", "--name-only", mb, "--", ".botvaerk").strip():
+            tar = git("archive", "--format=tar", mb, ".botvaerk", raw=True)
+            p = subprocess.run(["tar", "-x", "-C", root], input=tar, capture_output=True)
+            if p.returncode != 0:
+                raise ValueError(f"tar failed: {p.stderr.decode(errors='replace').strip()}")
+        yield root
+    finally:
+        shutil.rmtree(root, ignore_errors=True)

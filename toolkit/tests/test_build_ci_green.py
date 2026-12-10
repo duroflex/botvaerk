@@ -5,8 +5,8 @@ from botvaerk_checks.checks.build_ci_green import CiGreen
 from botvaerk_checks.context.fixture import FixtureContext
 
 
-def run(runs):
-    return CiGreen().run(FixtureContext({"check_runs": runs}))
+def run(runs, wf=()):
+    return CiGreen().run(FixtureContext({"check_runs": runs, "workflow_runs": list(wf)}))
 
 
 def done(id_, name, conclusion, t=None):
@@ -25,7 +25,11 @@ class CiGreenTest(unittest.TestCase):
         self.assertEqual(len(r.findings), 1)
 
     def test_pass_only_ignored_runs_failed(self):
-        self.assertEqual(run([{"name": "toolkit pr / checks", "conclusion": "failure"}]).status, Status.PASS)
+        self.assertEqual(run([{"name": "toolkit pr", "conclusion": "failure"}]).status, Status.PASS)
+
+    def test_own_check_matched_by_exact_name_only(self):
+        self.assertEqual(run([{"name": "toolkit pr / checks", "conclusion": "failure"}]).status, Status.FAIL)
+        self.assertEqual(run([{"name": "my stage-gates helper", "conclusion": "failure"}]).status, Status.FAIL)
 
     def test_latest_run_per_name_wins(self):
         a = done(1, "branch policy", "failure", "2026-01-01T13:38:28Z")
@@ -48,3 +52,46 @@ class CiGreenTest(unittest.TestCase):
         newer = [done(1, "u", "success", "2026-01-01T10:00:00Z"),
                  {"id": 2, "name": "u", "status": "queued", "conclusion": None, "started_at": "2026-01-01T11:00:00Z"}]
         self.assertEqual(run(newer).status, Status.FAIL)
+
+
+def wfrun(id_, wf, suite, status="completed", attempt=1):
+    return {"id": id_, "workflow_id": wf, "path": f".github/workflows/w{wf}.yml", "name": f"w{wf}",
+            "check_suite_id": suite, "run_attempt": attempt, "status": status, "conclusion": None}
+
+
+def cr(id_, name, conclusion, suite, t=None, status="completed"):
+    return {"id": id_, "name": name, "status": status, "conclusion": conclusion, "started_at": t,
+            "check_suite": {"id": suite}}
+
+
+class CiGreenWorkflowTest(unittest.TestCase):
+    def test_same_name_in_different_workflows_judged_separately(self):
+        runs = [cr(1, "check", "failure", 10), cr(2, "check", "success", 20)]
+        wf = [wfrun(100, 1, 10), wfrun(200, 2, 20)]
+        r = run(runs, wf)
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertEqual(len(r.findings), 1)
+
+    def test_rerun_in_same_workflow_supersedes(self):
+        runs = [cr(1, "check", "failure", 10, "2026-01-01T10:00:00Z"), cr(2, "check", "success", 10, "2026-01-01T11:00:00Z")]
+        self.assertEqual(run(runs, [wfrun(100, 1, 10)]).status, Status.PASS)
+
+    def test_older_workflow_run_superseded_by_newer_run(self):
+        runs = [cr(1, "check", "failure", 10), cr(2, "check", "success", 11)]
+        wf = [wfrun(100, 1, 10), wfrun(101, 1, 11)]
+        self.assertEqual(run(runs, wf).status, Status.PASS)
+
+    def test_newest_workflow_run_without_check_runs_is_pending(self):
+        runs = [cr(1, "check", "failure", 10)]
+        wf = [wfrun(100, 1, 10), wfrun(101, 1, 11, status="queued")]
+        r = run(runs, wf)
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("not finished", r.findings[0])
+
+    def test_run_found_by_details_url(self):
+        c = {"id": 1, "name": "check", "status": "completed", "conclusion": "failure",
+             "details_url": "https://github.com/o/r/actions/runs/100/job/5"}
+        old = wfrun(100, 1, 10)
+        new = wfrun(101, 1, 11)
+        d = {"id": 2, "name": "check", "status": "completed", "conclusion": "success", "check_suite": {"id": 11}}
+        self.assertEqual(run([c, d], [old, new]).status, Status.PASS)
