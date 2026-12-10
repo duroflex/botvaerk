@@ -1,0 +1,1 @@
+- Toolkit doctor (`toolkit/`): manifest-driven `doctor` command with a manifest schema (`botvaerk-manifest/1`), plug-in part validators, `not_used` declarations, inventory coverage, required-status-check reading and a reusable `toolkit-doctor.yml` workflow. The config now accepts the git-guard keys `protected_branches`, `branch_prefix` and `allowed_types`.

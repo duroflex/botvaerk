@@ -1,0 +1,44 @@
+{
+  "$comment": "botvaerk-manifest/1. Additive within major 1: new optional keys and new part kinds only. Part fields are validated by the part's plug-in in botvaerk_checks/parts/.",
+  "type": "object",
+  "required": ["schema", "owner", "stages", "parts"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"type": "string", "pattern": "^botvaerk-manifest/[0-9]+$"},
+    "owner": {"type": "string", "minLength": 1},
+    "stages": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "new": {"$ref": "#/stage"},
+        "ready": {"$ref": "#/stage"},
+        "build": {"$ref": "#/stage"},
+        "validate": {"$ref": "#/stage"},
+        "deliver": {"$ref": "#/stage"},
+        "operate": {"$ref": "#/stage"}
+      }
+    },
+    "parts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["kind"],
+        "additionalProperties": true,
+        "properties": {"kind": {"type": "string", "minLength": 1}}
+      }
+    },
+    "not_used": {
+      "type": "object",
+      "additionalProperties": {"type": "string", "minLength": 1}
+    }
+  },
+  "stage": {
+    "type": "object",
+    "required": ["used"],
+    "additionalProperties": false,
+    "properties": {
+      "used": {"type": "boolean"},
+      "reason": {"type": "string", "minLength": 1}
+    }
+  }
+}

@@ -4,7 +4,8 @@ import json
 import os
 import re
 
-KEYS = {"owner", "params", "waivers"}
+# protected_branches, branch_prefix, allowed_types belong to the git-guard plugin: accepted and stored, no behaviour here.
+KEYS = {"owner", "params", "waivers", "protected_branches", "branch_prefix", "allowed_types"}
 
 
 class ConfigError(ValueError):
@@ -20,6 +21,7 @@ class Config:
         self.owner = data.get("owner", "")
         self._params = data.get("params", {})
         self._waivers = data.get("waivers", {})
+        self.git_guard = {k: data[k] for k in ("protected_branches", "branch_prefix", "allowed_types") if k in data}
 
     @classmethod
     def load(cls, path=".botvaerk/config.json"):

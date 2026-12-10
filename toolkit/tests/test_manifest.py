@@ -1,0 +1,56 @@
+import json
+import unittest
+
+from botvaerk_checks import manifest as mf
+
+STAGES = {s: {"used": True} for s in mf.STAGES}
+
+
+def doc(**over):
+    d = {"schema": "botvaerk-manifest/1", "owner": "dad", "stages": STAGES, "parts": []}
+    d.update(over)
+    return json.dumps(d)
+
+
+class ManifestTest(unittest.TestCase):
+    def test_valid(self):
+        m = mf.loads(doc(not_used={"skill:x": "not needed"}))
+        self.assertEqual(m["owner"], "dad")
+
+    def test_unknown_key_fails(self):
+        with self.assertRaisesRegex(mf.ManifestError, "unknown key 'extra'"):
+            mf.loads(doc(extra=1))
+
+    def test_unknown_stage_fails(self):
+        with self.assertRaisesRegex(mf.ManifestError, "unknown key 'dream'"):
+            mf.loads(doc(stages={"dream": {"used": True}}))
+
+    def test_newer_major_needs_newer_toolkit(self):
+        with self.assertRaisesRegex(mf.NeedsNewerToolkit, "needs a newer toolkit"):
+            mf.loads(doc(schema="botvaerk-manifest/2", surprise=True))
+
+    def test_missing_or_bad_schema_field(self):
+        for bad in ({"owner": "x"}, {"schema": "other/1"}, []):
+            with self.assertRaises(mf.ManifestError):
+                mf.validate(bad)
+
+    def test_unused_stage_needs_reason(self):
+        with self.assertRaisesRegex(mf.ManifestError, "reason"):
+            mf.loads(doc(stages={"operate": {"used": False}}))
+        mf.loads(doc(stages={"operate": {"used": False, "reason": "no prod yet"}}))
+
+    def test_types_and_not_used_key(self):
+        with self.assertRaisesRegex(mf.ManifestError, "must be boolean"):
+            mf.loads(doc(stages={"new": {"used": "yes"}}))
+        with self.assertRaisesRegex(mf.ManifestError, "<kind>:<name>"):
+            mf.loads(doc(not_used={"nokind": "why"}))
+        with self.assertRaisesRegex(mf.ManifestError, "not valid JSON"):
+            mf.loads("{")
+
+    def test_part_needs_kind(self):
+        with self.assertRaisesRegex(mf.ManifestError, "kind"):
+            mf.loads(doc(parts=[{"path": "x"}]))
+
+
+if __name__ == "__main__":
+    unittest.main()

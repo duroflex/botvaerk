@@ -42,3 +42,10 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(p.section("Other"), "text")
         self.assertIsNone(p.section("Missing"))
         self.assertEqual(p.section("Nested"), "- deep")
+
+
+class GitGuardKeysTest(unittest.TestCase):
+    def test_git_guard_keys_are_accepted_and_stored(self):
+        c = Config({"owner": "dad", "protected_branches": ["main"], "branch_prefix": "claude/", "allowed_types": ["feat"]})
+        self.assertEqual(c.git_guard, {"protected_branches": ["main"], "branch_prefix": "claude/", "allowed_types": ["feat"]})
+        self.assertEqual(c.owner, "dad")

@@ -1,0 +1,50 @@
+# Reusable doctor: checks the CALLER repo against its own .botvaerk/manifest.json.
+#   uses: duroflex/botvaerk/.github/workflows/toolkit-doctor.yml@<commit sha>
+# The toolkit is checked out at the same commit as this workflow (job.workflow_sha), or at inputs.toolkit_ref.
+name: toolkit doctor
+
+on:
+  workflow_call:
+    inputs:
+      toolkit_ref:
+        description: Toolkit commit or ref in duroflex/botvaerk; default is the commit this workflow was called at
+        type: string
+        required: false
+        default: ""
+
+permissions: {}
+
+jobs:
+  doctor:
+    name: doctor
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Require a toolkit ref
+        env:
+          TOOLKIT_REF: ${{ inputs.toolkit_ref || job.workflow_sha }}
+        run: |
+          if [ -z "$TOOLKIT_REF" ]; then
+            echo "::error::cannot tell which toolkit commit to use; pass the toolkit_ref input"
+            exit 1
+          fi
+      - name: Check out the caller repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: caller
+          persist-credentials: false
+      - name: Check out the toolkit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ inputs.toolkit_ref || job.workflow_sha }}
+          path: botvaerk
+          persist-credentials: false
+      - name: Run doctor
+        working-directory: botvaerk/toolkit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CALLER_REPO: ${{ github.repository }}
+        run: python3 -m botvaerk_checks doctor --root "$GITHUB_WORKSPACE/caller" --repo "$CALLER_REPO"

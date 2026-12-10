@@ -1,0 +1,94 @@
+"""Root: the read-only view of a project that part validators use. Filesystem for the CLI, memory for tests."""
+import json
+import os
+import subprocess
+
+from .config import Config, Profile
+
+CHECK_DIR = ".botvaerk/checks"
+
+
+class Root:
+    project_check_dir = CHECK_DIR
+    profile = Profile()
+    config = Config()
+    status_checks_note = "required status checks are not available for this root"
+
+    def read(self, path):
+        raise NotImplementedError
+
+    def exists(self, path):
+        raise NotImplementedError
+
+    def required_status_checks(self):
+        """Names of required status checks, or None when unreadable (see status_checks_note)."""
+        return None
+
+
+class MemoryRoot(Root):
+    def __init__(self, files=None, status_checks=None):
+        self.files = dict(files or {})
+        self._status = status_checks
+        self.profile = Profile(self.files.get(".botvaerk/profile.md", ""))
+        self.config = Config(json.loads(self.files[".botvaerk/config.json"])) if ".botvaerk/config.json" in self.files else Config()
+
+    def read(self, path):
+        return self.files.get(path)
+
+    def exists(self, path):
+        return path in self.files or any(p.startswith(path.rstrip("/") + "/") for p in self.files)
+
+    def required_status_checks(self):
+        return self._status
+
+
+def _gh(args):
+    p = subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=60)
+    if p.returncode:
+        lines = (p.stderr or p.stdout).strip().splitlines()
+        raise RuntimeError(lines[-1] if lines else f"gh exited {p.returncode}")
+    return json.loads(p.stdout)
+
+
+class FsRoot(Root):
+    def __init__(self, directory, repo=None, gh=_gh):
+        self.dir = os.path.realpath(directory)
+        self.repo, self._gh = repo, gh
+        self.profile = Profile.load(os.path.join(self.dir, ".botvaerk", "profile.md"))
+        self.config = Config.load(os.path.join(self.dir, ".botvaerk", "config.json"))
+
+    def _path(self, path):
+        full = os.path.realpath(os.path.join(self.dir, path))
+        return full if full == self.dir or full.startswith(self.dir + os.sep) else None
+
+    def read(self, path):
+        full = self._path(path)
+        if not full or not os.path.isfile(full):
+            return None
+        with open(full, encoding="utf-8") as f:
+            return f.read()
+
+    def exists(self, path):
+        full = self._path(path)
+        return bool(full) and os.path.exists(full)
+
+    def required_status_checks(self):
+        if not self.repo:
+            self.status_checks_note = "no --repo given, so branch rules were not read"
+            return None
+        try:
+            branch = self._gh([f"repos/{self.repo}"])["default_branch"]
+            names = set()
+            for rule in self._gh([f"repos/{self.repo}/rules/branches/{branch}"]):
+                if rule.get("type") == "required_status_checks":
+                    names.update(c["context"] for c in rule.get("parameters", {}).get("required_status_checks", []))
+            try:
+                prot = self._gh([f"repos/{self.repo}/branches/{branch}/protection/required_status_checks"])
+                names.update(prot.get("contexts", []))
+                names.update(c["context"] for c in prot.get("checks", []))
+            except RuntimeError:
+                pass  # no classic protection (404) or not readable: rulesets alone may be the truth
+            return sorted(names)
+        except (RuntimeError, OSError, subprocess.SubprocessError, ValueError, KeyError) as e:
+            self.status_checks_note = f"could not read branch rules of {self.repo} ({e}); the token may lack access"
+            return None
