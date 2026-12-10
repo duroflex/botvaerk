@@ -1,0 +1,53 @@
+# Reusable. After a branch moves, bring every open PR on it up to date (merge commit) and re-run its required checks.
+# A caller runs it on push to main, batch/* and rc/* and pins this file's ref. Logic: toolkit/botvaerk_refresh_prs.py.
+# A token push starts no workflows, so the required workflows are dispatched on each updated PR branch
+# (they need `on: workflow_dispatch`). A conflict gets the label needs:base-merge and a comment for the owning thread.
+# Event-driven only, no cron.
+name: refresh open prs
+
+on:
+  workflow_call:
+    inputs:
+      dispatch_workflows:
+        description: Comma or newline separated workflow file names (each with `on: workflow_dispatch`) dispatched on every updated PR branch, e.g. the repo's required checks.
+        type: string
+        required: true
+      max_prs:
+        description: Most PRs handled per run (lowest numbers first).
+        type: string
+        required: false
+        default: "20"
+      toolkit_ref:
+        description: Ref of duroflex/botvaerk to take the script from. Set it to the same ref the caller pins this workflow at.
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  refresh:
+    name: refresh open prs
+    # Only the newest push to a branch matters: an older run is cancelled.
+    concurrency:
+      group: refresh-open-prs-${{ github.repository }}-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ inputs.toolkit_ref }}
+          path: .botvaerk-toolkit
+          persist-credentials: false
+      - name: Update open PRs and dispatch checks
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          INPUT_BRANCH: ${{ github.ref_name }}
+          INPUT_DISPATCH_WORKFLOWS: ${{ inputs.dispatch_workflows }}
+          INPUT_MAX_PRS: ${{ inputs.max_prs }}
+        run: python3 .botvaerk-toolkit/toolkit/botvaerk_refresh_prs.py

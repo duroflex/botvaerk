@@ -23,6 +23,7 @@ def is_rule_file(path):
 class RuleChangeNotice:
     id = "build.rule-change-notice"
     stage = "build"
+    owner = "architect"
     events = frozenset({"pr", "local"})
     requires = frozenset({"files"})
 

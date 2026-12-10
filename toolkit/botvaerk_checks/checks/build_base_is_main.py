@@ -9,6 +9,7 @@ from .build_base_allowed import run_as
 class BaseIsMain:
     id = "build.base-is-main"
     stage = "build"
+    owner = "developer"
     events = frozenset({"pr", "local"})
     requires = frozenset({"pr"})
 

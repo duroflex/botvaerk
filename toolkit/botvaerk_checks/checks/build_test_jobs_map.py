@@ -11,6 +11,7 @@ class TestJobsMap:
     __test__ = False  # not a pytest/unittest test class
     id = "build.test-jobs-map"
     stage = "build"
+    owner = "qa"
     events = frozenset({"pr", "local"})
     requires = frozenset({"check_runs"})
 
