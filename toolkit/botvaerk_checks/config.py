@@ -4,8 +4,8 @@ import json
 import os
 import re
 
-# allowed_types/branch_prefix/protected_branches belong to the git guard hook and release_sources to the release gate; the engine ignores them.
-KEYS = {"owner", "params", "waivers", "allowed_types", "branch_prefix", "protected_branches", "release_sources"}
+# allowed_types/branch_prefix/protected_branches belong to the git guard hook; the engine ignores them.
+KEYS = {"owner", "params", "waivers", "allowed_types", "branch_prefix", "protected_branches"}
 
 
 class ConfigError(ValueError):
@@ -14,13 +14,21 @@ class ConfigError(ValueError):
 
 class Config:
     def __init__(self, data=None):
-        data = data or {}
-        unknown = sorted(set(data) - KEYS)
-        if unknown:
-            raise ConfigError(f"unknown config key(s): {', '.join(unknown)}; allowed: {', '.join(sorted(KEYS))}")
+        if data is None:
+            data = {}
+        data = self._obj(data, "config")
+        self.unknown_keys = sorted(set(data) - KEYS)  # ignored; the runner notes them
         self.owner = data.get("owner", "")
-        self._params = data.get("params", {})
-        self._waivers = data.get("waivers", {})
+        self._params = self._obj(data.get("params"), "params")
+        self._waivers = self._obj(data.get("waivers"), "waivers")
+
+    @staticmethod
+    def _obj(value, what):
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise ConfigError(f"{what} must be a JSON object, got {type(value).__name__}")
+        return value
 
     @classmethod
     def load(cls, path=".botvaerk/config.json"):

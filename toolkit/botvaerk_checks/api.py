@@ -9,6 +9,7 @@ class Status(str, Enum):
     FAIL = "FAIL"
     SKIP = "SKIP"
     WAIVED = "WAIVED"
+    WARN = "WARN"  # shown in the summary, never blocks (exit code counts FAIL only)
 
 
 @dataclass(frozen=True)
