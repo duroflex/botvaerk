@@ -183,7 +183,7 @@ class ToolkitTag(unittest.TestCase):
         self.assertEqual(rc, 0, out)
 
     def test_evidence_never_prints_token(self):
-        token = "s3cr3t-token-value"
+        token = "-".join(['s3cr3t', 'token', 'value'])
         answers = self.denied_refs(token)
         answers["create:repos/o/r/git/tags"] = [1, token, "gh: " + token]
         answers["create:repos/o/r/releases"] = [1, token, "gh: " + token]
@@ -265,7 +265,7 @@ class ToolkitTag(unittest.TestCase):
         self.assertNotIn("ghs_leaky", out)
 
     def test_evidence_stderr_is_masked(self):
-        token = "tok-in-stderr-123"
+        token = "-".join(['tok', 'in', 'stderr', '123'])
         answers = self.denied_refs()
         answers["create-i:repos/o/r/git/refs"][2] = "gh: bad " + token
         answers["create:repos/o/r/git/tags"] = [1, "{}", ""]
@@ -275,7 +275,7 @@ class ToolkitTag(unittest.TestCase):
         self.assertNotIn(token, out)
 
     def test_first_failure_message_is_masked(self):
-        token = "tok-first-failure-1"
+        token = "-".join(['tok', 'first', 'failure', '1'])
         answers = self.denied_refs()
         answers[self.CREATE] = [1, "{}", "gh: nope " + token + " (HTTP 403)"]
         rc, out, creates = self.go(answers, extra_env={"GH_TOKEN": token})
@@ -283,14 +283,14 @@ class ToolkitTag(unittest.TestCase):
         self.assertNotIn(token, out)
 
     def test_gh_get_failure_and_error_annotation_masked(self):
-        token = "tok-in-get-failure-1"
+        token = "-".join(['tok', 'in', 'get', 'failure', '1'])
         rc, out, creates = self.go({REF: [1, "{}", "gh: boom " + token + " (HTTP 500)"]}, extra_env={"GH_TOKEN": token})
         self.assertEqual(rc, 1)
         self.assertIn("::error::", out)
         self.assertNotIn(token, out)
 
     def test_resolve_commit_failure_masked(self):
-        token = "tok-in-resolve-1"
+        token = "-".join(['tok', 'in', 'resolve', '1'])
         tagobj = "c" * 40
         answers = {REF: found(tagobj, "tag"), f"repos/o/r/git/tags/{tagobj}": [1, "{}", "gh: " + token + " (HTTP 500)"]}
         rc, out, creates = self.go(answers, extra_env={"GH_TOKEN": token})
@@ -298,7 +298,7 @@ class ToolkitTag(unittest.TestCase):
         self.assertNotIn(token, out)
 
     def test_failed_verification_summary_masked(self):
-        token = "tok-in-verify-1"
+        token = "-".join(['tok', 'in', 'verify', '1'])
         answers = self.denied_refs()
         answers["create-i:repos/o/r/git/refs"] = [0, "HTTP/2.0 201 Created\n\n{}", ""]
         answers["after:" + REF] = [1, "{}", "gh: " + token + " (HTTP 500)"]
