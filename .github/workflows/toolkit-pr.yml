@@ -1,0 +1,55 @@
+# Reusable toolkit check run for a pull request. Callers pin this file by commit SHA:
+#   uses: duroflex/botvaerk/.github/workflows/toolkit-pr.yml@<commit sha>
+#   with: { toolkit_ref: <the same commit sha> }
+# A reusable workflow cannot read its own repo's files, so the job checks out duroflex/botvaerk at
+# toolkit_ref into ./.botvaerk-toolkit and runs the check engine from there. Docs: toolkit/README.md
+name: toolkit pr
+
+on:
+  workflow_call:
+    inputs:
+      toolkit_ref:
+        description: Commit SHA of duroflex/botvaerk that provides the check engine
+        type: string
+        required: true
+      event:
+        description: Check event to run
+        type: string
+        default: "pr"
+
+permissions: {}
+
+jobs:
+  toolkit-pr:
+    name: toolkit pr
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    steps:
+      - name: Checkout caller repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Checkout toolkit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ inputs.toolkit_ref }}
+          path: .botvaerk-toolkit
+          persist-credentials: false
+
+      # Values reach the script through env vars only. The engine writes $GITHUB_STEP_SUMMARY
+      # and its exit code fails the job.
+      - name: Run checks
+        env:
+          PYTHONPATH: ${{ github.workspace }}/.botvaerk-toolkit/toolkit
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EVENT: ${{ inputs.event }}
+        run: |
+          python3 -m botvaerk_checks run --event "${EVENT:-pr}" --context github --repo "$REPO" --pr "$PR_NUMBER" --project-checks "$GITHUB_WORKSPACE/.botvaerk/checks"
