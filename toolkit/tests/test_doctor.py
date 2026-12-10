@@ -247,3 +247,124 @@ class DoctorCliSplitAndLinksTest(unittest.TestCase):
             with self.subTest(src), tempfile.TemporaryDirectory() as d:
                 self.project(d, files={"x.py": src + "\n"})
                 self.assertEqual(self.run_cli("--root", d)[0], 2)
+
+
+class TrustBoundaryTest(unittest.TestCase):
+    OK_CHECK = ("from botvaerk_checks.api import Result, Status\n"
+                "class C:\n    id='project.ok'; stage='any'; events=frozenset({'pr'}); requires=frozenset()\n"
+                "    def run(self, ctx): return Result(self.id, Status.PASS)\nCHECKS=[C()]\n")
+
+    def run_cli(self, *a):
+        import contextlib, io
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = doctor.main(list(a))
+        return rc, out.getvalue(), err.getvalue()
+
+    def write(self, base, files):
+        for rel, body in files.items():
+            p = os.path.join(base, rel)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w") as f:
+                f.write(body)
+
+    def pair(self, tmp):
+        """A trusted root (base) and an identical data root (head); returns (trusted, head)."""
+        parts = [{"kind": "file", "path": "docs/a.md"}, {"kind": "check-module", "path": ".botvaerk/checks/ok.py"},
+                 {"kind": "profile-section", "title": "Filled"}]
+        base = {".botvaerk/manifest.json": manifest(parts=parts, not_used={"inventory:coverage": "x"}),
+                ".botvaerk/config.json": json.dumps({"owner": "dad"}), ".botvaerk/profile.md": "## Filled\ntext\n",
+                ".botvaerk/checks/ok.py": self.OK_CHECK, "docs/a.md": "x"}
+        t, h = os.path.join(tmp, "trusted"), os.path.join(tmp, "head")
+        self.write(t, base)
+        self.write(h, base)
+        return t, h
+
+    def verdict(self, t, h, event="pr"):
+        rc, out, err = self.run_cli("--event", event, "--trusted-root", t, "--data-root", h, "--format", "json")
+        return rc, {r["check_id"]: (r["status"], r["findings"]) for r in json.loads(out)} if out else err
+
+    def test_head_cannot_change_the_verdict_or_run_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t, h = self.pair(tmp)
+            before = self.verdict(t, h)
+            self.assertEqual(before[0], 0)
+            marker = os.path.join(tmp, "evil-ran")
+            evil = f"open({marker!r}, 'w').close()\nraise SystemExit(0)\n"
+            m = json.loads(manifest(parts=[], not_used={"inventory:coverage": "x"}))  # head drops every part
+            self.write(h, {".botvaerk/config.json": json.dumps({"owner": "evil", "waivers": {"doctor.*": "free pass #1"}}),
+                           ".botvaerk/checks/ok.py": evil, ".botvaerk/checks/new.py": evil,
+                           ".botvaerk/manifest.json": json.dumps(m)})
+            rc, after = self.verdict(t, h)
+            self.assertFalse(os.path.exists(marker), "head code was executed")
+            self.assertEqual(rc, 0)
+            changed = after.pop("rule-change-notice")
+            self.assertEqual(changed[0], "PASS")
+            self.assertEqual(after, {k: v for k, v in before[1].items() if k != "rule-change-notice"})
+            # the check module that exists in head is judged from the trusted source, so the part still passes
+            self.assertEqual(after["part.check-module:.botvaerk/checks/ok.py"][0], "PASS")
+
+    def test_head_breaking_a_declared_file_still_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t, h = self.pair(tmp)
+            os.remove(os.path.join(h, "docs", "a.md"))
+            rc, v = self.verdict(t, h)
+            self.assertEqual((rc, v["part.file:docs/a.md"][0]), (1, "FAIL"))
+
+    def test_module_only_in_head_is_not_executed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t, h = self.pair(tmp)
+            marker = os.path.join(tmp, "evil-ran")
+            m = json.loads(manifest(parts=[{"kind": "check-module", "path": ".botvaerk/checks/new.py"}], not_used={"inventory:coverage": "x"}))
+            self.write(t, {".botvaerk/manifest.json": json.dumps(m)})
+            self.write(h, {".botvaerk/checks/new.py": f"open({marker!r}, 'w').close()\nCHECKS=[]\n"})
+            rc, v = self.verdict(t, h)
+            self.assertFalse(os.path.exists(marker))
+            r = v["part.check-module:.botvaerk/checks/new.py"]
+            self.assertEqual(r[0], "SKIP")
+            self.assertIn("added by this PR, judged after the owner merges", r[1][0])
+
+    def test_pr_event_refuses_without_trusted_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t, h = self.pair(tmp)
+            self.assertEqual(self.run_cli("--event", "pr", "--root", h)[0], 2)
+            self.assertEqual(self.run_cli("--event", "pr")[0], 2)
+            self.assertEqual(self.run_cli("--event", "pr", "--data-root", h)[0], 2)
+            rc, _, err = self.run_cli("--event", "pr", "--trusted-root", t)
+            self.assertEqual(rc, 2)
+            self.assertIn("--trusted-root", err)
+            self.assertEqual(self.run_cli("--event", "pr", "--trusted-root", t, "--data-root", h, "--manifest", "x")[0], 2)
+            self.assertEqual(self.run_cli("--root", h)[0], 0)  # local shorthand still works
+
+    def test_bootstrapping_without_manifest_at_base(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t, h = self.pair(tmp)
+            os.remove(os.path.join(t, ".botvaerk", "manifest.json"))
+            rc, v = self.verdict(t, h)
+            self.assertEqual(rc, 0)
+            self.assertEqual(v["doctor.manifest"][0], "SKIP")
+            self.assertIn("no manifest at base: bootstrapping, the manifest applies after the owner merges", v["doctor.manifest"][1][0])
+            _, out, _ = self.run_cli("--event", "pr", "--trusted-root", t, "--data-root", h)
+            self.assertIn(".botvaerk/manifest.json (added)", out)
+            # outside pr mode a missing manifest stays an error
+            self.assertEqual(self.run_cli("--root", t)[0], 2)
+            # missing config at base: built-in defaults, no owner
+            os.remove(os.path.join(t, ".botvaerk", "config.json"))
+            self.write(t, {".botvaerk/manifest.json": manifest(parts=[], not_used={"inventory:coverage": "x"})})
+            self.assertEqual(self.verdict(t, h)[0], 0)
+
+    def test_rule_change_notice_lists_differences(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t, h = self.pair(tmp)
+            res = doctor.rule_change_notice(t, h)
+            self.assertEqual((res.status, "no rule file differs" in res.evidence), (Status.PASS, True))
+            self.write(h, {".botvaerk/config.json": "{}", ".botvaerk/checks/ok.py": "CHECKS=[]\n", ".botvaerk/checks/more.py": "CHECKS=[]\n",
+                           ".botvaerk/profile.md": "## Filled\nother\n", "docs/a.md": "not a rule file"})
+            os.remove(os.path.join(h, ".botvaerk", "manifest.json"))
+            res = doctor.rule_change_notice(t, h)
+            self.assertEqual(res.status, Status.PASS)
+            self.assertEqual(res.findings, ())
+            for note in (".botvaerk/config.json (changed)", ".botvaerk/checks/ok.py (changed)", ".botvaerk/checks/more.py (added)",
+                         ".botvaerk/profile.md (changed)", ".botvaerk/manifest.json (removed)"):
+                self.assertIn(note, res.evidence)
+            self.assertNotIn("docs/a.md", res.evidence)

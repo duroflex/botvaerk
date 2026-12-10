@@ -20,6 +20,10 @@ class Root:
     def exists(self, path):
         raise NotImplementedError
 
+    def read_code(self, path):
+        """Source text of code that will be executed. The same as read() unless the root splits rules from data."""
+        return self.read(path)
+
     def required_status_checks(self):
         """Names of required status checks, or None when unreadable (see status_checks_note)."""
         return None
@@ -92,3 +96,34 @@ class FsRoot(Root):
         except (RuntimeError, OSError, subprocess.SubprocessError, ValueError, KeyError) as e:
             self.status_checks_note = f"could not read branch rules of {self.repo} ({e}); the token may lack access"
             return None
+
+
+class SplitRoot(Root):
+    """Trust boundary: rules and code come from `trusted` (the base commit), file facts from `data` (the PR head).
+    config and project check code are the trusted root's; every existence/content check reads the data root;
+    nothing from the data root is ever executed."""
+
+    def __init__(self, trusted, data):
+        self.trusted, self.data = trusted, data
+        self.config = trusted.config
+        self.profile = data.profile
+        self.project_check_dir = trusted.project_check_dir
+
+    def read(self, path):
+        return self.data.read(path)
+
+    def exists(self, path):
+        return self.data.exists(path)
+
+    def read_code(self, path):
+        return self.trusted.read(path)
+
+    def code_exists_in_data(self, path):
+        return self.data.exists(path)
+
+    @property
+    def status_checks_note(self):
+        return self.trusted.status_checks_note
+
+    def required_status_checks(self):
+        return self.trusted.required_status_checks()

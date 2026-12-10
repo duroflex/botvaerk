@@ -6,6 +6,8 @@ import subprocess
 import sys
 import tempfile
 
+from . import Skip
+
 KIND = "check-module"
 FIELDS = ("path",)
 TIMEOUT = 30
@@ -41,7 +43,9 @@ def validate(part, root):
     path = part["path"]
     if not path.startswith(root.project_check_dir + "/") or not path.endswith(".py"):
         return [f"Check module '{path}' must be a .py file inside {root.project_check_dir}/."]
-    source = root.read(path)
+    source = root.read_code(path)  # executed code is read from the trusted root only
+    if source is None and root.exists(path):
+        raise Skip(f"Check module '{path}' was added by this PR, judged after the owner merges; it is not executed before that.")
     if source is None:
         return [f"Check module '{path}' does not exist; create it or remove the part."]
     return contract_test(path, source)

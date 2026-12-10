@@ -10,7 +10,7 @@ from . import parts as parts_pkg
 from . import report, runner
 from .api import Result, Status
 from .config import ConfigError
-from .root import CHECK_DIR, FsRoot
+from .root import CHECK_DIR, FsRoot, SplitRoot
 
 INVENTORY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "inventory.json")
 
@@ -116,9 +116,47 @@ def diagnose(root, manifest_text, known_ids=(), inventory=INVENTORY, mode="all")
     return _unique(results)
 
 
+RULE_FILES = (".botvaerk/manifest.json", ".botvaerk/config.json", ".botvaerk/profile.md")
+BOOTSTRAP_NOTE = "no manifest at base: bootstrapping, the manifest applies after the owner merges"
+
+
+def _rule_bytes(base, rel):
+    full = os.path.realpath(os.path.join(base, rel))
+    real = os.path.realpath(base)
+    if not (full.startswith(real + os.sep) and os.path.isfile(full)):
+        return None
+    with open(full, "rb") as f:
+        return f.read()
+
+
+def _rule_paths(base):
+    out = set(RULE_FILES)
+    top = os.path.join(base, CHECK_DIR)
+    for dirpath, dirs, files in os.walk(top):
+        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        out.update(os.path.relpath(os.path.join(dirpath, f), base).replace(os.sep, "/") for f in files)
+    return out
+
+
+def rule_change_notice(trusted_dir, data_dir):
+    """PASS row that lists rule files the PR changes. Those are judged by the trusted (old) rules, never by themselves."""
+    changed = []
+    for rel in sorted(_rule_paths(trusted_dir) | _rule_paths(data_dir)):
+        a, b = _rule_bytes(trusted_dir, rel), _rule_bytes(data_dir, rel)
+        if a != b:
+            changed.append(f"{rel} ({'added' if a is None else 'removed' if b is None else 'changed'})")
+    if not changed:
+        return Result("rule-change-notice", Status.PASS, (), "no rule file differs between the trusted root and the PR")
+    return Result("rule-change-notice", Status.PASS, (),
+                  "this PR changes rule files, judged by the old rules; the new ones apply after the owner merges: " + ", ".join(changed))
+
+
 def main(argv):
     p = argparse.ArgumentParser(prog="botvaerk_checks doctor")
-    p.add_argument("--root", default=".")
+    p.add_argument("--root", help="shorthand for --trusted-root and --data-root (local use)")
+    p.add_argument("--trusted-root", help="rules and project check code are read only from here (the base commit)")
+    p.add_argument("--data-root", help="files that parts declare are read from here (the PR head); never executed")
+    p.add_argument("--event", choices=["pr", "local", "dispatch"], default="local")
     p.add_argument("--manifest")
     p.add_argument("--repo")
     p.add_argument("--format", choices=["md", "json"], default="md")
@@ -133,13 +171,31 @@ def main(argv):
     if a.migrate:
         print("error: no migration exists; only manifest schema botvaerk-manifest/1 exists, so there is nothing to migrate from or to.", file=sys.stderr)
         return 2
-    path = a.manifest or os.path.join(a.root, ".botvaerk", "manifest.json")
+    pr = a.event == "pr"
+    if pr and not (a.trusted_root and a.data_root):
+        print("error: --event pr needs --trusted-root (the base commit) and --data-root (the PR head); "
+              "--root is not accepted here and there is no fallback to the current directory.", file=sys.stderr)
+        return 2
+    if pr and a.manifest:
+        print("error: --manifest is not accepted with --event pr; the manifest is read from the trusted root.", file=sys.stderr)
+        return 2
+    trusted_dir = a.trusted_root or a.root or "."
+    data_dir = a.data_root or a.root or a.trusted_root or "."
+    path = a.manifest or os.path.join(trusted_dir, ".botvaerk", "manifest.json")
     try:
-        root = FsRoot(a.root, repo=a.repo)
-        text = mf.read_text(path, None if a.manifest else a.root)
+        trusted = FsRoot(trusted_dir, repo=a.repo)
+        root = SplitRoot(trusted, FsRoot(data_dir, repo=a.repo))
         mode = "token-only" if a.only_status_checks else "skip-token" if a.skip_status_checks else "all"
-        known = [] if mode == "token-only" else [c.id for c in runner.discover(os.path.join(a.root, CHECK_DIR), root=a.root)]
-        results = diagnose(root, text, known, mode=mode)
+        if pr and not os.path.isfile(path):
+            results = [Result("doctor.manifest", Status.SKIP, (BOOTSTRAP_NOTE,), "bootstrapping")]
+            if mode != "token-only":
+                results.append(rule_change_notice(trusted_dir, data_dir))
+        else:
+            text = mf.read_text(path, None if a.manifest else trusted_dir)
+            known = [] if mode == "token-only" else [c.id for c in runner.discover(os.path.join(trusted_dir, CHECK_DIR), root=trusted_dir)]
+            results = diagnose(root, text, known, mode=mode)
+            if mode != "token-only":
+                results.append(rule_change_notice(trusted_dir, data_dir))
     except (mf.ManifestError, ConfigError, runner.RunnerError, OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
