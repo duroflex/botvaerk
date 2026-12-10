@@ -1,0 +1,42 @@
+"""Remote actions in changed workflow files are pinned to a full 40-hex commit SHA."""
+import fnmatch
+import re
+
+from ..api import Result, Status
+
+USES = re.compile(r"^\s*(?:-\s*)?uses:\s*['\"]?([^\s'\"#]+)")
+SHA = re.compile(r"^[0-9a-f]{40}$")
+
+
+def is_workflow(path):
+    return fnmatch.fnmatchcase(path, ".github/workflows/*.yml") or fnmatch.fnmatchcase(path, ".github/workflows/*.yaml")
+
+
+class ActionsPinned:
+    id = "build.actions-pinned"
+    stage = "build"
+    events = frozenset({"pr", "local"})
+    requires = frozenset({"changed_files"})
+
+    def run(self, ctx):
+        files = [p for p in ctx.changed_files if is_workflow(p)]
+        if not files:
+            return Result(self.id, Status.SKIP, ("no workflow files changed",))
+        errs = []
+        for path in files:
+            text = ctx.read(path)
+            if text is None:
+                continue
+            for n, line in enumerate(text.splitlines(), 1):
+                m = USES.match(line)
+                if not m:
+                    continue
+                ref = m.group(1)
+                if ref.startswith("./") or ref.startswith("docker://"):
+                    continue
+                if not SHA.match(ref.rpartition("@")[2]) or "@" not in ref:
+                    errs.append(f"{path}:{n} uses '{ref}'; pin it to a 40-character commit SHA")
+        return Result(self.id, Status.FAIL if errs else Status.PASS, tuple(errs), f"{len(files)} workflow files")
+
+
+CHECKS = [ActionsPinned()]
