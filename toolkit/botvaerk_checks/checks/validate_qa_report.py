@@ -6,6 +6,7 @@ from ..lib import gates
 class ValidateQaReport:
     id = "validate.qa-report"
     stage = "validate"
+    owner = "qa"
     events = frozenset({"pr"})
     requires = frozenset({"issue", "comments"})
 
