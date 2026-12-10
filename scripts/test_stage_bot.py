@@ -63,7 +63,7 @@ def merged_pr(body, base="main"):
 
 
 def gate(verdict, login="qa", frm="Validate", to="Deliver"):
-    return {"id": 99, "user": {"login": login}, "body": f"### Gate: {frm} → {to}  (#1)\nVerdict: {verdict}\n"}
+    return {"id": 99, "author_association": "MEMBER", "user": {"login": login}, "body": f"### Gate: {frm} → {to}  (#1)\nVerdict: {verdict}\n"}
 
 
 class MergedPr(unittest.TestCase):
@@ -173,6 +173,28 @@ class CloseGuard(unittest.TestCase):
         self.assertEqual(f.issues[1]["state"], "closed")
         self.assertIn("stage:validate", [l["name"] for l in f.issues[1]["labels"]])
         self.assertEqual(len([c for c in f.comments[1] if sb.STUB_MARK in c["body"]]), 1)
+
+    def test_template_verdict_line_is_not_a_pass(self):
+        t = gate("PASS | CONCERNS | FAIL | WAIVED")
+        f = Fake([issue(1, ["stage:validate", "area:x"], state="closed", reason="completed")], {1: [t]})
+        self.assertEqual(self.closed(f), "open")
+
+    def test_outsider_pass_does_not_count(self):
+        g = gate("PASS", "mallory")
+        g["author_association"] = "NONE"
+        f = Fake([issue(1, ["stage:validate", "area:x"], state="closed", reason="completed")], {1: [g]})
+        self.assertEqual(self.closed(f), "open")
+
+    def test_bold_verdict_and_concerns_count(self):
+        for v in ("**Verdict:** PASS", "Verdict: CONCERNS"):
+            g = gate("X")
+            g["body"] = f"### Gate: Validate → Deliver  (#1)\n{v}\n"
+            f = Fake([issue(1, ["stage:validate", "area:x"], state="closed", reason="completed")], {1: [g]})
+            self.assertEqual(self.closed(f), "closed", v)
+
+    def test_owner_login_case_insensitive(self):
+        f = Fake([issue(1, ["stage:build", "area:x"], state="closed", reason="completed")], {1: [gate("WAIVED", "Dad")]})
+        self.assertEqual(self.closed(f), "closed")
 
     def test_not_planned_and_deliver_stay_closed(self):
         f = Fake([issue(1, ["stage:build", "area:x"], state="closed", reason="not_planned")])

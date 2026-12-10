@@ -29,7 +29,8 @@ from botvaerk_gh import Api  # noqa: E402
 
 STAGES = ["new", "ready", "build", "validate", "deliver", "operate"]
 CLOSE = re.compile(r"\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?):?\s+#(\d+)", re.I)
-VERDICT = re.compile(r"^Verdict:\s*(PASS|CONCERNS|FAIL|WAIVED)\b", re.M)
+VERDICT = re.compile(r"^[*_ ]*Verdict:?[*_ ]*(PASS|CONCERNS|FAIL|WAIVED)[*_ ]*(?:[(—-].*)?$", re.M)
+TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
 HEADER = re.compile(r"^### Gate:\s*([A-Za-z]+)\s*(?:→|->)\s*([A-Za-z]+)", re.M)
 FENCE = re.compile(r"```.*?```|~~~.*?~~~", re.S)
 BOT_LOGIN = os.environ.get("STAGE_BOT_LOGIN", "github-actions[bot]")
@@ -63,6 +64,8 @@ def gate_events(comments, owners):
     """Real gate comments in order as (to_stage, verdict). Skips bot comments, code fences, and WAIVED not by an owner."""
     out = []
     for c in comments:
+        if c.get("author_association") not in TRUSTED:
+            continue  # gates from outsiders never count (public repos)
         raw = c.get("body") or ""
         if STUB_MARK in raw or META_MARK in raw or GUARD_MARK in raw:
             continue
@@ -70,7 +73,7 @@ def gate_events(comments, owners):
         h, v = HEADER.search(body), VERDICT.search(body)
         if not (h and v) or h.group(2).lower() not in STAGES:
             continue
-        if v.group(1) == "WAIVED" and (c.get("user") or {}).get("login") not in owners:
+        if v.group(1) == "WAIVED" and (c.get("user") or {}).get("login", "").lower() not in owners:
             continue
         out.append((h.group(2).lower(), v.group(1)))
     return out
@@ -80,7 +83,7 @@ def has_pass_gate(comments, owners, min_stage):
     """The LATEST real gate passed (PASS, or WAIVED by an owner) and leads to at least min_stage.
     An earlier gate (Ready to Build) or an old PASS followed by a FAIL does not count."""
     g = gate_events(comments, owners)
-    return bool(g) and g[-1][1] in ("PASS", "WAIVED") and STAGES.index(g[-1][0]) >= STAGES.index(min_stage)
+    return bool(g) and g[-1][1] in ("PASS", "CONCERNS", "WAIVED") and STAGES.index(g[-1][0]) >= STAGES.index(min_stage)
 
 
 def owner_waived(api, issue, owners):
@@ -89,7 +92,7 @@ def owner_waived(api, issue, owners):
         return False
     ev = [e for e in api.paginate(f"issues/{issue['number']}/events")
           if (e.get("label") or {}).get("name") == "gate:waived" and e.get("event") in ("labeled", "unlabeled")]
-    return bool(ev) and ev[-1]["event"] == "labeled" and (ev[-1].get("actor") or {}).get("login") in owners
+    return bool(ev) and ev[-1]["event"] == "labeled" and (ev[-1].get("actor") or {}).get("login", "").lower() in owners
 
 
 def find_comment(comments, marker):
@@ -215,7 +218,7 @@ def main(argv=None):
     if not repo or not token:
         print("::error::GITHUB_REPOSITORY and GITHUB_TOKEN are required")
         return 2
-    owners = {o.strip() for o in os.environ.get("STAGE_BOT_OWNERS", repo.split("/")[0]).split(",") if o.strip()}
+    owners = {o.strip().lower() for o in os.environ.get("STAGE_BOT_OWNERS", repo.split("/")[0]).split(",") if o.strip()}
     min_stage = os.environ.get("STAGE_BOT_CLOSE_MIN_STAGE", "deliver")
     if min_stage not in STAGES:
         print(f"::error::STAGE_BOT_CLOSE_MIN_STAGE must be one of {STAGES}")
