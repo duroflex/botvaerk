@@ -1,0 +1,30 @@
+# Botværk check engine
+
+Deterministic, read-only checks for the stages of the flow. One check is one file with one rule; the runner, context, config and report are separate modules. Python stdlib only, no pins. Contract and rationale: see the stage-toolkit design (section 3). Version in `VERSION`.
+
+## CLI
+
+Run from `toolkit/` (or set `PYTHONPATH=toolkit`):
+
+    python3 -m botvaerk_checks run --event pr --fixture f.json [--stage build] [--only build.pr-closes] [--format md|json]
+    python3 -m botvaerk_checks list
+    python3 -m botvaerk_checks explain build.pr-closes
+
+Exit code 1 if any check FAILs. The markdown table is also appended to `$GITHUB_STEP_SUMMARY` when set. `--project-checks DIR` (default `.botvaerk/checks`) adds project checks; their ids must start with `project.`. Only `--fixture` is implemented in this version.
+
+## Add a check
+
+Create `botvaerk_checks/checks/<name>.py` (or `.botvaerk/checks/<name>.py` in a child repo) with a class that has `id`, `stage`, `events`, `requires` and `run(ctx) -> Result`, and expose `CHECKS = [MyCheck()]`. A check never fetches data or prints. Return SKIP only when the facet does not apply, and give the reason as a finding. Add `tests/test_<name>.py` with PASS, FAIL and SKIP fixtures; `test_contract.py` runs every check against an empty fixture.
+
+## Waivers
+
+Only the owner can waive, in two ways. A WAIVED result always shows the reason.
+
+- `.botvaerk/config.json`: `{"owner": "login", "waivers": {"<id or glob>": "<reason, issue #>"}, "params": {"<id>": {}}}`. Unknown top-level keys are an error.
+- Label `gate:waived` (all checks) or `gate:waived:<id>` set by the `owner` login (checked on the label event actor). Labels set by anyone else are ignored and noted in the evidence.
+
+## Trust boundary
+
+In CI a PR must not judge itself. `run --event pr` requires `--trusted-root DIR` (the base checkout) and exits 2 without it. With `--trusted-root`, project checks (`<trusted>/.botvaerk/checks`, overriding `--project-checks`), `config.json` and `profile.md` are read only from there and replace whatever the context supplies; a missing `config.json` means built-in defaults, no waivers, owner "". `--data-root DIR` (the head checkout) is handed to the context loader as data; no code under it is ever imported. A PR that changes rules is judged by the old rules; `build.rule-change-notice` lists such files in its evidence. The git-guard keys `allowed_types`, `branch_prefix`, `protected_branches` are accepted in `config.json` and ignored by the engine.
+
+    python3 -m botvaerk_checks run --event pr --trusted-root trusted --data-root head --context github
