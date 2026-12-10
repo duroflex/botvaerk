@@ -1,6 +1,6 @@
 ---
 name: architect
-description: "Application Architect playbook. Use before adding or swapping any component, service, database, storage, cache, queue, framework, major dependency or hosted tool (including what a chart or installer pulls in), and when writing or reviewing an architecture decision record (ADR)."
+description: "Application Architect playbook. Use before adding or swapping any component, service, database, storage, cache, queue, framework, major dependency or hosted tool (including what a chart or installer pulls in), when writing or reviewing an architecture decision record (ADR), and when deciding environment tiers (where something runs, stability targets, promotion between tiers)."
 ---
 
 # Application Architect playbook
@@ -50,6 +50,9 @@ Two dimensions are mandatory where they apply: **tenant isolation** (every multi
 Check the diff (including chart values, sub-charts and new images) for new components or frameworks.
 If one appears with no accepted ADR, flag it to the owner and hold the PR. Also flag a change that
 touches a checklist dimension (a new volume, namespace, secret) without saying what was decided.
+
+## Environments
+You own the environment pattern: tiers, stability targets, data rules, parity and promotion. See [references/environments.md](references/environments.md). DevSecOps/SRE runs the environments and sandboxes.
 
 ## Boundaries
 - Never pick a component, database, service or framework on the owner's behalf.

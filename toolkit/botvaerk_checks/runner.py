@@ -9,8 +9,8 @@ import pkgutil
 import sys
 
 from . import checks as checks_pkg
-from . import report, waivers
-from .config import Config, ConfigError, Profile
+from . import report, roles, waivers
+from .config import KEYS, Config, ConfigError, Profile
 from .api import Result, Status
 from .context import load as load_context
 from .context.github import GhError
@@ -77,19 +77,15 @@ def _modules(project_dir, root=None):
 def discover(project_dir=".botvaerk/checks", root=None):
     found = {}
     for mod, is_project in _modules(project_dir, root):
-        try:
-            with _no_hard_exit():
-                items = [(c, c.id) for c in getattr(mod, "CHECKS", [])]
-        except KeyboardInterrupt:
-            raise
-        except BaseException as e:
-            raise RunnerError(f"cannot read CHECKS of '{mod.__name__}': {type(e).__name__}: {e}") from e
-        for c, cid in items:
-            if is_project and not cid.startswith("project."):
-                raise RunnerError(f"project check id '{cid}' must start with 'project.'")
-            if cid in found:
-                raise RunnerError(f"duplicate check id '{cid}'")
-            found[cid] = c
+        for c in getattr(mod, "CHECKS", []):
+            if is_project and not c.id.startswith("project."):
+                raise RunnerError(f"project check id '{c.id}' must start with 'project.'")
+            owner = getattr(c, "owner", None)
+            if owner not in roles.ROLE_IDS:
+                raise RunnerError(f"check '{c.id}' has owner {owner!r}; owner must be one of: {', '.join(sorted(roles.ROLE_IDS))}")
+            if c.id in found:
+                raise RunnerError(f"duplicate check id '{c.id}'")
+            found[c.id] = c
     return [found[k] for k in sorted(found)]
 
 
@@ -172,26 +168,29 @@ def main(argv=None):
             print("error: --event pr requires --trusted-root", file=sys.stderr)
             return 2
         project_dir = os.path.join(trusted, ".botvaerk", "checks") if trusted else a.project_checks
-        project_root = trusted or os.path.dirname(os.path.dirname(os.path.abspath(a.project_checks)))
-        all_checks = discover(project_dir, root=project_root)
+        all_checks = discover(project_dir)
         if a.cmd == "list":
             for c in all_checks:
-                print(f"{c.id}\t{c.stage}\t{','.join(sorted(c.events))}")
+                print(f"{c.id}\t{c.stage}\t{c.owner}\t{','.join(sorted(c.events))}")
             return 0
         if a.cmd == "explain":
             c = next((c for c in all_checks if c.id == a.id), None)
             if not c:
                 print(f"error: unknown check '{a.id}'", file=sys.stderr)
                 return 2
-            print(f"id: {c.id}\nstage: {c.stage}\nevents: {', '.join(sorted(c.events))}\n"
+            print(f"id: {c.id}\nstage: {c.stage}\nowner: {c.owner}\nevents: {', '.join(sorted(c.events))}\n"
                   f"requires: {', '.join(sorted(c.requires))}\n\n{_doc_para(c)}")
             return 0
         ctx = load_context(a.context, fixture=a.fixture, repo=a.repo, pr=a.pr, base=a.base,
                            body_file=a.body_file, data_root=a.data_root)
         if trusted:
             base = os.path.join(trusted, ".botvaerk")
-            ctx = TrustedView(ctx, Config.load(os.path.join(base, "config.json"), root=trusted),
-                              Profile.load(os.path.join(base, "profile.md"), root=trusted))
+            config = Config.load(os.path.join(base, "config.json"))
+            if config.unknown_keys:
+                print(f"note: ignoring unknown config key(s): {', '.join(config.unknown_keys)} "
+                      f"(known: {', '.join(sorted(KEYS))})", file=sys.stderr)
+            ctx = TrustedView(ctx, config,
+                              Profile.load(os.path.join(base, "profile.md")))
         selected = select(all_checks, a.event, a.stage, a.only)
         if not selected:
             print(f"error: no checks selected (event={a.event}, stage={a.stage}, only={a.only})", file=sys.stderr)
@@ -202,8 +201,9 @@ def main(argv=None):
         return 2
     finally:
         stack.close()
-    md = report.markdown(results)
-    print(report.as_json(results) if a.format == "json" else md)
+    owners = {c.id: c.owner for c in all_checks}
+    md = report.markdown(results, owners)
+    print(report.as_json(results, owners) if a.format == "json" else md)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as f:

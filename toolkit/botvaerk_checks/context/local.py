@@ -21,6 +21,7 @@ class LocalContext:
         self.comments = []
         self.labels = []
         self.check_runs = []
+        self.workflow_runs = []
         self.label_events = []
 
     def _git(self, *args):
@@ -53,6 +54,10 @@ class LocalContext:
     @functools.cached_property
     def changed_files(self):
         return [p for _, _, p in self._numstat]
+
+    @functools.cached_property
+    def tree(self):
+        return sorted(p for p in self._git("ls-files", "-z").split("\0") if p)
 
     @functools.cached_property
     def diff_stat(self):

@@ -46,6 +46,7 @@ def links(body):
 class GateComment:
     id = "any.gate-comment"
     stage = "any"
+    owner = "flow"
     events = frozenset({"stage-move", "local"})
     requires = frozenset({"comments"})
 

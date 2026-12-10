@@ -24,6 +24,10 @@ def contract_findings(path, source):
         if not str(cid).startswith("project."):
             findings.append(f"Check id '{cid}' in '{path}' must start with 'project.'; rename it.")
             continue
+        from botvaerk_checks import roles
+        if getattr(c, "owner", None) not in roles.ROLE_IDS:
+            findings.append(f"Check '{cid}' has owner {getattr(c, 'owner', None)!r}; set owner to one of: {', '.join(sorted(roles.ROLE_IDS))}.")
+            continue
         try:
             r = c.run(FixtureContext())
         except BaseException as e:

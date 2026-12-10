@@ -39,10 +39,27 @@ class ConfigTest(unittest.TestCase):
             with self.assertRaisesRegex(ConfigError, "duplicate key 'owner'"):
                 Config.load(path)
 
-    def test_unknown_key_fails(self):
-        with self.assertRaises(ConfigError) as cm:
-            Config({"ownr": "x"})
-        self.assertIn("ownr", str(cm.exception))
+    def test_unknown_keys_are_ignored_and_listed(self):
+        c = Config({"zeta": 1, "release_sources": [], "owner": "dad", "params": {"a.b": {"n": 3}},
+                    "waivers": {"a.*": "why"}})
+        self.assertEqual(c.unknown_keys, ["release_sources", "zeta"])
+        self.assertEqual((c.owner, c.params("a.b"), c.waiver("a.c")), ("dad", {"n": 3}, "why"))
+
+    def test_no_unknown_keys_by_default(self):
+        self.assertEqual(Config().unknown_keys, [])
+        self.assertEqual(Config({"owner": "x"}).unknown_keys, [])
+
+    def test_non_object_config_is_config_error(self):
+        for bad, name in (([1, 2], "list"), ("x", "str"), ([], "list"), (0, "int")):
+            with self.assertRaisesRegex(ConfigError, f"config must be a JSON object, got {name}"):
+                Config(bad)
+        self.assertEqual(Config(None).owner, "")
+
+    def test_non_object_params_and_waivers_are_config_errors(self):
+        with self.assertRaisesRegex(ConfigError, "params must be a JSON object, got list"):
+            Config({"params": [1]})
+        with self.assertRaisesRegex(ConfigError, "waivers must be a JSON object, got str"):
+            Config({"waivers": "x"})
 
     def test_profile_sections(self):
         p = Profile(PROFILE)
@@ -50,10 +67,3 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(p.section("Other"), "text")
         self.assertIsNone(p.section("Missing"))
         self.assertEqual(p.section("Nested"), "- deep")
-
-
-class GitGuardKeysTest(unittest.TestCase):
-    def test_git_guard_keys_are_accepted_and_stored(self):
-        c = Config({"owner": "dad", "protected_branches": ["main"], "branch_prefix": "claude/", "allowed_types": ["feat"]})
-        self.assertEqual(c.git_guard, {"protected_branches": ["main"], "branch_prefix": "claude/", "allowed_types": ["feat"]})
-        self.assertEqual(c.owner, "dad")

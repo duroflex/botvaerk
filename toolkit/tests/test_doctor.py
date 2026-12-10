@@ -30,9 +30,15 @@ def manifest(**over):
     return json.dumps(d)
 
 
-EMPTY_INV = os.path.join(tempfile.mkdtemp(), "inv.json")
-with open(EMPTY_INV, "w") as _f:
-    json.dump({"steps": []}, _f)
+def write_inventory(path, rows):
+    with open(path, "w") as f:
+        f.write('{"schema":"botvaerk-inventory/1"}\n')
+        for r in sorted(rows, key=lambda r: r["id"]):
+            f.write(json.dumps(r) + "\n")
+
+
+EMPTY_INV = os.path.join(tempfile.mkdtemp(), "inv.jsonl")
+write_inventory(EMPTY_INV, [])
 
 
 def by_id(results):
@@ -55,7 +61,7 @@ class DoctorTest(unittest.TestCase):
     def test_inventory_absent_fails(self):
         r = by_id(doctor.diagnose(MemoryRoot(FILES), manifest(not_used={}), inventory="/nonexistent"))["doctor.inventory"]
         self.assertEqual(r.status, Status.FAIL)
-        self.assertIn("inventory.json missing from the toolkit", r.findings[0])
+        self.assertIn("inventory missing or unreadable", r.findings[0])
 
     def test_inventory_absent_with_declared_reason_is_visible_skip(self):
         m = manifest(not_used={"inventory:coverage": "inventory not published yet"})
@@ -83,22 +89,37 @@ class DoctorTest(unittest.TestCase):
         self.assertEqual(only["part.required-status-check:doctor"].status, Status.PASS)
 
     def test_inventory_coverage_only_for_used_stages(self):
-        inv = {"steps": [
-            {"id": "s1", "stage": "build", "check": "build.x", "kind": "D"},
-            {"id": "s2", "stage": "operate", "check": "operate.y", "kind": "D"},
-            {"id": "s3", "stage": "build", "check": None, "kind": "J"},
-            {"id": "s4", "stage": "any", "check": None, "kind": "D"},
-        ]}
+        rows = [
+            {"id": "build.s1", "stage": "build", "check": "build.x", "kind": "D", "planned": False},
+            {"id": "operate.s2", "stage": "operate", "check": "operate.y", "kind": "D", "planned": False},
+            {"id": "build.s3", "stage": "build", "check": None, "kind": "J", "planned": False},
+            {"id": "any.s4", "stage": "any", "check": None, "kind": "D", "planned": False},
+            {"id": "build.s5", "stage": "build", "check": "build.z", "kind": "D", "planned": True},
+        ]
         with tempfile.TemporaryDirectory() as d:
-            p = os.path.join(d, "inv.json")
-            with open(p, "w") as f:
-                json.dump(inv, f)
+            p = os.path.join(d, "inv.jsonl")
+            write_inventory(p, rows)
             r = by_id(doctor.diagnose(MemoryRoot(FILES), manifest(), known_ids=[], inventory=p))["doctor.inventory"]
             self.assertEqual(r.status, Status.FAIL)
-            self.assertEqual(len(r.findings), 2)  # s1 and s4; operate is not used, s3 is judgement
-            ok = by_id(doctor.diagnose(MemoryRoot({**FILES, ".botvaerk/config.json": json.dumps({"waivers": {"s4": "x #1"}})}),
+            self.assertEqual(len(r.findings), 2)  # s1 and s4; operate unused, s3 is judgement, s5 is planned
+            ok = by_id(doctor.diagnose(MemoryRoot({**FILES, ".botvaerk/config.json": json.dumps({"waivers": {"any.s4": "x #1"}})}),
                                        manifest(), known_ids=["build.x"], inventory=p))["doctor.inventory"]
             self.assertEqual(ok.status, Status.PASS)
+
+    def test_unloadable_inventory_fails_unless_declared(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "inv.jsonl")
+            with open(p, "w") as f:
+                f.write('{"schema":"wrong"}\n')
+            r = by_id(doctor.diagnose(MemoryRoot(FILES), manifest(not_used={}), inventory=p))["doctor.inventory"]
+            self.assertEqual(r.status, Status.FAIL)
+            self.assertIn("inventory missing or unreadable", r.findings[0])
+            r = by_id(doctor.diagnose(MemoryRoot(FILES), manifest(), inventory=p))["doctor.inventory"]
+            self.assertEqual(r.status, Status.SKIP)
+
+    def test_shipped_inventory_loads(self):
+        r = by_id(doctor.diagnose(MemoryRoot(FILES), manifest(not_used={}), known_ids=[]))["doctor.inventory"]
+        self.assertNotIn("unreadable", " ".join(r.findings))
 
     def test_broken_project_fails_each_problem(self):
         broken = json.loads(manifest())
@@ -251,7 +272,7 @@ class DoctorCliSplitAndLinksTest(unittest.TestCase):
 
 class TrustBoundaryTest(unittest.TestCase):
     OK_CHECK = ("from botvaerk_checks.api import Result, Status\n"
-                "class C:\n    id='project.ok'; stage='any'; events=frozenset({'pr'}); requires=frozenset()\n"
+                "class C:\n    id='project.ok'; stage='any'; owner='developer'; events=frozenset({'pr'}); requires=frozenset()\n"
                 "    def run(self, ctx): return Result(self.id, Status.PASS)\nCHECKS=[C()]\n")
 
     def run_cli(self, *a):

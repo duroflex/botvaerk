@@ -8,7 +8,7 @@ SHA2 = "b" * 40
 CHECK = '''
 from botvaerk_checks.api import Result, Status
 class C:
-    id = "project.ok"; stage = "any"; events = frozenset({"pr"}); requires = frozenset()
+    id = "project.ok"; stage = "any"; owner = "developer"; events = frozenset({"pr"}); requires = frozenset()
     def run(self, ctx): return Result(self.id, Status.PASS)
 CHECKS = [C()]
 '''
@@ -101,10 +101,17 @@ class PartsTest(unittest.TestCase):
             out = run("check-module", {"path": ".botvaerk/checks/hang.py"}, root)
         self.assertIn("did not finish", out[0])
 
+    def test_check_module_without_owner_role_fails(self):
+        src = ("from botvaerk_checks.api import Result, Status\n"
+               "class C:\n    id='project.noowner'; stage='any'; events=frozenset({'pr'}); requires=frozenset()\n"
+               "    def run(self, ctx): return Result(self.id, Status.PASS)\nCHECKS=[C()]\n")
+        out = run("check-module", {"path": ".botvaerk/checks/n.py"}, MemoryRoot({".botvaerk/checks/n.py": src}))
+        self.assertIn("owner", out[0])
+
     def test_check_module_runs_without_token_in_empty_dir(self):
         import os
         src = ("import os\nfrom botvaerk_checks.api import Result, Status\n"
-               "class C:\n    id='project.env'; stage='any'; events=frozenset({'pr'}); requires=frozenset()\n"
+               "class C:\n    id='project.env'; stage='any'; owner='developer'; events=frozenset({'pr'}); requires=frozenset()\n"
                "    def run(self, ctx):\n"
                "        bad = os.environ.get('GH_TOKEN') or os.listdir('.')\n"
                "        return Result(self.id, Status.FAIL if bad else Status.PASS, ('leak',) if bad else ())\n"

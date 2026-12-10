@@ -1,0 +1,93 @@
+import unittest
+
+from botvaerk_checks.api import Status
+from botvaerk_checks.checks.validate_qa_report import ValidateQaReport
+from botvaerk_checks.context.fixture import FixtureContext
+from botvaerk_checks.lib import gates
+
+ISSUE = """## Story
+x
+## Acceptance criteria
+- AC1: it works
+- AC2: it fails safely
+## Test plan
+- AC1: unit
+- AC2: e2e
+Built by: thread-dev | model-a
+"""
+QA = """### QA report (#7)
+Environment and version: test
+| Acceptance criterion | Verdict (PASS / FAIL) | Evidence |
+|---|---|---|
+| AC1 | PASS | ran suite, 3 passed |
+| AC2 | PASS | e2e run output: ok |
+Overall: PASS
+QA by: thread-qa | model-b
+"""
+
+
+def run(qa=QA, issue=ISSUE, extra=()):
+    comments = list(extra) + ([{"body": qa, "user": "bot", "created_at": "2026-01-01", "url": "u"}] if qa else [])
+    return ValidateQaReport().run(FixtureContext({"issue": {"number": 7, "body": issue}, "comments": comments}))
+
+
+class ValidateQaReportTest(unittest.TestCase):
+    def test_pass(self):
+        self.assertEqual(run().status, Status.PASS)
+
+    def test_fail_no_report(self):
+        r = run(None)
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("no '### QA report'", r.findings[0])
+
+    def test_fail_overall_fail_or_missing_evidence(self):
+        self.assertEqual(run(QA.replace("Overall: PASS", "Overall: FAIL")).status, Status.FAIL)
+        self.assertEqual(run(QA.replace("ran suite, 3 passed", "")).status, Status.FAIL)
+        self.assertEqual(run(QA.replace("| AC2 | PASS | e2e run output: ok |\n", "")).status, Status.FAIL)
+
+    def test_fail_same_thread(self):
+        self.assertEqual(run(QA.replace("thread-qa", "Thread-Dev")).status, Status.FAIL)
+        self.assertEqual(run(QA.replace("thread-qa", "Thread dev")).status, Status.FAIL)
+
+    def test_fail_same_model(self):
+        self.assertEqual(run(QA.replace("model-b", "MODEL-A")).status, Status.FAIL)
+
+    def test_built_by_in_build_plan_comment(self):
+        issue = ISSUE.replace("Built by: thread-dev | model-a\n", "")
+        self.assertEqual(run(issue=issue).status, Status.FAIL)
+        plan = {"body": "### Build plan (#7)\nBuilt by: thread-dev | model-a", "created_at": "2025"}
+        self.assertEqual(run(issue=issue, extra=[plan]).status, Status.PASS)
+
+    def test_overall_template_placeholder_fails(self):
+        r = run(QA.replace("Overall: PASS", "Overall: PASS | FAIL"))
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertTrue(any("PASS | FAIL" in e or "template" in e for e in r.findings))
+
+    def test_overall_must_be_exactly_pass(self):
+        for good in ("Overall: PASS", "overall: pass", "**Overall:** **PASS**", "- Overall: `PASS`"):
+            self.assertEqual(run(QA.replace("Overall: PASS", good)).status, Status.PASS, good)
+        for bad in ("Overall: PASS but flaky", "Overall: PASSED", "Overall: PASS | FAIL", "Overall:"):
+            self.assertEqual(run(QA.replace("Overall: PASS", bad)).status, Status.FAIL, bad)
+
+    def test_overall_concerns_is_not_a_pass(self):
+        qa = QA.replace("Overall: PASS", "Overall: CONCERNS")
+        r = run(qa)
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertTrue(any("CONCERNS" in e and "does not pass" in e for e in r.findings))
+        self.assertEqual(gates.qa_summary({"body": ISSUE}, [{"body": qa}])["verdict"], "CONCERNS")
+
+    def test_model_names_normalised(self):
+        issue = ISSUE.replace("model-a", "claude-sonnet-5-5")
+        for alias in ("Sonnet 5.5", "sonnet-5-5", "SONNET 5.5", "claude-sonnet-5.5", "Claude Sonnet 5.5"):
+            self.assertEqual(run(QA.replace("model-b", alias), issue=issue).status, Status.FAIL, alias)
+        self.assertEqual(run(QA.replace("model-b", "claude-opus-5-5"), issue=issue).status, Status.PASS)
+
+    def test_fail_pr_without_linked_issue(self):
+        r = ValidateQaReport().run(FixtureContext({"pr": {"head_ref": "claude/docs-tidy", "body": "tidy"}}))
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("no linked issue", r.findings[0])
+
+    def test_skip_no_issue(self):
+        r = ValidateQaReport().run(FixtureContext())
+        self.assertEqual(r.status, Status.SKIP)
+        self.assertTrue(r.findings[0])

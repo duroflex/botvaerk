@@ -5,8 +5,8 @@ import re
 
 from . import strict_json
 
-# protected_branches, branch_prefix, allowed_types belong to the git-guard plugin: accepted and stored, no behaviour here.
-KEYS = {"owner", "params", "waivers", "protected_branches", "branch_prefix", "allowed_types"}
+# allowed_types/branch_prefix/protected_branches belong to the git guard hook; the engine ignores them.
+KEYS = {"owner", "params", "waivers", "allowed_types", "branch_prefix", "protected_branches"}
 
 
 class ConfigError(ValueError):
@@ -24,14 +24,21 @@ def _contain(path, root):
 
 class Config:
     def __init__(self, data=None):
-        data = data or {}
-        unknown = sorted(set(data) - KEYS)
-        if unknown:
-            raise ConfigError(f"unknown config key(s): {', '.join(unknown)}; allowed: {', '.join(sorted(KEYS))}")
+        if data is None:
+            data = {}
+        data = self._obj(data, "config")
+        self.unknown_keys = sorted(set(data) - KEYS)  # ignored; the runner notes them
         self.owner = data.get("owner", "")
-        self._params = data.get("params", {})
-        self._waivers = data.get("waivers", {})
-        self.git_guard = {k: data[k] for k in ("protected_branches", "branch_prefix", "allowed_types") if k in data}
+        self._params = self._obj(data.get("params"), "params")
+        self._waivers = self._obj(data.get("waivers"), "waivers")
+
+    @staticmethod
+    def _obj(value, what):
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise ConfigError(f"{what} must be a JSON object, got {type(value).__name__}")
+        return value
 
     @classmethod
     def load(cls, path=".botvaerk/config.json", root=None):
@@ -42,6 +49,8 @@ class Config:
             try:
                 return cls(strict_json.loads(f.read()))
             except ValueError as e:
+                if isinstance(e, ConfigError):
+                    raise
                 raise ConfigError(f"{path}: {e}") from e
 
     def params(self, check_id):

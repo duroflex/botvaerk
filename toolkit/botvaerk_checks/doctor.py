@@ -1,10 +1,10 @@
 """doctor: check a project against its own manifest. No fixed list of project parts lives here."""
 import argparse
 import dataclasses
-import json
 import os
 import sys
 
+from . import inventory as inv
 from . import manifest as mf
 from . import parts as parts_pkg
 from . import report, runner
@@ -12,9 +12,10 @@ from .api import Result, Status
 from .config import ConfigError
 from .root import CHECK_DIR, FsRoot, SplitRoot
 
-INVENTORY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "inventory.json")
+INVENTORY = inv.DEFAULT_PATH
 
 
+DOCTOR_OWNER = "architect"  # doctor judges the project's declared rules; role from roles.py
 INVENTORY_KEY = "inventory:coverage"
 TOKEN_NOTE = "checked in the separate status-check run, which has the token and executes no project code"
 
@@ -66,25 +67,28 @@ def check_not_used(m):
 
 
 def check_inventory(m, root, known_ids, path):
-    if not os.path.isfile(path):
+    try:
+        steps = inv.load(path)
+    except (OSError, inv.InventoryError) as e:
         why = str((m.get("not_used") or {}).get(INVENTORY_KEY, "")).strip()
         if why:
             return _result("doctor.inventory", [f"step coverage not checked, declared not_used '{INVENTORY_KEY}': {why}"], skip=True)
-        return _result("doctor.inventory", ["inventory.json missing from the toolkit, so step coverage cannot be checked; "
+        return _result("doctor.inventory", [f"inventory missing or unreadable ({e}), so step coverage cannot be checked; "
                                             f"use a complete toolkit, or declare not_used '{INVENTORY_KEY}' with a reason"])
-    with open(path, encoding="utf-8") as f:
-        steps = json.load(f)["steps"]
     used = {s for s, v in m["stages"].items() if v["used"]}
-    findings = []
+    findings, planned = [], 0
     for s in steps:
-        if s["kind"] != "D" or (s["stage"] != "any" and s["stage"] not in used):
+        if s.get("kind") != "D" or (s.get("stage") != "any" and s.get("stage") not in used):
+            continue
+        if s.get("planned"):  # the toolkit has not shipped this check yet; nothing a project can register
+            planned += 1
             continue
         cid = s.get("check")
         if cid in known_ids or (cid and root.config.waiver(cid)) or root.config.waiver(s["id"]):
             continue
         findings.append(f"Step '{s['id']}' ({s['stage']}) has no registered check"
                         + (f" '{cid}'" if cid else "") + "; add the check or an owner waiver in .botvaerk/config.json.")
-    return _result("doctor.inventory", findings, f"{len(steps)} steps, stages in use: {', '.join(sorted(used))}")
+    return _result("doctor.inventory", findings, f"{len(steps)} steps ({planned} planned, not required), stages in use: {', '.join(sorted(used))}")
 
 
 def _unique(results):
@@ -199,8 +203,9 @@ def main(argv):
     except (mf.ManifestError, ConfigError, runner.RunnerError, OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
-    md = report.markdown(results)
-    print(report.as_json(results) if a.format == "json" else md)
+    owners = {r.check_id: DOCTOR_OWNER for r in results}
+    md = report.markdown(results, owners)
+    print(report.as_json(results, owners) if a.format == "json" else md)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
             f.write("## Botværk doctor\n\n" + md)

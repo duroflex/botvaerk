@@ -126,6 +126,17 @@ class GitHubContext:
         return [f["filename"] for f in self._pages(f"repos/{self.repo}/pulls/{self.number}/files")]
 
     @functools.cached_property
+    def tree(self):
+        """Tracked files at the PR head (git tree API); empty if the tree is unavailable or truncated."""
+        try:
+            r = self._gh(f"repos/{self.repo}/git/trees/{self._head_sha}?recursive=1")
+        except GhNotFound:
+            return []
+        if not isinstance(r, dict) or r.get("truncated"):
+            return []
+        return sorted(e["path"] for e in r.get("tree", []) if e.get("type") == "blob")
+
+    @functools.cached_property
     def diff_stat(self):
         r = self._pr_raw
         return {"additions": r.get("additions", 0), "deletions": r.get("deletions", 0),
@@ -135,6 +146,10 @@ class GitHubContext:
     def check_runs(self):
         runs = self._pages(f"repos/{self.repo}/commits/{self._head_sha}/check-runs", key="check_runs")
         return runs  # raw GitHub fields (id, name, status, conclusion, started_at, completed_at, check_suite, details_url, app)
+
+    @functools.cached_property
+    def workflow_runs(self):
+        return self._pages(f"repos/{self.repo}/actions/runs?head_sha={self._head_sha}", key="workflow_runs")
 
     @functools.cached_property
     def label_events(self):
