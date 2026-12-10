@@ -538,7 +538,9 @@ class ImmutableReleaseTest(unittest.TestCase):
     def test_rc_build_has_a_concurrency_group_per_ref(self):
         wf = open(os.path.join(os.path.dirname(__file__), "..", "..", ".github", "workflows", "rc-build.yml"), encoding="utf-8").read()
         block = wf[wf.index("\nconcurrency:"):wf.index("\njobs:")]
-        self.assertIn("startsWith(inputs.ref, 'refs/heads/') && substring(inputs.ref, 11)", block)
+        self.assertIn("botvaerk-rc-build-${{ github.repository }}-${{ inputs.ref || github.ref_name }}", block)
+        for fn in ("substring(", "replace("):
+            self.assertNotIn(fn, block)  # not available in GitHub Actions expressions
         self.assertIn("github.ref_name", block)
         self.assertNotIn("github.ref }}", block)
         self.assertIn("cancel-in-progress: false", block)

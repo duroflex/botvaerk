@@ -724,6 +724,14 @@ class CloseIssues(unittest.TestCase):
         self.assertEqual(bot.closing_issues("unfixes #4, Closes#4"), [])
         self.assertEqual(bot.closing_issues("Example:\n\n    Closes #5\n\twith tab Fixes #6\nCloses #7"), [7])
 
+    def test_indented_lines_continuing_a_list_or_paragraph_still_count(self):
+        for body in ("- item\n    Closes #5", "- item\n\n    Closes #5", "1. item\n    Closes #5", "* a\n    - b\n        Closes #5",
+                     "text\n    Closes #5", "text\n\tCloses #5"):
+            self.assertEqual(bot.closing_issues(body), [5], body)
+        self.assertEqual(bot.closing_issues("    Closes #5"), [])
+        self.assertEqual(bot.closing_issues("para\n\n    Closes #5\n    Fixes #6\n\n    more\nCloses #7"), [7])
+        self.assertEqual(bot.closing_issues("- item\n\npara\n\n    Closes #5"), [])
+
     def test_closes_named_issues_with_a_comment_linking_the_pr(self):
         api = self.api("Closes #5\n\nResolves #6")
         res = bot.run(api, self.EVENT, CFG, False)

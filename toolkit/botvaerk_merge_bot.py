@@ -213,9 +213,36 @@ CLOSING_RE = re.compile(r"(?<![\w/#-])(?:close|closes|closed|fix|fixes|fixed|res
                         re.IGNORECASE)
 COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1[`~]*[ \t]*$|^[ \t]*(`{3,}|~{3,}).*\Z", re.DOTALL | re.MULTILINE)
-INDENTED_CODE_RE = re.compile(r"^(?: {4}|\t).*$", re.MULTILINE)
+INDENT_RE = re.compile(r"^(?: {4}|\t)")
+LIST_ITEM_RE = re.compile(r"^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]")
 INLINE_CODE_RE = re.compile(r"(`+).+?\1", re.DOTALL)
 QUOTE_RE = re.compile(r"^[ \t]*>.*$", re.MULTILINE)
+
+
+def strip_indented_code(text):
+    """Drop indented code blocks (4 spaces or a tab). An indented line is code only when a blank line (or the start of
+    the text) precedes it and it is not inside a list; an indented line continuing a paragraph or a list item is kept."""
+    out, prev_blank, in_code, in_list = [], True, False, False
+    for line in text.split("\n"):
+        if not line.strip():
+            out.append(line)
+            prev_blank = True
+            continue
+        if INDENT_RE.match(line):
+            if in_code or (prev_blank and not in_list):
+                in_code = True
+                out.append("")
+            else:
+                out.append(line)
+        else:
+            in_code = False
+            if LIST_ITEM_RE.match(line):
+                in_list = True
+            elif prev_blank:
+                in_list = False
+            out.append(line)
+        prev_blank = False
+    return "\n".join(out)
 
 
 def closing_issues(body):
@@ -224,7 +251,7 @@ def closing_issues(body):
     and `#N` must be on the same line; `owner/repo#N` (another repository) is not matched."""
     text = COMMENT_RE.sub("", body or "")
     text = FENCE_RE.sub("", text)
-    text = INDENTED_CODE_RE.sub("", text)
+    text = strip_indented_code(text)
     text = INLINE_CODE_RE.sub("", text)
     text = QUOTE_RE.sub("", text)
     seen = []
