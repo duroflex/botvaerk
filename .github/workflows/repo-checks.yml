@@ -34,6 +34,13 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: python3 scripts/check_pr_body.py
+      - name: Checkout base commit (trusted rules for the base check)
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted-base
+          persist-credentials: false
       - name: Base is the default branch (no stacked PRs)
         if: github.event_name == 'pull_request'
         env:
@@ -45,4 +52,4 @@ jobs:
           import json, os
           print(json.dumps({"pr": {"base_ref": os.environ["BASE_REF"], "head_ref": os.environ["HEAD_REF"]}}))
           PY
-          python3 -m botvaerk_checks run --event pr --trusted-root . --fixture "$RUNNER_TEMP/base-fixture.json" --only build.base-is-main
+          python3 -m botvaerk_checks run --event pr --trusted-root trusted-base --fixture "$RUNNER_TEMP/base-fixture.json" --only build.base-is-main
