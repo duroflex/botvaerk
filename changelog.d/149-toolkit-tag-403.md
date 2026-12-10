@@ -1,0 +1,1 @@
+- toolkit-tag: when creating the tag is refused with 403, print the HTTP evidence (status line, `x-accepted-github-permissions`, request id, rate-limit resource, body; token masked), then fall back to an annotated tag object and then to a pre-release, verify the tag resolves to the intended commit, and report the method in the job summary (#149).
