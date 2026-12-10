@@ -1,0 +1,29 @@
+# Dogfood: weekly flow report for this repo. Its own file, so parallel PRs never share it.
+name: flow report
+
+on:
+  schedule:
+    - cron: "0 7 * * 1"   # Mondays 07:00 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  flow-report:
+    name: flow report
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Post the weekly flow report
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          STAGE_BOT_OWNERS: duroflex
+          FLOW_REPORT_CLOSE_MIN_STAGE: validate   # Botværk itself has no Deliver stage
+        run: python3 scripts/flow_report.py
