@@ -6,7 +6,7 @@
 # branch with input `pr`. The run-name names the PR: the dispatch helper skips a dispatch only if a run already judged THIS PR.
 name: merge gate
 
-run-name: merge gate #${{ inputs.pr || github.event.pull_request.number }}
+run-name: "merge gate #${{ inputs.pr || github.event.pull_request.number }}"
 
 on:
   pull_request:

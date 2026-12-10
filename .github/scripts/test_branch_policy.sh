@@ -26,9 +26,13 @@ t 1 "claude/feat-1-Bad_Topic" "Closes #1"
 t 1 "claude/feat-1-a--b" "Closes #1"
 t 1 "claude/feat" ""
 t 1 "feature/x" ""
-t 0 "main" ""
-t 0 "batch/118-rc-flow" ""
-t 0 "rc/2026-12-10" ""
+t 0 "main" "" SAME_REPO=true
+t 0 "batch/118-rc-flow" "" SAME_REPO=true
+t 0 "rc/2026-12-10" "" SAME_REPO=true
+t 1 "main" "" SAME_REPO=false
+t 1 "main" ""
+t 1 "batch/118-rc-flow" "" SAME_REPO=false
+t 1 "rc/2026-12-10" ""
 t 1 "mainline" ""
 t 1 "batchy/x" ""
 t 1 "release" ""

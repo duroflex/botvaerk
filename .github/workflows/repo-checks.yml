@@ -2,7 +2,7 @@
 name: repo checks
 
 # run-name names the PR on a dispatch with `pr` (the dispatch helper of the RC flow matches runs by `#<N>`).
-run-name: repo checks${{ (inputs.pr || github.event.pull_request.number) && format(' #{0}', inputs.pr || github.event.pull_request.number) || '' }}
+run-name: "repo checks${{ (inputs.pr || github.event.pull_request.number) && format(' #{0}', inputs.pr || github.event.pull_request.number) || '' }}"
 
 on:
   pull_request:
@@ -28,7 +28,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      pull-requests: read   # dispatch with pr: reads the PR
+      pull-requests: read
     steps:
       # workflow_dispatch with input pr only: the bot opened this PR with GITHUB_TOKEN, so no pull_request run exists.
       # Read the PR through the API (the number comes through env, digits only, never interpolated into the script) and
@@ -57,62 +57,38 @@ jobs:
             echo "labels=$labels"
           } >> "$GITHUB_OUTPUT"
 
+      # Trust order: the steps that judge the PR (description, base branch) run first and only with code of the BASE sha
+      # (checkout `trusted-base`, python -I, working directory outside the head checkout). Only they get a token. The
+      # steps below that run code of the PR head get no token and run after them.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Script tests
-        run: python3 -m unittest discover -s scripts
-      - name: Check engine tests
-        run: python3 -m unittest discover -s toolkit/tests -t toolkit
-      - name: Plugin directory is free of scripts, hooks, build files and command blocks
-        run: python3 scripts/check_plugin_dir.py plugins/botvaerk
-      - name: Plugin version matches CHANGELOG
-        run: python3 scripts/check_versions.py
-      - name: Checkout base commit (trusted rules for the base check)
+      - name: Checkout base commit (trusted rules and scripts)
         if: github.event_name == 'pull_request'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: trusted-base
           persist-credentials: false
-      - name: Checkout base commit (dispatch with pr: the base sha read from the API)
+      - name: Checkout base commit (dispatch, the base sha read from the API)
         if: steps.pr.outcome == 'success'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.pr.outputs.base }}
           path: trusted-base
           persist-credentials: false
-      - name: Base branch allowed (no stacked PRs)
-        if: github.event_name == 'pull_request' || steps.pr.outcome == 'success'
-        env:
-          PYTHONPATH: trusted-base/toolkit
-          BASE_REF: ${{ steps.pr.outputs.base_ref || github.base_ref }}
-          HEAD_REF: ${{ steps.pr.outputs.head_ref || github.head_ref }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ inputs.pr }}
-        run: |
-          # dispatch: the author is not in the event, read it from the API (the PR number is digits, checked above)
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
-            PR_AUTHOR=$(gh api "repos/$REPO/pulls/$PR" --jq .user.login)
-            export PR_AUTHOR
-          fi
-          python3 - <<'PY' > "$RUNNER_TEMP/base-fixture.json"
-          import json, os
-          print(json.dumps({"pr": {"base_ref": os.environ["BASE_REF"], "head_ref": os.environ["HEAD_REF"], "user": os.environ["PR_AUTHOR"]}}))
-          PY
-          python3 -m botvaerk_checks run --event pr --trusted-root trusted-base --fixture "$RUNNER_TEMP/base-fixture.json" --only build.base-allowed
-      - name: PR description (Closes #N, verification evidence)
+      - name: "PR description (Closes #N, verification evidence)"
         if: github.event_name == 'pull_request'
+        working-directory: trusted-base
         env:
           HEAD_REF: ${{ github.head_ref }}
           PR_BODY: ${{ github.event.pull_request.body }}
-        run: python3 scripts/check_pr_body.py
+        run: python3 -I scripts/check_pr_body.py
       # dispatch: only claude/* heads are judged (batch/*, rc/* and main heads are opened by the bot with generated
       # descriptions). The script is the one of the BASE sha; the body comes from the API.
-      - name: PR description (dispatch, script from the base sha)
+      - name: PR description (dispatch)
         if: steps.pr.outcome == 'success' && startsWith(steps.pr.outputs.head_ref, 'claude/')
+        working-directory: trusted-base
         env:
           HEAD_REF: ${{ steps.pr.outputs.head_ref }}
           GH_TOKEN: ${{ github.token }}
@@ -121,4 +97,21 @@ jobs:
         run: |
           PR_BODY=$(gh api "repos/$REPO/pulls/$PR" --jq '.body // ""')
           export PR_BODY
-          python3 trusted-base/scripts/check_pr_body.py
+          python3 -I scripts/check_pr_body.py
+      - name: Base branch allowed (no stacked PRs)
+        if: github.event_name == 'pull_request' || steps.pr.outcome == 'success'
+        working-directory: trusted-base/toolkit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+        run: python3 -m botvaerk_checks run --event pr --context github --repo "$REPO" --pr "$PR_NUMBER" --trusted-root "$GITHUB_WORKSPACE/trusted-base" --only build.base-allowed
+      # From here on code of the PR head runs: no token in the env of these steps.
+      - name: Script tests
+        run: python3 -m unittest discover -s scripts
+      - name: Check engine tests
+        run: python3 -m unittest discover -s toolkit/tests -t toolkit
+      - name: Plugin directory is free of scripts, hooks, build files and command blocks
+        run: python3 scripts/check_plugin_dir.py plugins/botvaerk
+      - name: Plugin version matches CHANGELOG
+        run: python3 scripts/check_versions.py

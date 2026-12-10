@@ -9,7 +9,7 @@ on:
   workflow_call:
     inputs:
       dispatch_workflows:
-        description: Comma or newline separated workflow file names (each with `on: workflow_dispatch`) dispatched on every updated PR branch, e.g. the repo's required checks.
+        description: "Comma or newline separated workflow file names (each with `on: workflow_dispatch`) dispatched on every updated PR branch, e.g. the repo's required checks."
         type: string
         required: true
       max_prs:

@@ -33,7 +33,8 @@ class DispatchableChecksTest(unittest.TestCase):
             text = read(wf)
             m = re.search(r"^run-name: (.*)$", text, re.M)
             self.assertTrue(m, f"{wf}: run-name missing")
-            self.assertTrue(m.group(1).startswith(name), wf)
+            self.assertTrue(m.group(1).startswith('"' + name), f"{wf}: run-name must be double-quoted (' #' is a YAML comment)")
+            self.assertTrue(m.group(1).endswith('"'), wf)
             self.assertIn("' #{0}'", m.group(1), f"{wf}: run-name must contain ' #<PR>'")
             self.assertIn("inputs.pr", m.group(1), wf)
 
@@ -77,8 +78,8 @@ class DispatchableChecksTest(unittest.TestCase):
     def test_rules_and_scripts_come_from_the_base_sha_on_dispatch(self):
         rc = read("repo-checks.yml")
         self.assertIn("ref: ${{ steps.pr.outputs.base }}\n          path: trusted-base", rc)
-        self.assertIn("python3 trusted-base/scripts/check_pr_body.py", rc)
-        self.assertIn("--trusted-root trusted-base", rc)
+        self.assertIn("python3 -I scripts/check_pr_body.py", rc)
+        self.assertIn('--trusted-root "$GITHUB_WORKSPACE/trusted-base"', rc)
         self.assertIn("startsWith(steps.pr.outputs.head_ref, 'claude/')", rc)
         cf = read("changelog-fragments.yml")
         self.assertIn("ref: ${{ steps.pr.outputs.base }}", cf)
@@ -86,7 +87,14 @@ class DispatchableChecksTest(unittest.TestCase):
         self.assertIn('git diff --name-only "$BASE_SHA...HEAD"', cf)
         # the pull_request path keeps running the checked-out script as before
         self.assertIn("run: python3 scripts/check_fragments.py", cf)
-        self.assertIn("run: python3 scripts/check_pr_body.py", rc)
+        # repo checks judges the description and the base with the base sha's code, before any head code runs and
+        # only these steps get a token
+        self.assertEqual(rc.count("working-directory: trusted-base"), 3)
+        order = [rc.index(x) for x in ("name: \"PR description (Closes", "name: Base branch allowed", "name: Script tests")]
+        self.assertEqual(order, sorted(order))
+        head_part = rc.split("name: Script tests", 1)[1]
+        self.assertNotIn("GH_TOKEN", head_part)
+        self.assertNotIn("github.token", head_part)
         # refresh-open-prs dispatches repo checks without pr: it must still run the tests
         self.assertIn('        default: ""', rc)
         self.assertIn("        required: false", rc)
@@ -128,10 +136,62 @@ class BranchPolicyTest(unittest.TestCase):
         sh = open(os.path.join(ROOT, ".github", "scripts", "branch_policy.sh"), encoding="utf-8").read()
         wf = read("branch-policy.yml")
         for text in (sh, wf):
+            self.assertIn('if [ "${SAME_REPO:-}" = "true" ]; then', text)
             self.assertIn('case "$HEAD_REF" in batch/*|rc/*|main) echo "ok: RC flow branch"; exit 0 ;; esac', text)
+        # a fork's own main/batch/* is still judged: the flag comes from the event, through env
+        self.assertIn("SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}", wf)
         # the exemption comes before the claude/ prefix rule, which stays
         self.assertLess(sh.index("batch/*|rc/*|main"), sh.index('"$PREFIX"*) ;;'))
         self.assertIn('Branch \'$HEAD_REF\' must start with', sh)
+
+
+PLAIN_KEYS = ("run-name", "name", "description")
+KEY_LINE = re.compile(r"^\s*(?:- )?(run-name|name|description):[ \t]+(\S.*)$")
+
+
+def plain_scalar_problems(text):
+    """Stdlib lint for what PyYAML rejects or truncates: a plain (unquoted) scalar with ' #' (comment) or ': '
+    (mapping) on name, run-name and description lines. Block scalars (| >) and quoted values are fine."""
+    problems = []
+    for n, line in enumerate(text.splitlines(), 1):
+        m = KEY_LINE.match(line)
+        if not m:
+            continue
+        value = m.group(2).strip()
+        if value[0] in "\"'|>[{&*!":
+            continue
+        if " #" in value or ": " in value:
+            problems.append(f"line {n}: {line.strip()[:80]}")
+    return problems
+
+
+class WorkflowSyntaxTest(unittest.TestCase):
+    def workflows(self):
+        return sorted(n for n in os.listdir(WF) if n.endswith(".yml"))
+
+    def test_no_unquoted_scalar_with_comment_or_colon(self):
+        for name in self.workflows():
+            self.assertEqual(plain_scalar_problems(read(name)), [], name)
+
+    def test_lint_catches_the_broken_forms(self):
+        self.assertTrue(plain_scalar_problems("run-name: merge gate #${{ inputs.pr }}"))
+        self.assertTrue(plain_scalar_problems("run-name: repo checks${{ format(' #{0}', 1) }}"))
+        self.assertTrue(plain_scalar_problems("      - name: Checkout base (dispatch with pr: the sha)"))
+        self.assertTrue(plain_scalar_problems("        description: each with `on: workflow_dispatch` here"))
+        self.assertEqual(plain_scalar_problems('run-name: "merge gate #${{ inputs.pr }}"'), [])
+        self.assertEqual(plain_scalar_problems("name: repo checks"), [])
+        self.assertEqual(plain_scalar_problems("description: Branch prefix"), [])
+
+    def test_every_workflow_parses_with_pyyaml(self):
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("PyYAML not installed (the stdlib lint above still runs)")
+        for name in self.workflows():
+            with self.subTest(name):
+                doc = yaml.safe_load(read(name))
+                self.assertIsInstance(doc, dict)
+                self.assertIn("jobs", doc)
 
 
 if __name__ == "__main__":
