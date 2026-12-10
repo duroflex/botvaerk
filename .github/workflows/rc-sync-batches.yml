@@ -1,0 +1,66 @@
+# Reusable "sync batches" (toolkit/docs/rc-flow.md). Callers trigger it on push to main and by hand.
+# After an rc/* landed on main: delete the batches that went into it and re-sync the open ones with `main -> batch` PRs
+# (merge commit, never rebase or force). The script first proves from the merged PR that this push is an rc/* landing;
+# any other push does nothing, and a failed lookup fails the run (fail closed).
+# GITHUB_TOKEN PRs trigger no workflows, so the script dispatches `check_workflows` on `main` (the PR head) itself.
+name: rc sync batches
+
+on:
+  workflow_call:
+    inputs:
+      toolkit_ref:
+        description: Ref (commit SHA) of duroflex/botvaerk to take the scripts from. Same ref the caller pins this workflow at.
+        type: string
+        required: true
+      sha:
+        description: The main commit that may have landed an rc (the caller passes inputs.sha || github.sha).
+        type: string
+        required: true
+      check_workflows:
+        description: "Space separated workflow files (caller's .github/workflows, bare names) to dispatch on main for each sync PR. Each needs workflow_dispatch on main."
+        type: string
+        required: false
+        default: ""
+      pr_input_workflows:
+        description: The subset of check_workflows that takes the PR number as input `pr` (the merge gate caller).
+        type: string
+        required: false
+        default: ""
+      label:
+        description: Label that asks the merge bot to merge.
+        type: string
+        required: false
+        default: "merge:ready"
+
+permissions: {}
+
+jobs:
+  sync:
+    name: sync batches
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write        # delete merged branches
+      pull-requests: write   # main -> batch PRs and labels
+      issues: write          # conflict issues, the PR comment about the dispatch
+      actions: write         # dispatch the required workflows on main, read their runs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ inputs.toolkit_ref }}
+          path: .botvaerk-toolkit
+          persist-credentials: false
+
+      - name: Sync the batches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ inputs.sha }}
+          CHECK_WORKFLOWS: ${{ inputs.check_workflows }}
+          PR_INPUT_WORKFLOWS: ${{ inputs.pr_input_workflows }}
+          LABEL: ${{ inputs.label }}
+          PYTHONPATH: .botvaerk-toolkit/toolkit
+        run: |
+          python3 -m botvaerk_rc.sync_batches --sha "$SHA" --check-workflows "$CHECK_WORKFLOWS" \
+            --pr-input-workflows "$PR_INPUT_WORKFLOWS" --label "$LABEL"
