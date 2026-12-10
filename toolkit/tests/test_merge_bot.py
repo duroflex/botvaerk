@@ -13,11 +13,15 @@ CFG = {"target_branches": ["batch/*"], "required_checks": ["build"], "post_merge
 
 
 def run_(i, name="build", conclusion="success", status="completed", wf=1, number=None, event="pull_request",
-         prs=(7,), branch="feat", repo=REPO):
+         prs=(7,), branch="feat", repo=REPO, actor=None):
     """A workflow run with one job `name`, in scope for PR 7 by default; returns (run, job)."""
     run = {"id": i, "workflow_id": wf, "run_number": number or i, "created_at": f"2026-01-01T00:00:{i:02d}Z",
            "status": status, "event": event, "pull_requests": [{"number": n} for n in prs], "head_branch": branch,
            "head_repository": {"full_name": repo}}
+    if event == "workflow_dispatch":  # dispatch runs default to the Actions bot; pass actor= to override
+        actor = actor or "github-actions[bot]"
+    if actor:
+        run["actor"] = run["triggering_actor"] = {"login": actor}
     job = {"name": name, "status": status, "conclusion": conclusion if status == "completed" else None}
     return run, job
 
@@ -277,6 +281,50 @@ class Scope(unittest.TestCase):
         d = run_(1, prs=(7,), event="workflow_dispatch")[0]
         self.assertFalse(bot.in_scope(d, REPO, 7, "feat"))
         self.assertTrue(bot.in_scope(d, REPO, 7, "feat", True))
+
+    def test_dispatch_by_human_ignored(self):
+        on = dict(CFG, accept_dispatch_runs=True)
+        d = run_(1, prs=(), event="workflow_dispatch", actor="mallory")
+        self.assertEqual(decide(FakeApi(runs=[d]), cfg=on)[0], "wait")
+        # human re-run of a bot dispatch: actor is the bot, triggering_actor is not
+        rerun = run_(2, prs=(), event="workflow_dispatch")
+        rerun[0]["triggering_actor"] = {"login": "mallory"}
+        self.assertEqual(decide(FakeApi(runs=[rerun]), cfg=on)[0], "wait")
+        # no actor info at all is not trusted
+        anon = run_(3, prs=(), event="workflow_dispatch")
+        anon[0].pop("actor"), anon[0].pop("triggering_actor")
+        self.assertEqual(decide(FakeApi(runs=[anon]), cfg=on)[0], "wait")
+
+    def test_dispatch_by_bot_counted_when_no_pull_request_run(self):
+        d = run_(1, prs=(), event="workflow_dispatch", actor="github-actions[bot]")
+        self.assertEqual(decide(FakeApi(runs=[d]), cfg=dict(CFG, accept_dispatch_runs=True))[0], "merge")
+
+    def test_higher_dispatch_run_does_not_hide_failing_pull_request_run(self):
+        on = dict(CFG, accept_dispatch_runs=True)
+        bad = run_(1, wf=1, conclusion="failure")
+        d = run_(2, wf=1, prs=(), event="workflow_dispatch", number=99)  # bot dispatch, higher run_number
+        self.assertEqual(decide(FakeApi(runs=[bad, d]), cfg=on)[0], "refuse")
+        self.assertEqual(decide(FakeApi(runs=[d, bad]), cfg=on)[0], "refuse")
+        picked = bot.latest_runs([bad[0], d[0]], REPO, 7, "feat", True)
+        self.assertEqual([r["id"] for r in picked], [1])
+        # another workflow's dispatch run still counts (and its failure still blocks)
+        other = run_(3, wf=2, conclusion="failure", prs=(), event="workflow_dispatch")
+        self.assertEqual(decide(FakeApi(runs=[run_(1, wf=1), other]), cfg=on)[0], "refuse")
+
+    def test_flag_off_latest_run_selection_unchanged(self):
+        old = run_(1, wf=1, conclusion="failure")
+        new = run_(2, wf=1)  # a re-run of the pull_request workflow supersedes the failure, as before
+        self.assertEqual(decide(FakeApi(runs=[old, new]))[0], "merge")
+        d = run_(3, wf=1, prs=(), event="workflow_dispatch", number=99, conclusion="failure")
+        self.assertEqual(decide(FakeApi(runs=[old, new, d]))[0], "merge")
+
+    def test_env_only_flag(self):
+        with mock.patch.object(bot, "run", return_value=[]) as m, \
+             mock.patch.dict("os.environ", {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO,
+                                            "INPUT_ACCEPT_DISPATCH_RUNS": "true"}, clear=True), \
+             mock.patch.object(bot, "Api"), mock.patch("builtins.open", mock.mock_open(read_data="{}")):
+            bot.main(["--event-path", "e.json"])
+            self.assertIs(m.call_args[0][2]["accept_dispatch_runs"], True)
 
     def test_cli_flag_and_env(self):
         for argv, want in ((["--accept-dispatch-runs", "true"], True), ([], False), (["--accept-dispatch-runs", "false"], False)):

@@ -30,7 +30,7 @@ on:
         required: false
         default: ""
       accept_dispatch_runs:
-        description: 'Opt-in. Also count workflow_dispatch runs of this repo on the PR head branch and head SHA (for PRs the bot opened itself with GITHUB_TOKEN, which start no pull_request runs, so the required workflows are dispatched on the head branch). Default false keeps only pull_request and pull_request_target runs.'
+        description: 'Opt-in. Also count workflow_dispatch runs of this repo on the PR head branch and head SHA, but only runs started by the Actions bot itself (github-actions[bot], as actor and triggering actor; a human dispatch or re-run is ignored), and never for a workflow that has a pull_request run on this head SHA (that workflow is judged on its pull_request runs only, so a dispatch run cannot hide a failing one). For PRs the bot opened itself with GITHUB_TOKEN, which start no pull_request runs, so the bot dispatches the required workflows on the head branch. Note: a dispatch run tests the branch head, not the merge result with the base branch. Default false keeps only pull_request and pull_request_target runs.'
         type: boolean
         required: false
         default: false

@@ -41,5 +41,7 @@ jobs:
       #   [{"base":"batch/*","head":"main","method":"merge"}]
       # Optional, default false: also count workflow_dispatch runs on the PR head branch and head SHA. For PRs the bot
       # opened itself (GITHUB_TOKEN starts no pull_request runs), so the required workflows are dispatched on the head
-      # branch. Forks, other branches, push and workflow_run runs never count.
+      # branch. Only runs started by the Actions bot itself (github-actions[bot]) count, never a human's dispatch, and
+      # a workflow that has a pull_request run on the head SHA is judged on those runs only. Dispatch runs test the
+      # branch head, not the merge result. Forks, other branches, push and workflow_run runs never count.
       # accept_dispatch_runs: true
