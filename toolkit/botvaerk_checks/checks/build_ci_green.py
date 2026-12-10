@@ -11,6 +11,7 @@ GREEN = {"success", "neutral", "skipped"}
 class CiGreen:
     id = "build.ci-green"
     stage = "build"
+    owner = "developer"
     events = frozenset({"pr", "local"})
     requires = frozenset({"check_runs"})
 

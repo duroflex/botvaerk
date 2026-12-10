@@ -29,6 +29,7 @@ def owner_set(ctx, label):
 class NoSharedAppend:
     id = "build.no-shared-append"
     stage = "build"
+    owner = "developer"
     events = frozenset({"pr", "local"})
     requires = frozenset({"changed_files"})
 
