@@ -1,0 +1,1 @@
+- Base-is-main CI step reads config from the base commit, not the PR checkout.
