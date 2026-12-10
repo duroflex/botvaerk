@@ -29,6 +29,11 @@ on:
         type: string
         required: false
         default: ""
+      accept_dispatch_runs:
+        description: 'Opt-in. Also count workflow_dispatch runs of this repo on the PR head branch and head SHA (for PRs the bot opened itself with GITHUB_TOKEN, which start no pull_request runs, so the required workflows are dispatched on the head branch). Default false keeps only pull_request and pull_request_target runs.'
+        type: boolean
+        required: false
+        default: false
       toolkit_ref:
         description: Ref of duroflex/botvaerk to take the script from. Set it to the same ref the caller pins this workflow at.
         type: string
@@ -69,4 +74,5 @@ jobs:
           INPUT_PROTECTED_PATHS: ${{ inputs.protected_paths }}
           INPUT_POST_MERGE_WORKFLOW: ${{ inputs.post_merge_workflow }}
           INPUT_MERGE_METHODS: ${{ inputs.merge_methods }}
+          INPUT_ACCEPT_DISPATCH_RUNS: ${{ inputs.accept_dispatch_runs }}
         run: python3 .botvaerk-toolkit/toolkit/botvaerk_merge_bot.py

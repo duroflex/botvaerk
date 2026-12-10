@@ -249,6 +249,43 @@ class Scope(unittest.TestCase):
         r = run_(1, prs=(), branch="feat", event="pull_request_target")
         self.assertEqual(decide(FakeApi(runs=[r]))[0], "merge")
 
+    def test_dispatch_run_counted_only_when_flag_on(self):
+        d = run_(1, prs=(), branch="feat", event="workflow_dispatch")
+        on = dict(CFG, accept_dispatch_runs=True)
+        self.assertEqual(decide(FakeApi(runs=[d]), cfg=on)[0], "merge")
+        self.assertEqual(decide(FakeApi(runs=[d]))[0], "wait")
+        self.assertEqual(decide(FakeApi(runs=[d]), cfg=dict(CFG, accept_dispatch_runs=False))[0], "wait")
+
+    def test_dispatch_failure_blocks_only_when_flag_on(self):
+        ok = run_(1, wf=1)
+        bad = run_(2, wf=2, conclusion="failure", prs=(), event="workflow_dispatch")
+        self.assertEqual(decide(FakeApi(runs=[ok, bad]))[0], "merge")
+        self.assertEqual(decide(FakeApi(runs=[ok, bad]), cfg=dict(CFG, accept_dispatch_runs=True))[0], "refuse")
+
+    def test_dispatch_wrong_branch_fork_and_empty_ref_rejected(self):
+        on = dict(CFG, accept_dispatch_runs=True)
+        for kw in ({"branch": "other"}, {"repo": "evil/r"}, {"branch": ""}):
+            d = run_(1, prs=(), event="workflow_dispatch", **kw)
+            self.assertEqual(decide(FakeApi(runs=[d]), cfg=on)[0], "wait", kw)
+        self.assertFalse(bot.in_scope(run_(1, prs=(), branch="", event="workflow_dispatch")[0], REPO, 7, "", True))
+
+    def test_push_event_rejected_even_with_flag(self):
+        push = run_(1, prs=(), event="push")
+        self.assertEqual(decide(FakeApi(runs=[push]), cfg=dict(CFG, accept_dispatch_runs=True))[0], "wait")
+
+    def test_flag_off_in_scope_unchanged(self):
+        d = run_(1, prs=(7,), event="workflow_dispatch")[0]
+        self.assertFalse(bot.in_scope(d, REPO, 7, "feat"))
+        self.assertTrue(bot.in_scope(d, REPO, 7, "feat", True))
+
+    def test_cli_flag_and_env(self):
+        for argv, want in ((["--accept-dispatch-runs", "true"], True), ([], False), (["--accept-dispatch-runs", "false"], False)):
+            with mock.patch.object(bot, "run", return_value=[]) as m, \
+                 mock.patch.dict("os.environ", {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO}, clear=True), \
+                 mock.patch.object(bot, "Api"), mock.patch("builtins.open", mock.mock_open(read_data="{}")):
+                bot.main(argv + ["--event-path", "e.json"])
+                self.assertIs(m.call_args[0][2]["accept_dispatch_runs"], want)
+
     def test_sha_query_requested(self):
         api = FakeApi()
         decide(api)

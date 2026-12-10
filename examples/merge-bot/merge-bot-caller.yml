@@ -39,3 +39,7 @@ jobs:
       # Optional: merge method per base/head glob pair, first match wins, default squash (only squash or merge):
       # merge_methods: |
       #   [{"base":"batch/*","head":"main","method":"merge"}]
+      # Optional, default false: also count workflow_dispatch runs on the PR head branch and head SHA. For PRs the bot
+      # opened itself (GITHUB_TOKEN starts no pull_request runs), so the required workflows are dispatched on the head
+      # branch. Forks, other branches, push and workflow_run runs never count.
+      # accept_dispatch_runs: true
