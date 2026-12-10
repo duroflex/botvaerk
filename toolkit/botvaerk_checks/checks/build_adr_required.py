@@ -10,8 +10,9 @@ from ..api import Result, Status
 DEFAULT_GLOBS = [
     "requirements*.txt", "package.json", "package-lock.json", "pnpm-lock.yaml", "poetry.lock",
     "go.mod", "go.sum", "Cargo.toml", "Cargo.lock", "Chart.yaml", "Chart.lock", "Pipfile.lock", "Gemfile.lock",
+    "pyproject.toml", "uv.lock", "yarn.lock", "Dockerfile*",
 ]
-ADR = re.compile(r"docs/adr/\S|\bADR[\s-]*#?\d+|\bADR\b.*https?://", re.I)
+ADR = re.compile(r"(?:^|[\s(\[<:/])(?:[\w.\-/:@%]*/)?docs/adr/\d{4}-[\w.\-]+\.md\b", re.I)
 BUILT_BY = re.compile(r"^\s*Built by:", re.I | re.M)
 
 
@@ -29,7 +30,7 @@ class AdrRequired:
         texts = [(ctx.pr or {}).get("body") or ""] + [c.get("body") or "" for c in ctx.comments if BUILT_BY.search(c.get("body") or "")]
         if any(ADR.search(t) for t in texts):
             return Result(self.id, Status.PASS, evidence=f"changed: {', '.join(hit)}")
-        return Result(self.id, Status.FAIL, ("link the ADR (a docs/adr/ path or 'ADR 12') in the PR description or the plan comment; the owner decides dependency changes",), f"changed: {', '.join(hit)}")
+        return Result(self.id, Status.FAIL, ("link the ADR (a path or URL to docs/adr/NNNN-title.md) in the PR description or the plan comment; the owner decides dependency changes",), f"changed: {', '.join(hit)}")
 
 
 CHECKS = [AdrRequired()]

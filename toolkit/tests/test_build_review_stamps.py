@@ -27,6 +27,12 @@ class ReviewStampsTest(unittest.TestCase):
     def test_fail_verdict_fail(self):
         self.assertEqual(run([{"body": "### Security check\nFAIL: leaked key"}, COMP]).status, Status.FAIL)
 
+    def test_fail_question_mark_verdict(self):
+        self.assertEqual(run([{"body": "### Security check\nPASS? not run yet"}, COMP]).status, Status.FAIL)
+
+    def test_pass_bullet_verdict(self):
+        self.assertEqual(run([{"body": "### Security check\n- PASS: ok"}, COMP]).status, Status.PASS)
+
     def test_skip_no_pr(self):
         r = ReviewStamps().run(FixtureContext())
         self.assertEqual(r.status, Status.SKIP)

@@ -4,7 +4,7 @@ import re
 from ..api import Result, Status
 
 STAMPS = ("Security check", "Compliance check")
-VERDICT = re.compile(r"^\W*(PASS|FAIL)\b", re.M)
+VERDICT = re.compile(r"^[ \t]*(?:[-*][ \t]+)?\**(PASS|FAIL)\**[ \t]*(?:[:\-\u2013\u2014.][^\n]*)?$", re.M)
 
 
 def verdict(comments, name):
