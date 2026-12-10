@@ -1,0 +1,45 @@
+"""The stable check contract (v1)."""
+from dataclasses import dataclass
+from enum import Enum
+from typing import Optional, Protocol
+
+
+class Status(str, Enum):
+    PASS = "PASS"
+    FAIL = "FAIL"
+    SKIP = "SKIP"
+    WAIVED = "WAIVED"
+
+
+@dataclass(frozen=True)
+class Result:
+    check_id: str
+    status: Status
+    findings: tuple = ()  # one plain sentence each, says how to fix
+    evidence: str = ""  # what was looked at (url, path, count)
+
+
+class Check(Protocol):
+    id: str  # "<stage>.<name>"; project ids start "project."
+    stage: str  # new | ready | build | validate | deliver | operate | any
+    events: frozenset  # subset of {pr, stage-move, release, weekly, main-failure, local}
+    requires: frozenset  # facets the check needs
+
+    def run(self, ctx: "Context") -> Result: ...
+
+
+class Context(Protocol):
+    """Read-only view of the world. Implementations: fixture now; github and local later."""
+
+    pr: Optional[dict]
+    issue: Optional[dict]
+    comments: list
+    labels: list  # current label names
+    label_events: list  # chronological dicts {label, actor, action}; action "labeled" | "unlabeled" (default "labeled")
+    changed_files: list
+    diff_stat: dict
+    check_runs: list
+    profile: object  # config.Profile
+    config: object  # config.Config
+
+    def read(self, path: str) -> Optional[str]: ...

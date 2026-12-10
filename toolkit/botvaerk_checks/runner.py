@@ -1,0 +1,159 @@
+"""Discover checks, filter, apply waivers, run, report. CLI entry: main()."""
+import argparse
+import dataclasses
+import importlib
+import importlib.util
+import os
+import pkgutil
+import sys
+
+from . import checks as checks_pkg
+from . import report, waivers
+from .config import Config, ConfigError, Profile
+from .api import Result, Status
+from .context import load as load_context
+
+
+EVENTS = ("pr", "stage-move", "release", "weekly", "main-failure", "local")
+
+
+class RunnerError(Exception):
+    pass
+
+
+def _modules(project_dir):
+    for m in pkgutil.iter_modules(checks_pkg.__path__):
+        name = f"{checks_pkg.__name__}.{m.name}"
+        try:
+            mod = importlib.import_module(name)
+        except Exception as e:
+            raise RunnerError(f"cannot import builtin check '{name}': {type(e).__name__}: {e}") from e
+        yield mod, False
+    if project_dir and os.path.isdir(project_dir):
+        for name in sorted(os.listdir(project_dir)):
+            if not name.endswith(".py") or name.startswith("_"):
+                continue
+            spec = importlib.util.spec_from_file_location(f"botvaerk_project_{name[:-3]}", os.path.join(project_dir, name))
+            try:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+            except Exception as e:
+                raise RunnerError(f"cannot import project check '{name}': {type(e).__name__}: {e}") from e
+            yield mod, True
+
+
+def discover(project_dir=".botvaerk/checks"):
+    found = {}
+    for mod, is_project in _modules(project_dir):
+        for c in getattr(mod, "CHECKS", []):
+            if is_project and not c.id.startswith("project."):
+                raise RunnerError(f"project check id '{c.id}' must start with 'project.'")
+            if c.id in found:
+                raise RunnerError(f"duplicate check id '{c.id}'")
+            found[c.id] = c
+    return [found[k] for k in sorted(found)]
+
+
+class TrustedView:
+    """Context whose config and profile come from the trusted root; everything else is delegated."""
+
+    def __init__(self, ctx, config, profile):
+        self._ctx, self.config, self.profile = ctx, config, profile
+
+    def __getattr__(self, name):
+        return getattr(self._ctx, name)
+
+
+def _fail(check_id, finding, evidence=""):
+    return Result(check_id, Status.FAIL, (finding,), evidence)
+
+
+def run_check(check, ctx):
+    reason, notes = waivers.find(check.id, ctx.config, ctx.label_events, ctx.labels)
+    if reason:
+        return Result(check.id, Status.WAIVED, (), "; ".join([f"waived: {reason}", *notes]))
+    try:
+        r = check.run(ctx)
+        if not isinstance(r, Result):
+            r = _fail(check.id, f"check crashed: returned {type(r).__name__}, not Result")
+        elif r.check_id != check.id:
+            r = _fail(check.id, f"check returned a Result for '{r.check_id}', not '{check.id}'", r.evidence)
+        elif not isinstance(r.status, Status):
+            r = _fail(check.id, f"check returned status {r.status!r}, not a Status", r.evidence)
+        elif r.status is Status.SKIP and not any(f.strip() for f in r.findings):
+            r = Result(r.check_id, Status.FAIL, ("check skipped without a reason",), r.evidence)
+    except KeyboardInterrupt:
+        raise
+    except BaseException as e:  # a crashing check (even SystemExit) must fail the run, never pass it
+        r = _fail(check.id, f"check crashed: {type(e).__name__}: {e}")
+    if notes:
+        r = dataclasses.replace(r, evidence="; ".join(filter(None, [r.evidence, *notes])))
+    return r
+
+
+def select(all_checks, event=None, stage=None, only=None):
+    return [c for c in all_checks
+            if (not event or event in c.events) and (not stage or c.stage == stage) and (not only or c.id == only)]
+
+
+def _doc_para(obj):
+    doc = (obj.__doc__ or sys.modules[type(obj).__module__].__doc__ or "").strip()
+    return " ".join(doc.split("\n\n")[0].split())
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="botvaerk_checks")
+    p.add_argument("--project-checks", default=".botvaerk/checks")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("--event", required=True, choices=EVENTS)
+    r.add_argument("--stage")
+    r.add_argument("--only")
+    r.add_argument("--format", choices=["md", "json"], default="md")
+    r.add_argument("--context", default="fixture", choices=["fixture", "github", "local"])
+    r.add_argument("--fixture")
+    r.add_argument("--trusted-root", help="base checkout: rules, config, profile and project checks come only from here")
+    r.add_argument("--data-root", help="head checkout: data only, never imported")
+    sub.add_parser("list")
+    e = sub.add_parser("explain")
+    e.add_argument("id")
+    a = p.parse_args(argv)
+    try:
+        trusted = getattr(a, "trusted_root", None)
+        if a.cmd == "run" and a.event == "pr" and not trusted:
+            print("error: --event pr requires --trusted-root", file=sys.stderr)
+            return 2
+        project_dir = os.path.join(trusted, ".botvaerk", "checks") if trusted else a.project_checks
+        all_checks = discover(project_dir)
+        if a.cmd == "list":
+            for c in all_checks:
+                print(f"{c.id}\t{c.stage}\t{','.join(sorted(c.events))}")
+            return 0
+        if a.cmd == "explain":
+            c = next((c for c in all_checks if c.id == a.id), None)
+            if not c:
+                print(f"error: unknown check '{a.id}'", file=sys.stderr)
+                return 2
+            print(f"id: {c.id}\nstage: {c.stage}\nevents: {', '.join(sorted(c.events))}\n"
+                  f"requires: {', '.join(sorted(c.requires))}\n\n{_doc_para(c)}")
+            return 0
+        ctx = load_context(a.context, fixture=a.fixture, data_root=a.data_root)
+        if trusted:
+            base = os.path.join(trusted, ".botvaerk")
+            ctx = TrustedView(ctx, Config.load(os.path.join(base, "config.json")),
+                              Profile.load(os.path.join(base, "profile.md")))
+        selected = select(all_checks, a.event, a.stage, a.only)
+        if not selected:
+            print(f"error: no checks selected (event={a.event}, stage={a.stage}, only={a.only})", file=sys.stderr)
+            return 2
+        results = [run_check(c, ctx) for c in selected]
+    except (RunnerError, ConfigError, ValueError, OSError) as ex:
+        print(f"error: {ex}", file=sys.stderr)
+        return 2
+    md = report.markdown(results)
+    print(report.as_json(results) if a.format == "json" else md)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as f:
+            f.write(md)
+    return 1 if any(x.status is Status.FAIL for x in results) else 0

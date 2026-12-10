@@ -1,0 +1,1 @@
+- Add rule: no stacked PRs, a dependent PR waits for its parent to merge and then branches from main; new engine check build.base-is-main enforces it.
