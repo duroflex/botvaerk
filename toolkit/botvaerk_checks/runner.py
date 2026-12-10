@@ -24,7 +24,29 @@ class RunnerError(Exception):
     pass
 
 
-def _modules(project_dir):
+class HardExit(SystemExit):
+    """Project code called os._exit(); turned into a failure instead of ending the run with its code."""
+
+
+@contextlib.contextmanager
+def _no_hard_exit():
+    real = os._exit
+
+    def refuse(code=0):
+        raise HardExit(f"os._exit({code}) called by check code")
+    os._exit = refuse
+    try:
+        yield
+    finally:
+        os._exit = real
+
+
+def _inside(path, root):
+    real, base = os.path.realpath(path), os.path.realpath(root)
+    return real == base or real.startswith(base + os.sep)
+
+
+def _modules(project_dir, root=None):
     for m in pkgutil.iter_modules(checks_pkg.__path__):
         name = f"{checks_pkg.__name__}.{m.name}"
         try:
@@ -33,21 +55,28 @@ def _modules(project_dir):
             raise RunnerError(f"cannot import builtin check '{name}': {type(e).__name__}: {e}") from e
         yield mod, False
     if project_dir and os.path.isdir(project_dir):
+        if root and not _inside(project_dir, root):
+            raise RunnerError(f"project check folder '{project_dir}' resolves outside the project root; remove the symlink")
         for name in sorted(os.listdir(project_dir)):
             if not name.endswith(".py") or name.startswith("_"):
                 continue
+            if root and not _inside(os.path.join(project_dir, name), root):
+                raise RunnerError(f"project check '{name}' resolves outside the project root; remove the symlink")
             spec = importlib.util.spec_from_file_location(f"botvaerk_project_{name[:-3]}", os.path.join(project_dir, name))
             try:
                 mod = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(mod)
-            except Exception as e:
+                with _no_hard_exit():
+                    spec.loader.exec_module(mod)
+            except KeyboardInterrupt:
+                raise
+            except BaseException as e:  # SystemExit at import must not end the run with its exit code
                 raise RunnerError(f"cannot import project check '{name}': {type(e).__name__}: {e}") from e
             yield mod, True
 
 
-def discover(project_dir=".botvaerk/checks"):
+def discover(project_dir=".botvaerk/checks", root=None):
     found = {}
-    for mod, is_project in _modules(project_dir):
+    for mod, is_project in _modules(project_dir, root):
         for c in getattr(mod, "CHECKS", []):
             if is_project and not c.id.startswith("project."):
                 raise RunnerError(f"project check id '{c.id}' must start with 'project.'")
@@ -79,7 +108,8 @@ def run_check(check, ctx):
     if reason:
         return Result(check.id, Status.WAIVED, (), "; ".join([f"waived: {reason}", *notes]))
     try:
-        r = check.run(ctx)
+        with _no_hard_exit():
+            r = check.run(ctx)
         if not isinstance(r, Result):
             r = _fail(check.id, f"check crashed: returned {type(r).__name__}, not Result")
         elif r.check_id != check.id:

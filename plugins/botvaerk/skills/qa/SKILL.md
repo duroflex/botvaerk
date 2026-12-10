@@ -14,7 +14,7 @@ In: an open PR running in the test environment, or the merged PR on `main`, and 
 Out: a **QA report** comment (template in `factory/references/artifacts.md`).
 
 ## Trigger
-When the PR is ready and CI is green, the **Build thread must ask the coordinator for a separate QA thread on another model** and hand it the issue and PR. It does not run QA itself. The QA thread runs the steps below and **posts the report** as a comment on the issue. The `stage-gates` check (`scripts/stage_gates.py`) fails the PR until that report exists and is independent.
+When the PR is ready and CI is green, the **Build thread must ask the coordinator for a separate QA thread on another model** and hand it the issue and PR. It does not run QA itself. The QA thread runs the steps below and **posts the report** as a comment on the issue. The `validate.qa-report` engine check (with `ready.test-plan` and `build.ci-green`) fails the PR until that report exists and is independent.
 
 **QA never QA's its own work.** Same thread, or same model, as the one that built it is a FAIL of the gate, even if every criterion passes.
 
@@ -53,7 +53,7 @@ After posting the report, re-run the stage gates: the `qa-report` gate only turn
 
 ## Exit checklist (Validate)
 - [ ] Run by a separate agent or thread than the developer, on a different model; `QA by:` differs from `Built by:` in both thread and model
-- [ ] Report matches the template, so `stage_gates.py` passes (`qa-report` gate)
+- [ ] Report matches the template, so `validate.qa-report` passes
 - [ ] Verdict per acceptance criterion, from observed program output, pasted per criterion
 - [ ] Bugs filed, each with a failing test
 - [ ] Regression checks pass
