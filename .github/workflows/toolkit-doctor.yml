@@ -1,16 +1,12 @@
 # Reusable doctor: checks the CALLER repo against its own .botvaerk/manifest.json.
 #   uses: duroflex/botvaerk/.github/workflows/toolkit-doctor.yml@<commit sha>
-# The toolkit is checked out at the same commit as this workflow (job.workflow_sha), or at inputs.toolkit_ref.
+# The toolkit is always checked out at the commit this workflow was called at (job.workflow_sha); a caller cannot
+# choose another one. Project check code runs in the first doctor step WITHOUT a token; the token is only given to
+# the second step, which reads branch rules and executes no project code.
 name: toolkit doctor
 
 on:
   workflow_call:
-    inputs:
-      toolkit_ref:
-        description: Toolkit commit or ref in duroflex/botvaerk; default is the commit this workflow was called at
-        type: string
-        required: false
-        default: ""
 
 permissions: {}
 
@@ -24,10 +20,10 @@ jobs:
     steps:
       - name: Require a toolkit ref
         env:
-          TOOLKIT_REF: ${{ inputs.toolkit_ref || job.workflow_sha }}
+          TOOLKIT_REF: ${{ job.workflow_sha }}
         run: |
           if [ -z "$TOOLKIT_REF" ]; then
-            echo "::error::cannot tell which toolkit commit to use; pass the toolkit_ref input"
+            echo "::error::job.workflow_sha is empty, so the toolkit commit is unknown; call this workflow by full commit SHA (uses: duroflex/botvaerk/.github/workflows/toolkit-doctor.yml@<sha>)"
             exit 1
           fi
       - name: Check out the caller repo
@@ -39,12 +35,16 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: duroflex/botvaerk
-          ref: ${{ inputs.toolkit_ref || job.workflow_sha }}
+          ref: ${{ job.workflow_sha }}
           path: botvaerk
           persist-credentials: false
-      - name: Run doctor
+      - name: Run doctor (executes project check code; no token)
+        working-directory: botvaerk/toolkit
+        run: python3 -m botvaerk_checks doctor --root "$GITHUB_WORKSPACE/caller" --skip-status-checks
+      - name: Check required status checks (token; runs no project code)
+        if: ${{ !cancelled() }}
         working-directory: botvaerk/toolkit
         env:
           GH_TOKEN: ${{ github.token }}
           CALLER_REPO: ${{ github.repository }}
-        run: python3 -m botvaerk_checks doctor --root "$GITHUB_WORKSPACE/caller" --repo "$CALLER_REPO"
+        run: python3 -m botvaerk_checks doctor --root "$GITHUB_WORKSPACE/caller" --repo "$CALLER_REPO" --only-status-checks

@@ -67,6 +67,63 @@ class PartsTest(unittest.TestCase):
                 self.assertIn(word, " ".join(run("check-module", {"path": d + bad + ".py"})))
         self.assertTrue(run("check-module", {"path": "elsewhere/ok.py"}))
 
+    def test_check_module_exit_never_passes(self):
+        files = {
+            "x/import_exit.py": "raise SystemExit(0)\n" + CHECK,
+            "x/import_hard_exit.py": "import os\nos._exit(0)\n" + CHECK,
+            "x/run_exit.py": CHECK.replace("return Result(self.id, Status.PASS)", "raise SystemExit(0)"),
+            "x/run_hard_exit.py": "import os\n" + CHECK.replace("return Result(self.id, Status.PASS)", "os._exit(0)"),
+            "x/fake_result.py": "import sys\nprint('{\"findings\": []}')\nsys.exit(0)\n",
+            "x/hang.py": "import time\ntime.sleep(60)\n",
+        }
+        root = MemoryRoot({k.replace("x/", ".botvaerk/checks/"): v for k, v in files.items()})
+        from botvaerk_checks.parts import check_module
+        for name in files:
+            if name == "x/hang.py":
+                continue
+            with self.subTest(name):
+                out = run("check-module", {"path": ".botvaerk/checks/" + name[2:]}, root)
+                self.assertTrue(out, name)
+        from unittest import mock
+        with mock.patch.object(check_module, "TIMEOUT", 1):
+            out = run("check-module", {"path": ".botvaerk/checks/hang.py"}, root)
+        self.assertIn("did not finish", out[0])
+
+    def test_check_module_runs_without_token_in_empty_dir(self):
+        import os
+        src = ("import os\nfrom botvaerk_checks.api import Result, Status\n"
+               "class C:\n    id='project.env'; stage='any'; events=frozenset({'pr'}); requires=frozenset()\n"
+               "    def run(self, ctx):\n"
+               "        bad = os.environ.get('GH_TOKEN') or os.listdir('.')\n"
+               "        return Result(self.id, Status.FAIL if bad else Status.PASS, ('leak',) if bad else ())\n"
+               "CHECKS=[C()]\n")
+        root = MemoryRoot({".botvaerk/checks/env.py": src})
+        os.environ["GH_TOKEN"] = "secret"
+        try:
+            self.assertEqual(run("check-module", {"path": ".botvaerk/checks/env.py"}, root), [])
+        finally:
+            del os.environ["GH_TOKEN"]
+
+    def test_workflow_pin_flow_style_and_toolkit_ref(self):
+        files = {
+            "f.yml": f"jobs:\n  x: {{uses: {USES}@{SHA}}}\n",
+            "f_tag.yml": f"jobs:\n  x: {{name: n, uses: {USES}@v1}}\n",
+            "ref_block.yml": f"jobs:\n  x:\n    uses: {USES}@{SHA}\n    with:\n      toolkit_ref: main\n",
+            "ref_flow.yml": f"jobs:\n  x: {{uses: {USES}@{SHA}, with: {{toolkit_ref: main}}}}\n",
+            "ref_comment.yml": f"# toolkit_ref: no\njobs:\n  x:\n    uses: {USES}@{SHA}\n",
+        }
+        root = MemoryRoot({f".github/workflows/{k}": v for k, v in files.items()})
+        w = ".github/workflows/"
+        self.assertEqual(run("workflow-pin", {"path": w + "f.yml", "uses": USES}, root), [])
+        self.assertIn("40-character", run("workflow-pin", {"path": w + "f_tag.yml", "uses": USES}, root)[0])
+        for n in ("ref_block.yml", "ref_flow.yml"):
+            self.assertIn("toolkit_ref", run("workflow-pin", {"path": w + n, "uses": USES}, root)[0])
+        self.assertEqual(run("workflow-pin", {"path": w + "ref_comment.yml", "uses": USES}, root), [])
+
+    def test_workflow_pin_ignores_commented_uses(self):
+        root = MemoryRoot({"w.yml": f"# uses: {USES}@{SHA}\n"})
+        self.assertIn("no 'uses", run("workflow-pin", {"path": "w.yml", "uses": USES}, root)[0])
+
     def test_workflow_pin(self):
         w = ".github/workflows/"
         self.assertEqual(run("workflow-pin", {"path": w + "a.yml", "uses": USES}), [])
@@ -94,6 +151,28 @@ class PartsTest(unittest.TestCase):
 
 
 class FsRootTest(unittest.TestCase):
+    def test_symlinked_profile_and_config_outside_root_are_refused(self):
+        import os, tempfile
+        from botvaerk_checks.config import ConfigError
+        for name in ("profile.md", "config.json"):
+            with self.subTest(name), tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as out:
+                os.makedirs(os.path.join(d, ".botvaerk"))
+                with open(os.path.join(out, name), "w") as f:
+                    f.write("{}" if name.endswith("json") else "## A\nx\n")
+                os.symlink(os.path.join(out, name), os.path.join(d, ".botvaerk", name))
+                with self.assertRaisesRegex(ConfigError, "resolves outside"):
+                    FsRoot(d)
+
+    def test_symlinked_directory_outside_root_is_refused(self):
+        import os, tempfile
+        from botvaerk_checks.config import ConfigError
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as out:
+            with open(os.path.join(out, "config.json"), "w") as f:
+                f.write("{}")
+            os.symlink(out, os.path.join(d, ".botvaerk"))
+            with self.assertRaisesRegex(ConfigError, "resolves outside"):
+                FsRoot(d)
+
     def test_read_stays_inside_root(self):
         import os, tempfile
         with tempfile.TemporaryDirectory() as d:

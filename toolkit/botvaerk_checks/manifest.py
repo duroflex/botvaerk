@@ -3,9 +3,13 @@ import json
 import os
 import re
 
+from . import strict_json
+
 STAGES = ("new", "ready", "build", "validate", "deliver", "operate")
 SUPPORTED_MAJOR = 1
 SCHEMA_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "schema", "manifest.v1.json")
+# Coverage switches that are not part kinds, e.g. "inventory:coverage" (doctor, step coverage).
+EXTRA_NOT_USED_KINDS = {"inventory"}
 NOT_USED_KEY = re.compile(r"^[a-z][a-z-]*:.+$")
 
 
@@ -52,7 +56,7 @@ def _check(value, schema, root, where, errors):
 
 
 def _schema_version(data):
-    m = re.fullmatch(r"botvaerk-manifest/(\d+)", str(data.get("schema", ""))) if isinstance(data, dict) else None
+    m = re.fullmatch(r"botvaerk-manifest/([1-9]\d*)", str(data.get("schema", ""))) if isinstance(data, dict) else None
     if not m:
         raise ManifestError('manifest must be an object with "schema": "botvaerk-manifest/1"')
     major = int(m.group(1))
@@ -62,6 +66,29 @@ def _schema_version(data):
             "this project needs a newer toolkit; update the toolkit ref of the caller workflow")
     if major < SUPPORTED_MAJOR:
         raise ManifestError(f"manifest schema major {major} is older than {SUPPORTED_MAJOR}; run 'doctor --migrate'")
+
+
+def _not_used_errors(data):
+    from . import parts as parts_pkg  # late: the registry imports part modules
+    kinds = parts_pkg.registry()
+    declared = set()
+    for p in data.get("parts") or []:
+        mod = kinds.get(p.get("kind")) if isinstance(p, dict) else None
+        ident = next((str(p[f]) for f in (mod.FIELDS if mod else ()) if f in p), None)
+        if ident is not None:
+            declared.add(f"{p['kind']}:{ident}")
+    errors = []
+    for key in data.get("not_used") or {}:
+        if not NOT_USED_KEY.match(key):
+            errors.append(f"manifest.not_used: key '{key}' must look like '<kind>:<name>'")
+            continue
+        prefix = key.split(":", 1)[0]
+        if prefix not in kinds and prefix not in EXTRA_NOT_USED_KINDS:
+            errors.append(f"manifest.not_used: key '{key}' has unknown kind '{prefix}'; known: "
+                          f"{', '.join(sorted(set(kinds) | EXTRA_NOT_USED_KINDS))}")
+        if key in declared:
+            errors.append(f"manifest.not_used: '{key}' is also declared in parts; remove one of them")
+    return errors
 
 
 def validate(data):
@@ -74,9 +101,7 @@ def validate(data):
     for stage, spec in (data.get("stages") or {}).items():
         if isinstance(spec, dict) and spec.get("used") is False and not str(spec.get("reason", "")).strip():
             errors.append(f"manifest.stages.{stage}: 'used' is false, so a 'reason' is required")
-    for key in data.get("not_used") or {}:
-        if not NOT_USED_KEY.match(key):
-            errors.append(f"manifest.not_used: key '{key}' must look like '<kind>:<name>'")
+    errors += _not_used_errors(data)
     if errors:
         raise ManifestError("; ".join(errors))
     return data
@@ -84,7 +109,21 @@ def validate(data):
 
 def loads(text):
     try:
-        data = json.loads(text)
-    except json.JSONDecodeError as e:
+        data = strict_json.loads(text)
+    except ValueError as e:
         raise ManifestError(f"manifest is not valid JSON: {e}") from e
     return validate(data)
+
+
+def read_text(path, root=None):
+    """Read a manifest file; with root, refuse a path that resolves outside it (symlinks followed)."""
+    if root is not None:
+        real, base = os.path.realpath(path), os.path.realpath(root)
+        if real != base and not real.startswith(base + os.sep):
+            raise ManifestError(f"manifest '{path}' resolves outside the project root ({real}); remove the symlink")
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def load(path, root=None):
+    return loads(read_text(path, root))

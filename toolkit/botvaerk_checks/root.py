@@ -54,8 +54,8 @@ class FsRoot(Root):
     def __init__(self, directory, repo=None, gh=_gh):
         self.dir = os.path.realpath(directory)
         self.repo, self._gh = repo, gh
-        self.profile = Profile.load(os.path.join(self.dir, ".botvaerk", "profile.md"))
-        self.config = Config.load(os.path.join(self.dir, ".botvaerk", "config.json"))
+        self.profile = Profile.load(os.path.join(self.dir, ".botvaerk", "profile.md"), root=self.dir)
+        self.config = Config.load(os.path.join(self.dir, ".botvaerk", "config.json"), root=self.dir)
 
     def _path(self, path):
         full = os.path.realpath(os.path.join(self.dir, path))

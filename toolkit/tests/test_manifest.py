@@ -47,6 +47,22 @@ class ManifestTest(unittest.TestCase):
         with self.assertRaisesRegex(mf.ManifestError, "not valid JSON"):
             mf.loads("{")
 
+    def test_duplicate_keys_rejected(self):
+        with self.assertRaisesRegex(mf.ManifestError, "duplicate key 'owner'"):
+            mf.loads(doc().replace('"owner": "dad"', '"owner": "dad", "owner": "mum"'))
+
+    def test_not_used_kind_and_declared_overlap(self):
+        with self.assertRaisesRegex(mf.ManifestError, "unknown kind 'skil'"):
+            mf.loads(doc(not_used={"skil:x": "why"}))
+        mf.loads(doc(not_used={"inventory:coverage": "why"}))
+        with self.assertRaisesRegex(mf.ManifestError, "also declared in parts"):
+            mf.loads(doc(parts=[{"kind": "skill", "name": "x", "path": "p"}], not_used={"skill:x": "why"}))
+
+    def test_schema_leading_zero_rejected(self):
+        for bad in ("botvaerk-manifest/01", "botvaerk-manifest/0"):
+            with self.assertRaises(mf.ManifestError):
+                mf.loads(doc(schema=bad))
+
     def test_part_needs_kind(self):
         with self.assertRaisesRegex(mf.ManifestError, "kind"):
             mf.loads(doc(parts=[{"path": "x"}]))

@@ -3,6 +3,7 @@ from . import Skip
 
 KIND = "required-status-check"
 FIELDS = ("name",)
+NEEDS_TOKEN = True  # reads the repo API; doctor can run it in a separate step that never executes project code
 
 
 def validate(part, root):

@@ -29,7 +29,9 @@ Only the owner can waive, in two ways. A WAIVED result always shows the reason.
 
     python3 -m botvaerk_checks doctor [--root DIR] [--manifest PATH] [--repo OWNER/NAME] [--format md|json]
 
-Exit 0 = all pass (SKIPs are listed with their reason), 1 = a FAIL, 2 = usage, config or manifest error. `--repo` lets doctor read the default branch's required status checks (read-only `gh api`); without it, or without access, that part reports SKIP with the reason. In CI, call the reusable workflow `.github/workflows/toolkit-doctor.yml`.
+Exit 0 = all pass (SKIPs are listed with their reason), 1 = a FAIL, 2 = usage, config or manifest error. `--repo` lets doctor read the default branch's required status checks (read-only `gh api`); without it, or without access, that part reports SKIP with the reason. `--skip-status-checks` skips parts that need the token (SKIP, with the reason); `--only-status-checks` runs only those and executes no project code. The reusable workflow `.github/workflows/toolkit-doctor.yml` uses both: project code runs in the first step with no token, the token goes only to the second. The toolkit version is always the commit the workflow is called at (`job.workflow_sha`); there is no input to override it, and `workflow-pin` fails a caller that passes `toolkit_ref`.
+
+Project check modules run in a separate interpreter (empty directory, minimal environment without `GH_TOKEN`, 30 s limit). A module that calls `exit()`, `sys.exit()` or `os._exit()` while loading or running, hangs, or prints no valid result is a FAIL. `run` also turns `SystemExit` and `os._exit()` in check code into a FAIL or an import error (exit 2). Files and folders under `.botvaerk/` (config, profile, manifest, `checks/`) that resolve outside the project root, symlinks included, are refused. Duplicate JSON keys in the manifest or config are errors.
 
 ### Declare parts: `.botvaerk/manifest.json`
 
@@ -58,15 +60,15 @@ All six stages (`new ready build validate deliver operate`) must be declared; `u
 | `profile-section` | title | the heading exists in `.botvaerk/profile.md` and has text |
 | `skill` | name, path | `path` is a SKILL.md whose front matter `name` equals `name` |
 | `check-module` | path | a module in `.botvaerk/checks/` loads, every id starts with `project.`, each check returns a Result on an empty context |
-| `workflow-pin` | path, uses | the workflow has `uses: <uses>@<40-hex sha>`; all workflow-pin parts pin the same SHA |
+| `workflow-pin` | path, uses | the workflow has `uses: <uses>@<40-hex sha>` (block or flow style) and no `toolkit_ref`; all workflow-pin parts pin the same SHA |
 | `test-job` | workflow, job, level | the workflow defines that job id |
 | `required-status-check` | name | the default branch requires that status check |
 
-`not_used` maps `"<kind>:<name>"` to a reason for a default part the project deliberately omits. Doctor accepts it and lists it in the report. A step in `data/inventory.json` (when that file exists) needs a registered check, or an owner waiver in `config.json`, only for stages the manifest marks as used (and stage `any`).
+`not_used` maps `"<kind>:<name>"` to a reason for a default part the project deliberately omits. Doctor accepts it and lists it in the report. Keys need a known part kind (or `inventory`) and must not also be declared in `parts`. A step in `data/inventory.json` needs a registered check, or an owner waiver in `config.json`, only for stages the manifest marks as used (and stage `any`). If `inventory.json` is missing from the toolkit, doctor FAILs ("inventory.json missing from the toolkit"), unless `not_used` has `"inventory:coverage"` with a non-empty reason; then it reports SKIP and shows that reason. Report ids are unique (a repeated part gets `#2`, ...).
 
 ### Add a part kind
 
-Add `botvaerk_checks/parts/<kind>.py` with `KIND = "my-kind"`, `FIELDS = ("field", ...)` (required text fields) and `validate(part, root) -> list[str]` (one plain sentence per finding, saying how to fix; empty = pass). Optional: `validate_group(parts, root)` for rules across all parts of the kind, and raise `parts.Skip("reason")` when the facet cannot be read. `root` offers `read`, `exists`, `profile`, `config`, `project_check_dir`, `required_status_checks()`. The registry finds the file; no existing code changes. Add a test with a PASS and a FAIL case.
+Add `botvaerk_checks/parts/<kind>.py` with `KIND = "my-kind"`, `FIELDS = ("field", ...)` (required text fields) and `validate(part, root) -> list[str]` (one plain sentence per finding, saying how to fix; empty = pass). Optional: `validate_group(parts, root)` for rules across all parts of the kind, raise `parts.Skip("reason")` when the facet cannot be read, and set `NEEDS_TOKEN = True` if the validator reads a remote API (it then runs only in the token step, never beside project code). `root` offers `read`, `exists`, `profile`, `config`, `project_check_dir`, `required_status_checks()`. The registry finds the file; no existing code changes. Add a test with a PASS and a FAIL case.
 
 ### Versioning
 

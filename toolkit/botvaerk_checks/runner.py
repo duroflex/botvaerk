@@ -1,5 +1,6 @@
 """Discover checks, filter, apply waivers, run, report. CLI entry: main()."""
 import argparse
+import contextlib
 import dataclasses
 import importlib
 import importlib.util
@@ -20,7 +21,29 @@ class RunnerError(Exception):
     pass
 
 
-def _modules(project_dir):
+class HardExit(SystemExit):
+    """Project code called os._exit(); turned into a failure instead of ending the run with its code."""
+
+
+@contextlib.contextmanager
+def _no_hard_exit():
+    real = os._exit
+
+    def refuse(code=0):
+        raise HardExit(f"os._exit({code}) called by check code")
+    os._exit = refuse
+    try:
+        yield
+    finally:
+        os._exit = real
+
+
+def _inside(path, root):
+    real, base = os.path.realpath(path), os.path.realpath(root)
+    return real == base or real.startswith(base + os.sep)
+
+
+def _modules(project_dir, root=None):
     for m in pkgutil.iter_modules(checks_pkg.__path__):
         name = f"{checks_pkg.__name__}.{m.name}"
         try:
@@ -29,27 +52,41 @@ def _modules(project_dir):
             raise RunnerError(f"cannot import builtin check '{name}': {type(e).__name__}: {e}") from e
         yield mod, False
     if project_dir and os.path.isdir(project_dir):
+        if root and not _inside(project_dir, root):
+            raise RunnerError(f"project check folder '{project_dir}' resolves outside the project root; remove the symlink")
         for name in sorted(os.listdir(project_dir)):
             if not name.endswith(".py") or name.startswith("_"):
                 continue
+            if root and not _inside(os.path.join(project_dir, name), root):
+                raise RunnerError(f"project check '{name}' resolves outside the project root; remove the symlink")
             spec = importlib.util.spec_from_file_location(f"botvaerk_project_{name[:-3]}", os.path.join(project_dir, name))
             try:
                 mod = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(mod)
-            except Exception as e:
+                with _no_hard_exit():
+                    spec.loader.exec_module(mod)
+            except KeyboardInterrupt:
+                raise
+            except BaseException as e:  # SystemExit at import must not end the run with its exit code
                 raise RunnerError(f"cannot import project check '{name}': {type(e).__name__}: {e}") from e
             yield mod, True
 
 
-def discover(project_dir=".botvaerk/checks"):
+def discover(project_dir=".botvaerk/checks", root=None):
     found = {}
-    for mod, is_project in _modules(project_dir):
-        for c in getattr(mod, "CHECKS", []):
-            if is_project and not c.id.startswith("project."):
-                raise RunnerError(f"project check id '{c.id}' must start with 'project.'")
-            if c.id in found:
-                raise RunnerError(f"duplicate check id '{c.id}'")
-            found[c.id] = c
+    for mod, is_project in _modules(project_dir, root):
+        try:
+            with _no_hard_exit():
+                items = [(c, c.id) for c in getattr(mod, "CHECKS", [])]
+        except KeyboardInterrupt:
+            raise
+        except BaseException as e:
+            raise RunnerError(f"cannot read CHECKS of '{mod.__name__}': {type(e).__name__}: {e}") from e
+        for c, cid in items:
+            if is_project and not cid.startswith("project."):
+                raise RunnerError(f"project check id '{cid}' must start with 'project.'")
+            if cid in found:
+                raise RunnerError(f"duplicate check id '{cid}'")
+            found[cid] = c
     return [found[k] for k in sorted(found)]
 
 
@@ -58,12 +95,15 @@ def run_check(check, ctx):
     if reason:
         return Result(check.id, Status.WAIVED, (), f"waived: {reason}")
     try:
-        r = check.run(ctx)
+        with _no_hard_exit():
+            r = check.run(ctx)
         if not isinstance(r, Result):
             raise TypeError(f"returned {type(r).__name__}, not Result")
         if r.status is Status.SKIP and not any(f.strip() for f in r.findings):
             r = Result(r.check_id, Status.FAIL, ("check skipped without a reason",), r.evidence)
-    except Exception as e:  # a crashing check must fail the run, never pass it
+    except KeyboardInterrupt:
+        raise
+    except BaseException as e:  # a crashing or exiting check (SystemExit included) must fail the run, never pass it
         r = Result(check.id, Status.FAIL, (f"check crashed: {type(e).__name__}: {e}",))
     if notes:
         r = dataclasses.replace(r, evidence="; ".join(filter(None, [r.evidence, *notes])))
@@ -96,7 +136,7 @@ def main(argv=None):
     e.add_argument("id")
     a = p.parse_args(argv)
     try:
-        all_checks = discover(a.project_checks)
+        all_checks = discover(a.project_checks, root=os.path.dirname(os.path.dirname(os.path.abspath(a.project_checks))))
         if a.cmd == "list":
             for c in all_checks:
                 print(f"{c.id}\t{c.stage}\t{','.join(sorted(c.events))}")

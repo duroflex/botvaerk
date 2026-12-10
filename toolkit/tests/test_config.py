@@ -31,6 +31,14 @@ class ConfigTest(unittest.TestCase):
             c = Config.load(path)
         self.assertEqual((c.owner, c.params("a.b"), c.waiver("a.c"), c.waiver("z.c")), ("dad", {"n": 3}, "why", None))
 
+    def test_duplicate_keys_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "config.json")
+            with open(path, "w") as f:
+                f.write('{"owner": "a", "owner": "b"}')
+            with self.assertRaisesRegex(ConfigError, "duplicate key 'owner'"):
+                Config.load(path)
+
     def test_unknown_key_fails(self):
         with self.assertRaises(ConfigError) as cm:
             Config({"ownr": "x"})

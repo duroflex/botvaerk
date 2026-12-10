@@ -1,5 +1,6 @@
 """doctor: check a project against its own manifest. No fixed list of project parts lives here."""
 import argparse
+import dataclasses
 import json
 import os
 import sys
@@ -14,6 +15,10 @@ from .root import CHECK_DIR, FsRoot
 INVENTORY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "inventory.json")
 
 
+INVENTORY_KEY = "inventory:coverage"
+TOKEN_NOTE = "checked in the separate status-check run, which has the token and executes no project code"
+
+
 def _result(rid, findings=(), evidence="", skip=False):
     status = Status.SKIP if skip else (Status.FAIL if findings else Status.PASS)
     return Result(rid, status, tuple(findings), evidence)
@@ -25,7 +30,7 @@ def check_stages(m):
     return _result("doctor.stages", findings, ", ".join(f"{s}={'used' if v['used'] else 'not used'}" for s, v in m["stages"].items()))
 
 
-def check_part(part, kinds, root):
+def check_part(part, kinds, root, mode="all"):
     kind = part["kind"]
     mod = kinds.get(kind)
     ident = next((str(part[f]) for f in (mod.FIELDS if mod else ()) if f in part), "?")
@@ -39,6 +44,8 @@ def check_part(part, kinds, root):
         return _result(rid, [f"Part of kind '{kind}' needs text fields {', '.join(mod.FIELDS)}"
                              + (f"; missing or empty: {', '.join(bad)}" if bad else "")
                              + (f"; unknown: {', '.join(extra)}" if extra else "") + "."])
+    if mode == "skip-token" and getattr(mod, "NEEDS_TOKEN", False):
+        return _result(rid, [TOKEN_NOTE], ident, skip=True)
     try:
         return _result(rid, mod.validate(part, root), ident)
     except parts_pkg.Skip as s:
@@ -60,7 +67,11 @@ def check_not_used(m):
 
 def check_inventory(m, root, known_ids, path):
     if not os.path.isfile(path):
-        return _result("doctor.inventory", ["inventory.json not found in this toolkit, so step coverage was not checked"], skip=True)
+        why = str((m.get("not_used") or {}).get(INVENTORY_KEY, "")).strip()
+        if why:
+            return _result("doctor.inventory", [f"step coverage not checked, declared not_used '{INVENTORY_KEY}': {why}"], skip=True)
+        return _result("doctor.inventory", ["inventory.json missing from the toolkit, so step coverage cannot be checked; "
+                                            f"use a complete toolkit, or declare not_used '{INVENTORY_KEY}' with a reason"])
     with open(path, encoding="utf-8") as f:
         steps = json.load(f)["steps"]
     used = {s for s, v in m["stages"].items() if v["used"]}
@@ -76,18 +87,33 @@ def check_inventory(m, root, known_ids, path):
     return _result("doctor.inventory", findings, f"{len(steps)} steps, stages in use: {', '.join(sorted(used))}")
 
 
-def diagnose(root, manifest_text, known_ids=(), inventory=INVENTORY):
-    """Return the list of Results. Raises ManifestError for an unreadable or invalid manifest."""
+def _unique(results):
+    """Report ids must be unique; a repeat gets '#2', '#3', ... appended."""
+    seen, out = {}, []
+    for r in results:
+        seen[r.check_id] = seen.get(r.check_id, 0) + 1
+        out.append(r if seen[r.check_id] == 1 else dataclasses.replace(r, check_id=f"{r.check_id}#{seen[r.check_id]}"))
+    return out
+
+
+def diagnose(root, manifest_text, known_ids=(), inventory=INVENTORY, mode="all"):
+    """Return the list of Results. Raises ManifestError for an unreadable or invalid manifest.
+    mode: "all"; "skip-token" (parts needing the token report SKIP, nothing reads the repo API);
+    "token-only" (only those parts run, so no project code is executed)."""
     m = mf.loads(manifest_text)
     kinds = parts_pkg.registry()
+    if mode == "token-only":
+        kinds = {k: v for k, v in kinds.items() if getattr(v, "NEEDS_TOKEN", False)}
+        m = {**m, "parts": [p for p in m["parts"] if p["kind"] in kinds]}
+        return _unique([check_part(p, kinds, root) for p in m["parts"]] + check_groups(m["parts"], kinds, root))
     results = [_result("doctor.config", (), f"owner {root.config.owner or '(none)'}"), check_stages(m)]
     if root.config.owner and root.config.owner != m["owner"]:
         results[0] = _result("doctor.config", [f"Owner '{m['owner']}' in the manifest differs from '{root.config.owner}' in config.json; make them equal."])
-    results += [check_part(p, kinds, root) for p in m["parts"]]
+    results += [check_part(p, kinds, root, mode) for p in m["parts"]]
     results += check_groups(m["parts"], kinds, root)
     results += check_not_used(m)
     results.append(check_inventory(m, root, set(known_ids), inventory))
-    return results
+    return _unique(results)
 
 
 def main(argv):
@@ -97,6 +123,9 @@ def main(argv):
     p.add_argument("--repo")
     p.add_argument("--format", choices=["md", "json"], default="md")
     p.add_argument("--migrate", action="store_true")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--skip-status-checks", action="store_true", help="skip parts that need a token (run this where project code executes, without a token)")
+    g.add_argument("--only-status-checks", action="store_true", help="run only parts that need a token; executes no project code")
     try:
         a = p.parse_args(argv)
     except SystemExit as e:
@@ -106,11 +135,11 @@ def main(argv):
         return 2
     path = a.manifest or os.path.join(a.root, ".botvaerk", "manifest.json")
     try:
-        with open(path, encoding="utf-8") as f:
-            text = f.read()
         root = FsRoot(a.root, repo=a.repo)
-        known = [c.id for c in runner.discover(os.path.join(a.root, CHECK_DIR))]
-        results = diagnose(root, text, known)
+        text = mf.read_text(path, None if a.manifest else a.root)
+        mode = "token-only" if a.only_status_checks else "skip-token" if a.skip_status_checks else "all"
+        known = [] if mode == "token-only" else [c.id for c in runner.discover(os.path.join(a.root, CHECK_DIR), root=a.root)]
+        results = diagnose(root, text, known, mode=mode)
     except (mf.ManifestError, ConfigError, runner.RunnerError, OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

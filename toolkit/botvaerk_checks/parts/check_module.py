@@ -1,11 +1,40 @@
-"""A project check module: loads, ids start with 'project.', every check honours the contract."""
-import types
-
-from ..api import Result, Status
-from ..context.fixture import FixtureContext
+"""A project check module: loads, ids start with 'project.', every check honours the contract.
+The module runs in a separate interpreter (no token, empty directory, 30 s limit) so it cannot end doctor early."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
 
 KIND = "check-module"
 FIELDS = ("path",)
+TIMEOUT = 30
+TOOLKIT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_BOOT = ("import sys; sys.path.insert(0, sys.argv[1]); "
+         "from botvaerk_checks.parts import _check_module_child as c; c.main()")
+
+
+def _env():
+    return {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "LANG", "LC_ALL") if k in os.environ}
+
+
+def contract_test(path, source):
+    """Return findings from running the module in a subprocess; any abnormal end is a finding."""
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            p = subprocess.run([sys.executable, "-I", "-c", _BOOT, TOOLKIT_DIR], input=json.dumps({"path": path, "source": source}),
+                               capture_output=True, text=True, cwd=tmp, env=_env(), timeout=TIMEOUT)
+        except subprocess.TimeoutExpired:
+            return [f"Check module '{path}' did not finish within {TIMEOUT} seconds; make it fast and free of waiting."]
+    lines = p.stdout.strip().splitlines()
+    try:
+        findings = json.loads(lines[-1])["findings"]
+        if p.returncode != 0 or not isinstance(findings, list):
+            raise ValueError
+        return [str(f) for f in findings]
+    except (IndexError, ValueError, KeyError, TypeError):
+        return [f"Check module '{path}' ended the test process without a valid result (exit code {p.returncode}); "
+                "it must not call exit(), sys.exit() or os._exit() while loading or running."]
 
 
 def validate(part, root):
@@ -15,27 +44,4 @@ def validate(part, root):
     source = root.read(path)
     if source is None:
         return [f"Check module '{path}' does not exist; create it or remove the part."]
-    mod = types.ModuleType("botvaerk_project_doctor")
-    try:
-        exec(compile(source, path, "exec"), mod.__dict__)
-    except Exception as e:
-        return [f"Check module '{path}' cannot be loaded ({type(e).__name__}: {e}); fix the module."]
-    found = list(getattr(mod, "CHECKS", []))
-    if not found:
-        return [f"Check module '{path}' exposes no CHECKS list; add CHECKS = [YourCheck()]."]
-    findings = []
-    for c in found:
-        cid = getattr(c, "id", "?")
-        if not str(cid).startswith("project."):
-            findings.append(f"Check id '{cid}' in '{path}' must start with 'project.'; rename it.")
-            continue
-        try:
-            r = c.run(FixtureContext())
-        except Exception as e:
-            findings.append(f"Check '{cid}' raised {type(e).__name__} on an empty context; it must return a Result instead.")
-            continue
-        if not isinstance(r, Result) or r.check_id != cid or not isinstance(r.status, Status):
-            findings.append(f"Check '{cid}' must return a Result with its own id and a Status.")
-        elif r.status is Status.SKIP and not any(f.strip() for f in r.findings):
-            findings.append(f"Check '{cid}' returned SKIP without a reason; add one finding saying why.")
-    return findings
+    return contract_test(path, source)
