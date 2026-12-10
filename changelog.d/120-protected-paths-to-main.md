@@ -1,0 +1,2 @@
+- Protected-path PRs go straight to `main` (owner reviews, the merge bot still refuses them): `build.base-allowed` rules take `base_paths` (e.g. `claude/*` may target `main` only when the PR changes a protected path, else FAIL "target a batch/* branch"), and new check `build.protected-path-pure` WARNs when such a PR also changes unrelated files. New non-blocking result status `WARN`.
+  Why the toolkit must change: the base rule is deterministic check logic, so it must be one shared, unit-tested check, not per-project workflow code that a project could drift on.

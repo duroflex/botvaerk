@@ -2,7 +2,10 @@
 
 Param `allowed_bases`: ordered list of {"head": glob, "bases": [globs], "author": optional login}. The
 first rule whose head glob matches (and whose author, if given, is the PR author) decides: the base must
-match one of its bases. No matching rule = FAIL. Without the param every head may target only the default
+match one of its bases. No matching rule = FAIL.
+A rule may add `base_paths`: {base glob: [path globs]}. When the PR base matches such a base glob, the PR must
+change at least one file matching one of its path globs, else FAIL ("target a batch/* branch" hint comes from
+the rule's `else_hint`, optional). This is how `claude/*` -> `main` is allowed only for protected-path PRs. Without the param every head may target only the default
 branch (legacy param `default_branch`, default "main"). Hard rule, not configurable: a `claude/*` head is
 never allowed onto a `claude/*` base (no stacked PRs). Config is read from the trusted root only. A leading `origin/` on the base
 (local context) is stripped.
@@ -29,6 +32,20 @@ def _stacked(check_id, head, base):
     return None
 
 
+def _paths_ok(bp):
+    return isinstance(bp, dict) and all(
+        isinstance(k, str) and isinstance(v, list) and v and all(isinstance(g, str) for g in v)
+        for k, v in bp.items())
+
+
+def _needs_paths(rule, base):
+    """Path globs the PR must touch for this base, or None."""
+    for bglob, paths in (rule.get("base_paths") or {}).items():
+        if fnmatchcase(base, bglob):
+            return paths
+    return None
+
+
 def evaluate(check_id, ctx, params, default_branch):
     if not ctx.pr:
         return Result(check_id, Status.SKIP, ("no pull request in context",))
@@ -49,6 +66,7 @@ def evaluate(check_id, ctx, params, default_branch):
     if not isinstance(rules, list) or not all(
             isinstance(r, dict) and isinstance(r.get("head"), str)
             and isinstance(r.get("bases"), list) and all(isinstance(b, str) for b in r["bases"])
+            and _paths_ok(r.get("base_paths", {})) and isinstance(r.get("else_hint", ""), str)
             and isinstance(r.get("author", ""), str) for r in rules):
         return Result(check_id, Status.FAIL,
                       ('allowed_bases is malformed: expected a list of {"head": glob, "bases": [globs], '
@@ -62,6 +80,16 @@ def evaluate(check_id, ctx, params, default_branch):
             f" (author {rule['author']})" if rule.get("author") else "")
         evidence = f"head {head}, base {base}, rule {desc}"
         if any(fnmatchcase(base, b) for b in rule["bases"]):
+            need = _needs_paths(rule, base)
+            if need is not None:
+                files = [f for f in ctx.changed_files or [] if any(fnmatchcase(f, g) for g in need)]
+                if not files:
+                    hint = rule.get("else_hint") or "target a batch/* branch"
+                    return Result(check_id, Status.FAIL,
+                                  (f"'{head}' may target '{base}' only when the PR changes a protected path "
+                                   f"({', '.join(need)}); this one does not: {hint}",),
+                                  evidence + f", changed protected files 0")
+                evidence += f", changed protected files {len(files)}"
             return Result(check_id, Status.PASS, evidence=evidence)
         return Result(check_id, Status.FAIL,
                       (f"'{head}' may not target '{base}': allowed bases for this head are "
@@ -83,7 +111,7 @@ class BaseAllowed:
     id = "build.base-allowed"
     stage = "build"
     events = frozenset({"pr", "local"})
-    requires = frozenset({"pr"})
+    requires = frozenset({"pr", "changed_files"})
 
     def run(self, ctx):
         return run_as(self.id, ctx)
