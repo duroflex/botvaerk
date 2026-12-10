@@ -72,6 +72,7 @@ class GitHubContext:
             "user": (r.get("user") or {}).get("login", ""),
             "additions": r.get("additions", 0), "deletions": r.get("deletions", 0),
             "labels": [x["name"] for x in r.get("labels", [])],
+            "draft": bool(r.get("draft", False)), "mergeable": r.get("mergeable"),
         }
 
     @functools.cached_property

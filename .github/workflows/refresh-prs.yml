@@ -6,6 +6,9 @@ name: refresh prs
 on:
   push:
     branches: [main, "batch/**", "rc/**"]
+  workflow_run:  # a check finished on a PR head: a PR that went red by itself goes back to draft
+    workflows: ["repo checks", "changelog fragments"]
+    types: [completed]
   workflow_dispatch:
 
 permissions: {}

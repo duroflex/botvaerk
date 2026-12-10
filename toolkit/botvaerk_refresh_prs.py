@@ -10,6 +10,9 @@ Environment: GITHUB_TOKEN, GITHUB_REPOSITORY (owner/name).
 Options (or env INPUT_BRANCH, INPUT_DISPATCH_WORKFLOWS, INPUT_MAX_PRS):
   --branch              the branch that moved (default $INPUT_BRANCH, then $GITHUB_REF_NAME)
   --dispatch-workflows  comma or newline separated workflow file names (need `on: workflow_dispatch`) run on every updated PR branch
+  --mode                refresh (default; push to the base) or guard (a check finished on a PR head; reads --event-path)
+  --qa-gates            optional comma list of gate destinations that count as QA, e.g. validate→deliver; empty = QA gate not required
+  --event-path          default $GITHUB_EVENT_PATH (guard mode)
   --max-prs             cap per run, default 20 (lowest PR numbers first, the rest is reported as skipped)
   --dry-run             print the decisions as JSON, send no writes (GETs only)
 Per open PR whose base is the branch (same repo only, drafts and heads named `main` skipped; main-to-batch syncs stay with sync-batches):
@@ -18,20 +21,29 @@ Per open PR whose base is the branch (same repo only, drafts and heads named `ma
   conflict, or a token may not write the base's workflow files -> conflict: label needs:base-merge + one comment; the
                               owning thread merges the base itself (a conflict never goes to a person)
   head moved meanwhile (expected_head_sha) -> raced: skipped, the next push of the base retries
+Ready means ready: a PR that conflicts is converted to draft with a reason comment (GraphQL convertPullRequestToDraft,
+works with GITHUB_TOKEN), and so is a non-draft PR on which a workflow run is red, that conflicts, or (with qa_gates) that
+has no QA PASS gate. A draft PR is never touched again; its owner merges the base, fixes it and marks it ready.
+Guard mode (--event-path of a workflow_run or check_suite event, or INPUT_MODE=guard) judges the PRs whose head is the
+event's head_sha, so a PR that goes red by itself is caught too.
 Output: one JSON object per PR: {"pr", "decision", "reasons": [...]}. Exit 1 only if an API call failed for some PR.
 """
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import urllib.parse
 
 import botvaerk_merge_bot as mb
+from botvaerk_checks.checks import build_ready_means_ready as rmr
 
 LABEL = "needs:base-merge"
 FOOTER = mb.FOOTER
 DEFAULT_MAX = 20
+RED = ("failure", "timed_out", "startup_failure")  # a cancelled run is a superseded one, not a red one
+BRANCH_ISSUE = re.compile(r"^claude/[a-z]+-(\d+)-")
 
 
 def q(value):
@@ -70,17 +82,26 @@ def wait_new_head(api, n, old_sha, sleep, tries=12):
     return None
 
 
+def to_draft(api, pr, reasons):
+    """Ready means ready: convert to draft first (the flip itself wakes the owner), then say why."""
+    n = pr["number"]
+    if not pr.get("node_id"):
+        raise RuntimeError(f"PR {n} has no node_id; cannot convert to draft")
+    api.request("POST", "/graphql", {"query": "mutation($id:ID!){convertPullRequestToDraft(input:{pullRequestId:$id})"
+                                              "{pullRequest{isDraft}}}", "variables": {"id": pr["node_id"]}})
+    body = ("This PR was converted to draft because it is not ready for review:\n"
+            + "\n".join(f"- {r}" for r in reasons)
+            + "\n\nOwner: merge the base branch into yours (a merge commit), fix the problem, wait for green, then mark "
+            f"it ready again and remove the label `{LABEL}` if present. Nobody else needs to act.{FOOTER}")
+    api.request("POST", f"/repos/{api.repo}/issues/{n}/comments", {"body": body})
+
+
 def mark_conflict(api, pr, base, reason):
     n = pr["number"]
-    if any(lb.get("name") == LABEL for lb in pr.get("labels") or []):
-        return  # already flagged: no second comment per push
     tip = (api.get(f"/repos/{api.repo}/branches/{q(base)}").get("commit") or {}).get("sha", "")[:12]
-    body = (f"`{mb.code(base)}` moved to {tip or 'a new commit'} and this PR could not be brought up to date "
-            f"automatically ({reason}). Owner: merge `{mb.code(base)}` into this branch yourself, fix the conflicts and "
-            f"push, then the label `{LABEL}` is removed on the next refresh.{FOOTER}")
-    # comment first: the label suppresses later comments, so a failed comment must not leave a label behind
-    api.request("POST", f"/repos/{api.repo}/issues/{n}/comments", {"body": body})
     api.request("POST", f"/repos/{api.repo}/issues/{n}/labels", {"labels": [LABEL]})
+    to_draft(api, pr, [f"`{mb.code(base)}` moved to {tip or 'a new commit'} and could not be merged into this branch "
+                       f"automatically ({reason})"])
 
 
 def clear_conflict(api, pr):
@@ -142,6 +163,60 @@ def refresh_one(api, pr, base, cfg):
     return ("error" if problems else "updated"), problems or [f"merged {base} into the PR, checks dispatched on {new[:12]}"]
 
 
+def red_runs(api, pr):
+    runs = api.paged(f"/repos/{api.repo}/actions/runs?head_sha={q(pr['head']['sha'])}", "workflow_runs")
+    scoped = mb.latest_runs(runs, api.repo, pr["number"], pr["head"].get("ref"), True)
+    return [f"workflow run {mb.code(r.get('name') or r.get('path') or r.get('id'))} is {mb.code(r.get('conclusion'))}"
+            for r in scoped if r.get("status") == "completed" and r.get("conclusion") in RED]
+
+
+def pr_comments(api, pr):
+    out = list(api.paged(f"/repos/{api.repo}/issues/{pr['number']}/comments"))
+    m = BRANCH_ISSUE.match(pr["head"].get("ref", ""))
+    if m:
+        try:
+            out += api.paged(f"/repos/{api.repo}/issues/{m.group(1)}/comments")
+        except mb.ApiError:
+            pass
+    return out
+
+
+def guard_one(api, pr, cfg):
+    ok, why = eligible(pr, api.repo)
+    if not ok:
+        return "skip", [why]
+    full = api.get(f"/repos/{api.repo}/pulls/{pr['number']}")
+    mergeable = full.get("mergeable")
+    for _ in range(3):
+        if mergeable is not None:
+            break
+        cfg.get("sleep", time.sleep)(2)
+        mergeable = api.get(f"/repos/{api.repo}/pulls/{pr['number']}").get("mergeable")
+    problems = red_runs(api, pr)
+    problems += rmr.problems(False, mergeable, pr_comments(api, pr) if cfg["qa_gates"] else [], cfg["qa_gates"])
+    if not problems:
+        return "ok", []
+    if not api.dry_run:
+        to_draft(api, pr, problems)
+    return "drafted", problems
+
+
+def guard(api, event, cfg):
+    sha = ((event.get("workflow_run") or event.get("check_suite") or {}).get("head_sha")) or ""
+    if not sha:
+        return [{"pr": None, "decision": "skip", "reasons": ["event carries no head_sha"]}]
+    results = []
+    for pr in api.paged(f"/repos/{api.repo}/pulls?state=open"):
+        if (pr.get("head") or {}).get("sha") != sha:
+            continue
+        try:
+            decision, reasons = guard_one(api, pr, cfg)
+        except Exception as e:
+            decision, reasons = "error", [f"{type(e).__name__}: {e}"]
+        results.append({"pr": pr["number"], "decision": decision, "reasons": reasons})
+    return results or [{"pr": None, "decision": "skip", "reasons": ["no open PR has this head"]}]
+
+
 def run(api, branch, cfg):
     prs = api.paged(f"/repos/{api.repo}/pulls?state=open&base={q(branch)}")
     prs.sort(key=lambda p: p["number"])
@@ -170,10 +245,13 @@ def main(argv=None):
     ap.add_argument("--branch", default=env("INPUT_BRANCH") or env("GITHUB_REF_NAME", ""))
     ap.add_argument("--dispatch-workflows", default=env("INPUT_DISPATCH_WORKFLOWS", ""))
     ap.add_argument("--max-prs", default=env("INPUT_MAX_PRS") or str(DEFAULT_MAX))
+    ap.add_argument("--mode", default=env("INPUT_MODE") or "refresh", choices=("refresh", "guard"))
+    ap.add_argument("--qa-gates", default=env("INPUT_QA_GATES", ""))
+    ap.add_argument("--event-path", default=env("GITHUB_EVENT_PATH", ""))
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
     token, repo = env("GITHUB_TOKEN"), env("GITHUB_REPOSITORY")
-    if not token or not repo or not a.branch:
+    if not token or not repo or not (a.branch or a.mode == "guard"):
         print("GITHUB_TOKEN, GITHUB_REPOSITORY and a branch are required", file=sys.stderr)
         return 2
     try:
@@ -183,9 +261,15 @@ def main(argv=None):
     except ValueError:
         print("error: max_prs must be a positive integer", file=sys.stderr)
         return 2
-    cfg = {"dispatch_workflows": mb.split_list(a.dispatch_workflows), "max_prs": max_prs}
+    cfg = {"dispatch_workflows": mb.split_list(a.dispatch_workflows), "max_prs": max_prs,
+           "qa_gates": mb.split_list(a.qa_gates)}
     try:
-        results = run(mb.Api(token, repo, a.dry_run), a.branch, cfg)
+        api = mb.Api(token, repo, a.dry_run)
+        if a.mode == "guard":
+            with open(a.event_path, encoding="utf-8") as f:
+                results = guard(api, json.load(f), cfg)
+        else:
+            results = run(api, a.branch, cfg)
     except Exception as e:
         print(json.dumps({"decision": "error", "reasons": [f"{type(e).__name__}: {e}"]}))
         return 1
