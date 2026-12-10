@@ -1,0 +1,9 @@
+{
+  "id": "any.self-check-handover",
+  "stage": "any",
+  "kind": "J",
+  "check": null,
+  "stamp": "any.self-check-stamp",
+  "planned": true,
+  "step": "Self-check ran before every hand-over"
+}

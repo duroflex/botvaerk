@@ -1,0 +1,9 @@
+{
+  "id": "build.supply-chain-pin",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.supply-chain-pin",
+  "stamp": null,
+  "planned": false,
+  "step": "Third-party artifact: owner yes, exact revision and SHA-256, mirrored"
+}

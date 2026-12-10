@@ -1,0 +1,9 @@
+{
+  "id": "build.operator-steps",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.operator-steps",
+  "stamp": null,
+  "planned": false,
+  "step": "Operator steps listed when files match the profile table"
+}

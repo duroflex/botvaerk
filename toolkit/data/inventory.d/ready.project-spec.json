@@ -1,0 +1,9 @@
+{
+  "id": "ready.project-spec",
+  "stage": "ready",
+  "kind": "D",
+  "check": "ready.spec",
+  "stamp": null,
+  "planned": true,
+  "step": "Project Spec headings from profile data"
+}

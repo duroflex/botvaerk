@@ -1,0 +1,9 @@
+{
+  "id": "build.pr-closes",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.pr-closes",
+  "stamp": null,
+  "planned": false,
+  "step": "PR body Closes #N equals branch issue, only one"
+}

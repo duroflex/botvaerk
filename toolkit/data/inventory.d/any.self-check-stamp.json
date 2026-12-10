@@ -1,0 +1,9 @@
+{
+  "id": "any.self-check-stamp",
+  "stage": "any",
+  "kind": "D",
+  "check": "any.self-check-stamp",
+  "stamp": null,
+  "planned": true,
+  "step": "Self-check stamp format: Self-check: PASS (<checklist>, <tier>, <date>)"
+}

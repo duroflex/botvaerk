@@ -1,0 +1,9 @@
+{
+  "id": "build.pr-size",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.pr-size",
+  "stamp": null,
+  "planned": false,
+  "step": "PR under 400 changed lines, generated paths excluded"
+}

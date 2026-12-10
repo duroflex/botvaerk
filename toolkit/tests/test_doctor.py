@@ -31,13 +31,13 @@ def manifest(**over):
 
 
 def write_inventory(path, rows):
-    with open(path, "w") as f:
-        f.write('{"schema":"botvaerk-inventory/1"}\n')
-        for r in sorted(rows, key=lambda r: r["id"]):
-            f.write(json.dumps(r) + "\n")
+    os.makedirs(path, exist_ok=True)
+    for r in rows:
+        with open(os.path.join(path, r["id"] + ".json"), "w") as f:
+            json.dump(r, f)
 
 
-EMPTY_INV = os.path.join(tempfile.mkdtemp(), "inv.jsonl")
+EMPTY_INV = os.path.join(tempfile.mkdtemp(), "inventory.d")
 write_inventory(EMPTY_INV, [])
 
 
@@ -108,7 +108,7 @@ class DoctorTest(unittest.TestCase):
             {"id": "build.s5", "stage": "build", "check": "build.z", "kind": "D", "planned": True},
         ]
         with tempfile.TemporaryDirectory() as d:
-            p = os.path.join(d, "inv.jsonl")
+            p = os.path.join(d, "inventory.d")
             write_inventory(p, rows)
             r = by_id(doctor.diagnose(MemoryRoot(FILES), manifest(), known_ids=[], inventory=p))["doctor.inventory"]
             self.assertEqual(r.status, Status.FAIL)
@@ -125,16 +125,17 @@ class DoctorTest(unittest.TestCase):
     def test_coverage_ids_come_from_the_child_not_from_this_process(self):
         rows = [{"id": "build.s1", "stage": "build", "check": "project.ok", "kind": "D", "planned": False}]
         with tempfile.TemporaryDirectory() as d:
-            p = os.path.join(d, "inv.jsonl")
+            p = os.path.join(d, "inventory.d")
             write_inventory(p, rows)
             r = by_id(doctor.diagnose(MemoryRoot(FILES), manifest(), inventory=p))["doctor.inventory"]
             self.assertEqual(r.status, Status.PASS, r.findings)
 
     def test_unloadable_inventory_fails_unless_declared(self):
         with tempfile.TemporaryDirectory() as d:
-            p = os.path.join(d, "inv.jsonl")
-            with open(p, "w") as f:
-                f.write('{"schema":"wrong"}\n')
+            p = os.path.join(d, "inventory.d")
+            os.makedirs(p)
+            with open(os.path.join(p, "bad.json"), "w") as f:
+                f.write("{not json")
             r = by_id(doctor.diagnose(MemoryRoot(FILES), manifest(not_used={}), inventory=p))["doctor.inventory"]
             self.assertEqual(r.status, Status.FAIL)
             self.assertIn("inventory missing or unreadable", r.findings[0])

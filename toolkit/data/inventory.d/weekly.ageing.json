@@ -1,0 +1,9 @@
+{
+  "id": "weekly.ageing",
+  "stage": "weekly",
+  "kind": "D",
+  "check": "weekly.ageing",
+  "stamp": null,
+  "planned": true,
+  "step": "Ageing items"
+}

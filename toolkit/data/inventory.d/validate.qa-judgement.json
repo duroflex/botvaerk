@@ -1,0 +1,9 @@
+{
+  "id": "validate.qa-judgement",
+  "stage": "validate",
+  "kind": "J",
+  "check": null,
+  "stamp": "any.self-check-stamp",
+  "planned": true,
+  "step": "Borderline pass/fail, evidence realism"
+}

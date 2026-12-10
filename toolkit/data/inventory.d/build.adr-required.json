@@ -1,0 +1,9 @@
+{
+  "id": "build.adr-required",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.adr-required",
+  "stamp": null,
+  "planned": false,
+  "step": "New dependency, chart or lockfile change links an ADR"
+}

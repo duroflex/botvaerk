@@ -1,0 +1,9 @@
+{
+  "id": "build.protected-path-pure",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.protected-path-pure",
+  "stamp": null,
+  "planned": false,
+  "step": "Protected-path rules are evaluated by a pure function"
+}

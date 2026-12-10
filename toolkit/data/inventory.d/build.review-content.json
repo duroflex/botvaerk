@@ -1,0 +1,9 @@
+{
+  "id": "build.review-content",
+  "stage": "build",
+  "kind": "J",
+  "check": null,
+  "stamp": "any.self-check-stamp",
+  "planned": true,
+  "step": "Independent review by a fresh agent"
+}

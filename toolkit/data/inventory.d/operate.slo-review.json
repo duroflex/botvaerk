@@ -1,0 +1,9 @@
+{
+  "id": "operate.slo-review",
+  "stage": "operate",
+  "kind": "D",
+  "check": "operate.slo-review",
+  "stamp": null,
+  "planned": false,
+  "step": "SLO review per period"
+}

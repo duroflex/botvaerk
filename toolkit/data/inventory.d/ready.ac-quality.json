@@ -1,0 +1,9 @@
+{
+  "id": "ready.ac-quality",
+  "stage": "ready",
+  "kind": "J",
+  "check": null,
+  "stamp": "any.self-check-stamp",
+  "planned": true,
+  "step": "ACs truly measurable and small enough"
+}

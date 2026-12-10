@@ -1,0 +1,9 @@
+{
+  "id": "deliver.test-report",
+  "stage": "deliver",
+  "kind": "D",
+  "check": "deliver.test-report",
+  "stamp": null,
+  "planned": true,
+  "step": "Per-release test report published"
+}

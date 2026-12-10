@@ -1,0 +1,9 @@
+{
+  "check": "build.ready-means-ready",
+  "id": "build.ready-means-ready",
+  "kind": "D",
+  "planned": false,
+  "stage": "build",
+  "stamp": null,
+  "step": "PR ready for review only when conflict-free (and QA PASS where qa_gates is set); else draft"
+}

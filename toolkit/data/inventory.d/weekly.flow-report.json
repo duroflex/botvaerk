@@ -1,0 +1,9 @@
+{
+  "id": "weekly.flow-report",
+  "stage": "weekly",
+  "kind": "D",
+  "check": "weekly.flow-report",
+  "stamp": null,
+  "planned": true,
+  "step": "Cycle time, throughput, blocked, rework, escapes"
+}

@@ -1,0 +1,9 @@
+{
+  "id": "build.review-stamps",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.review-stamps",
+  "stamp": null,
+  "planned": false,
+  "step": "Security check and Compliance check comments present"
+}

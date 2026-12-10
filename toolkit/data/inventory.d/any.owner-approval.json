@@ -1,0 +1,9 @@
+{
+  "id": "any.owner-approval",
+  "stage": "any",
+  "kind": "D",
+  "check": "any.owner-approval",
+  "stamp": null,
+  "planned": false,
+  "step": "Owner's yes is a link to a comment by the owner login"
+}

@@ -1,0 +1,9 @@
+{
+  "id": "new.brief",
+  "stage": "new",
+  "kind": "D",
+  "check": "new.brief",
+  "stamp": null,
+  "planned": true,
+  "step": "Problem & Premise Brief has all required fields"
+}
