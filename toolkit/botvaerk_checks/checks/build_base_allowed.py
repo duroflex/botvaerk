@@ -4,7 +4,8 @@ Param `allowed_bases`: ordered list of {"head": glob, "bases": [globs], "author"
 first rule whose head glob matches (and whose author, if given, is the PR author) decides: the base must
 match one of its bases. No matching rule = FAIL. Without the param every head may target only the default
 branch (legacy param `default_branch`, default "main"). Hard rule, not configurable: a `claude/*` head is
-never allowed onto a `claude/*` base (no stacked PRs). Config is read from the trusted root only.
+never allowed onto a `claude/*` base (no stacked PRs). Config is read from the trusted root only. A leading `origin/` on the base
+(local context) is stripped.
 """
 from fnmatch import fnmatchcase
 
@@ -33,6 +34,8 @@ def evaluate(check_id, ctx, params, default_branch):
         return Result(check_id, Status.SKIP, ("no pull request in context",))
     head = ctx.pr.get("head_ref", "")
     base = ctx.pr.get("base_ref", "")
+    if base.startswith("origin/"):  # local context passes a remote-tracking ref (--base origin/main)
+        base = base[len("origin/"):]
     author = ctx.pr.get("user", "")
     rules = params.get("allowed_bases")
     if rules is None:
@@ -68,6 +71,14 @@ def evaluate(check_id, ctx, params, default_branch):
                   f"head {head}, base {base}, rule none")
 
 
+def run_as(check_id, ctx):
+    """Shared by build.base-allowed and its alias: same params, legacy default_branch from build.base-is-main."""
+    params = ctx.config.params("build.base-allowed")
+    legacy = ctx.config.params("build.base-is-main")
+    main = params.get("default_branch", legacy.get("default_branch", "main"))
+    return evaluate(check_id, ctx, params, main)
+
+
 class BaseAllowed:
     id = "build.base-allowed"
     stage = "build"
@@ -75,10 +86,7 @@ class BaseAllowed:
     requires = frozenset({"pr"})
 
     def run(self, ctx):
-        params = ctx.config.params(self.id)
-        legacy = ctx.config.params("build.base-is-main")  # legacy default_branch
-        main = params.get("default_branch", legacy.get("default_branch", "main"))
-        return evaluate(self.id, ctx, params, main)
+        return run_as(self.id, ctx)
 
 
 CHECKS = [BaseAllowed()]

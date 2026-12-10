@@ -8,10 +8,14 @@ Blocks (exit 2, reason on stderr, which Claude sees):
     --force (use --force-with-lease on your own branch). Pushing your own claude/* branch stays allowed.
   - creating a branch not named <prefix><type>-<issue>-<topic> or <prefix><type>-<topic> (lowercase, digits, -);
     types in require_issue_types (default feat, fix) must name the issue number
-  - merging a pull request in any form: `gh pr merge`, `gh api .../pulls/N/merge` (any method),
-    `gh api .../merges` (POST), a GraphQL mergePullRequest, and `curl`/`wget` against
-    .../pulls/N/merge or .../merges (any method, also inside `bash -c`). Only the owner or the project's
-    merge bot merges, never the agent
+  - merging a pull request in the forms the hook can see: `gh pr merge` (also `gh pr -R o/r merge`),
+    `gh api .../pulls/N/merge` (any method, also repositories/<id>/...), `gh api .../merges` (POST), a GraphQL
+    mergePullRequest / enablePullRequestAutoMerge, and `curl`/`wget` against .../pulls/N/merge or .../merges
+    (any method, globbed URLs, GraphQL data), also inside `bash -c`, `eval`, `timeout`, `xargs`. A command
+    built at run time (variables, encoded strings, scripts) is invisible to it: the platform's branch
+    protection and the merge bot are the real guard. Only the owner or the bot merges, never the agent
+  - more push bypasses: `heads/x` / `refs/heads/x` / `@` destinations, glob refspecs (a `*` in the
+    destination), `--all`, `--mirror`, `-c remote.<n>.push=<protected>`, combined short flags such as `-uf`
   - a `git push` or `gh pr create` that is otherwise allowed, when the toolkit's local checks FAIL: it runs
     `python3 -m botvaerk_checks run --event local --format md --context local --base origin/main` (PYTHONPATH =
     the toolkit dir, cwd = where the command runs), once per push / PR creation in the command line (also
@@ -214,6 +218,15 @@ def strip_prefix(words: list[str]) -> list[str]:
         w = words[0]
         if "=" in w and not w.startswith("-") and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w):
             words = words[1:]
+        elif os.path.basename(w) == "timeout":
+            words = words[1:]
+            while words and words[0].startswith("-"):
+                words = words[2:] if words[0] in ("-s", "-k", "--signal", "--kill-after") else words[1:]
+            words = words[1:]  # the duration
+        elif os.path.basename(w) == "xargs":
+            words = words[1:]
+            while words and words[0].startswith("-"):
+                words = words[2:] if words[0] in ("-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a") else words[1:]
         elif os.path.basename(w) in WRAPPERS:
             words = words[1:]
             while words and (words[0].startswith("-") or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0])):
@@ -228,6 +241,15 @@ def gh_args(words: list[str]) -> list[str]:
     args = words[1:]
     while args and (args[0] in ("-R", "--repo") or args[0].startswith(("--repo=", "-R"))) and args[0].startswith("-"):
         args = args[2:] if args[0] in ("-R", "--repo") else args[1:]
+    if args[:1] == ["pr"]:  # `gh pr -R o/r merge`: drop the flag wherever it sits
+        rest, i = [], 1
+        while i < len(args):
+            if args[i] in ("-R", "--repo"):
+                i += 1
+            elif not (args[i].startswith("--repo=") or (args[i].startswith("-R") and len(args[i]) > 2)):
+                rest.append(args[i])
+            i += 1
+        args = ["pr"] + rest
     return args
 
 
@@ -256,7 +278,7 @@ def api_post_pulls(args: list[str]) -> str | None:
             has_fields = True
             i += 1
         elif w.startswith("-"):
-            if w in ("-H", "--header", "-q", "--jq", "-t", "--template", "--hostname", "--cache"):
+            if w in ("-H", "--header", "-q", "--jq", "-t", "--template", "--hostname", "--cache", "-p", "--preview"):
                 i += 1
         elif endpoint is None:
             endpoint = w
@@ -264,9 +286,9 @@ def api_post_pulls(args: list[str]) -> str | None:
     if not endpoint:
         return None
     endpoint = endpoint.split("?")[0].strip("/")
-    if re.search(r"(^|/)repos/[^/]+/[^/]+/pulls/[0-9]+/merge$", endpoint):
+    if re.search(r"(^|/)(repos/[^/]+/[^/]+|repositories/[0-9]+)/pulls/[0-9]+/merge$", endpoint):
         return "merge"
-    if re.search(r"(^|/)repos/[^/]+/[^/]+/merges$", endpoint) and (method == "POST" or (method is None and has_fields)):
+    if re.search(r"(^|/)(repos/[^/]+/[^/]+|repositories/[0-9]+)/merges$", endpoint) and (method == "POST" or (method is None and has_fields)):
         return "merge"
     if re.search(r"(^|/)repos/[^/]+/[^/]+/pulls$", endpoint) and (method == "POST" or (method is None and has_fields)):
         return "create"
@@ -293,7 +315,15 @@ def pr_body_args(words: list[str], where: str | None) -> list[str]:
 _body_tmp: list = []
 
 
-MERGE_URL = re.compile(r"/repos/[^/\s]+/[^/\s]+/(pulls/[0-9]+/merge|merges)(?:[/?#'\"]|$)")
+MERGE_URL = re.compile(r"/(repos/[^/\s]+/[^/\s]+|repositories/[0-9]+)/(pulls/[0-9]+/merge|merges)(?:[/?#'\"]|$)")
+GLOB_MERGE_URL = re.compile(r"/pulls.*merge|merges")  # only used on words that contain { } [ ]
+
+
+def merge_word(w: str) -> bool:
+    """A curl/wget argument that targets a merge endpoint (also globbed) or sends a GraphQL merge mutation."""
+    if MERGE_URL.search(w) or "mergePullRequest" in w or "enablePullRequestAutoMerge" in w:
+        return True
+    return bool(re.search(r"[{}\[\]]", w) and GLOB_MERGE_URL.search(w))
 
 
 def _push_refs(rest: list[str]) -> list[str]:
@@ -308,6 +338,10 @@ def _push_refs(rest: list[str]) -> list[str]:
             pos.append(w)
         i += 1
     return pos[1:]
+
+
+def branch_of(dst: str, where: str | None) -> str:
+    return current_branch(where) if dst in ("HEAD", "@") else dst
 
 
 def _check(cmd: str, cwd: str | None, runs: list) -> None:
@@ -327,8 +361,11 @@ def _check(cmd: str, cwd: str | None, runs: list) -> None:
                     _check(words[i + 1], here, runs)
                     break
             continue
+        if prog == "eval":
+            _check(" ".join(words[1:]), here, runs)
+            continue
         if prog in ("curl", "wget"):
-            if any(MERGE_URL.search(w) for w in words[1:]):
+            if any(merge_word(w) for w in words[1:]):
                 block("agents never merge pull requests; the owner or the project's merge bot merges.")
             continue
         if prog == "gh":
@@ -353,7 +390,14 @@ def _check(cmd: str, cwd: str | None, runs: list) -> None:
             if args[0] == "-C" and len(args) > 1:
                 where = resolve(where, args[1])
                 args = args[2:]
-            elif args[0] in ("-c", "--git-dir", "--work-tree", "--namespace", "--exec-path") and len(args) > 1:
+            elif args[0] == "-c" and len(args) > 1:
+                m = re.match(r"^remote\.[^=]*\.push=(.*)$", args[1], re.I)
+                if m:
+                    d = m.group(1).split(":")[-1].removeprefix("+").removeprefix("refs/heads/").removeprefix("heads/")
+                    if "*" in d or is_protected(branch_of(d, where)):
+                        block(f"remote push config pointing at '{d}' would push to a protected branch.")
+                args = args[2:]
+            elif args[0] in ("--git-dir", "--work-tree", "--namespace", "--exec-path") and len(args) > 1:
                 args = args[2:]
             else:  # --no-pager, -P, -p, --bare, --git-dir=..., ...
                 args = args[1:]
@@ -366,12 +410,17 @@ def _check(cmd: str, cwd: str | None, runs: list) -> None:
             block(f"you're on '{branch}'. Start a branch from a fresh main: "
                   f"git fetch origin main && git switch -c {PREFIX}<type>-<topic> origin/main")
         if sub == "push":
-            if "--force" in rest or "-f" in rest:
+            if "--force" in rest or any(re.match(r"^-[A-Za-z]*f[A-Za-z]*$", w) for w in rest):
                 block("plain --force can overwrite others' work; use --force-with-lease on your own branch.")
+            if "--all" in rest or "--mirror" in rest:
+                block("`git push --all` / `--mirror` would update protected branches; push your own branch by name.")
             refs = _push_refs(rest)
             for r in refs:
-                dst = r.split(":")[-1].removeprefix("+").removeprefix("refs/heads/")
-                if dst == "HEAD":
+                dst = r.split(":")[-1].removeprefix("+")
+                if "*" in dst or "*" in r:
+                    block("glob refspecs can reach protected branches; push your own branch by name.")
+                dst = dst.removeprefix("refs/heads/").removeprefix("heads/")
+                if dst in ("HEAD", "@"):
                     dst = branch
                 if is_protected(dst):
                     block(f"never push to '{dst}'. Push your {PREFIX}... branch and open a PR.")
@@ -399,7 +448,7 @@ def main() -> int:
     except Exception:
         return 0
     cmd = (data.get("tool_input") or {}).get("command") or ""
-    if "git" in cmd or "gh " in cmd or "curl" in cmd or "wget" in cmd:
+    if re.search(r"git|\bgh\b|curl|wget", cmd):
         check(cmd, data.get("cwd"))
     return 0
 

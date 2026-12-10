@@ -1,9 +1,9 @@
 """ALIAS of build.base-allowed, kept for one minor version (remove after the next minor).
 
 The PR targets the default branch (param default_branch, default "main"); stacked PRs fail. New projects
-use build.base-allowed, which also supports integration branches through `allowed_bases`.
+use build.base-allowed (this alias follows its `allowed_bases` and params), which also supports integration branches through `allowed_bases`.
 """
-from .build_base_allowed import evaluate
+from .build_base_allowed import run_as
 
 
 class BaseIsMain:
@@ -13,8 +13,7 @@ class BaseIsMain:
     requires = frozenset({"pr"})
 
     def run(self, ctx):
-        main = ctx.config.params(self.id).get("default_branch", "main")
-        return evaluate(self.id, ctx, {}, main)
+        return run_as(self.id, ctx)
 
 
 CHECKS = [BaseIsMain()]

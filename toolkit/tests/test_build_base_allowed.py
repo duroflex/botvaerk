@@ -107,3 +107,32 @@ class TrustedConfigTest(unittest.TestCase):
                             "--trusted-root", trusted, "--data-root", head)
         self.assertEqual(rc, 1, err)
         self.assertEqual({r["check_id"]: r["status"] for r in json.loads(out)}["build.base-allowed"], "FAIL")
+
+
+class AliasAndLocalTest(unittest.TestCase):
+    def test_alias_follows_allowed_bases_in_full_run(self):
+        d = tempfile.mkdtemp()
+        trusted, head = os.path.join(d, "trusted"), os.path.join(d, "head")
+        write(os.path.join(trusted, ".botvaerk/config.json"), json.dumps(CFG))
+        write(os.path.join(head, ".botvaerk/config.json"), "{}")
+        data = pr("claude/feat-1-x", body="Closes #1")
+        data["pr"].update(base_ref="batch/1", user="duroflex")
+        fx = fixture_file(d, data)
+        rc, out, err = cli3("run", "--event", "pr", "--fixture", fx, "--format", "json",
+                            "--trusted-root", trusted, "--data-root", head)
+        res = {r["check_id"]: r["status"] for r in json.loads(out)}
+        self.assertEqual(res["build.base-allowed"], "PASS", out)
+        self.assertEqual(res["build.base-is-main"], "PASS", out)
+        self.assertNotIn("FAIL", res.values(), out)
+
+    def test_alias_legacy_default_branch(self):
+        from botvaerk_checks.checks.build_base_is_main import BaseIsMain
+        data = pr("claude/feat-1-x")
+        data["pr"].update(base_ref="trunk")
+        data["config"] = {"params": {"build.base-is-main": {"default_branch": "trunk"}}}
+        self.assertEqual(BaseIsMain().run(FixtureContext(data)).status, Status.PASS)
+
+    def test_origin_prefix_stripped_for_local(self):
+        self.assertEqual(run("claude/feat-1-x", "origin/main", None).status, Status.PASS)
+        self.assertEqual(run("claude/feat-1-x", "origin/batch/1").status, Status.PASS)
+        self.assertEqual(run("claude/feat-1-x", "origin/claude/feat-2-y", None).status, Status.FAIL)
