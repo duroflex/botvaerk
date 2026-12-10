@@ -35,6 +35,10 @@ A child repo runs the engine on every PR with the reusable workflow. Pin both th
 
 Create `botvaerk_checks/checks/<name>.py` (or `.botvaerk/checks/<name>.py` in a child repo) with a class that has `id`, `stage`, `events`, `requires` and `run(ctx) -> Result`, and expose `CHECKS = [MyCheck()]`. A check never fetches data or prints. Return SKIP only when the facet does not apply, and give the reason as a finding. Add `tests/test_<name>.py` with PASS, FAIL and SKIP fixtures; `test_contract.py` runs every check against an empty fixture.
 
+## Params
+
+- `build.base-is-main`: `{"default_branch": "main"}` is the branch a PR must target (default `main`); any other base, including a `claude/...` parent branch or a dependabot PR, fails.
+
 ## Waivers
 
 Only the owner can waive, in two ways. A WAIVED result always shows the reason.
