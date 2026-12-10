@@ -24,6 +24,7 @@ DONE = re.compile(r"^done\b", re.I)
 class Guardrails:
     id = "ready.guardrails"
     stage = "ready"
+    owner = "compliance"
     events = frozenset({"stage-move", "local"})
     requires = frozenset({"issue"})
 

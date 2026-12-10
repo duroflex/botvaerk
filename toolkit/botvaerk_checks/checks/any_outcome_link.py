@@ -12,6 +12,7 @@ LINE = re.compile(r"^\s*Outcome:\s*#(\d+)\b", re.I | re.M)
 class OutcomeLink:
     id = "any.outcome-link"
     stage = "any"
+    owner = "flow"
     events = frozenset({"stage-move", "weekly", "local"})
     requires = frozenset({"issue"})
 

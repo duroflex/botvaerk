@@ -74,7 +74,7 @@ class LocalContextTest(unittest.TestCase):
         seen = {}
 
         class Probe:
-            id = "any.probe"; stage = "any"; events = frozenset({"local"}); requires = frozenset()
+            id = "any.probe"; owner = "qa"; stage = "any"; events = frozenset({"local"}); requires = frozenset()
 
             def run(self, ctx):
                 from botvaerk_checks.api import Result, Status
