@@ -198,3 +198,25 @@ class ProtectedPathsToMainTest(unittest.TestCase):
         rc, out, err = cli3("run", "--event", "pr", "--fixture", fx, "--format", "json", "--only",
                             "build.base-allowed", "--trusted-root", trusted, "--data-root", head)
         self.assertEqual(rc, 1, err)
+
+
+class RealConfigTest(unittest.TestCase):
+    """The repo's own .botvaerk/config.json as trusted root: claude/* to main needs a protected changed file."""
+
+    ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
+
+    def go(self, files):
+        d = tempfile.mkdtemp()
+        data = pr("claude/fix-126-x")
+        data["pr"].update(base_ref="main", user="duroflex")
+        data["changed_files"] = files
+        rc, out, err = cli3("run", "--event", "pr", "--fixture", fixture_file(d, data), "--format", "json",
+                            "--only", "build.base-allowed", "--trusted-root", self.ROOT)
+        return {r["check_id"]: r["status"] for r in json.loads(out)}["build.base-allowed"]
+
+    def test_toolkit_change_to_main_passes(self):
+        self.assertEqual(self.go(["toolkit/x.py"]), "PASS")
+
+    def test_no_changed_files_to_main_fails(self):
+        self.assertEqual(self.go([]), "FAIL")
+        self.assertEqual(self.go(["src/a.py"]), "FAIL")

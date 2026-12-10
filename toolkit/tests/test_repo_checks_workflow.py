@@ -24,6 +24,14 @@ class BaseStepTrust(unittest.TestCase):
         self.assertIn("--trusted-root trusted-base", s)
         self.assertNotIn("--trusted-root .", s)
 
+    def test_reads_real_pr_via_github_context_no_fixture(self):
+        s = step()
+        self.assertIn("--context github", s)
+        self.assertNotIn("--fixture", s)
+        self.assertIn("GH_TOKEN: ${{ github.token }}", s)
+        text = open(WF, encoding="utf-8").read()
+        self.assertRegex(text, r"permissions:\n      contents: read\n      pull-requests: read\n")
+
     def test_base_checkout_precedes_step_and_uses_base_sha(self):
         text = open(WF, encoding="utf-8").read()
         self.assertIn("ref: ${{ github.event.pull_request.base.sha }}", text)

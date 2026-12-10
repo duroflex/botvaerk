@@ -6,6 +6,7 @@ on:
     types: [opened, edited, reopened, synchronize]
   push:
     branches: [main]
+  workflow_dispatch:  # refresh-open-prs runs it on a PR branch after the base moved (a token push starts no pull_request run)
 
 permissions: {}
 
@@ -16,6 +17,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,12 +47,7 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           PYTHONPATH: trusted-base/toolkit
-          BASE_REF: ${{ github.base_ref }}
-          HEAD_REF: ${{ github.head_ref }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-        run: |
-          python3 - <<'PY' > "$RUNNER_TEMP/base-fixture.json"
-          import json, os
-          print(json.dumps({"pr": {"base_ref": os.environ["BASE_REF"], "head_ref": os.environ["HEAD_REF"], "user": os.environ["PR_AUTHOR"]}}))
-          PY
-          python3 -m botvaerk_checks run --event pr --trusted-root trusted-base --fixture "$RUNNER_TEMP/base-fixture.json" --only build.base-allowed
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 -m botvaerk_checks run --event pr --context github --repo "$REPO" --pr "$PR_NUMBER" --trusted-root trusted-base --only build.base-allowed
