@@ -17,7 +17,7 @@ def issue(n, labels=(), state="open", reason=None, type_="Task", assignees=("dad
 
 
 def c(body, login="x"):
-    return {"id": 1, "body": body, "user": {"login": login}}
+    return {"id": 1, "body": body, "user": {"login": login}, "author_association": "MEMBER"}
 
 
 def skipped(rows, role, what):
@@ -80,6 +80,15 @@ class GateRules(unittest.TestCase):
         g = self.gates("### Gate: Validate → Deliver\nVerdict: PASS\n", "### Gate: Validate → Deliver\nVerdict: FAIL\n")
         self.assertFalse(fr.close_ok(g, "deliver"))
         self.assertFalse(fr.passed(g, "validate"))
+
+    def test_template_line_outsider_bold_and_concerns(self):
+        self.assertEqual(self.gates("### Gate: Validate → Deliver\nVerdict: PASS | CONCERNS | FAIL | WAIVED\n"), [])
+        out = c("### Gate: Validate → Deliver\nVerdict: PASS\n", "mallory")
+        out["author_association"] = "NONE"
+        self.assertEqual(fr.gate_events([out], OWNERS), [])
+        self.assertEqual(self.gates("### Gate: Validate → Deliver\n**Verdict:** CONCERNS\n"), [("deliver", "CONCERNS")])
+        self.assertTrue(fr.close_ok([("deliver", "CONCERNS")], "deliver"))
+        self.assertEqual(self.gates("### Gate: A → Build\nVerdict: WAIVED\n", login="Dad"), [("build", "WAIVED")])
 
     def test_fenced_gate_ignored(self):
         self.assertEqual(self.gates("```\n### Gate: Validate → Deliver\nVerdict: PASS\n```"), [])

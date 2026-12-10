@@ -12,7 +12,7 @@ Every Monday a scheduled workflow reads all issues and issue comments, runs a fi
 | Discovery | Problem & Premise Brief | `stage:ready` |
 | Spec | spec, acceptance criteria | `stage:build` |
 | Test plan | test plan | `stage:build` |
-| Gate owner | a gate into Build that passed (stubs, fenced text and WAIVED not by an owner do not count; a later FAIL cancels) | `stage:build` |
+| Gate owner | a gate into Build that passed (stubs, fenced text, the unedited template verdict line, comments by non-members and WAIVED not by an owner do not count; CONCERNS counts as passed per gate.md; a later FAIL cancels) | `stage:build` |
 | Reviewer | a `Self-check:` line (the stamp format) | `stage:validate` |
 | QA | a `QA by:` line; a gate into Validate that passed | `stage:validate` |
 | Flow manager | closed below the minimum stage unless the latest gate passed (or an owner set `gate:waived`); missing `stage:` label | any |
