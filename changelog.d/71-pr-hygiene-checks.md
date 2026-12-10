@@ -1,0 +1,1 @@
+- PR hygiene checks (#71): `build.pr-attribution`, `build.pr-title`, `build.pr-size` and `build.pr-area` catch a missing attribution header, a wrong title or branch type, an oversized PR and a PR without the issue's area label.
