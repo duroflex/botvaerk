@@ -69,12 +69,13 @@ class RevertTargetTest(unittest.TestCase):
             self.assertTrue(why)
 
 
-class FastForwardTest(unittest.TestCase):
-    def test_only_an_ancestor_is_fast_forwarded(self):
-        self.assertEqual(plan.ff_decision("ahead"), "ff")
-        self.assertEqual(plan.ff_decision("identical"), "none")
-        for status in ("diverged", "behind", None):
-            self.assertEqual(plan.ff_decision(status), "report")
+class SyncDecisionTest(unittest.TestCase):
+    def test_main_is_merged_only_when_next_lacks_commits_of_it(self):
+        for status in ("ahead", "diverged"):
+            self.assertEqual(plan.sync_decision(status), "merge")
+        for status in ("identical", "behind"):
+            self.assertEqual(plan.sync_decision(status), "none")
+        self.assertEqual(plan.sync_decision(None), "report")
 
 
 if __name__ == "__main__":

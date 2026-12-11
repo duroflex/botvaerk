@@ -12,8 +12,8 @@ claude/<type>-<issue>-<topic> --bot--> next --owner--> main
 | Step | PR | Who merges | Gate |
 |---|---|---|---|
 | 1 | `claude/*` -> `next` | merge bot (`next-bot.yml`, action `queue`) | the PR-level gate jobs (`pr_checks`, with the independent QA result) green on the head, label `merge:ready`, **and** `tested_checks` green on `next` + the PR merged |
-| 2 | `next` -> `main` | **the owner only** | the project's release checks; use a **merge commit** (see Fast-forward) |
-| after | `next` follows `main` | bot, action `ff` | one unforced fast-forward |
+| 2 | `next` -> `main` | **the owner only** | the project's release checks; squash merge is fine (see Sync) |
+| after | `next` takes `main` back | bot, action `sync` | one normal merge commit of `main` into `next` |
 
 ## Config
 
@@ -63,12 +63,16 @@ Run it when the checks on `base` finish (`workflow_run` with `head_branch == 'ne
 - The PR cannot be reopened (GitHub does not reopen merged PRs). It gets a comment with the failure and the label
   `revert_label` (default `next:reverted`) so the owning agent is woken, and re-lands with a fix and `merge:ready`.
 
-## Fast-forward (`action: ff`)
+## Sync (`action: sync`)
 
-After the owner merges `next` -> `main` (caller trigger: push to `main`): if `next` is an ancestor of `main`, `next` is
-moved to `main` in one non-forced ref update. Otherwise the bot reports and changes nothing. **A squash merge of the
-release PR makes `next` diverge from `main`** (the squash commit is not a descendant of `next`'s commits), so use a merge
-commit for `next` -> `main`, and avoid new merges into `next` between the owner's merge and the fast-forward.
+The owner squash-merges `next` -> `main`, so `next` can never be fast-forwarded: the squash commit is not a descendant
+of `next`'s commits. After that merge (caller trigger: push to `main`) the bot merges `main` into `next` with the merges
+API, one normal merge commit, never forced.
+
+- `next` already contains `main` (compare status identical or behind): nothing is done.
+- Conflict: the bot stops, changes nothing, exits 1 and opens an issue ("next: syncing main into next needs a person")
+  or comments on the one still open. A person merges `main` into `next` by hand.
+- Pause: `queue` and `sync` share one concurrency group in `next-bot.yml`, so the queue does not run while a sync runs.
 
 ## Security
 

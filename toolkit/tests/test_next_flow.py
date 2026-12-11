@@ -1,4 +1,4 @@
-"""Offline flow tests of the `next` bot (queue, watch, fast-forward) against a small stateful fake of the GitHub REST API."""
+"""Offline flow tests of the `next` bot (queue, watch, sync from main) against a small stateful fake of the GitHub REST API."""
 import base64
 import re
 import unittest
@@ -6,7 +6,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 
 import botvaerk_merge_bot as bot
-from botvaerk_next import common, fastforward, plan, tested_merge, watch
+from botvaerk_next import common, plan, sync_main, tested_merge, watch
 
 REPO = "o/r"
 ENV = {"INPUT_BASE": "next", "INPUT_PR_CHECKS": "gate", "INPUT_TESTED_CHECKS": "checks",
@@ -31,6 +31,7 @@ class FakeGh:
                         "head": {"sha": f"h{n}", "ref": f"claude/feat-{n}-x", "repo": {"full_name": REPO}}} for n in prs}
         self.bad, self.conflict, self.runs, self.calls, self.n = set(bad), set(conflict), {}, [], 0
         self.flakes, self.attempt, self.commits, self.compare = "", 1, {}, {"status": "ahead"}
+        self.sync_conflict, self.issues = False, []
 
     def writes(self, method=None):
         return [c for c in self.calls if c[0] != "GET" and (method is None or c[0] == method)]
@@ -83,6 +84,16 @@ class FakeGh:
             name = body["ref"].removeprefix("refs/heads/")
             self.branches[name], self.contains[name] = body["sha"], set(self.contains.get(body["sha"], set()))
             return {}
+        if (method, p) == ("POST", "/merges") and body["head"] == "main0":
+            if self.sync_conflict:
+                raise bot.ApiError(409, "Merge conflict")
+            self.branches[body["base"]] = "sync1"
+            return {"sha": "sync1"}
+        if (method, p) == ("GET", "/issues"):
+            return list(self.issues)
+        if (method, p) == ("POST", "/issues"):
+            self.issues.append({"number": 77, "title": body["title"]})
+            return {"number": 77}
         if (method, p) == ("POST", "/merges"):
             n = int(body["head"][1:])
             if n in self.conflict:
@@ -299,27 +310,49 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(self.watch(gh)["decision"], "wait")
 
 
-class FastForwardTest(unittest.TestCase):
-    def ff(self, status):
+class SyncMainTest(unittest.TestCase):
+    def sync(self, status, conflict=False, dry=False, issues=()):
         gh = FakeGh(prs=())
-        gh.compare = {"status": status}
+        gh.compare, gh.sync_conflict, gh.issues = {"status": status}, conflict, list(issues)
         with redirect_stdout(StringIO()):
-            return gh, fastforward.run(gh, cfg(), False)
+            return gh, sync_main.run(gh, cfg(), dry)
 
-    def test_fast_forward_is_one_unforced_ref_update(self):
-        gh, row = self.ff("ahead")
-        self.assertEqual(row["decision"], "ff")
-        self.assertEqual(gh.writes(), [("PATCH", "/repos/o/r/git/refs/heads/next", {"sha": "main0", "force": False})])
+    def test_diverged_after_a_squash_is_one_normal_merge_commit(self):
+        gh, row = self.sync("diverged")
+        self.assertEqual(row["decision"], "merge")
+        self.assertEqual(gh.writes(), [("POST", "/repos/o/r/merges",
+                                        {"base": "next", "head": "main0", "commit_message": "Merge main into next"})])
+        self.assertFalse([c for c in gh.calls if c[0] == "PATCH" or (c[2] or {}).get("force")])   # never forced
 
-    def test_diverged_is_reported_and_nothing_changes(self):
-        gh, row = self.ff("diverged")
-        self.assertEqual(row["decision"], "report")
-        self.assertIn("merge commit", row["reasons"][0])
+    def test_next_that_contains_main_is_left_alone(self):
+        for status in ("identical", "behind"):
+            gh, row = self.sync(status)
+            self.assertEqual(row["decision"], "none")
+            self.assertFalse(gh.writes())
+
+    def test_conflict_changes_nothing_and_opens_an_issue(self):
+        gh, row = self.sync("diverged", conflict=True)
+        self.assertEqual((row["decision"], row["issue"]), ("conflict", 77))
+        self.assertEqual(gh.branches["next"], "base0")
+        self.assertEqual([c[:2] for c in gh.writes()],
+                         [("POST", "/repos/o/r/merges"), ("POST", "/repos/o/r/issues")])
+        self.assertEqual(gh.issues[0]["title"], sync_main.ISSUE_TITLE.format(base="next"))
+
+    def test_conflict_comments_on_the_open_issue_instead_of_a_second_one(self):
+        old = {"number": 5, "title": sync_main.ISSUE_TITLE.format(base="next")}
+        gh, row = self.sync("diverged", conflict=True, issues=[old])
+        self.assertEqual(row["issue"], 5)
+        self.assertIn(("POST", "/repos/o/r/issues/5/comments"), [c[:2] for c in gh.writes()])
+        self.assertNotIn(("POST", "/repos/o/r/issues"), [c[:2] for c in gh.writes()])
+
+    def test_dry_run_sends_no_write(self):
+        gh, row = self.sync("ahead", dry=True)
+        self.assertEqual(row["decision"], "merge")
         self.assertFalse(gh.writes())
 
-    def test_identical_needs_nothing(self):
-        gh, row = self.ff("identical")
-        self.assertEqual(row["decision"], "none")
+    def test_unknown_status_is_reported(self):
+        gh, row = self.sync(None)
+        self.assertEqual(row["decision"], "report")
         self.assertFalse(gh.writes())
 
 

@@ -2,7 +2,8 @@
 # Three actions, one workflow, chosen by the caller (the old batch flow is merge-bot.yml and stays as it is):
 #   queue  PRs labelled merge:ready into `base`, oldest first: test base + PR on `next-test/<n>`, merge only if green
 #   watch  base is red after a merge: re-run once, then revert the last merge commit (normal commit, never forced)
-#   ff     base -> main was merged by the owner: fast-forward base to main (never forced; reports if it cannot)
+#   sync   base -> main was squash-merged by the owner: merge main into base with one normal merge commit (never forced;
+#          nothing if base has main already; on a conflict change nothing and open/comment an issue)
 # Callers trigger it on workflow_run (completed) or workflow_dispatch and NEVER on pull_request / pull_request_target:
 # workflow_run runs the copy of the caller on the default branch, so a PR cannot change the bot that judges it.
 # The script comes from botvaerk at `toolkit_ref`, never from the caller's checkout. The check workflows named in
@@ -15,7 +16,7 @@ on:
   workflow_call:
     inputs:
       action:
-        description: "queue, watch or ff."
+        description: "queue, watch or sync."
         type: string
         required: true
       base:
@@ -82,10 +83,12 @@ permissions: {}
 jobs:
   next:
     name: next bot
-    # One run per action and repository. A queued run may be replaced by a newer queued one: every run reads the whole
-    # queue, so none is lost. The ref updates are never forced, so queue, watch and ff cannot overwrite each other.
+    # One run per action group and repository. queue and sync share a group, so the queue is paused while a sync runs
+    # (and the other way round). Only one run can wait in a group and a newer waiting run replaces it: every run reads
+    # the whole queue / compares the branches again, so callers trigger sync on every push to the default branch.
+    # The ref updates are never forced, so no action can overwrite another.
     concurrency:
-      group: next-bot-${{ inputs.action }}-${{ github.repository }}
+      group: next-bot-${{ inputs.action == 'watch' && 'watch' || 'write' }}-${{ github.repository }}
       cancel-in-progress: false
     runs-on: ${{ inputs.runs_on }}
     timeout-minutes: 180

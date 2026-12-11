@@ -1,4 +1,4 @@
-"""Entry point: `PYTHONPATH=toolkit python3 -m botvaerk_next queue|watch|ff [--dry-run]`.
+"""Entry point: `PYTHONPATH=toolkit python3 -m botvaerk_next queue|watch|sync [--dry-run]`.
 
 Environment: GITHUB_TOKEN, GITHUB_REPOSITORY and the INPUT_* variables of `.github/workflows/next-bot.yml`
 (see `common.load_cfg`). `--dry-run` sends no write (the API client refuses any non-GET call).
@@ -9,10 +9,10 @@ import sys
 
 import botvaerk_merge_bot as bot
 
-from . import fastforward, tested_merge, watch
+from . import sync_main, tested_merge, watch
 from .common import load_cfg
 
-ACTIONS = {"queue": tested_merge.main, "watch": watch.main, "ff": fastforward.main}
+ACTIONS = {"queue": tested_merge.main, "watch": watch.main, "sync": sync_main.main}
 
 
 def main(argv=None):

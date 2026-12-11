@@ -1,6 +1,6 @@
 """Decision logic of the `next` flow as pure functions: no network, no clock. Standard library only.
 
-The IO scripts (`next_bot`, `next_watch`, `next_ff`) read the facts from the GitHub API and only act on what these
+The IO scripts (`next_bot`, `next_watch`, `next_sync`) read the facts from the GitHub API and only act on what these
 functions return, so every rule here has a unit test that runs offline.
 """
 import re
@@ -66,6 +66,7 @@ def revert_target(commit):
     return int(m.group(1)), ""
 
 
-def ff_decision(compare_status):
-    """compare is `next...main`. A fast-forward is possible only when next is an ancestor of main."""
-    return {"ahead": "ff", "identical": "none"}.get(compare_status, "report")
+def sync_decision(compare_status):
+    """compare is `next...main`. merge: main has commits next lacks (ahead or diverged); none: next already contains
+    main (identical or behind); anything else is reported."""
+    return {"ahead": "merge", "diverged": "merge", "identical": "none", "behind": "none"}.get(compare_status, "report")
