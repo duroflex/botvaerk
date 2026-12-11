@@ -352,6 +352,32 @@ class Scope(unittest.TestCase):
         other = run_(3, wf=2, conclusion="failure", prs=(), event="workflow_dispatch")
         self.assertEqual(decide(FakeApi(runs=[run_(1, wf=1), other]), cfg=on)[0], "refuse")
 
+    def test_action_required_pr_run_ignored_dispatch_run_decides(self):
+        on = dict(CFG, accept_dispatch_runs=True)
+        parked = run_(1, wf=1, conclusion="action_required")
+        parked[0]["conclusion"] = "action_required"
+        d = run_(2, wf=1, prs=(), event="workflow_dispatch")
+        self.assertEqual(decide(FakeApi(runs=[parked, d]), cfg=on)[0], "merge")
+        bad = run_(2, wf=1, conclusion="failure", prs=(), event="workflow_dispatch")
+        self.assertEqual(decide(FakeApi(runs=[parked, bad]), cfg=on)[0], "refuse")
+        self.assertEqual([r["id"] for r in bot.latest_runs([parked[0], d[0]], REPO, 7, "feat", True)], [2])
+
+    def test_action_required_alone_waits_not_refuses(self):
+        parked = run_(1, conclusion="action_required")
+        parked[0]["conclusion"] = "action_required"
+        parked[1]["name"] = "other"  # no jobs in reality; never counts as a reported check
+        for cfg in (CFG, dict(CFG, accept_dispatch_runs=True)):
+            self.assertEqual(decide(FakeApi(runs=[parked]), cfg=cfg)[0], "wait")
+        self.assertEqual(bot.latest_runs([parked[0]], REPO, 7, "feat"), [])
+
+    def test_failed_pr_run_still_refuses_beside_action_required(self):
+        bad = run_(1, wf=1, conclusion="failure")
+        bad[0]["conclusion"] = "failure"
+        parked = run_(2, wf=2, conclusion="action_required")
+        parked[0]["conclusion"] = "action_required"
+        self.assertEqual(decide(FakeApi(runs=[bad]))[0], "refuse")
+        self.assertEqual(decide(FakeApi(runs=[bad, parked]))[0], "refuse")
+
     def test_flag_off_latest_run_selection_unchanged(self):
         old = run_(1, wf=1, conclusion="failure")
         new = run_(2, wf=1)  # a re-run of the pull_request workflow supersedes the failure, as before

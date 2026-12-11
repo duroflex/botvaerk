@@ -174,8 +174,10 @@ def run_rank(run):
 def latest_runs(runs, repo, number, head_ref, accept_dispatch=False):
     """In-scope runs only (see in_scope), then the latest per workflow_id (highest run_number, then created_at).
     A workflow_id that has any in-scope pull_request(_target) run is judged on those runs only: a dispatch run never
-    supersedes (hides) a pull_request run, whatever its run number."""
-    scoped = [r for r in runs if in_scope(r, repo, number, head_ref, accept_dispatch)]
+    supersedes (hides) a pull_request run, whatever its run number. A run with conclusion action_required is parked
+    awaiting approval and has no jobs: it is ignored, so it neither hides a dispatch run nor reads as "never reported"."""
+    scoped = [r for r in runs if r.get("conclusion") != "action_required"
+              and in_scope(r, repo, number, head_ref, accept_dispatch)]
     dispatched = [r for r in scoped if r.get("event") == "workflow_dispatch"]
     # decided on the NEWEST in-scope pull_request run per workflow: when that run was CANCELLED and a newer in-scope
     # dispatch run of the same workflow exists (the dispatch cancelled it through the shared concurrency group), the
