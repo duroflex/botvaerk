@@ -1,6 +1,6 @@
 # 0165. Learning loop: daily retros that turn signals into small, proven rule changes
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-11
 - Decided by: Dad (decision card in the project thread "Make Botværk a learning factory")
 
@@ -23,7 +23,7 @@ Botværk gets new checks and rules every week, but nothing tells us whether a ru
 2. **Fully automatic prompt or rule optimisation** (GEPA/DSPy style). Faster, but the loop could edit what judges it. Not now.
 3. **Do nothing; Dad notices.** Today's state. Rules only grow.
 
-## Decision (proposed: option 1)
+## Decision (Dad chose option 1; approvals: Architect approves lesson PRs, Dad owns the yardstick, 2026-12-11)
 - **Cadence:** daily for 20 days, then Dad decides (likely weekly). The retro posts one comment on the pinned "Flow report" issue; the weekly flow report stays as the roll-up.
 - **Signals script:** `scripts/learning_signals.py`, standard library only, writes `signals/<date>.json` as a workflow artifact and a short summary. No LLM, no paid API.
 - **Lesson rules:** a lesson becomes a rule change only after at least 3 occurrences (or one high-severity escape). Every lesson PR states problem, change, expected effect, and the metric it should move. A rule cap applies: adding a rule means retiring or merging one. Removal PRs are first-class.
