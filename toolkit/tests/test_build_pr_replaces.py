@@ -36,6 +36,44 @@ class PrReplacesTest(unittest.TestCase):
         body = "## Removes\n```\n```\n## Other\nx"
         self.assertEqual(run("claude/feat-42-x", body).status, Status.FAIL)
 
+    def test_fail_placeholder(self):
+        for body in ("Removes / replaces: <what this removes>", "## Replaces\n<list here>\n", "Removes: <x> later"):
+            self.assertEqual(run("claude/feat-42-x", body).status, Status.FAIL, body)
+
+    def test_fail_todo_na(self):
+        for body in ("Removes: TODO", "Removes / replaces: n/a", "Replaces: N/A", "Removes: TBD"):
+            self.assertEqual(run("claude/feat-42-x", body).status, Status.FAIL, body)
+
+    def test_nothing_needs_because(self):
+        self.assertEqual(run("claude/feat-42-x", "Removes: Nothing").status, Status.FAIL)
+        self.assertEqual(run("claude/feat-42-x", "Removes: nothing, because").status, Status.FAIL)
+        self.assertEqual(run("claude/feat-42-x", "Removes: Nothing, because it is a new file").status, Status.PASS)
+
+    def test_fail_prose_with_replaces(self):
+        self.assertEqual(run("claude/feat-42-x", "The new check replaces the old script and removes dead code.").status, Status.FAIL)
+        self.assertEqual(run("claude/feat-42-x", "Replaces the old script.").status, Status.FAIL)
+
+    def test_fail_fenced_label(self):
+        self.assertEqual(run("claude/feat-42-x", "```\nRemoves: x\n```\n").status, Status.FAIL)
+        self.assertEqual(run("claude/feat-42-x", "~~~\nRemoves: x\n~~~\n").status, Status.FAIL)
+
+    def test_fail_html_comment_template(self):
+        self.assertEqual(run("claude/feat-42-x", "<!--\nRemoves / replaces: what this removes\n-->\n").status, Status.FAIL)
+        self.assertEqual(run("claude/feat-42-x", "<!-- Removes: x -->").status, Status.FAIL)
+
+    def test_fail_heading_with_fenced_body(self):
+        self.assertEqual(run("claude/feat-42-x", "## Removes\n```\nold.py\n```\n").status, Status.FAIL)
+
+    def test_pass_past_tense_and_bold_heading(self):
+        self.assertEqual(run("claude/feat-42-x", "Removed: old.py").status, Status.PASS)
+        self.assertEqual(run("claude/feat-42-x", "**Replaced:** old.py with new.py").status, Status.PASS)
+        self.assertEqual(run("claude/feat-42-x", "### **Removes**\nold.py\n").status, Status.PASS)
+        self.assertEqual(run("claude/feat-42-x", "- Removes / replaces: old.py").status, Status.PASS)
+
+    def test_fail_word_prefix(self):
+        self.assertEqual(run("claude/feat-42-x", "removeschedule: x").status, Status.FAIL)
+        self.assertEqual(run("claude/feat-42-x", "Removed-by: x\n").status, Status.FAIL)
+
     def test_skip_no_pr(self):
         r = PrReplaces().run(FixtureContext())
         self.assertEqual(r.status, Status.SKIP)

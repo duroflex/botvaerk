@@ -56,12 +56,13 @@ class Api:
                 return None  # already exists (labels)
             raise
 
-    def paginate(self, path):
+    def paginate(self, path, stop=None):
+        """All pages; with stop(item), no further page once an item of the page satisfies it."""
         out, page, sep = [], 1, ("&" if "?" in path else "?")
         while True:
             chunk = self._call("GET", f"{path}{sep}per_page=100&page={page}") or []
             out += chunk
-            if len(chunk) < 100:
+            if len(chunk) < 100 or (stop and any(stop(x) for x in chunk)):
                 return out
             page += 1
 
@@ -189,14 +190,20 @@ def iso_week(today):
 
 def net_lines(prs):
     """(added, removed, count) over PR dicts with additions and deletions. Net = added - removed."""
-    return sum(p["additions"] for p in prs), sum(p["deletions"] for p in prs), len(prs)
+    return sum(p.get("additions") or 0 for p in prs), sum(p.get("deletions") or 0 for p in prs), len(prs)
 
 
 def merged_prs(api, today):
-    """Pull requests merged in the 7 days up to today, with their additions and deletions (one call each)."""
+    """Pull requests merged in the 7 days up to and including today (dates after today-7), with their
+    additions and deletions (one call each). Best effort: an HTTP error returns None (no net-lines line)."""
     since = (today - datetime.timedelta(days=7)).isoformat()
-    listed = api.paginate("pulls?state=closed&sort=updated&direction=desc")
-    return [api._call("GET", f"pulls/{p['number']}") for p in listed if (p.get("merged_at") or "")[:10] >= since]
+    try:
+        # A PR is never merged after it was last updated, so nothing at or before `since` is left to find.
+        listed = api.paginate("pulls?state=closed&sort=updated&direction=desc", stop=lambda p: (p.get("updated_at") or "")[:10] <= since)
+        return [api._call("GET", f"pulls/{p['number']}") for p in listed if (p.get("merged_at") or "")[:10] > since]
+    except urllib.error.HTTPError as e:
+        print(f"::warning::net lines left out of the flow report: HTTP {e.code}")
+        return None
 
 
 def render(rows, issues, today, prs=None):

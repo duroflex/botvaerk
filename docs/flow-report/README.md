@@ -26,7 +26,7 @@ It also shows the net lines (added minus removed, from the merged PRs of the las
 3. Run it once by hand (`workflow_dispatch`), or locally: `GITHUB_REPOSITORY=<owner/repo> GITHUB_TOKEN=<token> python3 scripts/flow_report.py --dry-run` prints the report and sends nothing.
 
 ## Safety
-`issues: write` and `contents: read` only. No third-party action beyond checkout; the only network is the GitHub API. Issue text is only searched for headings; none of it is copied into the report except issue numbers.
+`issues: write`, `pull-requests: read` and `contents: read` only. No third-party action beyond checkout; the only network is the GitHub API. Issue text is only searched for headings; none of it is copied into the report except issue numbers.
 
 ## Limits
 Issues closed as done count as due for every check up to Validate, whatever their label says. Pull requests are read only for the net-lines figure (the PR evidence checks belong to the stage-gates check). The report comment is only edited when the bot wrote it.

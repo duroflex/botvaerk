@@ -3,6 +3,7 @@ import datetime
 import os
 import sys
 import unittest
+import urllib.error
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import flow_report as fr  # noqa: E402
@@ -134,7 +135,7 @@ class NetLines(unittest.TestCase):
 
     def test_merged_prs_keeps_only_last_week(self):
         class A:
-            def paginate(self, path):
+            def paginate(self, path, stop=None):
                 return [{"number": 1, "merged_at": "2026-12-09T10:00:00Z"}, {"number": 2, "merged_at": None},
                         {"number": 3, "merged_at": "2026-11-01T10:00:00Z"}]
 
@@ -142,6 +143,53 @@ class NetLines(unittest.TestCase):
                 return {"number": int(path.rsplit("/", 1)[1]), "additions": 1, "deletions": 2}
         got = fr.merged_prs(A(), datetime.date(2026, 12, 10))
         self.assertEqual([p["number"] for p in got], [1])
+
+    def test_window_is_exactly_seven_days(self):
+        class A:
+            def paginate(self, path, stop=None):
+                return [{"number": 1, "merged_at": "2026-12-10T00:00:00Z"}, {"number": 2, "merged_at": "2026-12-04T23:59:59Z"},
+                        {"number": 3, "merged_at": "2026-12-03T23:59:59Z"}]
+
+            def _call(self, method, path):
+                return {"number": int(path.rsplit("/", 1)[1])}
+        got = fr.merged_prs(A(), datetime.date(2026, 12, 10))  # since = 12-03, strictly after
+        self.assertEqual([p["number"] for p in got], [1, 2])
+
+    def test_missing_or_none_counts_are_zero(self):
+        self.assertEqual(fr.net_lines([{"additions": None, "deletions": 5}, {"number": 2}, {"additions": 3, "deletions": None}]), (3, 5, 3))
+
+    def test_http_error_omits_the_line_but_report_renders(self):
+        class A:
+            def paginate(self, path, stop=None):
+                raise urllib.error.HTTPError("u", 403, "Forbidden", {}, None)
+        self.assertIsNone(fr.merged_prs(A(), datetime.date(2026, 12, 10)))
+        text = fr.render(fr.analyse([], {}, OWNERS), [], datetime.date(2026, 12, 10), None)
+        self.assertNotIn("Net lines", text)
+        self.assertIn("Flow report 2026-W50", text)
+
+        class B(A):
+            def paginate(self, path, stop=None):
+                return [{"number": 1, "merged_at": "2026-12-09T10:00:00Z"}]
+
+            def _call(self, method, path):
+                raise urllib.error.HTTPError("u", 403, "Forbidden", {}, None)
+        self.assertIsNone(fr.merged_prs(B(), datetime.date(2026, 12, 10)))
+
+    def test_paginate_stops_once_prs_are_older_than_the_window(self):
+        recent = {"number": 1, "updated_at": "2026-12-09T00:00:00Z", "merged_at": "2026-12-09T00:00:00Z"}
+        old = {"number": 2, "updated_at": "2026-12-02T00:00:00Z", "merged_at": None}
+        pages = {1: [recent] * 99 + [old], 2: [recent] * 100}
+        fetched = []
+
+        class A(fr.Api):
+            def _call(self, method, path, data=None):
+                if path.startswith("pulls?"):
+                    fetched.append(path)
+                    return pages[int(path.rsplit("=", 1)[1])]
+                return {"number": 1, "additions": 1, "deletions": 1}
+        got = fr.merged_prs(A("o/r", "t"), datetime.date(2026, 12, 10))
+        self.assertEqual(len(fetched), 1)  # page 2 is never asked for
+        self.assertEqual(len(got), 99)
 
 
 class FakeApi:

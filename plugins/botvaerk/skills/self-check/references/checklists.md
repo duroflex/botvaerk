@@ -14,6 +14,7 @@ Input: branch name, PR title, PR body, `git diff --stat`.
 - (n) No new shared append-point: the PR adds its own file (fragment, workflow, item file) instead of editing a shared list, index, table or workflow that other PRs also edit, and a new CI check is in its own workflow file.
 - (i) If the PR adds a CI check, scan or gate, the body says so plainly and why.
 - (j) The evidence block is present (checked by `build.pr-evidence`); judge only whether the pasted output is real run output.
+- (j2) The PR says what it removes or replaces, or why nothing (checked by `build.pr-replaces`); judge only whether the answer is true and whether obvious dead code the change leaves behind is named.
 - (k) Any threshold or target the owner stated is used exactly, not changed.
 - (l) No report or doc the owner did not ask for; any step with a deterministic expected result is done by a script (agreed with the owner), not by agent reasoning.
 - (m) An AI feature has a complete guardrail record (six layers, each item done or considered-and-not-done with a reason); a multi-user change answers tenant isolation (token-only user ID, scoped queries, row-level security, non-guessable IDs, cross-user tests).
