@@ -5,6 +5,7 @@
 # Do NOT use pull_request_target: GitHub blocks it by default in public repos since 2026-12-02 (runs end in startup_failure).
 # The label merge:ready is delivered by merge-request.yml (next to this example: on pull_request: labeled, one no-op job
 # named `merge request`); its completion is the workflow_run below.
+# `issues: write` is required: after a merge into a batch branch the bot closes the issues the PR names (Closes #N) and comments on them.
 # No `checks` permission is needed: the bot reads Actions runs and jobs (actions scope).
 # A PR whose mergeable state GitHub has not computed after a few retries makes the bot wait silently (exit 0, label
 # kept, no comment). Re-adding the label (remove, then add merge:ready) retries.
@@ -24,6 +25,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      issues: write   # the bot closes the issues a merged PR names (Closes #N)
       actions: write
     uses: duroflex/botvaerk/.github/workflows/merge-bot.yml@<pinned-sha-or-tag>
     with:
