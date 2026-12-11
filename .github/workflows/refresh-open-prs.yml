@@ -54,6 +54,11 @@ on:
         description: Ref of duroflex/botvaerk to take the script from. Set it to the same ref the caller pins this workflow at.
         type: string
         required: true
+      runs_on:
+        description: "Runner label for the job(s), e.g. a self-hosted runner scale set name. Default: GitHub-hosted ubuntu-latest."
+        type: string
+        required: false
+        default: ubuntu-latest
 
 permissions: {}
 
@@ -64,7 +69,7 @@ jobs:
     concurrency:
       group: refresh-open-prs-${{ github.repository }}-${{ github.event.workflow_run.head_sha || github.event.pull_request.head.sha || github.ref }}
       cancel-in-progress: ${{ github.event_name == 'push' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runs_on }}
     timeout-minutes: 20
     permissions:
       contents: write

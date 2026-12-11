@@ -41,6 +41,11 @@ on:
         description: Ref of duroflex/botvaerk to take the script from. Set it to the same ref the caller pins this workflow at.
         type: string
         required: true
+      runs_on:
+        description: "Runner label for the job(s), e.g. a self-hosted runner scale set name. Default: GitHub-hosted ubuntu-latest."
+        type: string
+        required: false
+        default: ubuntu-latest
 
 permissions: {}
 # Checks are read through the Actions runs API (actions scope), so no `checks` permission is needed.
@@ -54,7 +59,7 @@ jobs:
     concurrency:
       group: merge-bot-${{ github.repository }}
       cancel-in-progress: false
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runs_on }}
     timeout-minutes: 5
     permissions:
       contents: write

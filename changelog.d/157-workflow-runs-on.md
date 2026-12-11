@@ -1,0 +1,2 @@
+- The reusable workflows `merge-bot.yml`, `toolkit-doctor.yml`, `refresh-open-prs.yml` and `branch-policy.yml` take an optional `runs_on` input (default `ubuntu-latest`, GitHub-hosted) that sets every job's `runs-on`, so a caller can run them on its own runner. Callers that pass nothing are unchanged.
+  Why: a consumer repo with a self-hosted runner could not use the reusable workflows, because the runner was hard-coded.
