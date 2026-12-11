@@ -1,0 +1,57 @@
+# Example caller for the `next` flow, saved in a project as .github/workflows/next-bot.yml.
+# Pin BOTH the workflow ref and toolkit_ref to the same botvaerk tag or commit SHA. Switch from the batch flow (merge-bot.yml)
+# by replacing its caller with this one; the two flows can run side by side while their base branches differ.
+# workflow_run runs the copy of this file on the default branch, so a PR cannot edit the bot that judges it. Never use
+# pull_request or pull_request_target here. The label arrives through merge-request.yml (see merge-bot-caller.yml).
+# Every workflow named in check_workflows needs `on: workflow_dispatch`; tested_checks are job names in them.
+name: next bot
+
+on:
+  workflow_run:
+    workflows: ["merge gate", "merge request", "pr checks", "security"]   # the gate, the label wake-up and your check workflows
+    types: [completed]
+  workflow_dispatch:
+  push:
+    branches: [main]   # ff only: the owner merged next -> main
+
+permissions: {}
+
+jobs:
+  # A gate or label event wakes the queue. Runs on next-test/* are the queue's own tests: they must not wake it again.
+  queue:
+    if: github.event_name != 'push' && github.event.workflow_run.head_branch != 'next' && !startsWith(github.event.workflow_run.head_branch, 'next-test/')
+    permissions: {contents: write, pull-requests: write, issues: write, actions: write}
+    uses: duroflex/botvaerk/.github/workflows/next-bot.yml@<pinned-sha-or-tag>
+    with:
+      action: queue
+      toolkit_ref: <same-pinned-sha-or-tag>
+      base: next
+      pr_checks: gate / merge-gate
+      tested_checks: |
+        checks
+        security
+      check_workflows: |
+        pr-checks.yml
+        security.yml
+      group_size: "1"
+  # The checks the queue dispatched on next finished: green = nothing happens, red = re-run once, then revert the merge.
+  watch:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'next'
+    permissions: {contents: write, pull-requests: write, issues: write, actions: write}
+    uses: duroflex/botvaerk/.github/workflows/next-bot.yml@<pinned-sha-or-tag>
+    with:
+      action: watch
+      toolkit_ref: <same-pinned-sha-or-tag>
+      base: next
+      tested_checks: |
+        checks
+        security
+      flake_file: .botvaerk/known-flakes.txt
+  ff:
+    if: github.event_name == 'push'
+    permissions: {contents: write, pull-requests: write, issues: write, actions: write}
+    uses: duroflex/botvaerk/.github/workflows/next-bot.yml@<pinned-sha-or-tag>
+    with:
+      action: ff
+      toolkit_ref: <same-pinned-sha-or-tag>
+      base: next

@@ -1,0 +1,119 @@
+# Reusable "next" bot (toolkit/docs/next-flow.md, ADR 0370 of the first adopter): one integration branch, tested merges.
+# Three actions, one workflow, chosen by the caller (the old batch flow is merge-bot.yml and stays as it is):
+#   queue  PRs labelled merge:ready into `base`, oldest first: test base + PR on `next-test/<n>`, merge only if green
+#   watch  base is red after a merge: re-run once, then revert the last merge commit (normal commit, never forced)
+#   ff     base -> main was merged by the owner: fast-forward base to main (never forced; reports if it cannot)
+# Callers trigger it on workflow_run (completed) or workflow_dispatch and NEVER on pull_request / pull_request_target:
+# workflow_run runs the copy of the caller on the default branch, so a PR cannot change the bot that judges it.
+# The script comes from botvaerk at `toolkit_ref`, never from the caller's checkout. The check workflows named in
+# `check_workflows` need `on: workflow_dispatch`; the bot dispatches them on `next-test/<n>` and on `base` (a push or
+# merge made with the Actions token starts no other run). Their runs count only when started by github-actions[bot].
+# Callers must grant the job `contents: write`, `pull-requests: write`, `issues: write` and `actions: write`.
+name: next bot
+
+on:
+  workflow_call:
+    inputs:
+      action:
+        description: "queue, watch or ff."
+        type: string
+        required: true
+      base:
+        description: Name of the integration branch, e.g. next. Never main or release.
+        type: string
+        required: true
+      toolkit_ref:
+        description: Ref of duroflex/botvaerk to take the script from. Set it to the same ref the caller pins this workflow at.
+        type: string
+        required: true
+      pr_checks:
+        description: "queue: comma or newline separated exact job names that must be green on the PR head (the merge gate with the independent QA result, e.g. gate / merge-gate)."
+        type: string
+        required: false
+        default: ""
+      tested_checks:
+        description: "queue, watch: exact job names that must be green on the merged result (next-test/<n>) and on base after the merge."
+        type: string
+        required: false
+        default: ""
+      check_workflows:
+        description: "queue: workflow file names (bare, with workflow_dispatch) dispatched on the test branch and on base after a merge."
+        type: string
+        required: false
+        default: ""
+      group_size:
+        description: "queue: PRs tested together. A red group is split into halves. Start at 1."
+        type: string
+        required: false
+        default: "1"
+      timeout_minutes:
+        description: "queue: minutes to wait for the checks of one group before it counts as red."
+        type: string
+        required: false
+        default: "45"
+      poll_seconds:
+        description: "queue: seconds between two reads of the check runs."
+        type: string
+        required: false
+        default: "30"
+      protected_paths:
+        description: Optional extra path prefixes the bot never merges (added to workflows, actions, CODEOWNERS, .botvaerk/, toolkit/).
+        type: string
+        required: false
+        default: ""
+      flake_file:
+        description: "watch: path in the default branch of a list of known-flaky job names (one per line, # comments). Empty = none."
+        type: string
+        required: false
+        default: ""
+      revert_label:
+        description: "watch: label put on the PR that was reverted, so its owner is woken."
+        type: string
+        required: false
+        default: "next:reverted"
+      runs_on:
+        description: "Runner label, e.g. a self-hosted runner scale set name. Default: GitHub-hosted ubuntu-latest."
+        type: string
+        required: false
+        default: ubuntu-latest
+
+permissions: {}
+
+jobs:
+  next:
+    name: next bot
+    # One run per action and repository. A queued run may be replaced by a newer queued one: every run reads the whole
+    # queue, so none is lost. The ref updates are never forced, so queue, watch and ff cannot overwrite each other.
+    concurrency:
+      group: next-bot-${{ inputs.action }}-${{ github.repository }}
+      cancel-in-progress: false
+    runs-on: ${{ inputs.runs_on }}
+    timeout-minutes: 180
+    permissions:
+      contents: write        # test branches, merges, the revert commit and the ref updates
+      pull-requests: write   # merge, comment and label PRs
+      issues: write          # PR comments and labels go through the issues API
+      actions: write         # dispatch the checks, re-run failed jobs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ inputs.toolkit_ref }}
+          path: .botvaerk-toolkit
+          persist-credentials: false
+      - name: Run
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: .botvaerk-toolkit/toolkit
+          ACTION: ${{ inputs.action }}
+          INPUT_BASE: ${{ inputs.base }}
+          INPUT_PR_CHECKS: ${{ inputs.pr_checks }}
+          INPUT_TESTED_CHECKS: ${{ inputs.tested_checks }}
+          INPUT_CHECK_WORKFLOWS: ${{ inputs.check_workflows }}
+          INPUT_GROUP_SIZE: ${{ inputs.group_size }}
+          INPUT_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
+          INPUT_POLL_SECONDS: ${{ inputs.poll_seconds }}
+          INPUT_PROTECTED_PATHS: ${{ inputs.protected_paths }}
+          INPUT_FLAKE_FILE: ${{ inputs.flake_file }}
+          INPUT_REVERT_LABEL: ${{ inputs.revert_label }}
+        run: python3 -m botvaerk_next "$ACTION"

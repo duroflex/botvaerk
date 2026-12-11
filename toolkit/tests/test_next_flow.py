@@ -1,0 +1,337 @@
+"""Offline flow tests of the `next` bot (queue, watch, fast-forward) against a small stateful fake of the GitHub REST API."""
+import base64
+import re
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+
+import botvaerk_merge_bot as bot
+from botvaerk_next import common, fastforward, plan, tested_merge, watch
+
+REPO = "o/r"
+ENV = {"INPUT_BASE": "next", "INPUT_PR_CHECKS": "gate", "INPUT_TESTED_CHECKS": "checks",
+       "INPUT_CHECK_WORKFLOWS": "checks.yml", "INPUT_FLAKE_FILE": ".botvaerk/flakes.txt"}
+
+
+def cfg(**env):
+    c = common.load_cfg({**ENV, **{"INPUT_" + k.upper(): str(v) for k, v in env.items()}})
+    now = [0]
+    c["clock"], c["sleep"] = (lambda: now[0]), (lambda s: now.__setitem__(0, now[0] + s))
+    return c
+
+
+class FakeGh:
+    """next + open PRs. A PR in `bad` makes the `checks` job red on any commit that contains it."""
+
+    def __init__(self, prs=(3, 5, 8), bad=(), conflict=()):
+        self.repo = REPO
+        self.base_sha, self.branches, self.contains = "base0", {"next": "base0", "main": "main0"}, {"base0": set()}
+        self.prs = {n: {"number": n, "state": "open", "draft": False, "mergeable": True, "created_at": f"2026-01-0{n}",
+                        "labels": [{"name": "merge:ready"}], "base": {"ref": "next", "repo": {"full_name": REPO}},
+                        "head": {"sha": f"h{n}", "ref": f"claude/feat-{n}-x", "repo": {"full_name": REPO}}} for n in prs}
+        self.bad, self.conflict, self.runs, self.calls, self.n = set(bad), set(conflict), {}, [], 0
+        self.flakes, self.attempt, self.commits, self.compare = "", 1, {}, {"status": "ahead"}
+
+    def writes(self, method=None):
+        return [c for c in self.calls if c[0] != "GET" and (method is None or c[0] == method)]
+
+    def sha(self, label):
+        self.n += 1
+        return f"{label}{self.n}"
+
+    def paged(self, path, key=None):
+        data = self.request("GET", path)
+        return data.get(key, []) if key else data
+
+    def get(self, path):
+        return self.request("GET", path)
+
+    def add_run(self, sha, branch, checks_ok, attempt=1):
+        rid = self.sha("run")
+        self.runs.setdefault(sha, []).append(({"id": rid, "workflow_id": 1, "run_number": self.n, "status": "completed",
+            "conclusion": "success" if checks_ok else "failure", "event": "workflow_dispatch", "head_branch": branch,
+            "pull_requests": [], "head_repository": {"full_name": REPO}, "run_attempt": attempt,
+            "actor": {"login": bot.BOT_LOGIN}, "triggering_actor": {"login": bot.BOT_LOGIN}, "created_at": f"t{self.n}"},
+            {"name": "checks", "status": "completed", "conclusion": "success" if checks_ok else "failure"}))
+
+    def request(self, method, path, body=None):
+        self.calls.append((method, path, body))
+        p = path.split("?")[0].replace(f"/repos/{REPO}", "")
+        if (method, p) == ("GET", ""):
+            return {"default_branch": "main"}
+        if method == "GET" and p == "/pulls":
+            return [dict(pr) for pr in self.prs.values() if pr["state"] == "open"]
+        if m := re.fullmatch(r"/pulls/(\d+)", p):
+            return self.prs[int(m[1])]
+        if method == "GET" and re.fullmatch(r"/pulls/\d+/files", p):
+            return [{"filename": "src/a.py"}]
+        if method == "GET" and p == "/actions/runs":
+            sha = path.split("head_sha=")[1].split("&")[0]
+            if sha.startswith("h"):   # PR heads: the gate passed
+                n = int(sha[1:])
+                return {"workflow_runs": [{"id": f"g{n}", "workflow_id": 9, "run_number": 1, "status": "completed",
+                        "event": "pull_request", "pull_requests": [{"number": n}], "head_branch": f"claude/feat-{n}-x",
+                        "head_repository": {"full_name": REPO}}]}
+            return {"workflow_runs": [r for r, _ in self.runs.get(sha, [])]}
+        if m := re.fullmatch(r"/actions/runs/(\w+)/jobs", p):
+            if m[1].startswith("g"):
+                return {"jobs": [{"name": "gate", "status": "completed", "conclusion": "success"}]}
+            return {"jobs": [j for rs in self.runs.values() for r, j in rs if r["id"] == m[1]]}
+        if m := re.fullmatch(r"/git/ref/heads/(.+)", p):
+            return {"object": {"sha": self.branches[m[1]]}}
+        if (method, p) == ("POST", "/git/refs"):
+            name = body["ref"].removeprefix("refs/heads/")
+            self.branches[name], self.contains[name] = body["sha"], set(self.contains.get(body["sha"], set()))
+            return {}
+        if (method, p) == ("POST", "/merges"):
+            n = int(body["head"][1:])
+            if n in self.conflict:
+                raise bot.ApiError(409, "conflict")
+            tip = self.sha("t")
+            self.branches[body["base"]] = tip
+            self.contains[body["base"]].add(n)
+            self.contains[tip] = set(self.contains[body["base"]])
+            return {"sha": tip}
+        if method == "DELETE" and p.startswith("/git/refs/heads/"):
+            self.branches.pop(p.removeprefix("/git/refs/heads/"), None)
+            return {}
+        if method == "GET" and p.startswith("/git/matching-refs/heads/"):
+            return [{"ref": f"refs/heads/{b}"} for b in self.branches if b.startswith("next-test/")]
+        if (method, p) == ("POST", "/actions/workflows/checks.yml/dispatches"):
+            sha = self.branches[body["ref"]]
+            members = self.contains.get(sha) if body["ref"] != "next" else self.contains["next"]
+            self.add_run(sha, body["ref"], not (members & self.bad))
+            return {}
+        if m := re.fullmatch(r"/pulls/(\d+)/merge", p):
+            n = int(m[1])
+            assert body == {"merge_method": "merge", "sha": f"h{n}"}
+            self.prs[n]["state"] = "closed"
+            self.branches["next"] = self.sha("m")
+            self.contains["next"] = self.contains.get("next", set()) | {n}
+            return {"merged": True}
+        if m := re.fullmatch(r"/issues/(\d+)/labels/merge%3Aready", p):
+            self.prs[int(m[1])]["labels"] = []
+            return {}
+        if method == "POST" and p.endswith("/comments") or p.endswith("/labels") or p.startswith("/issues/"):
+            return {}
+        if method == "POST" and re.fullmatch(r"/actions/runs/\w+/rerun-failed-jobs", p):
+            return {}
+        if re.fullmatch(r"/contents/.+", p):
+            if not self.flakes:
+                raise bot.ApiError(404, "missing")
+            return {"content": base64.b64encode(self.flakes.encode()).decode()}
+        if m := re.fullmatch(r"/commits/(\w+)", p):
+            return self.commits[m[1]]
+        if method == "POST" and p == "/git/commits":
+            return {"sha": "revert1"}
+        if method == "PATCH" and p.startswith("/git/refs/heads/"):
+            return {}
+        if p.startswith("/compare/"):
+            return self.compare
+        raise bot.ApiError(404, f"no fake route for {method} {path}")
+
+
+def run_queue(gh, **env):
+    out = StringIO()
+    with redirect_stdout(out), redirect_stderr(StringIO()):
+        return tested_merge.run(gh, cfg(**env), False)
+
+
+class ConfigTest(unittest.TestCase):
+    def test_base_must_be_an_integration_branch(self):
+        for base in ("main", "release", "", "a b", "-x"):
+            with self.assertRaises(ValueError):
+                common.load_cfg({**ENV, "INPUT_BASE": base})
+
+    def test_numbers_and_workflow_names_are_validated(self):
+        for key, value in (("INPUT_GROUP_SIZE", "x"), ("INPUT_GROUP_SIZE", "0"), ("INPUT_CHECK_WORKFLOWS", "../a.yml")):
+            with self.assertRaises(ValueError):
+                common.load_cfg({**ENV, key: value})
+        self.assertEqual(common.load_cfg(ENV)["group_size"], 1)
+
+
+class QueueTest(unittest.TestCase):
+    def merged(self, rows):
+        return [r["pr"] for r in rows if r["decision"] == "merged"]
+
+    def test_green_prs_land_one_by_one_oldest_first_and_the_temp_branch_is_deleted(self):
+        gh = FakeGh()
+        rows = run_queue(gh)
+        self.assertEqual(self.merged(rows), [3, 5, 8])
+        self.assertEqual([c[1] for c in gh.writes("PUT")], [f"/repos/o/r/pulls/{n}/merge" for n in (3, 5, 8)])
+        self.assertEqual([b for b in gh.branches if b.startswith("next-test/")], [])
+        self.assertTrue(all(c[1] != "/repos/o/r/git/refs" or c[2]["ref"].startswith("refs/heads/next-test/")
+                            for c in gh.writes("POST")))
+        self.assertFalse(gh.writes("PATCH"), "no ref is ever rewritten by the queue")
+
+    def test_a_red_pr_is_refused_and_the_others_still_land(self):
+        gh = FakeGh(bad={5})
+        rows = run_queue(gh)
+        self.assertEqual(self.merged(rows), [3, 8])
+        self.assertEqual([r["pr"] for r in rows if r["decision"] == "refuse"], [5])
+        self.assertTrue(any("failed" in c[2]["body"] for c in gh.writes("POST") if c[1].endswith("/5/comments")))
+        self.assertTrue(any(c[0] == "DELETE" and c[1].endswith("/5/labels/merge%3Aready") for c in gh.calls))
+
+    def test_a_red_group_is_split_into_halves(self):
+        gh = FakeGh(prs=(1, 2, 3, 4), bad={3})
+        rows = run_queue(gh, group_size=4)
+        self.assertEqual(self.merged(rows), [1, 2, 4])
+        tested = [c[2]["ref"] for c in gh.writes("POST") if c[1] == "/repos/o/r/git/refs"]
+        self.assertEqual([t.removeprefix("refs/heads/next-test/") for t in tested], ["1-2-3-4", "1-2", "3-4", "3", "4"])
+
+    def test_a_conflict_isolates_the_conflicting_pr(self):
+        gh = FakeGh(prs=(1, 2), conflict={2})
+        rows = run_queue(gh, group_size=2)
+        self.assertEqual(self.merged(rows), [1])
+        self.assertEqual([r["pr"] for r in rows if r["decision"] == "refuse"], [2])
+
+    def test_the_label_is_only_a_request(self):
+        gh = FakeGh(prs=(3, 5))
+        gh.prs[3]["labels"] = []                       # no label: not queued
+        gh.request = self.with_files(gh, ".github/workflows/x.yml")
+        rows = run_queue(gh)
+        self.assertEqual(self.merged(rows), [])
+        self.assertFalse(gh.writes("PUT"))
+        self.assertIn("5", [str(r["pr"]) for r in rows if r["decision"] == "refuse"])
+
+    def with_files(self, gh, name):
+        inner = gh.request
+
+        def request(method, path, body=None):
+            if method == "GET" and path.endswith("/files"):
+                return [{"filename": name}]
+            return inner(method, path, body)
+        return request
+
+    def test_a_draft_or_a_missing_gate_is_never_tested(self):
+        gh = FakeGh(prs=(3,))
+        gh.prs[3]["draft"] = True
+        rows = run_queue(gh)
+        self.assertEqual(rows[0]["decision"], "refuse")
+        self.assertFalse([c for c in gh.writes("POST") if c[1].endswith("/git/refs")])
+
+    def test_nothing_is_merged_when_next_moved_during_the_test(self):
+        gh = FakeGh(prs=(3,))
+        inner = gh.request
+
+        def request(method, path, body=None):
+            if method == "POST" and path.endswith("/dispatches"):
+                gh.branches["next"] = "moved"
+            return inner(method, path, body)
+        gh.request = request
+        self.assertEqual(self.merged(run_queue(gh)), [])
+        self.assertFalse(gh.writes("PUT"))
+
+    def test_stale_test_branches_are_removed_first(self):
+        gh = FakeGh(prs=())
+        gh.branches["next-test/old"] = "x"
+        run_queue(gh)
+        self.assertNotIn("next-test/old", gh.branches)
+
+    def test_dry_run_sends_no_write(self):
+        gh = FakeGh()
+        rows = tested_merge.run(gh, cfg(), True)
+        self.assertEqual([r["decision"] for r in rows], ["merge"] * 3)
+        self.assertFalse(gh.writes())
+
+    def test_a_check_that_never_finishes_is_red_after_the_timeout(self):
+        gh = FakeGh(prs=(3,))
+        gh.add_run = lambda sha, branch, ok, attempt=1: None   # the dispatch starts nothing
+        rows = run_queue(gh, timeout_minutes=1)
+        self.assertEqual(rows[0]["decision"], "refuse")
+        self.assertIn("did not finish", rows[0]["reasons"][0])
+
+
+class WatchTest(unittest.TestCase):
+    def red_next(self, attempt=1, flakes=""):
+        gh = FakeGh(prs=())
+        gh.branches["next"] = "m1"
+        gh.add_run("m1", "next", False, attempt)
+        gh.flakes = flakes
+        gh.commits = {"m1": {"commit": {"message": "Merge pull request #41 from o/claude/feat-41-x"},
+                             "parents": [{"sha": "p1"}, {"sha": "p2"}]},
+                      "p1": {"commit": {"message": "x", "tree": {"sha": "tree-before"}}, "parents": []}}
+        return gh
+
+    def watch(self, gh):
+        with redirect_stdout(StringIO()):
+            return watch.run(gh, cfg(), False)
+
+    def test_first_red_reruns_the_failed_jobs_once(self):
+        gh = self.red_next()
+        self.assertEqual(self.watch(gh)["decision"], "rerun")
+        self.assertEqual(len(gh.writes("POST")), 1)
+        self.assertIn("rerun-failed-jobs", gh.writes("POST")[0][1])
+
+    def test_red_after_the_rerun_is_reverted_with_a_normal_commit(self):
+        gh = self.red_next(attempt=2)
+        row = self.watch(gh)
+        self.assertEqual((row["decision"], row["pr"]), ("revert", 41))
+        commit = next(c for c in gh.calls if c[0] == "POST" and c[1].endswith("/git/commits"))
+        self.assertEqual((commit[2]["tree"], commit[2]["parents"]), ("tree-before", ["m1"]))
+        ref = next(c for c in gh.calls if c[0] == "PATCH")
+        self.assertEqual(ref[2], {"sha": "revert1", "force": False})
+        self.assertIn("/issues/41/comments", [c[1].removeprefix("/repos/o/r") for c in gh.calls if c[0] == "POST"])
+        self.assertIn({"labels": ["next:reverted"]}, [c[2] for c in gh.calls if c[0] == "POST"])
+
+    def test_known_flakes_are_never_reverted(self):
+        gh = self.red_next(attempt=2, flakes="checks  # slow\n")
+        self.assertEqual(self.watch(gh)["decision"], "flake")
+        self.assertFalse(gh.writes())
+
+    def test_a_head_that_is_not_a_pr_merge_is_reported_not_reverted(self):
+        gh = self.red_next(attempt=2)
+        gh.commits["m1"]["commit"]["message"] = "Fix by hand"
+        row = self.watch(gh)
+        self.assertEqual(row["decision"], "report")
+        self.assertFalse(gh.writes())
+
+    def test_green_does_nothing(self):
+        gh = self.red_next()
+        gh.runs["m1"] = []
+        gh.add_run("m1", "next", True)
+        self.assertEqual(self.watch(gh)["decision"], "ok")
+        self.assertFalse(gh.writes())
+
+    def test_a_person_dispatch_is_ignored_so_the_bot_waits(self):
+        gh = self.red_next()
+        gh.runs["m1"][0][0]["actor"] = {"login": "someone"}
+        self.assertEqual(self.watch(gh)["decision"], "wait")
+
+
+class FastForwardTest(unittest.TestCase):
+    def ff(self, status):
+        gh = FakeGh(prs=())
+        gh.compare = {"status": status}
+        with redirect_stdout(StringIO()):
+            return gh, fastforward.run(gh, cfg(), False)
+
+    def test_fast_forward_is_one_unforced_ref_update(self):
+        gh, row = self.ff("ahead")
+        self.assertEqual(row["decision"], "ff")
+        self.assertEqual(gh.writes(), [("PATCH", "/repos/o/r/git/refs/heads/next", {"sha": "main0", "force": False})])
+
+    def test_diverged_is_reported_and_nothing_changes(self):
+        gh, row = self.ff("diverged")
+        self.assertEqual(row["decision"], "report")
+        self.assertIn("merge commit", row["reasons"][0])
+        self.assertFalse(gh.writes())
+
+    def test_identical_needs_nothing(self):
+        gh, row = self.ff("identical")
+        self.assertEqual(row["decision"], "none")
+        self.assertFalse(gh.writes())
+
+
+class StateTest(unittest.TestCase):
+    def test_running_checks_wait_and_a_failure_counts_only_when_nothing_runs(self):
+        gh = FakeGh(prs=())
+        gh.add_run("s", "next", False)
+        gh.add_run("s", "next", True)
+        gh.runs["s"][1][0]["workflow_id"], gh.runs["s"][1][0]["status"] = 2, "in_progress"
+        gh.runs["s"][1][1].update(status="in_progress", conclusion=None)
+        self.assertEqual(common.commit_state(gh, "s", "next", ["checks"])["state"], plan.WAIT)
+
+
+if __name__ == "__main__":
+    unittest.main()
