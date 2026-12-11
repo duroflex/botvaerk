@@ -7,13 +7,19 @@ name: toolkit doctor
 
 on:
   workflow_call:
+    inputs:
+      runs_on:
+        description: "Runner label for the job(s), e.g. a self-hosted runner scale set name. Default: GitHub-hosted ubuntu-latest."
+        type: string
+        required: false
+        default: ubuntu-latest
 
 permissions: {}
 
 jobs:
   doctor:
     name: doctor
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runs_on }}
     timeout-minutes: 10
     permissions:
       contents: read

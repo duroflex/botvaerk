@@ -18,6 +18,11 @@ on:
         description: Types that must name an issue, comma separated
         type: string
         default: "feat,fix"
+      runs_on:
+        description: "Runner label for the job(s), e.g. a self-hosted runner scale set name. Default: GitHub-hosted ubuntu-latest."
+        type: string
+        required: false
+        default: ubuntu-latest
   pull_request:
     types: [opened, edited, reopened, synchronize]
 
@@ -26,7 +31,8 @@ permissions: {}
 jobs:
   branch-policy:
     name: branch policy
-    runs-on: ubuntu-latest
+    # On pull_request (this repo's own run) there are no inputs, so fall back to the hosted runner.
+    runs-on: ${{ inputs.runs_on || 'ubuntu-latest' }}
     permissions:
       contents: read
     steps:
