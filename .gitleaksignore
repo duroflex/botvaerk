@@ -1,0 +1,4 @@
+# gitleaks findings checked by hand and confirmed NOT secrets. One fingerprint per line: <commit>:<file>:<rule>:<line>.
+# 2026-12-10: scripts/test_toolkit_tag.py line 268 in d685634 is a fake token used to test that tokens are masked
+# (#149). It is in history, so the later fix that builds it at runtime cannot clear the finding.
+d685634a14660fa2d8b99bce799640e9266270d6:scripts/test_toolkit_tag.py:generic-api-key:268
