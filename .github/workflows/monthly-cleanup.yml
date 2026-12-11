@@ -1,0 +1,52 @@
+# Reusable monthly cleanup: lists what is no longer needed in the CALLER repo as ONE issue "Monthly cleanup <YYYY-MM>".
+#   uses: duroflex/botvaerk/.github/workflows/monthly-cleanup.yml@<commit sha>
+# The caller owns the schedule (see docs/flow-report/monthly-cleanup.yml.example); a reusable workflow cannot have its own cron.
+# Toolkit and project check code run WITHOUT a token; only the last step has issues: write and runs this repo's script.
+name: monthly cleanup
+
+on:
+  workflow_call:
+    inputs:
+      runs_on:
+        description: "Runner label for the job, e.g. a self-hosted runner scale set name. Default: GitHub-hosted ubuntu-latest."
+        type: string
+        required: false
+        default: ubuntu-latest
+
+permissions: {}
+
+jobs:
+  cleanup:
+    name: monthly cleanup
+    runs-on: ${{ inputs.runs_on }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out the caller repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: project
+          persist-credentials: false
+      - name: Check out the toolkit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ job.workflow_sha }}
+          path: botvaerk
+          persist-credentials: false
+      - name: Collect context lint, doctor and check list (executes project check code; no token)
+        working-directory: botvaerk/toolkit
+        run: |
+          out="$RUNNER_TEMP/cleanup"; mkdir -p "$out"
+          root="$GITHUB_WORKSPACE/project"
+          python3 -m botvaerk_checks run --event weekly --context local --only any.context-lint --trusted-root "$root" --data-root "$root" --format json > "$out/lint.json" || true
+          if [ -f "$root/.botvaerk/manifest.json" ]; then python3 -m botvaerk_checks doctor --root "$root" --event local --skip-status-checks > "$out/doctor.txt" || true; fi
+          python3 -m botvaerk_checks --project-checks "$root/.botvaerk/checks" list > "$out/checks.txt" || true
+      - name: Open the monthly cleanup issue (token; runs only the toolkit script)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          python3 -I botvaerk/scripts/monthly_cleanup.py --root project --lint "$RUNNER_TEMP/cleanup/lint.json" --doctor "$RUNNER_TEMP/cleanup/doctor.txt" --checks "$RUNNER_TEMP/cleanup/checks.txt"
