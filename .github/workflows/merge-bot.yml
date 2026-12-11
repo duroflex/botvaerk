@@ -1,6 +1,6 @@
 # Reusable merge bot. Callers trigger it on workflow_run (completed) (the label arrives through merge-request.yml, whose completion is a workflow_run) and pin this file's ref. Optional sweep: schedule / workflow_dispatch (see below). Never on pull_request: that would run the PR's own copy of the caller.
 # Decision logic: toolkit/botvaerk_merge_bot.py (merge of a PR labelled merge:ready when all checks hold; squash by default, per-rule via merge_methods).
-# Wake events of the caller: workflow_run, pull_request labeled, and optionally schedule / workflow_dispatch (sweep of
+# Wake events of the caller: workflow_run (the label arrives via a workflow whose completion is that run), and optionally schedule / workflow_dispatch (sweep of
 # every open PR labelled merge:ready, or the PR in the dispatch input `pr`). The reusable workflow itself has no trigger of its own.
 # Callers must grant the job `contents: write`, `pull-requests: write`, `issues: write` and `actions: write` (their top-level is
 # `permissions: {}`, and a called workflow cannot hold more than its caller grants). `issues: write` is what closes the issues

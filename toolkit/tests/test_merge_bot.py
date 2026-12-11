@@ -468,7 +468,7 @@ class Sanitising(unittest.TestCase):
         evil = "toolkit/`@team` x.py"
         api = FakeApi(files=[{"filename": evil}])
         bot.run(api, {"pull_request": {"number": 7}}, CFG, False)
-        body = api.writes[0][2]["body"]
+        body = next(w for w in api.writes if w[0] == "POST")[2]["body"]
         self.assertNotIn("@", body)
         self.assertIn("`toolkit/team x.py`", body)
 
@@ -535,6 +535,47 @@ class ZeroJobRuns(unittest.TestCase):
         self.assertEqual(d, "refuse")
         self.assertIn("concluded", r[0])
 
+    def test_other_zero_job_conclusions_are_not_dropped(self):
+        # startup_failure / cancelled / timed_out with 0 jobs next to an older green run: refuse like main
+        for concl in ("startup_failure", "cancelled", "timed_out"):
+            green = run_(1, wf=1)
+            odd = self.zero(2, prs=(7,))
+            odd[0]["conclusion"] = concl
+            d, _ = decide(self.api([green, odd], [2]))
+            self.assertNotEqual(d, "merge", concl)
+            self.assertEqual(d, "refuse", concl) if concl != "cancelled" else None
+
+    def test_zero_job_startup_failure_alone_refuses(self):
+        odd = self.zero(1, prs=(7,))
+        odd[0]["conclusion"] = "startup_failure"
+        self.assertEqual(decide(self.api([odd], [1]))[0], "refuse")
+
+    def test_queued_or_running_zero_job_pr_run_waits(self):
+        on = dict(CFG, accept_dispatch_runs=True)
+        for status in ("queued", "in_progress"):
+            green = run_(1, wf=1, prs=(), event="workflow_dispatch", branch="feat")
+            pending = run_(2, wf=1, status=status, prs=(7,))
+            for concl in (None, "failure"):  # "failure" on an unfinished run is odd data: still never dropped
+                pending[0]["conclusion"] = concl
+                d, _ = decide(self.api([green, pending], [2]), cfg=on)
+                self.assertEqual(d, "wait", (status, concl))
+
+    def test_zero_job_failed_dispatch_run_is_not_dropped(self):
+        on = dict(CFG, accept_dispatch_runs=True)
+        green = run_(1, wf=1, prs=(), event="workflow_dispatch", branch="feat")
+        bad = run_(2, wf=1, prs=(), event="workflow_dispatch", branch="feat")
+        bad[0]["conclusion"] = "failure"
+        d, _ = decide(self.api([green, bad], [2]), cfg=on)
+        self.assertNotEqual(d, "merge")
+
+    def test_out_of_scope_zero_job_failure_is_not_dropped_or_fetched(self):
+        # another repository's run: not in scope, so its jobs are never read (the in_scope guard)
+        other = self.zero(2, prs=(7,))
+        other[0]["head_repository"] = {"full_name": "someone/else"}
+        api = self.api([run_(1, wf=1), other], [2])
+        decide(api)
+        self.assertFalse(any(g.endswith("/runs/2/jobs") for g in api.gets))
+
     def test_zero_job_run_alone_waits(self):
         d, r = decide(self.api([self.zero(1)], [1]))
         self.assertEqual((d, len(r)), ("wait", 1))
@@ -570,8 +611,30 @@ class Sweep(unittest.TestCase):
         self.assertFalse(any("/issues?" in g for g in api.gets))
 
     def test_dispatch_input_pr_must_be_digits(self):
-        with self.assertRaises(ValueError):
-            bot.find_prs(FakeApi(), {"inputs": {"pr": "7/../x"}})
+        for bad in ("7/../x", "+7", "7_0", "\u0667", "\u00b2", "1234567890", "-1", "7 8"):
+            with self.assertRaises(ValueError, msg=bad):
+                bot.find_prs(FakeApi(), {"inputs": {"pr": bad}})
+
+    def test_sweep_error_on_one_pr_exits_zero_but_all_failing_exits_one(self):
+        import io, json as _j, contextlib, tempfile
+        def go(runs_fail):
+            api = FakeApi()
+            api.labelled = [{"number": 7, "pull_request": {}}, {"number": 9, "pull_request": {}}]
+            orig_get = api.get
+            def get(path):
+                if path.endswith("/pulls/9") or (runs_fail and path.endswith("/pulls/7")):
+                    raise RuntimeError("boom")
+                return orig_get(path)
+            api.get = get
+            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+                _j.dump({"schedule": "x"}, f)
+            env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO}
+            with mock.patch.dict(os.environ, env), mock.patch.object(bot, "Api", lambda *a, **k: api), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                return bot.main(["--event-path", f.name, "--required-checks", "build", "--target-branches", "batch/*",
+                                 "--dry-run"])
+        self.assertEqual(go(False), 0)
+        self.assertEqual(go(True), 1)
 
     def test_sweep_waiting_pr_stays_silent(self):
         api = FakeApi(runs=[run_(1, status="in_progress")])
@@ -614,12 +677,35 @@ class Writes(unittest.TestCase):
     def test_refusal_comments_with_footer_and_removes_label(self):
         api = FakeApi(runs=[run_(1, conclusion="failure")])
         bot.run(api, self.EVENT, CFG, False)
-        (m1, p1, b1), (m2, p2, _) = api.writes
-        self.assertEqual((m1, m2), ("POST", "DELETE"))
-        self.assertTrue(p1.endswith("/issues/7/comments"))
-        self.assertTrue(b1["body"].endswith(bot.FOOTER))
-        self.assertIn("concluded `failure`", b1["body"])
-        self.assertTrue(p2.endswith("/labels/merge%3Aready"))
+        (m1, p1, _), (m2, p2, b2) = api.writes
+        self.assertEqual((m1, m2), ("DELETE", "POST"))
+        self.assertTrue(p2.endswith("/issues/7/comments"))
+        self.assertTrue(b2["body"].endswith(bot.FOOTER))
+        self.assertIn("concluded `failure`", b2["body"])
+        self.assertTrue(p1.endswith("/labels/merge%3Aready"))
+
+    def test_failing_label_removal_posts_no_comment(self):
+        api = FakeApi(runs=[run_(1, conclusion="failure")])
+        def req(method, path, body=None):
+            api.writes.append((method, path, body))
+            if method == "DELETE":
+                raise bot.ApiError(403, "forbidden")
+            return {}
+        api.request = req
+        res = bot.run(api, self.EVENT, CFG, False)
+        self.assertEqual(res[0]["decision"], "error")
+        self.assertEqual([w[0] for w in api.writes], ["DELETE"])
+
+    def test_label_already_gone_still_comments(self):
+        api = FakeApi(runs=[run_(1, conclusion="failure")])
+        def req(method, path, body=None):
+            api.writes.append((method, path, body))
+            if method == "DELETE":
+                raise bot.ApiError(404, "gone")
+            return {}
+        api.request = req
+        bot.run(api, self.EVENT, CFG, False)
+        self.assertEqual([w[0] for w in api.writes], ["DELETE", "POST"])
 
     def test_wait_is_silent_and_keeps_label(self):
         for runs in ([run_(1, status="queued")], [], [run_(1, name="other", status="in_progress")]):
@@ -647,7 +733,7 @@ class Writes(unittest.TestCase):
             api.fresh = fresh
             res = bot.run(api, self.EVENT, CFG, False)
             self.assertEqual(res[0]["decision"], "refuse")
-            self.assertEqual([w[0] for w in api.writes], ["POST", "DELETE"])
+            self.assertEqual([w[0] for w in api.writes], ["DELETE", "POST"])
 
     def test_dispatch_failure_after_merge_is_merged_with_warning(self):
         api = FakeApi()
@@ -707,7 +793,7 @@ class Writes(unittest.TestCase):
         api.request = req
         res = bot.run(api, self.EVENT, CFG, False)
         self.assertEqual(res[0]["decision"], "refuse")
-        self.assertEqual(calls, ["POST", "DELETE"])
+        self.assertEqual(calls, ["DELETE", "POST"])
 
     def test_error_on_one_pr_does_not_stop_others(self):
         api = FakeApi()
@@ -1169,7 +1255,7 @@ class PureSync(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(res[0]["decision"], "refuse")
         self.assertFalse([w for w in api.writes if w[0] == "PUT"])
-        self.assertIn("pure main", api.writes[0][2]["body"])
+        self.assertIn("pure main", next(w for w in api.writes if w[0] == "POST")[2]["body"])
 
     def test_toctou_author_or_head_ref_changed_at_merge(self):
         for fresh in (sync_pr(user={"login": "mallory", "type": "User"}), sync_pr(head_ref="feat")):

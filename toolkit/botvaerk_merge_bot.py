@@ -208,14 +208,15 @@ def latest_runs(runs, repo, number, head_ref, accept_dispatch=False):
 
 
 def drop_empty_pr_runs(api, runs, jobs_of, number, head_ref, accept_dispatch=False):
-    """Remove in-scope pull_request(_target) runs that completed unsuccessfully with ZERO jobs. A run parked as
+    """Remove in-scope pull_request(_target) runs that completed with conclusion `failure` and ZERO jobs (not
+    startup_failure, cancelled or timed_out: those keep their own handling, see superseded() and "never reported"). A run parked as
     action_required has no jobs; when its PR is merged or closed GitHub turns it into conclusion failure, still with no
     jobs, and it can list other PRs (sync PRs share head_branch main). Such a run judged nothing, so it must neither
     refuse nor hide the real runs of the same workflow. A real failed run has jobs and stays. Jobs are fetched only for
-    these candidates (completed, not success) and kept in `jobs_of` (run id -> jobs) so nothing is read twice."""
+    these candidates (completed, failure) and kept in `jobs_of` (run id -> jobs) so nothing is read twice."""
     keep = []
     for r in runs:
-        if (r.get("event") in PR_EVENTS and r.get("status") == "completed" and r.get("conclusion") != "success"
+        if (r.get("event") in PR_EVENTS and r.get("status") == "completed" and r.get("conclusion") == "failure"
                 and in_scope(r, api.repo, number, head_ref, accept_dispatch)):
             if r["id"] not in jobs_of:
                 jobs_of[r["id"]] = api.paged(f"/repos/{api.repo}/actions/runs/{r['id']}/jobs", "jobs")
@@ -455,12 +456,14 @@ def evaluate(api, pr, cfg):
 def refuse(api, pr, reasons):
     n = pr["number"]
     body = "The merge bot did not merge this PR:\n\n" + "\n".join(f"- {r}" for r in reasons) + FOOTER
-    api.request("POST", f"/repos/{api.repo}/issues/{n}/comments", {"body": body})
+    # label first: if its removal fails (403, 5xx) the error propagates and no comment is posted, so a sweep that
+    # re-evaluates the still-labelled PR cannot repeat the same refusal comment every run
     try:
         api.request("DELETE", f"/repos/{api.repo}/issues/{n}/labels/{LABEL.replace(':', '%3A')}")
     except ApiError as e:
         if e.status != 404:
             raise
+    api.request("POST", f"/repos/{api.repo}/issues/{n}/comments", {"body": body})
 
 
 def merge(api, pr, cfg):
@@ -509,11 +512,23 @@ def sweep_prs(api, event):
     repo = api.repo
     pr = str(((event.get("inputs") or {}).get("pr")) or "").strip()
     if pr:
-        if not pr.isdigit():
-            raise ValueError("dispatch input pr must be digits")
+        if not re.fullmatch(r"[0-9]{1,9}", pr):
+            raise ValueError("dispatch input pr must be 1 to 9 ASCII digits")
         return [api.get(f"/repos/{repo}/pulls/{int(pr)}")]
     issues = api.paged(f"/repos/{repo}/issues?state=open&labels={urllib.parse.quote(LABEL)}")
-    return [api.get(f"/repos/{repo}/pulls/{i['number']}") for i in issues if "pull_request" in i]
+    out = []
+    for i in issues:
+        if "pull_request" not in i:
+            continue
+        try:
+            out.append(api.get(f"/repos/{repo}/pulls/{i['number']}"))
+        except Exception as e:  # one unreadable PR must not stop the sweep: run() reports it as that PR's error
+            out.append({"number": i["number"], "fetch_error": f"{type(e).__name__}: {e}"})
+    return out
+
+
+def is_sweep(event):
+    return not event.get("pull_request") and "workflow_run" not in event and ("schedule" in event or "inputs" in event)
 
 
 def find_prs(api, event):
@@ -542,6 +557,8 @@ def run(api, event, cfg, dry_run):
         return [{"pr": None, "decision": "skip", "reasons": ["no open PR for this event"]}]
     for pr in prs:
         try:
+            if pr.get("fetch_error"):
+                raise RuntimeError(pr["fetch_error"])
             decision, reasons = evaluate(api, pr, cfg)
             if not dry_run:
                 if decision == "refuse":
@@ -594,7 +611,13 @@ def main(argv=None):
         return 1
     for r in results:
         print(json.dumps(r))
-    return 1 if any(r["decision"] == "error" for r in results) else 0
+    errors = [r for r in results if r["decision"] == "error"]
+    if is_sweep(event) and errors and len(errors) < len(results):
+        # a sweep walks many PRs: one broken PR must not fail the scheduled run (and notify) every 30 minutes
+        for r in errors:
+            print(f"::warning::PR {r['pr']}: {'; '.join(r['reasons'])}", file=sys.stderr)
+        return 0
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":

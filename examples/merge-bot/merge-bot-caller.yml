@@ -19,8 +19,9 @@ on:
   # Optional sweep for PRs opened by bot workflows (cut rc, sync batches): the runs they dispatch with GITHUB_TOKEN
   # fire no workflow_run event, so nothing else wakes the bot for those PRs. It checks every open PR labelled
   # merge:ready (or the one in input `pr`); a PR still waiting is left silently alone. Remove it if you have no such PRs.
+  # Best-effort backstop only: GitHub drops scheduled runs under load. A dispatch only counts from the default branch.
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "*/30 * * * *"
   workflow_dispatch:
     inputs:
       pr:
@@ -32,7 +33,7 @@ permissions: {}
 
 jobs:
   merge:
-    if: github.event_name == 'workflow_run' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_run' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     permissions:
       contents: write
       pull-requests: write
