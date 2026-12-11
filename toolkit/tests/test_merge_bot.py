@@ -76,6 +76,8 @@ class FakeApi:
             return self.files
         if "pulls?state=open" in path:
             return [self.pr]
+        if "/issues?state=open&labels=merge%3Aready" in path:
+            return getattr(self, "labelled", [{"number": 7, "pull_request": {}}])
         raise AssertionError(path)
 
     def request(self, method, path, body=None):
@@ -495,6 +497,87 @@ class Events(unittest.TestCase):
         self.assertEqual(res[0]["decision"], "merge")
         res = bot.run(FakeApi(), {"workflow_run": {"head_sha": "other"}}, CFG, False)
         self.assertEqual(res[0]["decision"], "skip")
+
+
+class ZeroJobRuns(unittest.TestCase):
+    """A parked run turned failed by GitHub has no jobs and lists other PRs; it never counts."""
+
+    def zero(self, i, wf=1, branch="feat", prs=(7, 8)):
+        r = run_(i, wf=wf, conclusion="failure", branch=branch, prs=prs)
+        r[0]["conclusion"] = "failure"
+        return r
+
+    def api(self, runs, empty):
+        api = FakeApi(runs=runs)
+        for i in empty:
+            api.jobs[i] = []
+        return api
+
+    def test_zero_job_failure_newer_than_green_dispatch_merges(self):
+        on = dict(CFG, accept_dispatch_runs=True)
+        green = run_(1, wf=1, prs=(), event="workflow_dispatch", branch="feat")
+        stale = self.zero(2)
+        self.assertEqual(decide(self.api([green, stale], [2]), cfg=on), ("merge", []))
+
+    def test_zero_job_failure_on_main_branch_other_prs(self):
+        on = dict(CFG, accept_dispatch_runs=True)
+        green = run_(1, wf=1, prs=(), event="workflow_dispatch", branch="main")
+        stale = self.zero(2, branch="main", prs=(391, 384))
+        pr = make_pr(head={"sha": "abc", "ref": "main", "repo": {"full_name": REPO}})
+        self.assertEqual(decide(self.api([green, stale], [2]), cfg=on, pr=pr), ("merge", []))
+
+    def test_real_failed_run_with_jobs_still_refuses(self):
+        on = dict(CFG, accept_dispatch_runs=True)
+        green = run_(1, wf=1, prs=(), event="workflow_dispatch")
+        bad = run_(2, wf=1, conclusion="failure")
+        bad[0]["conclusion"] = "failure"
+        d, r = decide(FakeApi(runs=[green, bad]), cfg=on)
+        self.assertEqual(d, "refuse")
+        self.assertIn("concluded", r[0])
+
+    def test_zero_job_run_alone_waits(self):
+        d, r = decide(self.api([self.zero(1)], [1]))
+        self.assertEqual((d, len(r)), ("wait", 1))
+
+    def test_jobs_read_once_per_run_and_only_for_unsuccessful_runs(self):
+        ok = run_(1, wf=1)
+        stale = self.zero(2, wf=2)
+        api = self.api([ok, stale], [2])
+        decide(api, cfg=dict(CFG, required_checks=["build"]))
+        self.assertEqual(sum(g.endswith("/runs/1/jobs") for g in api.gets), 1)
+        self.assertEqual(sum(g.endswith("/runs/2/jobs") for g in api.gets), 1)
+
+
+class Sweep(unittest.TestCase):
+    def test_schedule_event_sweeps_labelled_prs(self):
+        api = FakeApi()
+        res = bot.run(api, {"schedule": "*/15 * * * *"}, CFG, False)
+        self.assertEqual([(r["pr"], r["decision"]) for r in res], [(7, "merge")])
+        self.assertTrue(any("labels=merge%3Aready" in g for g in api.gets))
+        self.assertTrue(any(w[0] == "PUT" for w in api.writes))
+
+    def test_sweep_skips_plain_issues_and_empty_is_skip(self):
+        api = FakeApi()
+        api.labelled = [{"number": 9}]
+        res = bot.run(api, {"inputs": None}, CFG, False)
+        self.assertEqual(res[0]["decision"], "skip")
+        self.assertEqual(api.writes, [])
+
+    def test_dispatch_input_pr_checks_only_that_pr(self):
+        api = FakeApi()
+        res = bot.run(api, {"inputs": {"pr": "7"}}, CFG, True)
+        self.assertEqual(res[0]["decision"], "merge")
+        self.assertFalse(any("/issues?" in g for g in api.gets))
+
+    def test_dispatch_input_pr_must_be_digits(self):
+        with self.assertRaises(ValueError):
+            bot.find_prs(FakeApi(), {"inputs": {"pr": "7/../x"}})
+
+    def test_sweep_waiting_pr_stays_silent(self):
+        api = FakeApi(runs=[run_(1, status="in_progress")])
+        res = bot.run(api, {"schedule": "x"}, CFG, False)
+        self.assertEqual(res[0]["decision"], "wait")
+        self.assertEqual(api.writes, [])
 
 
 class Writes(unittest.TestCase):

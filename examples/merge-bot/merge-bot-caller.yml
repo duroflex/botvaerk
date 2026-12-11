@@ -16,12 +16,23 @@ on:
   workflow_run:
     workflows: ["repo checks", "changelog fragments", "merge request"]   # the PR-check workflows plus the label wake-up
     types: [completed]
+  # Optional sweep for PRs opened by bot workflows (cut rc, sync batches): the runs they dispatch with GITHUB_TOKEN
+  # fire no workflow_run event, so nothing else wakes the bot for those PRs. It checks every open PR labelled
+  # merge:ready (or the one in input `pr`); a PR still waiting is left silently alone. Remove it if you have no such PRs.
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Optional PR number; empty = every open PR labelled merge:ready"
+        type: string
+        default: ""
 
 permissions: {}
 
 jobs:
   merge:
-    if: github.event_name == 'workflow_run'
+    if: github.event_name == 'workflow_run' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     permissions:
       contents: write
       pull-requests: write

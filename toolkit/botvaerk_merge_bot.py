@@ -22,6 +22,9 @@ Options (or env INPUT_TARGET_BRANCHES, INPUT_REQUIRED_CHECKS, INPUT_PROTECTED_PA
 Output: one JSON object per PR: {"pr", "decision", "reasons": [...]}.
 After a merge of a claude/* PR into a batch/* branch the bot closes the issues the PR body names with Closes/Fixes/Resolves #N
 (GitHub only does that for the default branch), each with a comment linking the PR.
+Wake events: pull_request labeled, workflow_run completed, and schedule / workflow_dispatch (sweep of all open PRs
+labelled merge:ready, or the one in the dispatch input `pr`).
+A pull_request run that completed unsuccessfully with zero jobs (a parked run turned failed) never counts.
 A cancelled run that a newer run of the same workflow replaced is a wait, never a refusal.
 decision: merge|merged|refuse|wait|skip|error. wait (checks queued/running or not started, mergeable unknown) is
 silent: no comment, label kept. A required name that no completed in-scope run reported is a refusal (typo, matrix name).
@@ -204,6 +207,24 @@ def latest_runs(runs, repo, number, head_ref, accept_dispatch=False):
     return [r for _, r in best.values()]
 
 
+def drop_empty_pr_runs(api, runs, jobs_of, number, head_ref, accept_dispatch=False):
+    """Remove in-scope pull_request(_target) runs that completed unsuccessfully with ZERO jobs. A run parked as
+    action_required has no jobs; when its PR is merged or closed GitHub turns it into conclusion failure, still with no
+    jobs, and it can list other PRs (sync PRs share head_branch main). Such a run judged nothing, so it must neither
+    refuse nor hide the real runs of the same workflow. A real failed run has jobs and stays. Jobs are fetched only for
+    these candidates (completed, not success) and kept in `jobs_of` (run id -> jobs) so nothing is read twice."""
+    keep = []
+    for r in runs:
+        if (r.get("event") in PR_EVENTS and r.get("status") == "completed" and r.get("conclusion") != "success"
+                and in_scope(r, api.repo, number, head_ref, accept_dispatch)):
+            if r["id"] not in jobs_of:
+                jobs_of[r["id"]] = api.paged(f"/repos/{api.repo}/actions/runs/{r['id']}/jobs", "jobs")
+            if not jobs_of[r["id"]]:
+                continue
+        keep.append(r)
+    return keep
+
+
 def superseded(run, runs):
     """True for a CANCELLED run when a newer run of the same workflow exists on the same head commit: GitHub cancelled
     it because the newer run took over (concurrency), so it says nothing about the PR; the newer run decides.
@@ -380,6 +401,9 @@ def evaluate(api, pr, cfg):
         # Actions runs API (not check-runs), so the token needs no `checks` scope.
         sha = pr["head"]["sha"]
         runs = api.paged(f"/repos/{repo}/actions/runs?head_sha={sha}", "workflow_runs")
+        jobs_of = {}   # run id -> jobs, fetched once and reused below
+        runs = drop_empty_pr_runs(api, runs, jobs_of, pr["number"], (pr["head"] or {}).get("ref"),
+                                  cfg.get("accept_dispatch_runs", False))
         jobs = []
         scoped = latest_runs(runs, repo, pr["number"], (pr["head"] or {}).get("ref"),
                              cfg.get("accept_dispatch_runs", False))
@@ -391,7 +415,9 @@ def evaluate(api, pr, cfg):
             waits.append(f"workflow run {code(r.get('name') or r.get('workflow_id'))} was cancelled and a newer run of it "
                          "exists; waiting for that run")
         for r in scoped:
-            jobs += api.paged(f"/repos/{repo}/actions/runs/{r['id']}/jobs", "jobs")
+            if r["id"] not in jobs_of:
+                jobs_of[r["id"]] = api.paged(f"/repos/{repo}/actions/runs/{r['id']}/jobs", "jobs")
+            jobs += jobs_of[r["id"]]
         runs_done = bool(scoped) and not dropped and all(r.get("status") == "completed" for r in scoped)
         f, w = check_status(jobs, cfg["required_checks"], runs_done)
         failures += f
@@ -476,11 +502,28 @@ def merge(api, pr, cfg):
     return True, warnings
 
 
+def sweep_prs(api, event):
+    """schedule or workflow_dispatch wake: the PR in the dispatch input `pr` (digits), else every open PR carrying the
+    label. This is the wake for PRs the bot opened itself: their checks are dispatched with GITHUB_TOKEN, and a run
+    started that way fires no workflow_run event, so nothing else would ever look at the PR again."""
+    repo = api.repo
+    pr = str(((event.get("inputs") or {}).get("pr")) or "").strip()
+    if pr:
+        if not pr.isdigit():
+            raise ValueError("dispatch input pr must be digits")
+        return [api.get(f"/repos/{repo}/pulls/{int(pr)}")]
+    issues = api.paged(f"/repos/{repo}/issues?state=open&labels={urllib.parse.quote(LABEL)}")
+    return [api.get(f"/repos/{repo}/pulls/{i['number']}") for i in issues if "pull_request" in i]
+
+
 def find_prs(api, event):
-    """PR dicts for the event: labeled -> that PR; workflow_run -> open PRs with the head SHA."""
+    """PR dicts for the event: labeled -> that PR; workflow_run -> open PRs with the head SHA; schedule or
+    workflow_dispatch -> sweep_prs (one PR by input, else all labelled open PRs)."""
     repo = api.repo
     if event.get("pull_request") and "workflow_run" not in event:
         return [api.get(f"/repos/{repo}/pulls/{event['pull_request']['number']}")]
+    if "workflow_run" not in event and ("schedule" in event or "inputs" in event):
+        return sweep_prs(api, event)
     run = event.get("workflow_run") or {}
     sha = run.get("head_sha")
     if not sha:
