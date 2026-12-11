@@ -121,6 +121,9 @@ class Render(unittest.TestCase):
         self.assertIn("No gaps found", fr.render(rows, [], datetime.date(2026, 12, 10)))
 
 
+NOW = datetime.datetime(2026, 12, 10, 15, 30, tzinfo=datetime.timezone.utc)
+
+
 class NetLines(unittest.TestCase):
     PRS = [{"additions": 30, "deletions": 120}, {"additions": 10, "deletions": 0}]
 
@@ -141,19 +144,25 @@ class NetLines(unittest.TestCase):
 
             def _call(self, method, path):
                 return {"number": int(path.rsplit("/", 1)[1]), "additions": 1, "deletions": 2}
-        got = fr.merged_prs(A(), datetime.date(2026, 12, 10))
+        got = fr.merged_prs(A(), NOW)
         self.assertEqual([p["number"] for p in got], [1])
 
-    def test_window_is_exactly_seven_days(self):
+    def test_window_is_rolling_seven_times_24_hours(self):
         class A:
-            def paginate(self, path, stop=None):
-                return [{"number": 1, "merged_at": "2026-12-10T00:00:00Z"}, {"number": 2, "merged_at": "2026-12-04T23:59:59Z"},
-                        {"number": 3, "merged_at": "2026-12-03T23:59:59Z"}]
+            def paginate(self, path, stop=None):  # since = 2026-12-03T15:30:00Z, strictly after
+                return [{"number": 1, "merged_at": "2026-12-10T00:00:00Z"}, {"number": 2, "merged_at": "2026-12-03T15:30:01Z"},
+                        {"number": 3, "merged_at": "2026-12-03T15:30:00Z"}, {"number": 4, "merged_at": "2026-12-03T10:00:00Z"}]
 
             def _call(self, method, path):
                 return {"number": int(path.rsplit("/", 1)[1])}
-        got = fr.merged_prs(A(), datetime.date(2026, 12, 10))  # since = 12-03, strictly after
-        self.assertEqual([p["number"] for p in got], [1, 2])
+        self.assertEqual([p["number"] for p in fr.merged_prs(A(), NOW)], [1, 2])
+
+    def test_network_errors_omit_the_line(self):
+        for exc in (urllib.error.URLError("down"), TimeoutError("slow")):
+            class A:
+                def paginate(self, path, stop=None):
+                    raise exc
+            self.assertIsNone(fr.merged_prs(A(), NOW))
 
     def test_missing_or_none_counts_are_zero(self):
         self.assertEqual(fr.net_lines([{"additions": None, "deletions": 5}, {"number": 2}, {"additions": 3, "deletions": None}]), (3, 5, 3))
@@ -162,7 +171,7 @@ class NetLines(unittest.TestCase):
         class A:
             def paginate(self, path, stop=None):
                 raise urllib.error.HTTPError("u", 403, "Forbidden", {}, None)
-        self.assertIsNone(fr.merged_prs(A(), datetime.date(2026, 12, 10)))
+        self.assertIsNone(fr.merged_prs(A(), NOW))
         text = fr.render(fr.analyse([], {}, OWNERS), [], datetime.date(2026, 12, 10), None)
         self.assertNotIn("Net lines", text)
         self.assertIn("Flow report 2026-W50", text)
@@ -173,7 +182,7 @@ class NetLines(unittest.TestCase):
 
             def _call(self, method, path):
                 raise urllib.error.HTTPError("u", 403, "Forbidden", {}, None)
-        self.assertIsNone(fr.merged_prs(B(), datetime.date(2026, 12, 10)))
+        self.assertIsNone(fr.merged_prs(B(), NOW))
 
     def test_paginate_stops_once_prs_are_older_than_the_window(self):
         recent = {"number": 1, "updated_at": "2026-12-09T00:00:00Z", "merged_at": "2026-12-09T00:00:00Z"}
@@ -187,7 +196,7 @@ class NetLines(unittest.TestCase):
                     fetched.append(path)
                     return pages[int(path.rsplit("=", 1)[1])]
                 return {"number": 1, "additions": 1, "deletions": 1}
-        got = fr.merged_prs(A("o/r", "t"), datetime.date(2026, 12, 10))
+        got = fr.merged_prs(A("o/r", "t"), NOW)
         self.assertEqual(len(fetched), 1)  # page 2 is never asked for
         self.assertEqual(len(got), 99)
 

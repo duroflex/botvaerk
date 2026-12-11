@@ -3,7 +3,8 @@ import re
 
 HEADING = re.compile(r"^\s*#{1,6}\s")
 FENCE_MARK = ("```", "~~~")
-_NOISE = re.compile(r"```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)|<!--.*?(?:-->|\Z)", re.S)
+# Fences count only at the start of a line (leading spaces allowed); an inline ``` is ordinary text.
+_NOISE = re.compile(r"^[ \t]*```.*?(?:^[ \t]*```|\Z)|^[ \t]*~~~.*?(?:^[ \t]*~~~|\Z)|<!--.*?(?:-->|\Z)", re.S | re.M)
 
 
 def section_after(lines, i):

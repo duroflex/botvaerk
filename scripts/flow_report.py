@@ -193,16 +193,17 @@ def net_lines(prs):
     return sum(p.get("additions") or 0 for p in prs), sum(p.get("deletions") or 0 for p in prs), len(prs)
 
 
-def merged_prs(api, today):
-    """Pull requests merged in the 7 days up to and including today (dates after today-7), with their
-    additions and deletions (one call each). Best effort: an HTTP error returns None (no net-lines line)."""
-    since = (today - datetime.timedelta(days=7)).isoformat()
+def merged_prs(api, now):
+    """Pull requests merged in the rolling 7 days (7 x 24 hours) before `now`, a UTC datetime, with their
+    additions and deletions (one call each). Best effort: an HTTP or network error returns None (no net-lines line)."""
+    since = (now - datetime.timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
-        # A PR is never merged after it was last updated, so nothing at or before `since` is left to find.
-        listed = api.paginate("pulls?state=closed&sort=updated&direction=desc", stop=lambda p: (p.get("updated_at") or "")[:10] <= since)
-        return [api._call("GET", f"pulls/{p['number']}") for p in listed if (p.get("merged_at") or "")[:10] > since]
-    except urllib.error.HTTPError as e:
-        print(f"::warning::net lines left out of the flow report: HTTP {e.code}")
+        # A PR is never merged after it was last updated, so nothing updated at or before `since` has a later merge,
+        # and the list is sorted by update time, so no later page has one either.
+        listed = api.paginate("pulls?state=closed&sort=updated&direction=desc", stop=lambda p: (p.get("updated_at") or "") <= since)
+        return [api._call("GET", f"pulls/{p['number']}") for p in listed if (p.get("merged_at") or "") > since]
+    except (urllib.error.URLError, TimeoutError) as e:  # HTTPError is a URLError
+        print(f"::warning::net lines left out of the flow report: {getattr(e, 'code', None) or e}")
         return None
 
 
@@ -297,8 +298,9 @@ def main(argv=None):
     waived = {i["number"] for i in issues if i["state"] == "closed" and any(l["name"] == "gate:waived" for l in i["labels"])
               and waiver_by_owner(api.paginate(f"issues/{i['number']}/events"), owners)}
     rows = analyse(issues, by, owners, min_stage, waived)
-    today = datetime.datetime.now(datetime.timezone.utc).date()
-    body = render(rows, issues, today, merged_prs(api, today))
+    now = datetime.datetime.now(datetime.timezone.utc)
+    today = now.date()
+    body = render(rows, issues, today, merged_prs(api, now))
     if a.show or a.dry_run:
         print(body)
     post(api, body, iso_week(today))

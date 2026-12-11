@@ -74,6 +74,29 @@ class PrReplacesTest(unittest.TestCase):
         self.assertEqual(run("claude/feat-42-x", "removeschedule: x").status, Status.FAIL)
         self.assertEqual(run("claude/feat-42-x", "Removed-by: x\n").status, Status.FAIL)
 
+    def test_fail_heading_with_words_and_empty_section(self):
+        for body in ("## Removes or replaces\n\n## Other\nx", "### Removes (optional)\n", "## Removed files\n```\n```\n## Other\nx",
+                     "**Removes / replaces** (what this PR deletes):\n\n## Other\nx", "**Removes / replaces** (what this PR deletes):"):
+            self.assertEqual(run("claude/feat-42-x", body).status, Status.FAIL, body)
+
+    def test_pass_heading_with_words_and_content(self):
+        for body in ("## Removed files\nold.py\n", "### Removes (optional)\nold.py", "**Removes / replaces** (what this PR deletes):\nold.py\n",
+                     "**Removes / replaces** (what this PR deletes): old.py"):
+            self.assertEqual(run("claude/feat-42-x", body).status, Status.PASS, body)
+
+    def test_nothing_synonyms_need_because(self):
+        for word in ("No", "nil", "Nope", "intet", "Ingen", "Nothing"):
+            self.assertEqual(run("claude/feat-42-x", f"Removes: {word}").status, Status.FAIL, word)
+            self.assertEqual(run("claude/feat-42-x", f"Removes: {word}, because it is new").status, Status.PASS, word)
+
+    def test_na_variants_are_not_answers(self):
+        for na in ("N.A.", "n.a.", "n.a", "n/a", "N/A", "NA"):
+            self.assertEqual(run("claude/feat-42-x", f"Removes: {na}").status, Status.FAIL, na)
+
+    def test_inline_backticks_do_not_swallow_the_label(self):
+        self.assertEqual(run("claude/feat-42-x", "Use ``` for code\nRemoves: old.py\n").status, Status.PASS)
+        self.assertEqual(run("claude/feat-42-x", "  ```\nRemoves: x\n  ```\n").status, Status.FAIL)
+
     def test_skip_no_pr(self):
         r = PrReplaces().run(FixtureContext())
         self.assertEqual(r.status, Status.SKIP)
