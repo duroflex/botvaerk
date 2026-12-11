@@ -81,7 +81,7 @@ class InventoryTest(unittest.TestCase):
     def test_not_planned_is_registered(self):
         reg = registered()
         for s in self.steps:
-            if not s["planned"]:
+            if not s["planned"] and s["kind"] == "D":  # J and external steps have no engine check; planned false means shipped (e.g. a workflow)
                 self.assertIn(s["check"], reg, s["id"])
 
     def test_registered_is_not_planned(self):

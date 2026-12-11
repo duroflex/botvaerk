@@ -38,7 +38,7 @@ Hat: **Flow manager**, the Lean and Kanban "agile manager". Stages: all. You loo
 5. Post a short review comment: numbers, finding, the one improvement.
 
 ## Monthly cleanup (inventory `monthly.cleanup`, owner: flow)
-Once a month, open ONE issue "Cleanup <month>" listing what is no longer needed, from the output of `python3 -m botvaerk_checks run --event weekly --only any.context-lint` and `doctor` (dead paths and stale phrases, checks without an inventory row, waivers in `config.json` whose reason is gone, scripts nothing calls). Each line says delete or merge; the rest follows `factory/references/clean-code.md`. A month with nothing to remove says so. Not yet a scheduled workflow: the Flow manager runs it by hand.
+On the 1st of each month the scheduled workflow `monthly-cleanup.yml` (caller: `docs/flow-report/monthly-cleanup.yml.example`) runs `any.context-lint` and opens ONE issue "Monthly cleanup <YYYY-MM>" (label `cleanup`; skipped while one is open or this month's exists) listing dead paths and stale phrases. Doctor already runs per PR; waivers whose reason is gone and duplicate or unused checks are not detected yet (follow-up), so look at those by hand. The Flow manager marks each line delete or fix and acts on it following `factory/references/clean-code.md`. A month with nothing to remove says so.
 
 ## Exit checklist items
 - Flow review: numbers collected, one improvement filed.
