@@ -33,6 +33,7 @@ class FakeGh:
         self.flakes, self.attempt, self.commits, self.compare = "", 1, {}, {"status": "identical"}
         self.sync_conflict, self.issues = False, []
         self.origin, self.tipbase, self.messages, self.auto_merged = {}, {}, [], True
+        self.pending, self.always_422 = {}, False
 
     def writes(self, method=None):
         return [c for c in self.calls if c[0] != "GET" and (method is None or c[0] == method)]
@@ -67,7 +68,13 @@ class FakeGh:
             if method == "PATCH":
                 self.prs[int(m[1])]["state"] = body["state"]
                 return {}
-            return self.prs[int(m[1])]
+            n = int(m[1])
+            if n in self.pending:   # GitHub marks the PR merged a few reads after the ref update
+                self.pending[n] -= 1
+                if self.pending[n] <= 0:
+                    self.prs[n].update(state="closed", merged=True)
+                    del self.pending[n]
+            return self.prs[n]
         if method == "GET" and re.fullmatch(r"/pulls/\d+/files", p):
             return [{"filename": "src/a.py"}]
         if method == "GET" and p == "/actions/runs":
@@ -136,13 +143,16 @@ class FakeGh:
             return {"sha": "revert1"}
         if method == "PATCH" and p.startswith("/git/refs/heads/"):
             ref, sha = p.removeprefix("/git/refs/heads/"), body["sha"]
-            if body["force"] or (sha in self.tipbase and self.tipbase[sha] != self.branches[ref]):
+            if self.always_422 or body["force"] or (sha in self.tipbase and self.tipbase[sha] != self.branches[ref]):
                 raise bot.ApiError(422, "Update is not a fast forward")
             self.branches[ref] = sha
             if sha in self.contains:
                 self.contains[ref] = set(self.contains[sha])
                 for n in self.contains[sha] if self.auto_merged else ():
-                    self.prs[n].update(state="closed", merged=True)
+                    if self.auto_merged is True:
+                        self.prs[n].update(state="closed", merged=True)
+                    else:   # an int: merged only after that many reads of the PR
+                        self.pending[n] = self.auto_merged
             return {}
         if p.startswith("/compare/"):
             return self.compare
@@ -202,6 +212,39 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(self.merged(run_queue(gh)), [3])
         self.assertEqual(gh.prs[3]["state"], "closed")
         self.assertTrue(any(c[1].endswith("/issues/3/comments") and "closes it" in c[2]["body"] for c in gh.writes("POST")))
+
+    def test_a_pr_marked_merged_late_is_not_closed(self):
+        gh = FakeGh(prs=(3,))
+        gh.auto_merged = 4   # GitHub shows merged:false on the first reads
+        self.assertEqual(self.merged(run_queue(gh)), [3])
+        self.assertTrue(gh.prs[3]["merged"])
+        self.assertFalse([c for c in gh.writes("PATCH") if "/pulls/" in c[1]])
+        self.assertFalse([c for c in gh.writes("POST") if c[1].endswith("/issues/3/comments")])
+
+    def test_a_pr_with_new_commits_after_landing_is_only_commented(self):
+        gh = FakeGh(prs=(3,))
+        gh.auto_merged = False
+        inner = gh.request
+
+        def request(method, path, body=None):
+            if method == "PATCH" and "/git/refs/" in path:
+                gh.prs[3]["head"] = {**gh.prs[3]["head"], "sha": "h3-new"}
+            return inner(method, path, body)
+        gh.request = request
+        self.assertEqual(self.merged(run_queue(gh)), [3])
+        self.assertEqual(gh.prs[3]["state"], "open")
+        self.assertFalse([c for c in gh.writes("PATCH") if "/pulls/" in c[1]])
+        self.assertTrue([c for c in gh.writes("POST") if c[1].endswith("/issues/3/comments")])
+
+    def test_422_without_a_moved_base_is_an_error_row_and_exit_1(self):
+        gh = FakeGh(prs=(3,))
+        gh.always_422 = True
+        out, err = StringIO(), StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = tested_merge.main(gh, cfg(), False)
+        self.assertEqual(code, 1)
+        self.assertIn('"decision": "error"', out.getvalue())
+        self.assertEqual(gh.prs[3]["state"], "open")
 
     def test_merged_prs_are_not_closed_a_second_time(self):
         gh = FakeGh(prs=(3,))
@@ -426,7 +469,8 @@ class SyncMainTest(unittest.TestCase):
         gh, row = self.sync("diverged")
         self.assertEqual(row["decision"], "merge")
         self.assertEqual(gh.writes(), [("POST", "/repos/o/r/merges",
-                                        {"base": "next", "head": "main0", "commit_message": "Merge main into next"})])
+                                        {"base": "next", "head": "main0", "commit_message": "Merge main into next"}),
+                                       ("POST", "/repos/o/r/actions/workflows/checks.yml/dispatches", {"ref": "next"})])
         self.assertFalse([c for c in gh.calls if c[0] == "PATCH" or (c[2] or {}).get("force")])   # never forced
 
     def test_next_that_contains_main_is_left_alone(self):

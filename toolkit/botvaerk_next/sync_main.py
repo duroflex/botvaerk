@@ -11,7 +11,7 @@ import sys
 import botvaerk_merge_bot as bot
 
 from . import plan
-from .common import head_sha
+from .common import dispatch, head_sha
 
 ISSUE_TITLE = "next: syncing main into {base} needs a person (merge conflict)"
 
@@ -47,6 +47,11 @@ def run(api, cfg, dry_run):
             row["decision"] = "conflict"
             row["reasons"] = [f"{default} conflicts with {cfg['base']}; nothing was changed"]
             row["issue"] = report_conflict(api, cfg, default, main_sha, str(e))
+        else:   # a merge made with the Actions token starts no run: check the new head like every other head
+            try:
+                dispatch(api, cfg, cfg["base"])
+            except bot.ApiError as e:
+                print(f"warning: synced, but dispatching the checks on {cfg['base']} failed: {bot.code(e)}", file=sys.stderr)
     return row
 
 

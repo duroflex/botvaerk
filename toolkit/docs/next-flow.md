@@ -98,6 +98,14 @@ API, one normal merge commit, never forced.
   are never queued, so the workflow files that run are the ones already on `base`.
 - Every write that moves a ref is non-forced; a lost race is an error, not an overwrite.
 
+## Token and ruleset requirement
+
+The bot advances `next` with a non-forced `PATCH git/refs/heads/next` by `GITHUB_TOKEN`. `next` therefore must have no
+branch protection or ruleset that blocks direct ref updates (or requires PRs) for that token. An HTTP 422 on that update
+counts as "base moved" only if `next` really changed since the bot read it; otherwise the bot reports an `error` row and
+exits non-zero. After landing, the bot polls up to about 60 s for GitHub to mark each PR merged and only then falls back
+to commenting; it closes a PR itself only if the PR head still equals the tested head.
+
 ## Not verified by tests
 
 Real GitHub behaviour is covered only through a fake API: that pushes and merges by `GITHUB_TOKEN` start no checks (the

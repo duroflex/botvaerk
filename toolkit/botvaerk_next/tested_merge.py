@@ -83,6 +83,21 @@ def test_group(api, cfg, group):
         api.request("DELETE", f"/repos/{api.repo}/git/refs/heads/{name}")
 
 
+class LandError(Exception):
+    """The ref update failed in a way that is not "base moved"; nothing was landed."""
+
+
+def wait_merged(api, cfg, number, seconds=60, step=5):
+    """GitHub marks PRs merged asynchronously after a ref update: poll for up to `seconds` (cfg["sleep"]) before giving up."""
+    pr = api.get(f"/repos/{api.repo}/pulls/{number}")
+    for _ in range(seconds // step):
+        if pr.get("merged"):
+            break
+        cfg["sleep"](step)
+        pr = api.get(f"/repos/{api.repo}/pulls/{number}")
+    return pr
+
+
 def land(api, cfg, group, tested_base, tip):
     """Advance base to the tested tip: the landed commit is exactly the one the checks ran on. Every PR is re-checked
     first and if one fails nothing lands (the group was tested as a whole; the next run starts over). The ref update
@@ -98,21 +113,37 @@ def land(api, cfg, group, tested_base, tip):
     try:
         api.request("PATCH", f"/repos/{api.repo}/git/refs/heads/{cfg['base']}", {"sha": tip, "force": False})
     except bot.ApiError as e:
-        if e.status != 422:   # "not a fast forward": base moved
+        if e.status != 422:
             raise
-        return MOVED
+        if head_sha(api, cfg["base"]) != tested_base:   # "not a fast forward" because base really moved
+            return MOVED
+        raise LandError(f"updating {cfg['base']} was refused with HTTP 422 although it did not move since it was read "
+                        f"({e}); check that no branch protection or ruleset blocks direct ref updates by GITHUB_TOKEN")
     for pr in group:
-        if not api.get(f"/repos/{api.repo}/pulls/{pr['number']}").get("merged"):   # not guaranteed by GitHub
-            api.request("POST", f"/repos/{api.repo}/issues/{pr['number']}/comments", {
-                "body": f"Merged into {bot.code(cfg['base'])} by the merge bot in {bot.code(tip[:7])}, the commit the "
-                        "checks ran on. GitHub did not mark the PR as merged, so the bot closes it." + bot.FOOTER})
-            api.request("PATCH", f"/repos/{api.repo}/pulls/{pr['number']}", {"state": "closed"})
+        n = pr["number"]
+        fresh = wait_merged(api, cfg, n)
+        if fresh.get("merged"):
+            continue
+        if fresh["head"]["sha"] != pr["head"]["sha"]:   # pushed to after the landing: never close newer work
+            body = (f"{bot.code(cfg['base'])} was advanced to {bot.code(tip[:7])} with the head this PR had when it was "
+                    "tested, but the PR has new commits since and was left open. Owner: look at it.")
+            api.request("POST", f"/repos/{api.repo}/issues/{n}/comments", {"body": body + bot.FOOTER})
+            continue
+        api.request("POST", f"/repos/{api.repo}/issues/{n}/comments", {
+            "body": f"Merged into {bot.code(cfg['base'])} by the merge bot in {bot.code(tip[:7])}, the commit the "
+                    "checks ran on. GitHub did not mark the PR as merged, so the bot closes it." + bot.FOOTER})
+        api.request("PATCH", f"/repos/{api.repo}/pulls/{n}", {"state": "closed"})
     return [pr["number"] for pr in group]
 
 
 def process(api, cfg, group, rows):
     """Test a group; on red split it. Appends one result row per PR it decided. Returns True if the base moved."""
-    state, reasons, landed = test_group(api, cfg, group)
+    try:
+        state, reasons, landed = test_group(api, cfg, group)
+    except LandError as e:
+        print(f"error: {e}", file=sys.stderr)
+        rows += [{"pr": pr["number"], "decision": "error", "reasons": [str(e)]} for pr in group]
+        return True
     if state == plan.GREEN:
         if landed == MOVED:
             return True
@@ -158,4 +189,4 @@ def main(api, cfg, dry_run):
         return 1
     for r in rows:
         print(json.dumps(r))
-    return 1 if any(r.get("decision") in ("report", "conflict") for r in rows) else 0
+    return 1 if any(r.get("decision") in ("report", "conflict", "error") for r in rows) else 0
