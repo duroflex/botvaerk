@@ -871,10 +871,6 @@ class WorkflowPermissions(unittest.TestCase):
                 self.assertEqual(rights.get(need), "write", f"{rel}: {need}")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 SHA = "a" * 40
 BOT = {"login": "github-actions[bot]", "type": "Bot"}
 PROT = [{"filename": "toolkit/x.py"}, {"filename": ".github/workflows/a.yml"}]
@@ -932,6 +928,14 @@ class PureSync(unittest.TestCase):
         self.assertEqual(decide(self.api(mergeable=False))[0], "refuse")
         self.assertEqual(decide(self.api(draft=True))[0], "refuse")
         self.assertEqual(decide(self.api(labels=[]))[0], "skip")
+
+    def test_sync_touching_no_protected_path_still_merges_with_merge_commit(self):
+        for files in ([{"filename": "a.md"}], []):
+            api = self.api(files=files)
+            res = bot.run(api, self.EVENT, CFG, False)
+            self.assertEqual(res[0]["decision"], "merge")
+            self.assertEqual(api.writes[0],
+                             ("PUT", f"/repos/{REPO}/pulls/7/merge", {"merge_method": "merge", "sha": SHA}))
 
     def test_sync_without_protected_files_unchanged(self):
         self.assertEqual(decide(self.api(files=[{"filename": "a.md"}]))[0], "merge")
@@ -1084,3 +1088,7 @@ class PureSyncDirect(unittest.TestCase):
             api = FakeApi(pr=sync_pr())
             api.compare = {"status": status, "ahead_by": 0}
             self.assertFalse(bot.pure_sync(api, sync_pr(), CFG)[0], status)
+
+
+if __name__ == "__main__":
+    unittest.main()
