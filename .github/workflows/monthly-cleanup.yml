@@ -1,7 +1,8 @@
 # Reusable monthly cleanup: lists what is no longer needed in the CALLER repo as ONE issue "Monthly cleanup <YYYY-MM>".
 #   uses: duroflex/botvaerk/.github/workflows/monthly-cleanup.yml@<commit sha>
 # The caller owns the schedule (see docs/flow-report/monthly-cleanup.yml.example); a reusable workflow cannot have its own cron.
-# Toolkit and project check code run WITHOUT a token; only the last step has issues: write and runs this repo's script.
+# The check step has no token in its environment, but it shares the job with the token step: the project check code it runs is the caller's
+# own default-branch code. Only the last step uses the token, and it runs only this repo's script.
 name: monthly cleanup
 
 on:
@@ -44,17 +45,21 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: botvaerk
           persist-credentials: false
-      - name: Collect context lint, doctor and check list (executes project check code; no token)
-        working-directory: botvaerk/toolkit
+      - name: Collect context lint, doctor and check list (executes the caller's own project check code; token not in this step's environment)
+        # cwd = the caller project (`--context local` reads cwd); the toolkit is importable through PYTHONPATH. `-P` keeps cwd off sys.path,
+        # so a package in the caller repo cannot shadow botvaerk_checks.
+        working-directory: project
+        env:
+          PYTHONPATH: ${{ github.workspace }}/botvaerk/toolkit
         run: |
           out="$RUNNER_TEMP/cleanup"; mkdir -p "$out"
           root="$GITHUB_WORKSPACE/project"
           # Exit 1 means findings; the script treats any other code, or no output, as "not checked". Codes go to <file>.rc.
-          rc=0; python3 -m botvaerk_checks run --event weekly --context local --only any.context-lint --trusted-root "$root" --data-root "$root" --format json > "$out/lint.json" || rc=$?; echo "$rc" > "$out/lint.json.rc"
+          rc=0; python3 -P -m botvaerk_checks run --event weekly --context local --only any.context-lint --trusted-root "$root" --data-root "$root" --format json > "$out/lint.json" || rc=$?; echo "$rc" > "$out/lint.json.rc"
           if [ -f "$root/.botvaerk/manifest.json" ]; then
-            rc=0; python3 -m botvaerk_checks doctor --root "$root" --event local --skip-status-checks --format json > "$out/doctor.json" || rc=$?; echo "$rc" > "$out/doctor.json.rc"
+            rc=0; python3 -P -m botvaerk_checks doctor --root "$root" --event local --skip-status-checks --format json > "$out/doctor.json" || rc=$?; echo "$rc" > "$out/doctor.json.rc"
           fi
-          rc=0; python3 -m botvaerk_checks --project-checks "$root/.botvaerk/checks" list > "$out/checks.txt" || rc=$?; echo "$rc" > "$out/checks.txt.rc"
+          rc=0; python3 -P -m botvaerk_checks --project-checks "$root/.botvaerk/checks" list > "$out/checks.txt" || rc=$?; echo "$rc" > "$out/checks.txt.rc"
       - name: Open the monthly cleanup issue (token; runs only the toolkit script)
         env:
           GITHUB_TOKEN: ${{ github.token }}

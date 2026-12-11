@@ -1,4 +1,6 @@
+import contextlib
 import datetime
+import io
 import json
 import os
 import re
@@ -49,7 +51,7 @@ def inventory(*ids):
 
 class Collect(unittest.TestCase):
     def test_lint_findings_become_lines(self):
-        raw = json.dumps([{"findings": ["README.md:3 dead path x/y"]}])
+        raw = json.dumps([{"status": "FAIL", "findings": ["README.md:3 dead path x/y"]}])
         self.assertEqual(len(mc.lint_lines(raw)), 1)
         self.assertEqual(mc.lint_lines(json.dumps([{"findings": []}])), [])
 
@@ -103,7 +105,25 @@ class Collect(unittest.TestCase):
     def test_body_is_truncated_with_a_count(self):
         body = mc.render([("A", [f"line {i} " + "x" * 200 for i in range(1000)])])
         self.assertLess(len(body), 60000)
-        self.assertRegex(body, r"\.\.\. \d+ more, see log$")
+        self.assertRegex(body, r"\.\.\. \d+ more in this section, see log")
+
+    def test_truncation_keeps_every_header_and_status_line(self):
+        body = mc.render([("A", [f"line {i} " + "x" * 200 for i in range(1000)]), ("B", None),
+                          ("C", mc.Status("No .botvaerk/manifest.json; doctor not run.")), ("D", [])])
+        self.assertLess(len(body), 60000)
+        for h in ("### A", "### B", "### C", "### D"):
+            self.assertIn(h, body)
+        self.assertIn(mc.NOT_CHECKED, body)
+        self.assertIn("doctor not run", body)
+        self.assertIn("Nothing to remove.", body)
+
+    def test_skip_reads_not_checked_with_reason_and_only_fail_counts(self):
+        skip = json.dumps([{"status": "SKIP", "findings": ["no markdown files"]}])
+        self.assertEqual(mc.lint_lines(skip), "Not checked: no markdown files")
+        mixed = json.dumps([{"status": "PASS", "findings": ["note"]}, {"status": "FAIL", "findings": ["a/b dead"]}])
+        self.assertEqual(len(mc.lint_lines(mixed)), 1)
+        self.assertEqual(mc.lint_lines(json.dumps([{"status": "PASS", "findings": ["note"]}])), [])
+        self.assertIn("Not checked: ", mc.render([("A", mc.lint_lines(skip))]))
 
     def test_script_heuristic_uses_whole_names_and_imports(self):
         files = {"scripts/lonely.py": "", "scripts/used.py": "", "scripts/lib.py": "", "scripts/check.py": "",
@@ -122,6 +142,24 @@ class Collect(unittest.TestCase):
 
 
 class Main(unittest.TestCase):
+    def test_full_body_is_printed_and_missing_manifest_is_said(self):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, GITHUB_REPOSITORY="o/r", GITHUB_TOKEN="t"), tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(mc, "Api", lambda *a, **k: FakeApi([])), contextlib.redirect_stdout(out):
+            mc.main(["--root", d])
+        self.assertIn("No .botvaerk/manifest.json; doctor not run", out.getvalue())
+        self.assertNotIn("Not checked, see the workflow log.\n\n### Obsolete", out.getvalue())
+
+    def test_full_log_before_truncation(self):
+        out = io.StringIO()
+        lines = [f"{i} " + "x" * 200 for i in range(1000)]
+        with mock.patch.dict(os.environ, GITHUB_REPOSITORY="o/r", GITHUB_TOKEN="t"), tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(mc, "Api", lambda *a, **k: FakeApi([])), mock.patch.object(mc, "lint_lines", lambda r: lines), \
+                contextlib.redirect_stdout(out):
+            mc.main(["--root", d])
+        self.assertIn("- 999 xxx", out.getvalue())
+        self.assertNotIn("see log", out.getvalue())
+
     def run_main(self, issues, label_error=None):
         api = FakeApi(issues, label_error)
         orig, mc.Api = mc.Api, lambda *a, **k: api
@@ -170,7 +208,7 @@ class WorkflowFiles(unittest.TestCase):
 
     def test_token_only_in_the_last_step(self):
         self.assertEqual(WF.count("github.token"), 1)
-        self.assertGreater(WF.index("github.token"), WF.index("python3 -m botvaerk_checks"))
+        self.assertGreater(WF.index("github.token"), WF.index("-m botvaerk_checks"))
         self.assertNotIn("${{", "".join(re.findall(r"run: \|\n((?:          .*\n)+)", WF)))
 
     def test_example_caller_has_monthly_cron(self):
@@ -182,6 +220,47 @@ class WorkflowFiles(unittest.TestCase):
         self.assertNotIn("|| true", WF)
         for f in ("lint.json", "doctor.json", "checks.txt"):
             self.assertIn(f'"$out/{f}.rc"', WF)
+
+
+class WorkflowRealCommand(unittest.TestCase):
+    """Runs the workflow's own collect step on a temp caller project: lint must see the CALLER's md files, not the toolkit's."""
+
+    def step(self):
+        m = re.search(r"- name: Collect context lint.*?working-directory: (\S+)\n(?:        env:\n          PYTHONPATH: ([^\n]+)\n)?        run: \|\n((?:          [^\n]*\n)+)", WF, re.S)
+        return m.group(1), m.group(2), re.sub(r"^          ", "", m.group(3), flags=re.M)
+
+    def run_step(self, workdir, pythonpath, script):
+        ws = os.path.realpath(tempfile.mkdtemp())
+        proj = os.path.join(ws, "project")
+        os.makedirs(os.path.join(proj, "scripts"))
+        with open(os.path.join(proj, "scripts", "present.py"), "w") as f:
+            f.write("")
+        with open(os.path.join(proj, "CLAUDE.md"), "w") as f:
+            f.write("Run `scripts/missing.py` first.\n")
+        subprocess.run(["git", "init", "-q", proj], check=True)
+        subprocess.run(["git", "-C", proj, "add", "-A"], check=True)
+        os.symlink(os.path.realpath(ROOT), os.path.join(ws, "botvaerk"))
+        tmp = os.path.join(ws, "tmp")
+        os.mkdir(tmp)
+        env = {"PATH": os.environ["PATH"], "GITHUB_WORKSPACE": ws, "RUNNER_TEMP": tmp, "HOME": tmp}
+        if pythonpath:
+            env["PYTHONPATH"] = pythonpath.replace("${{ github.workspace }}", ws)
+        r = subprocess.run(["bash", "-e", "-c", script], cwd=os.path.join(ws, workdir), env=env, capture_output=True, text=True)
+        self.assertTrue(os.path.exists(os.path.join(tmp, "cleanup", "lint.json")), r.stderr)
+        with open(os.path.join(tmp, "cleanup", "lint.json")) as f:
+            return f.read()
+
+    def test_real_command_finds_the_callers_missing_script(self):
+        workdir, pythonpath, script = self.step()
+        self.assertEqual(workdir, "project")
+        out = self.run_step(workdir, pythonpath, script)
+        self.assertIn("scripts/missing.py", out)
+        self.assertIn("FAIL", out)
+
+    def test_old_toolkit_cwd_would_not_find_it(self):
+        _, _, script = self.step()
+        out = self.run_step("botvaerk/toolkit", None, script.replace("python3 -P -m", "python3 -m"))
+        self.assertNotIn("scripts/missing.py", out)  # evidence: the old working directory lints the toolkit's own md files
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Monthly cleanup: open ONE issue "Monthly cleanup <YYYY-MM>" listing what is no longer needed. Standard library only.
 
-Inputs are files written by the workflow (the toolkit commands run without a token): the JSON of
+Inputs are files written by the workflow (the toolkit commands run in a step without the token; the project check code they run is the caller's own default-branch code): the JSON of
 `run --only any.context-lint`, the JSON of `doctor`, and the text of `list` (registered check ids). Each has a
 `<file>.rc` with the exit code. A tool that failed, or wrote nothing readable, shows as "Not checked, see the
 workflow log", never as "Nothing to remove".
@@ -54,22 +54,35 @@ def safe(text):
     return s[:300] + ("..." if len(s) > 300 else "")
 
 
-def json_findings(raw, only_fail=False):
+class Status(str):
+    """A section that has no finding lines but a status line; kept whole when the body is truncated."""
+
+
+def json_findings(raw, only_fail=True):
+    """FAIL findings of a check or doctor JSON report. A SKIP row (nothing was checked) gives Status('Not checked: <reason>')."""
     try:
         rows = json.loads(raw)
-        return [x for r in rows if not only_fail or r.get("status") == "FAIL" for x in r.get("findings", [])]
+        found = [x for r in rows if not only_fail or r.get("status") == "FAIL" for x in r.get("findings", [])]
+        skipped = [x for r in rows if r.get("status") == "SKIP" for x in r.get("findings", [])]
     except (ValueError, AttributeError, TypeError):
         return None
+    if not found and skipped:
+        return Status("Not checked: " + safe("; ".join(skipped)))
+    return found
 
 
 def lint_lines(raw):
-    found = json_findings(raw) if raw else None
-    return None if found is None else [f"`{safe(x)}` (dead path or stale phrase): delete or fix" for x in found]
+    found = json_findings(raw, only_fail=True) if raw else None
+    if found is None or isinstance(found, Status):
+        return found
+    return [f"`{safe(x)}` (dead path or stale phrase): delete or fix" for x in found]
 
 
 def doctor_lines(raw):
     found = json_findings(raw, only_fail=True) if raw else None
-    return None if found is None else [f"`{safe(x)}`: add the check or an owner waiver, or fix the manifest" for x in found]
+    if found is None or isinstance(found, Status):
+        return found
+    return [f"`{safe(x)}`: add the check or an owner waiver, or fix the manifest" for x in found]
 
 
 def step_ids(inventory):
@@ -112,16 +125,36 @@ def script_lines(root):
     return out
 
 
-def render(sections):
-    body = ["Written by `scripts/monthly_cleanup.py`. Each line says delete or merge; the rest follows `factory/references/clean-code.md`.", ""]
+def render(sections, limit=MAX_BODY):
+    """Full body. Over the limit, each section keeps its header, its status line and as many finding lines as fit its share."""
+    head = ["Written by `scripts/monthly_cleanup.py`. Each line says delete or merge; the rest follows `factory/references/clean-code.md`.", ""]
+    parts = []
     for title, lines in sections:
-        shown = [NOT_CHECKED] if lines is None else [f"- {l}" for l in lines] or ["Nothing to remove."]
-        body += [f"### {title}"] + shown + [""]
-    text = "\n".join(body)
-    if len(text) <= MAX_BODY:
-        return text
-    cut = text[:MAX_BODY - 200].rsplit("\n", 1)[0]
-    return cut + f"\n\n... {text[len(cut):].count(chr(10) + '- ')} more, see log"
+        if lines is None:
+            lines = Status(NOT_CHECKED)
+        parts.append((title, [str(lines)] if isinstance(lines, Status) else [f"- {l}" for l in lines] or ["Nothing to remove."],
+                      isinstance(lines, Status) or not lines))
+    full = "\n".join(head + [x for t, ls, _ in parts for x in [f"### {t}", *ls, ""]])
+    if len(full) <= limit:
+        return full
+    share = (limit - len("\n".join(head)) - 200 * len(parts)) // len(parts)
+    out = list(head)
+    for title, ls, status in parts:
+        out.append(f"### {title}")
+        if status:
+            out += ls
+        else:
+            kept, used = [], 0
+            for l in ls:
+                if used + len(l) + 1 > share:
+                    break
+                kept.append(l)
+                used += len(l) + 1
+            out += kept
+            if len(kept) < len(ls):
+                out.append(f"... {len(ls) - len(kept)} more in this section, see log")
+        out.append("")
+    return "\n".join(out)
 
 
 def main(argv=None):
@@ -146,12 +179,15 @@ def main(argv=None):
             return 0
     checks = tool_output(a.checks)
     check_ids = [l.split("\t")[0] for l in checks.splitlines() if l.strip()] if checks else []
+    doctor = doctor_lines(tool_output(a.doctor))
+    if not os.path.isfile(os.path.join(a.root, ".botvaerk", "manifest.json")):
+        doctor = Status("No .botvaerk/manifest.json; doctor not run.")
     sections = [("Dead paths and stale phrases", lint_lines(tool_output(a.lint))),
-                ("Doctor failures (for example inventory steps without a registered check)", doctor_lines(tool_output(a.doctor))),
+                ("Doctor failures (for example inventory steps without a registered check)", doctor),
                 ("Obsolete waivers", waiver_lines(a.root, check_ids, a.inventory)),
                 ("Scripts nothing calls", script_lines(a.root))]
+    print(render(sections, limit=float("inf")))  # the log always has the full body, so "see log" is true
     body = render(sections)
-    print(body)
     try:
         api.post("labels", {"name": LABEL, "color": "c5def5"})
     except Exception as e:  # an existing label is not an error (Api returns None for it); anything else must not stop the issue

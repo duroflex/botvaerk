@@ -38,7 +38,7 @@ Hat: **Flow manager**, the Lean and Kanban "agile manager". Stages: all. You loo
 5. Post a short review comment: numbers, finding, the one improvement.
 
 ## Monthly cleanup (inventory `monthly.cleanup`, owner: flow)
-On the 1st of each month the scheduled workflow `monthly-cleanup.yml` (caller: `docs/flow-report/monthly-cleanup.yml.example`) runs `any.context-lint` and `doctor` and opens ONE issue "Monthly cleanup <YYYY-MM>" (label `cleanup`; skipped while one is open). It lists dead paths and stale phrases, doctor failures, waivers in `config.json` that match no check or inventory step, and scripts nothing names. The Flow manager reads it, marks each line delete or merge, and acts on it following `factory/references/clean-code.md`. A month with nothing to remove says so.
+On the 1st of each month the scheduled workflow `monthly-cleanup.yml` (caller: `docs/flow-report/monthly-cleanup.yml.example`) runs `any.context-lint` and `doctor` and opens ONE issue "Monthly cleanup <YYYY-MM>" (label `cleanup`; skipped while one is open or this month's exists). It lists dead paths and stale phrases, doctor failures, waivers in `config.json` that match no check or inventory step, and scripts nothing names. The Flow manager reads it, marks each line delete or merge, and acts on it following `factory/references/clean-code.md`. A month with nothing to remove says so.
 
 ## Exit checklist items
 - Flow review: numbers collected, one improvement filed.
