@@ -14,6 +14,7 @@ In: an open PR, its Spec and Build plan. Out: review comments on the PR. The aut
 0. **Branch policy** (`branching` skill): the CI checks "branch policy" and "repo checks" cover name, `Closes #N` and the evidence block; read their result instead of redoing them. Check by eye only what they cannot: size under about 400 lines and that the pasted evidence is real.
 1. **Read the Spec first,** then the diff. Judge the diff against the acceptance criteria, not against taste.
 2. **Does it do what the Spec says?** Every criterion is machine-measurable and its test or metric exists (a UX or tone criterion instead has a written rubric and a per-line verdict from a reviewer other than the author); flag any that is not. Reject any claim of "works" or "done" with no pasted run evidence (output, metric, log); assertion or code reading is not proof. Every criterion has code and that test or run. Nothing extra (scope creep).
+2a. **Smaller and clean** (`factory/references/clean-code.md`): could this be smaller? What does it replace or remove, and is the `Removes / replaces` line true? SOLID and repo conventions; no abstraction without a second use.
 3. **Correctness:** edge cases, errors, concurrency, wrong assumptions. Run the tests yourself when you can.
 4. **Tests:** would they fail if the code were wrong? A bug fix has a test that failed first.
 5. **Security:** secrets, input handling, access, new dependencies (`devsecops` has the detail; its `references/security-review.md` has the checklist by area). Each security finding gives severity, evidence, fix and the proof that would close it; "confirmed" only with pasted output.
@@ -41,5 +42,5 @@ A project adds its own `reviewer` skill (house style, extra checks) and lists it
 
 ## Considered and not done
 - **The author reviewing their own work:** blind to own mistakes. A fresh agent is the check.
-- **Blocking on style:** use linters; review is for meaning.
+- **Blocking on style:** use linters; review is for meaning (design and size are meaning).
 - **Reviewer fixes the code:** it breaks the separation of hats.

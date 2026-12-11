@@ -30,7 +30,7 @@ Required fields, parsed by the script (case-insensitive, thread and model separa
 4. **Record a verdict per criterion:** PASS or FAIL, with the evidence pasted (real output, metric value, log line, screenshot); no evidence means no PASS.
 5. **Try the edges:** empty, wrong input, slow, repeat, no access.
 5a. **Cross-user authorization tests** (multi-user systems): with two synthetic users, user B asking for user A's data by ID, list or search gets "not found" or "forbidden" and no data, on every endpoint and tool that takes an ID. These are plain authorization tests with pasted results. For AI features, run the guardrail evals (`guardrails` skill).
-6. **Run the regression checks** for the area.
+6. **Run the regression checks** for the area. For a refactor or deletion (`factory/references/clean-code.md`): a test must exist that fails if the behaviour broke, and the removed code had no remaining callers (search output).
 7. **Simulated users** (if the profile has them) may walk the flow to find confusing spots. Their findings are leads, not proof.
 8. **Every bug** becomes a failing test and a new issue (type Bug).
 9. **Judge borderline cases** carefully; when unsure, mark CONCERNS with an issue, or FAIL.

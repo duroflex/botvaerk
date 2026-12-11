@@ -3,7 +3,7 @@
 
 Reads every issue and issue comment of the repository, runs a fixed list of checks per role on the
 issues that have passed the check's stage, and posts a markdown report as one comment on the pinned
-"Flow report" issue (found by marker, created and pinned if missing; one comment per ISO week,
+"Flow report" issue (with the net lines of the week's merged PRs; found by marker, created and pinned if missing; one comment per ISO week,
 re-running the same week edits it).
 
 Usage: flow_report.py [--dry-run] [--print]
@@ -56,12 +56,13 @@ class Api:
                 return None  # already exists (labels)
             raise
 
-    def paginate(self, path):
+    def paginate(self, path, stop=None):
+        """All pages; with stop(item), no further page once an item of the page satisfies it."""
         out, page, sep = [], 1, ("&" if "?" in path else "?")
         while True:
             chunk = self._call("GET", f"{path}{sep}per_page=100&page={page}") or []
             out += chunk
-            if len(chunk) < 100:
+            if len(chunk) < 100 or (stop and any(stop(x) for x in chunk)):
                 return out
             page += 1
 
@@ -187,7 +188,26 @@ def iso_week(today):
     return f"{y}-W{w:02d}"
 
 
-def render(rows, issues, today):
+def net_lines(prs):
+    """(added, removed, count) over PR dicts with additions and deletions. Net = added - removed."""
+    return sum(p.get("additions") or 0 for p in prs), sum(p.get("deletions") or 0 for p in prs), len(prs)
+
+
+def merged_prs(api, now):
+    """Pull requests merged in the rolling 7 days (7 x 24 hours) before `now`, a UTC datetime, with their
+    additions and deletions (one call each). Best effort: an HTTP or network error returns None (no net-lines line)."""
+    since = (now - datetime.timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        # A PR is never merged after it was last updated, so nothing updated at or before `since` has a later merge,
+        # and the list is sorted by update time, so no later page has one either.
+        listed = api.paginate("pulls?state=closed&sort=updated&direction=desc", stop=lambda p: (p.get("updated_at") or "") <= since)
+        return [api._call("GET", f"pulls/{p['number']}") for p in listed if (p.get("merged_at") or "") > since]
+    except (urllib.error.URLError, TimeoutError) as e:  # HTTPError is a URLError
+        print(f"::warning::net lines left out of the flow report: {getattr(e, 'code', None) or e}")
+        return None
+
+
+def render(rows, issues, today, prs=None):
     week = iso_week(today)
     by_stage = {}
     for i in issues:
@@ -204,6 +224,10 @@ def render(rows, issues, today):
         lines.append(f"| {r['role']} | {r['what']} | {len(r['skipped'])} | {r['of']} | {shown or '-'} |")
     lines += ["", "Issues per stage (open / closed): " + ", ".join(
         f"{k} {v[0]}/{v[1]}" for k, v in sorted(by_stage.items(), key=lambda kv: (STAGES + ['none']).index(kv[0])))]
+    if prs is not None:
+        a, d, n = net_lines(prs)
+        lines += ["", f"Net lines of the {n} PRs merged in the last 7 days: **{a - d:+d}** ({a} added, {d} removed). "
+                  "Deleting what a change makes obsolete is the default (`clean-code.md`); a week that only adds is worth a look."]
     worst = max(rows, key=lambda r: (len(r["skipped"]) / r["of"]) if r["of"] else 0)
     if worst["of"] and worst["skipped"]:
         lines += ["", f"**Biggest gap:** {worst['role']} skipped the {worst['what']} on {len(worst['skipped'])} of {worst['of']} issues. "
@@ -274,8 +298,9 @@ def main(argv=None):
     waived = {i["number"] for i in issues if i["state"] == "closed" and any(l["name"] == "gate:waived" for l in i["labels"])
               and waiver_by_owner(api.paginate(f"issues/{i['number']}/events"), owners)}
     rows = analyse(issues, by, owners, min_stage, waived)
-    today = datetime.datetime.now(datetime.timezone.utc).date()
-    body = render(rows, issues, today)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    today = now.date()
+    body = render(rows, issues, today, merged_prs(api, now))
     if a.show or a.dry_run:
         print(body)
     post(api, body, iso_week(today))

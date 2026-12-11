@@ -31,11 +31,14 @@ Hat: **Flow manager**, the Lean and Kanban "agile manager". Stages: all. You loo
 
 ## Flow review (weekly, or after each outcome)
 0. **Read the weekly flow report** the `flow-report` workflow posts on the pinned "Flow report" issue (`docs/flow-report/` in the Botværk repo). It is a script, not your memory: per role, which issues skipped their artifact. If the project has no such workflow, adding it is the first improvement.
-1. **Collect numbers** (Small model): cycle time per stage and end to end, throughput, blocked time, FAIL and rework count, shift-left escapes, SLO status (from Operate).
+1. **Collect numbers** (Small model): cycle time per stage and end to end, throughput, net lines (in the report), blocked time, FAIL and rework count, shift-left escapes, SLO status (from Operate).
 2. **Read them** (Top model): where does work wait? What repeats?
 3. **Pick ONE improvement** and file it as an issue: to Botværk if the fix is generic, to the project if specific. If an escape was found, the improvement is the missing check in the earliest stage.
 4. List idle sandbox PRs (open, label `sandbox`, no commit for 7 days) and ask the owner: keep, or remove the label to tear it down.
 5. Post a short review comment: numbers, finding, the one improvement.
+
+## Monthly cleanup (inventory `monthly.cleanup`, owner: flow)
+Once a month, open ONE issue "Cleanup <month>" listing what is no longer needed, from the output of `python3 -m botvaerk_checks run --event weekly --only any.context-lint` and `doctor` (dead paths and stale phrases, checks without an inventory row, waivers in `config.json` whose reason is gone, scripts nothing calls). Each line says delete or merge; the rest follows `factory/references/clean-code.md`. A month with nothing to remove says so. Not yet a scheduled workflow: the Flow manager runs it by hand.
 
 ## Exit checklist items
 - Flow review: numbers collected, one improvement filed.

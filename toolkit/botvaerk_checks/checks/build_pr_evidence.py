@@ -6,23 +6,14 @@ by at least one non-empty line that is not a code fence marker. Dependabot branc
 import re
 
 from ..api import Result, Status
+from ..lib.sections import real_lines, section_after
 
 HEADING = re.compile(r"^\s*(?:#{1,6}\s*)?\**[^\n]*\b(verified|verification|evidence)\b[^\n]*$", re.I)
 
 
 def evidence_ok(body):
     lines = body.splitlines()
-    for i, line in enumerate(lines):
-        if not HEADING.match(line):
-            continue
-        section = []
-        for l in lines[i + 1:]:
-            if re.match(r"^\s*#{1,6}\s", l):
-                break
-            section.append(l)
-        if [l for l in section if l.strip() and not l.strip().startswith(("```", "~~~"))]:
-            return True
-    return False
+    return any(real_lines(section_after(lines, i)) for i, line in enumerate(lines) if HEADING.match(line))
 
 
 class PrEvidence:
