@@ -1,6 +1,9 @@
 """Tests for botvaerk_merge_bot. Run: python3 -m unittest discover -s toolkit/tests -t toolkit"""
+import inspect
 import io
 import json
+import os
+import re
 import unittest
 from contextlib import redirect_stderr
 from unittest import mock
@@ -835,3 +838,35 @@ class CancelledSuperseded(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WorkflowPermissions(unittest.TestCase):
+    """close_linked_issues writes to the issues API (comment + PATCH state), which needs `issues: write` on the job and
+    on every caller (their top level is `permissions: {}`). A missing right is a 403 the bot only logs as a warning."""
+    ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+    FILES = (".github/workflows/merge-bot.yml", ".github/workflows/botvaerk-merge-bot.yml",
+             "examples/merge-bot/merge-bot-caller.yml")
+
+    def job_permissions(self, rel):
+        with open(os.path.join(self.ROOT, rel), encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        start = next(i for i, l in enumerate(lines) if re.match(r"^    permissions:\s*$", l))   # job level, 4 spaces
+        rights = {}
+        for l in lines[start + 1:]:
+            m = re.match(r"^      ([a-z-]+):\s*(\w+)", l)
+            if not m:
+                break
+            rights[m.group(1)] = m.group(2)
+        return rights
+
+    def test_code_calls_the_issues_api_with_writes(self):
+        src = inspect.getsource(bot.close_linked_issues)
+        self.assertIn('"POST", f"/repos/{api.repo}/issues/{issue}/comments"', src)
+        self.assertIn('"PATCH", f"/repos/{api.repo}/issues/{issue}"', src)
+
+    def test_job_and_callers_grant_issues_write(self):
+        for rel in self.FILES:
+            rights = self.job_permissions(rel)
+            self.assertEqual(rights.get("issues"), "write", f"{rel}: {rights}")
+            for need in ("contents", "pull-requests", "actions"):
+                self.assertEqual(rights.get(need), "write", f"{rel}: {need}")

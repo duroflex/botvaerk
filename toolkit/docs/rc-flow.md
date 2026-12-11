@@ -60,6 +60,7 @@ post-merge step. Consequences:
 | `rc-cut.yml` | `contents: write`, `pull-requests: write`, `issues: write`, `actions: write` | create the rc branch; open and label PRs; read sub-issues, comment; dispatch and read runs |
 | `rc-sync-batches.yml` | same four | delete branches; open PRs; conflict issues; dispatch |
 | `rc-build.yml` | `plan`, `build`: `contents: read`; `publish`: `contents: write`, `pull-requests: write`, `actions: read` | pre-release and tag; rc -> main PR; read the part jobs' conclusions |
+| `merge-bot.yml` | `contents: write`, `pull-requests: write`, `issues: write`, `actions: write` | merge; label and comment on PRs; close the issues a merged PR names (`Closes #N`) and comment on them (the issues API: `issues: write`, `pull-requests: write` does not cover plain issues, a missing right is a 403 that the bot only logs as a warning); dispatch and read runs |
 | router (below) | `actions: write` | dispatch the rc workflow |
 
 A reusable workflow cannot get more than its caller grants, so the **calling job** must list these rights.

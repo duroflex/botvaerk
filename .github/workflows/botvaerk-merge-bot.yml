@@ -27,6 +27,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      issues: write   # the bot closes the issues a merged PR names (Closes #N)
       actions: write
     uses: ./.github/workflows/merge-bot.yml
     with:

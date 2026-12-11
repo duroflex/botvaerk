@@ -1,6 +1,9 @@
 # Reusable merge bot. Callers trigger it on workflow_run (completed) only (the label arrives through merge-request.yml, whose completion is a workflow_run) and pin this file's ref. Never on pull_request: that would run the PR's own copy of the caller.
 # Decision logic: toolkit/botvaerk_merge_bot.py (merge of a PR labelled merge:ready when all checks hold; squash by default, per-rule via merge_methods).
 # No cron: event-driven only.
+# Callers must grant the job `contents: write`, `pull-requests: write`, `issues: write` and `actions: write` (their top-level is
+# `permissions: {}`, and a called workflow cannot hold more than its caller grants). `issues: write` is what closes the issues
+# named by `Closes #N` after a merge into a batch branch; without it that step gets a 403 and only logs a warning.
 name: merge bot
 
 on:
@@ -56,6 +59,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      issues: write   # close the issues a merged PR names (Closes #N) and comment on them: PATCH/POST issues/N
       actions: write
     steps:
       # The script comes from botvaerk itself, never from the caller's checkout (a PR cannot change it).
