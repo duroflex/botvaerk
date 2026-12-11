@@ -154,6 +154,8 @@ def in_scope(run, repo, number, head_ref, accept_dispatch=False):
     With accept_dispatch (opt-in), a workflow_dispatch run of this repo on the PR's head branch also counts; such a
     run lists no pull_requests, so the branch must match and be non-empty (the caller already filters by head sha), and
     the run must have been started by the Actions bot itself (a human with Actions write could otherwise dispatch)."""
+    if run.get("conclusion") == "action_required":  # parked awaiting approval: no jobs, never judged or superseding
+        return False
     event = run.get("event")
     if (run.get("head_repository") or {}).get("full_name") != repo:
         return False
@@ -174,7 +176,8 @@ def run_rank(run):
 def latest_runs(runs, repo, number, head_ref, accept_dispatch=False):
     """In-scope runs only (see in_scope), then the latest per workflow_id (highest run_number, then created_at).
     A workflow_id that has any in-scope pull_request(_target) run is judged on those runs only: a dispatch run never
-    supersedes (hides) a pull_request run, whatever its run number."""
+    supersedes (hides) a pull_request run, whatever its run number. A run with conclusion action_required is parked
+    awaiting approval and has no jobs: it is out of scope (see in_scope), so it neither hides a dispatch run nor reads as "never reported"."""
     scoped = [r for r in runs if in_scope(r, repo, number, head_ref, accept_dispatch)]
     dispatched = [r for r in scoped if r.get("event") == "workflow_dispatch"]
     # decided on the NEWEST in-scope pull_request run per workflow: when that run was CANCELLED and a newer in-scope
