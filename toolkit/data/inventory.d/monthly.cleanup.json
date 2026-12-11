@@ -4,6 +4,6 @@
   "kind": "J",
   "check": null,
   "stamp": "any.self-check-stamp",
-  "planned": true,
-  "step": "Flow lists dead code, unused or duplicate checks and obsolete waivers in one issue"
+  "planned": false,
+  "step": "A scheduled workflow lists, for Flow, dead code, unused or duplicate checks and obsolete waivers in one issue"
 }
