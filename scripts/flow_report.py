@@ -3,7 +3,7 @@
 
 Reads every issue and issue comment of the repository, runs a fixed list of checks per role on the
 issues that have passed the check's stage, and posts a markdown report as one comment on the pinned
-"Flow report" issue (found by marker, created and pinned if missing; one comment per ISO week,
+"Flow report" issue (with the net lines of the week's merged PRs; found by marker, created and pinned if missing; one comment per ISO week,
 re-running the same week edits it).
 
 Usage: flow_report.py [--dry-run] [--print]
@@ -187,7 +187,19 @@ def iso_week(today):
     return f"{y}-W{w:02d}"
 
 
-def render(rows, issues, today):
+def net_lines(prs):
+    """(added, removed, count) over PR dicts with additions and deletions. Net = added - removed."""
+    return sum(p["additions"] for p in prs), sum(p["deletions"] for p in prs), len(prs)
+
+
+def merged_prs(api, today):
+    """Pull requests merged in the 7 days up to today, with their additions and deletions (one call each)."""
+    since = (today - datetime.timedelta(days=7)).isoformat()
+    listed = api.paginate("pulls?state=closed&sort=updated&direction=desc")
+    return [api._call("GET", f"pulls/{p['number']}") for p in listed if (p.get("merged_at") or "")[:10] >= since]
+
+
+def render(rows, issues, today, prs=None):
     week = iso_week(today)
     by_stage = {}
     for i in issues:
@@ -204,6 +216,10 @@ def render(rows, issues, today):
         lines.append(f"| {r['role']} | {r['what']} | {len(r['skipped'])} | {r['of']} | {shown or '-'} |")
     lines += ["", "Issues per stage (open / closed): " + ", ".join(
         f"{k} {v[0]}/{v[1]}" for k, v in sorted(by_stage.items(), key=lambda kv: (STAGES + ['none']).index(kv[0])))]
+    if prs is not None:
+        a, d, n = net_lines(prs)
+        lines += ["", f"Net lines of the {n} PRs merged in the last 7 days: **{a - d:+d}** ({a} added, {d} removed). "
+                  "Deleting what a change makes obsolete is the default (`clean-code.md`); a week that only adds is worth a look."]
     worst = max(rows, key=lambda r: (len(r["skipped"]) / r["of"]) if r["of"] else 0)
     if worst["of"] and worst["skipped"]:
         lines += ["", f"**Biggest gap:** {worst['role']} skipped the {worst['what']} on {len(worst['skipped'])} of {worst['of']} issues. "
@@ -275,7 +291,7 @@ def main(argv=None):
               and waiver_by_owner(api.paginate(f"issues/{i['number']}/events"), owners)}
     rows = analyse(issues, by, owners, min_stage, waived)
     today = datetime.datetime.now(datetime.timezone.utc).date()
-    body = render(rows, issues, today)
+    body = render(rows, issues, today, merged_prs(api, today))
     if a.show or a.dry_run:
         print(body)
     post(api, body, iso_week(today))

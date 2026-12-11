@@ -1,0 +1,9 @@
+{
+  "id": "monthly.cleanup",
+  "stage": "monthly",
+  "kind": "J",
+  "check": null,
+  "stamp": "any.self-check-stamp",
+  "planned": true,
+  "step": "Flow lists dead code, unused or duplicate checks and obsolete waivers in one issue"
+}

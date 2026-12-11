@@ -6,7 +6,7 @@ import unittest
 
 from botvaerk_checks import inventory, runner
 
-STAGES = {"new", "ready", "build", "validate", "deliver", "operate", "any", "weekly"}
+STAGES = {"new", "ready", "build", "validate", "deliver", "operate", "any", "weekly", "monthly"}
 KINDS = {"D", "J", "external"}
 KEYS = {"id", "stage", "kind", "check", "stamp", "planned", "step"}
 ID_RE = re.compile(r"^[a-z]+\.[a-z0-9]+(-[a-z0-9]+)*$")

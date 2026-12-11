@@ -120,6 +120,30 @@ class Render(unittest.TestCase):
         self.assertIn("No gaps found", fr.render(rows, [], datetime.date(2026, 12, 10)))
 
 
+class NetLines(unittest.TestCase):
+    PRS = [{"additions": 30, "deletions": 120}, {"additions": 10, "deletions": 0}]
+
+    def test_net_lines(self):
+        self.assertEqual(fr.net_lines(self.PRS), (40, 120, 2))
+        self.assertEqual(fr.net_lines([]), (0, 0, 0))
+
+    def test_render_shows_net_lines(self):
+        text = fr.render(fr.analyse([], {}, OWNERS), [], datetime.date(2026, 12, 10), self.PRS)
+        self.assertIn("2 PRs merged in the last 7 days: **-80** (40 added, 120 removed)", text)
+        self.assertNotIn("Net lines", fr.render(fr.analyse([], {}, OWNERS), [], datetime.date(2026, 12, 10)))
+
+    def test_merged_prs_keeps_only_last_week(self):
+        class A:
+            def paginate(self, path):
+                return [{"number": 1, "merged_at": "2026-12-09T10:00:00Z"}, {"number": 2, "merged_at": None},
+                        {"number": 3, "merged_at": "2026-11-01T10:00:00Z"}]
+
+            def _call(self, method, path):
+                return {"number": int(path.rsplit("/", 1)[1]), "additions": 1, "deletions": 2}
+        got = fr.merged_prs(A(), datetime.date(2026, 12, 10))
+        self.assertEqual([p["number"] for p in got], [1])
+
+
 class FakeApi:
     def __init__(self, existing_issue=None, comments=()):
         self.issue, self.comments, self.writes = existing_issue, list(comments), []

@@ -29,7 +29,7 @@ fresh main ──▶ claude/<type>-<issue>-<topic> ──PR (checks green)──
 13. **After merge** the branch is deleted. Follow-up work is a new branch from fresh `main`.
 
 ## Pre-PR self-check (default)
-The PR is one instance of the `self-check` skill. Before pushing or opening or updating a PR, where the repo has them, run the engine's local checks (`python3 -m botvaerk_checks run --event local --context local`, which includes `build.pr-closes`, `build.pr-evidence`, `build.changelog-fragment` and `build.versions`) and then the **Pull request** checklist in `self-check` `references/checklists.md` for the judgement items. It does not replace the Reviewer, QA or CI; the CI check and the guard hook remain the enforcement.
+The PR is one instance of the `self-check` skill. Before pushing or opening or updating a PR, where the repo has them, run the engine's local checks (`python3 -m botvaerk_checks run --event local --context local`, which includes `build.pr-closes`, `build.pr-evidence`, `build.pr-replaces`, `build.changelog-fragment` and `build.versions`) and then the **Pull request** checklist in `self-check` `references/checklists.md` for the judgement items. It does not replace the Reviewer, QA or CI; the CI check and the guard hook remain the enforcement.
 
 ## Who owns what
 - **Flow manager owns the policy.** It is an explicit Kanban policy. A change to it goes through a Botværk PR.

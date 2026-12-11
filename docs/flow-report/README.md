@@ -18,7 +18,7 @@ Every Monday a scheduled workflow reads all issues and issue comments, runs a fi
 | Flow manager | closed below the minimum stage unless the latest gate passed (or an owner set `gate:waived`); missing `stage:` label | any |
 | Metadata | GitHub Type, `area:` label, assignee | any |
 
-It also shows issues per stage and names the biggest gap. The checks look for headings or line starts the playbooks prescribe (a passing mention in prose does not count; fenced code is ignored) (see `plugins/botvaerk/skills/factory/references/gate.md` and the `qa`, `spec` skills); if a project uses other words, change the `CHECKS` list in the script (a project copy, or a Botværk PR if it is generic).
+It also shows the net lines (added minus removed, from the merged PRs of the last 7 days) so a week that only adds code is visible, issues per stage, and names the biggest gap. The checks look for headings or line starts the playbooks prescribe (a passing mention in prose does not count; fenced code is ignored) (see `plugins/botvaerk/skills/factory/references/gate.md` and the `qa`, `spec` skills); if a project uses other words, change the `CHECKS` list in the script (a project copy, or a Botværk PR if it is generic).
 
 ## Add it to a project
 1. Copy `flow-report.yml.example` to `.github/workflows/flow-report.yml`; pin both SHAs.
@@ -29,6 +29,6 @@ It also shows issues per stage and names the biggest gap. The checks look for he
 `issues: write` and `contents: read` only. No third-party action beyond checkout; the only network is the GitHub API. Issue text is only searched for headings; none of it is copied into the report except issue numbers.
 
 ## Limits
-Issues closed as done count as due for every check up to Validate, whatever their label says. Pull requests are not read (the PR evidence checks belong to the stage-gates check). The report comment is only edited when the bot wrote it.
+Issues closed as done count as due for every check up to Validate, whatever their label says. Pull requests are read only for the net-lines figure (the PR evidence checks belong to the stage-gates check). The report comment is only edited when the bot wrote it.
 
 A heading found means the artifact exists, not that it is good; reviewers and the `self-check` judge quality. The stage bot (`docs/stage-bot/`) shares the gate rules but this script ships alone, so it carries a small copy of them.
