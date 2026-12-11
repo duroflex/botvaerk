@@ -378,6 +378,21 @@ class Scope(unittest.TestCase):
         self.assertEqual(decide(FakeApi(runs=[bad]))[0], "refuse")
         self.assertEqual(decide(FakeApi(runs=[bad, parked]))[0], "refuse")
 
+    def test_failed_pr_run_then_newer_parked_run_same_workflow_refuses(self):
+        bad = run_(1, wf=1, conclusion="failure")
+        parked = run_(2, wf=1, conclusion="action_required")
+        parked[0]["conclusion"] = "action_required"
+        self.assertEqual(decide(FakeApi(runs=[bad, parked]))[0], "refuse")
+        self.assertEqual(decide(FakeApi(runs=[parked, bad]))[0], "refuse")
+
+    def test_cancelled_run_with_newer_parked_run_refuses_not_waits(self):
+        old = run_(1, wf=1, conclusion="cancelled")
+        parked = run_(2, wf=1, conclusion="action_required")
+        parked[0]["conclusion"] = "action_required"
+        self.assertFalse(bot.in_scope(parked[0], REPO, 7, "feat"))
+        self.assertFalse(bot.superseded(old[0], [r for r in (old[0], parked[0]) if bot.in_scope(r, REPO, 7, "feat")]))
+        self.assertEqual(decide(FakeApi(runs=[old, parked]))[0], "refuse")
+
     def test_flag_off_latest_run_selection_unchanged(self):
         old = run_(1, wf=1, conclusion="failure")
         new = run_(2, wf=1)  # a re-run of the pull_request workflow supersedes the failure, as before
