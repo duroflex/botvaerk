@@ -4,8 +4,11 @@
 Called by the reusable workflow rc-build.yml after the parts ran. It
   1. writes a summary report (commits and PRs in rc/<date> since main, every part's result, and a plain
      "SKIPPED: <why>" for each optional part whose entry point does not exist: never a fake pass),
-  2. creates or updates the GitHub pre-release `rc-<date>` with that report (+ the files the parts produced),
-  3. opens or refreshes the `rc/<date> -> main` PR for the owner, linking the pre-release, labelled `rc`.
+  2. creates or updates the GitHub pre-release `rc-<date>` as a DRAFT and uploads that report (+ the files the parts
+     produced) (an immutable release takes no upload once published; if `rc-<date>` is already published and
+     immutable the tag `rc-<date>.<n>` is used),
+  3. opens or refreshes the `rc/<date> -> main` PR for the owner, linking the pre-release, labelled `rc`,
+  4. publishes the release (draft:false) LAST; when an upload failed it stays a draft.
 It publishes even when a part is red (the owner sees it) and then exits 1.
 
 A PART is one command of the build job, described in a JSON list (--parts FILE):
@@ -251,26 +254,53 @@ def upload(tag, paths, runner=subprocess.run, repo=""):
 
 
 def find_release(api, tag):
-    """The release for tag, or None when the API definitively says 404. Any other error propagates (never guess)."""
+    """The release for tag (a DRAFT too), or None. `releases/tags/<tag>` hides drafts, so the list is read. Several
+    matches (a draft left by a failed run next to a published one): a draft wins, it is the one still being built.
+    Any API error propagates (never guess: a transient error must not lose a release and its files)."""
+    found = [r for r in api.paged("repos/{repo}/releases") if isinstance(r, dict) and r.get("tag_name") == tag]
+    found.sort(key=lambda r: not r.get("draft"))
+    return found[0] if found else None
+
+
+def choose_release(api, date):
+    """(tag, release or None). The tag is rc-<date>, unless it is taken: then rc-<date>.2, rc-<date>.3, ... the first
+    one that is not. Taken = a published release that is immutable or does not say (a missing `immutable` field is
+    treated as immutable: GitHub then refuses any change and any upload), or a tag with NO release at all (left behind
+    by a deleted release; an immutable tag name can never be used again)."""
+    for n in range(1, 100):
+        tag = f"rc-{date}" if n == 1 else f"rc-{date}.{n}"
+        rel = find_release(api, tag)
+        if rel:
+            if not (not rel.get("draft") and rel.get("immutable", True)):
+                return tag, rel
+        elif not tag_exists(api, tag):
+            return tag, None
+    raise ApiError(0, f"no free release tag for rc-{date} up to .99")
+
+
+def tag_exists(api, tag):
+    """True when the tag ref exists. Only a definite 404 means no; any other error propagates (never guess)."""
     try:
-        return api.get(f"repos/{{repo}}/releases/tags/{tag}")
+        api.get(f"repos/{{repo}}/git/ref/tags/{tag}")
     except ApiError as e:
-        if e.status != 404:
-            raise
-        return None
+        if e.status == 404:
+            return False
+        raise
+    return True
 
 
 def publish_release(api, tag, sha, title, body, rel=None):
-    """Create or update the pre-release. An existing release is UPDATED IN PLACE (its assets stay): when the tag points
-    at an older rc commit it is moved to the new one (PATCH with force, the one tag this flow owns). Only a tag lookup
-    that definitively says 404 makes the tag be created again; any other lookup error fails the run (a transient
-    error must never lose a pre-release and its files)."""
+    """Create or update the pre-release as a DRAFT (immutable releases refuse uploads once published; the caller
+    uploads, then publishes last). An existing release is UPDATED IN PLACE (its assets stay): when the tag points
+    at an older rc commit it is moved to the new one (PATCH with force, the one tag this flow owns). A draft has no
+    tag yet (publishing creates it from target_commitish). Only a lookup that definitively says nothing exists
+    creates the release again; any other lookup error fails the run."""
     if rel is None:
         rel = find_release(api, tag)
     if not rel:
         return api.request("POST", "repos/{repo}/releases", {
             "tag_name": tag, "target_commitish": sha, "name": title, "body": body,
-            "prerelease": True, "draft": False, "make_latest": "false"})
+            "prerelease": True, "draft": True, "make_latest": "false"})
     try:
         tag_sha = api.get(f"repos/{{repo}}/git/ref/tags/{tag}")["object"]["sha"]
     except ApiError as e:
@@ -279,12 +309,13 @@ def publish_release(api, tag, sha, title, body, rel=None):
         tag_sha = None
     except (KeyError, TypeError):
         raise ApiError(0, f"unexpected answer when looking up tag {tag}; not touching the release") from None
-    if tag_sha is None:
+    if tag_sha is None and not rel.get("draft"):
         api.request("POST", "repos/{repo}/git/refs", {"ref": f"refs/tags/{tag}", "sha": sha})
-    elif tag_sha != sha:
+    elif tag_sha is not None and tag_sha != sha:
         api.request("PATCH", f"repos/{{repo}}/git/refs/tags/{tag}", {"sha": sha, "force": True})
     return api.request("PATCH", f"repos/{{repo}}/releases/{rel['id']}",
-                       {"tag_name": tag, "name": title, "body": body, "prerelease": True, "draft": False})
+                       {"tag_name": tag, "target_commitish": sha, "name": title, "body": body,
+                        "prerelease": True, "draft": True})
 
 
 def ensure_pr(api, rc, date, release_url, status_line, assets=(), login="", label="rc"):
@@ -343,8 +374,7 @@ def run(api, ref, sha, run_url, parts, results, assets, out_dir, uploader=None, 
     results, details = effective_results(parts, results, assets)
     rows = grade(parts, results, details, extra)
     commits, note = collect_commits(api, ref)
-    tag = f"rc-{date}"
-    rel0 = find_release(api, tag)
+    tag, rel0 = choose_release(api, date)
     new_names = {os.path.basename(p) for _, p in assets if _regular(p)} | {f"rc-report-{date}.md"}
     stale = sorted(a.get("name", "?") for a in (rel0 or {}).get("assets", []) if a.get("name") not in new_names)
     report = render_body(date, sha, rows, commits, note, run_url, assets, stale=stale)
@@ -353,23 +383,33 @@ def run(api, ref, sha, run_url, parts, results, assets, out_dir, uploader=None, 
     with open(report_path, "w", encoding="utf-8") as f:
         f.write(report)
     rel = publish_release(api, tag, sha, f"Release candidate {date}", report, rel=rel0)
-    release_url = rel.get("html_url", f"https://github.com/{api.repo}/releases/tag/{tag}")
+    release_url = f"https://github.com/{api.repo}/releases/tag/{tag}"
+    upload_ok = True
     try:
         uploader(tag, [report_path] + [p for _, p in assets if _regular(p)], repo=api.repo)
     except ApiError as e:
+        upload_ok = False
         problems.append(f"asset upload failed: {e}")
     missing = [p for _, p in assets if not os.path.isfile(p)]
     if missing:
+        upload_ok = False
         problems.append("asset(s) not found: " + ", ".join(missing))
     red = any(r[2] == "FAIL" for r in rows)
     n, pr_note = ensure_pr(api, ref, date, release_url, "**RED, do not merge.**" if red else "All required parts green.",
                            assets, login, pr_label)
+    pr_url = ""
     if n is None:
         problems.append(pr_note)
     else:
-        report = render_body(date, sha, rows, commits, note, run_url, assets, pr_url=pr_note, stale=stale)
-        api.request("PATCH", f"repos/{{repo}}/releases/{rel['id']}", {"body": report})
+        pr_url = pr_note
         msgs.append(f"PR: {pr_note}")
+    if upload_ok and n is None:
+        problems.append(f"the rc -> main PR could not be opened, so the release {tag} is left as an unpublished DRAFT; run again to retry")
+    elif upload_ok:   # publish LAST: an immutable release takes no upload after this. A failed upload leaves the draft.
+        report = render_body(date, sha, rows, commits, note, run_url, assets, pr_url=pr_url, stale=stale)
+        api.request("PATCH", f"repos/{{repo}}/releases/{rel['id']}", {"body": report, "draft": False, "prerelease": True})
+    else:
+        problems.append(f"the release {tag} is left as an unpublished DRAFT; run again to retry")
     msgs = [f"pre-release: {release_url}"] + msgs + [f"PROBLEM: {m}" for m in problems]
     return (1 if red or problems else 0), msgs
 

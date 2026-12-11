@@ -1,6 +1,8 @@
 """Tests for botvaerk_refresh_prs with a fake GitHub. Run: python3 -m unittest discover -s toolkit/tests -t toolkit"""
 import io
 import json
+import os
+import re
 import unittest
 from contextlib import redirect_stdout
 from unittest import mock
@@ -435,13 +437,25 @@ class NotifyOwner(unittest.TestCase):
 
     def test_up_to_date_with_label_clears_it(self):
         api = FakeApi([make_pr(5, labels=["needs:base-merge"])], behind={5: 0})
+        api.old_runs["sha5"] = [{"path": ".github/workflows/repo-checks.yml"}]
         self.assertEqual(go(api, NOTIFY)[5]["decision"], "up-to-date")
         self.assertEqual([w[0] for w in api.writes], ["DELETE"])
 
-    def test_up_to_date_sends_nothing_and_heals_nothing(self):
+    def test_up_to_date_with_all_runs_present_sends_nothing(self):
         api = FakeApi([make_pr(5)], behind={5: 0})
+        api.old_runs["sha5"] = [{"path": ".github/workflows/repo-checks.yml"}]
         self.assertEqual(go(api, NOTIFY)[5]["decision"], "up-to-date")
         self.assertEqual(api.writes, [])
+
+    def test_up_to_date_but_checks_never_started_is_dispatched_without_update_branch(self):
+        # the owner brought the PR up to date (a push by a token starts no workflows): dispatch is not a push to the PR
+        api = FakeApi([make_pr(5)], behind={5: 0})
+        r = go(api, dict(NOTIFY, dispatch_workflows=[], dispatch_pr_workflows=["repo-checks.yml", "gate.yml"]))[5]
+        self.assertEqual(r["decision"], "redispatched")
+        self.assertFalse([w for w in api.writes if w[0] == "PUT"])
+        posts = [w for w in api.writes if "/dispatches" in w[1]]
+        self.assertEqual(len(posts), 2)
+        self.assertEqual(posts[0][2], {"ref": "claude/feat-5-x", "inputs": {"pr": "5"}})
 
     def test_workflow_and_script_default_to_no_bot_push(self):
         import os
@@ -493,7 +507,7 @@ class Main(unittest.TestCase):
         code, r = self.run_main([], {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO, "INPUT_BRANCH": "batch/x",
                                      "INPUT_DISPATCH_WORKFLOWS": "a.yml\nb.yml", "INPUT_MAX_PRS": "5"})
         self.assertEqual(code, 0)
-        self.assertEqual(r.call_args[0][1:], ("batch/x", {"dispatch_workflows": ["a.yml", "b.yml"], "max_prs": 5, "update_branch": False, "qa_gates": [], "ignore_workflows": [], "protected_paths": []}))
+        self.assertEqual(r.call_args[0][1:], ("batch/x", {"dispatch_workflows": ["a.yml", "b.yml"], "dispatch_pr_workflows": [], "max_prs": 5, "update_branch": False, "qa_gates": [], "ignore_workflows": [], "protected_paths": []}))
 
     def test_bad_max_and_missing_env_exit_2(self):
         base = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO, "GITHUB_REF_NAME": "main"}
@@ -505,6 +519,100 @@ class Main(unittest.TestCase):
                              clear=True), redirect_stdout(io.StringIO()), \
                 mock.patch.object(rf, "run", return_value=[{"pr": 1, "decision": "error", "reasons": ["x"]}]):
             self.assertEqual(rf.main([]), 1)
+
+
+class DispatchPrWorkflows(unittest.TestCase):
+    def test_pr_workflows_get_the_pr_number_as_input_the_others_do_not(self):
+        api = FakeApi([make_pr(5)])
+        cfg = dict(CFG, dispatch_workflows=["plain.yml"], dispatch_pr_workflows=["repo-checks.yml", "gate.yml"])
+        self.assertEqual(go(api, cfg)[5]["decision"], "updated")
+        posts = {w[1].split("/workflows/")[1].split("/")[0]: w[2] for w in api.writes if "/dispatches" in w[1]}
+        self.assertEqual(posts["plain.yml"], {"ref": "claude/feat-5-x"})
+        for wf in ("repo-checks.yml", "gate.yml"):
+            self.assertEqual(posts[wf], {"ref": "claude/feat-5-x", "inputs": {"pr": "5"}})
+
+    def test_each_pr_gets_its_own_number(self):
+        api = FakeApi([make_pr(5), make_pr(6)])
+        go(api, dict(CFG, dispatch_workflows=[], dispatch_pr_workflows=["gate.yml"]))
+        self.assertEqual(sorted(w[2]["inputs"]["pr"] for w in api.writes if "/dispatches" in w[1]), ["5", "6"])
+
+    def test_missing_pr_workflow_runs_are_redispatched_with_the_input(self):
+        api = FakeApi([make_pr(5)], behind={5: 0})
+        r = go(api, dict(CFG, dispatch_workflows=[], dispatch_pr_workflows=["repo-checks.yml"]))[5]
+        self.assertEqual(r["decision"], "redispatched")
+        self.assertEqual(api.writes[-1][2], {"ref": "claude/feat-5-x", "inputs": {"pr": "5"}})
+
+    def test_flag_and_env(self):
+        env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO, "INPUT_BRANCH": "main",
+               "INPUT_DISPATCH_PR_WORKFLOWS": "a.yml\nb.yml"}
+        with mock.patch.dict("os.environ", env, clear=True), redirect_stdout(io.StringIO()), \
+                mock.patch.object(rf, "run", return_value=[]) as r:
+            rf.main([])
+        self.assertEqual(r.call_args[0][2]["dispatch_pr_workflows"], ["a.yml", "b.yml"])
+        with mock.patch.dict("os.environ", {k: v for k, v in env.items() if k != "INPUT_DISPATCH_PR_WORKFLOWS"}, clear=True), \
+                redirect_stdout(io.StringIO()), mock.patch.object(rf, "run", return_value=[]) as r:
+            rf.main(["--dispatch-pr-workflows", "c.yml"])
+        self.assertEqual(r.call_args[0][2]["dispatch_pr_workflows"], ["c.yml"])
+
+
+ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
+WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
+
+
+def read_wf(name):
+    with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as f:
+        return f.read()
+
+
+def block_list(text, key):
+    """Lines of a `key: |` block scalar or a one-line `key: a.yml, b.yml` value (no YAML library needed)."""
+    m = re.search(rf"^( *){key}:[ \t]*(\|[-+]?)?[ \t]*(.*)$", text, re.M)
+    if not m:
+        return []
+    if not m.group(2):
+        return [x.strip() for x in m.group(3).replace("\n", ",").split(",") if x.strip()]
+    out = []
+    for line in text[m.end():].splitlines()[1:]:
+        if line.strip() and len(line) - len(line.lstrip()) <= len(m.group(1)):
+            break
+        if line.strip() and not line.strip().startswith("#"):
+            out.append(line.strip())
+    return out
+
+
+def reported_checks(text):
+    """Check names a workflow file reports: each job's `name:` (or its id), and `<id> / ` for a reusable-workflow job."""
+    names, jobs = set(), text.split("\njobs:\n", 1)[1]
+    for m in re.finditer(r"^  ([A-Za-z0-9_-]+):\n((?:    .*\n|\n)*)", jobs + "\n", re.M):
+        job_id, body = m.groups()
+        n = re.search(r"^    name: (.+)$", body, re.M)
+        if re.search(r"^    uses: ", body, re.M):
+            inner = re.search(r"uses: \./\.github/workflows/([\w.-]+)", body)
+            sub = reported_checks(read_wf(inner.group(1))) if inner else set()
+            names |= {f"{n.group(1).strip() if n else job_id} / {x}" for x in sub}
+        else:
+            names.add(n.group(1).strip() if n else job_id)
+    return names
+
+
+class DispatchListCoversRequiredChecks(unittest.TestCase):
+    def test_every_required_check_of_the_merge_bot_is_dispatched_with_pr(self):
+        required = block_list(read_wf("botvaerk-merge-bot.yml"), "required_checks")
+        self.assertTrue(required, "could not read required_checks of botvaerk-merge-bot.yml")
+        wfs = block_list(read_wf("refresh-prs.yml"), "dispatch_pr_workflows") + block_list(read_wf("refresh-prs.yml"), "dispatch_workflows")
+        self.assertTrue(wfs)
+        reported = set()
+        for wf in wfs:
+            text = read_wf(wf)
+            self.assertIn("workflow_dispatch:", text, f"{wf} cannot be dispatched")
+            self.assertRegex(text, r"workflow_dispatch:\n\s+inputs:\n\s+pr:", f"{wf} takes no input pr")
+            reported |= reported_checks(text)
+        self.assertEqual([r for r in required if r not in reported], [], f"dispatched workflows report only {sorted(reported)}")
+
+    def test_the_reusable_workflow_has_the_input_and_passes_it_on(self):
+        text = read_wf("refresh-open-prs.yml")
+        self.assertIn("dispatch_pr_workflows:", text)
+        self.assertIn("INPUT_DISPATCH_PR_WORKFLOWS: ${{ inputs.dispatch_pr_workflows }}", text)
 
 
 if __name__ == "__main__":

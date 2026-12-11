@@ -2,6 +2,8 @@
 # The bot does not push to PR branches by default: a github-actions[bot] commit starts pull_request runs that wait for a
 # person with write access to approve them (GitHub, 2026-05-21). update_branch: true opts in to the bot merge + dispatch.
 # A caller runs it on push to main, batch/* and rc/* and pins this file's ref. Logic: toolkit/botvaerk_refresh_prs.py.
+# Without update_branch, a PR that is up to date but has no run of a listed workflow on its head (the owner's push came from
+# a token, which starts none) still gets those workflows dispatched (a dispatch is not a push to the PR branch).
 # A token push starts no workflows, so the required workflows are dispatched on each updated PR branch
 # (they need `on: workflow_dispatch`). A conflict gets the label needs:base-merge and a comment for the owning thread.
 # Ready means ready: a PR that conflicts, has a red workflow run or (with qa_gates) lacks a QA PASS gate is converted to
@@ -15,6 +17,11 @@ on:
     inputs:
       dispatch_workflows:
         description: "Comma or newline separated workflow file names (each with `on: workflow_dispatch`) dispatched on every updated PR branch, e.g. the repo's required checks."
+        type: string
+        required: false
+        default: ""
+      dispatch_pr_workflows:
+        description: "Comma or newline separated workflow file names dispatched like dispatch_workflows, but with the input `pr` set to the PR number (for workflows that judge one PR: repo checks, changelog fragments, secret scan, the merge gate)."
         type: string
         required: false
         default: ""
@@ -79,6 +86,7 @@ jobs:
           INPUT_QA_GATES: ${{ inputs.qa_gates }}
           INPUT_BRANCH: ${{ github.ref_name }}
           INPUT_DISPATCH_WORKFLOWS: ${{ inputs.dispatch_workflows }}
+          INPUT_DISPATCH_PR_WORKFLOWS: ${{ inputs.dispatch_pr_workflows }}
           INPUT_UPDATE_BRANCH: ${{ inputs.update_branch }}
           INPUT_MAX_PRS: ${{ inputs.max_prs }}
         run: python3 .botvaerk-toolkit/toolkit/botvaerk_refresh_prs.py

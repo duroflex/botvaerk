@@ -10,6 +10,8 @@ Environment: GITHUB_TOKEN, GITHUB_REPOSITORY (owner/name).
 Options (or env INPUT_BRANCH, INPUT_DISPATCH_WORKFLOWS, INPUT_UPDATE_BRANCH, INPUT_MAX_PRS):
   --branch              the branch that moved (default $INPUT_BRANCH, then $GITHUB_REF_NAME)
   --dispatch-workflows  comma or newline separated workflow file names (need `on: workflow_dispatch`) run on every updated PR branch
+  --dispatch-pr-workflows  like --dispatch-workflows, but dispatched with the input pr=<PR number> (workflows that take `pr`:
+                        repo checks, changelog fragments, secret scan, the merge gate); env INPUT_DISPATCH_PR_WORKFLOWS
   --mode                refresh (default; push to the base) or guard (a check finished on a PR head; reads --event-path)
   --ignore-workflows    optional comma list of workflow names or file names whose red run does not draft a PR (red by design)
   --protected-paths     optional comma list of path globs that are never a trivial change (default: workflows, actions, CODEOWNERS, .botvaerk, toolkit)
@@ -153,14 +155,22 @@ def notify_owner(api, pr, base, behind):
     return "notify-owner", [f"{behind} commit(s) behind {base}; owner told"]
 
 
-def dispatch(api, head, workflows):
+def dispatch(api, head, workflows, pr_workflows=(), number=None):
+    """Dispatch `workflows` on the PR branch, and `pr_workflows` too but with the input pr=<number> (workflows that
+    judge one PR and refuse a dispatch without it, such as repo checks and the merge gate)."""
     problems = []
-    for wf in workflows:
+    todo = [(wf, {"ref": head["ref"]}) for wf in workflows]
+    todo += [(wf, {"ref": head["ref"], "inputs": {"pr": str(number)}}) for wf in pr_workflows]
+    for wf, body in todo:
         try:
-            api.request("POST", f"/repos/{api.repo}/actions/workflows/{q(wf)}/dispatches", {"ref": head["ref"]})
+            api.request("POST", f"/repos/{api.repo}/actions/workflows/{q(wf)}/dispatches", body)
         except mb.ApiError as e:
             problems.append(f"dispatch of {mb.code(wf)} failed: {mb.code(e)}")
     return problems
+
+
+def all_workflows(cfg):
+    return list(cfg["dispatch_workflows"]) + [w for w in cfg.get("dispatch_pr_workflows", []) if w not in cfg["dispatch_workflows"]]
 
 
 def missing_runs(api, head, workflows):
@@ -179,12 +189,13 @@ def refresh_one(api, pr, base, cfg):
         if api.dry_run:
             return "up-to-date", []
         clear_conflict(api, pr)
-        if not cfg.get("update_branch"):
-            return "up-to-date", []
-        todo = missing_runs(api, head, cfg["dispatch_workflows"])
+        # heal, whatever update_branch says: the owner (or anyone) already brought the PR up to date, but a required
+        # workflow has no run at all on the head (a push by a token starts none). A dispatch is not a push to the PR.
+        todo = missing_runs(api, head, all_workflows(cfg))
         if not todo:
             return "up-to-date", []
-        problems = dispatch(api, head, todo)  # heal: updated earlier but the checks never started
+        problems = dispatch(api, head, [w for w in todo if w in cfg["dispatch_workflows"]],
+                            [w for w in todo if w not in cfg["dispatch_workflows"]], n)  # heal: updated earlier but the checks never started
         return ("error", problems) if problems else ("redispatched", [f"no run for {', '.join(todo)} on {head['sha'][:12]}"])
     if api.dry_run:
         return "would-update", [f"behind by {cmp_['behind_by']}"]
@@ -207,7 +218,7 @@ def refresh_one(api, pr, base, cfg):
     new = wait_new_head(api, n, head["sha"], cfg.get("sleep", time.sleep))
     if not new:
         return "error", ["update-branch accepted but the PR head did not move"]
-    problems = dispatch(api, head, cfg["dispatch_workflows"])
+    problems = dispatch(api, head, cfg["dispatch_workflows"], cfg.get("dispatch_pr_workflows", []), n)
     return ("error" if problems else "updated"), problems or [f"merged {base} into the PR, checks dispatched on {new[:12]}"]
 
 
@@ -297,6 +308,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--branch", default=env("INPUT_BRANCH") or env("GITHUB_REF_NAME", ""))
     ap.add_argument("--dispatch-workflows", default=env("INPUT_DISPATCH_WORKFLOWS", ""))
+    ap.add_argument("--dispatch-pr-workflows", default=env("INPUT_DISPATCH_PR_WORKFLOWS", ""))
     ap.add_argument("--max-prs", default=env("INPUT_MAX_PRS") or str(DEFAULT_MAX))
     ap.add_argument("--mode", default=env("INPUT_MODE") or "refresh", choices=("refresh", "guard"))
     ap.add_argument("--ignore-workflows", default=env("INPUT_IGNORE_WORKFLOWS", ""))
@@ -317,7 +329,8 @@ def main(argv=None):
     except ValueError:
         print("error: max_prs must be a positive integer", file=sys.stderr)
         return 2
-    cfg = {"dispatch_workflows": mb.split_list(a.dispatch_workflows), "max_prs": max_prs,
+    cfg = {"dispatch_workflows": mb.split_list(a.dispatch_workflows),
+           "dispatch_pr_workflows": mb.split_list(a.dispatch_pr_workflows), "max_prs": max_prs,
            "update_branch": a.update_branch.strip().lower() in ("true", "1", "yes"),
            "qa_gates": mb.split_list(a.qa_gates), "ignore_workflows": mb.split_list(a.ignore_workflows),
            "protected_paths": mb.split_list(a.protected_paths)}

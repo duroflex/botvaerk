@@ -52,6 +52,12 @@ on:
 
 permissions: {}
 
+# One build per rc ref at a time (two runs at once could each create a draft release with the same tag). A caller's own
+# group must have another name (a called workflow in the caller's group would wait for its own caller).
+concurrency:
+  group: botvaerk-rc-build-${{ github.repository }}-${{ inputs.ref || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   plan:
     name: rc plan

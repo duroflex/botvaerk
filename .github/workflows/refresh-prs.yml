@@ -24,4 +24,9 @@ jobs:
     uses: ./.github/workflows/refresh-open-prs.yml
     with:
       toolkit_ref: ${{ github.event.pull_request.base.sha || github.sha }}  # on a PR event the script comes from the base, never from the PR
-      dispatch_workflows: repo-checks.yml
+      # every required check of botvaerk-merge-bot.yml; each takes the input `pr` (test_refresh_prs checks the list covers them)
+      dispatch_pr_workflows: |
+        repo-checks.yml
+        changelog-fragments.yml
+        secret-scan.yml
+        botvaerk-merge-gate.yml

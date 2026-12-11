@@ -53,6 +53,11 @@ class FakeApi:
             self.pr_gets = getattr(self, "pr_gets", 0) + 1
             # first GET is the event's PR; later GETs (pre-merge re-fetch) may see a changed PR
             return self.fresh if self.fresh is not None and self.pr_gets > 1 else self.pr
+        if path.startswith(f"/repos/{REPO}/issues/") and getattr(self, "issues", None) is not None:
+            n = int(path.rsplit("/", 1)[1])
+            if n not in self.issues:
+                raise bot.ApiError(404, "Not Found")
+            return self.issues[n]
         raise AssertionError(path)
 
     def paged(self, path, key=None):
@@ -272,6 +277,21 @@ class Scope(unittest.TestCase):
             d = run_(1, prs=(), event="workflow_dispatch", **kw)
             self.assertEqual(decide(FakeApi(runs=[d]), cfg=on)[0], "wait", kw)
         self.assertFalse(bot.in_scope(run_(1, prs=(), branch="", event="workflow_dispatch")[0], REPO, 7, "", True))
+
+    def test_replacing_dispatch_judged_after_older_pr_run_and_cancelled_newest(self):
+        on = dict(CFG, accept_dispatch_runs=True)
+        D = dict(event="workflow_dispatch", prs=())
+
+        def canc(i, **kw):
+            r, j = run_(i, conclusion="cancelled", **kw)
+            r["conclusion"] = "cancelled"
+            return r, j
+        for first, last, want in (("success", "success", "merge"), ("failure", "success", "merge"),
+                                  ("success", "failure", "refuse")):
+            runs = [run_(1, conclusion=first), canc(2), run_(3, conclusion=last, **D)]
+            self.assertEqual(decide(FakeApi(runs=runs), cfg=on)[0], want, (first, last))
+        # dispatch run that is itself unfinished: still a wait
+        self.assertEqual(decide(FakeApi(runs=[run_(1), canc(2), run_(3, status="in_progress", **D)]), cfg=on)[0], "wait")
 
     def test_push_event_rejected_even_with_flag(self):
         push = run_(1, prs=(), event="push")
@@ -679,6 +699,138 @@ class MergeMethods(unittest.TestCase):
         api.fresh = make_pr(head={"sha": "abc", "ref": "main", "repo": {"full_name": REPO}})
         bot.run(api, {"pull_request": {"number": 7}}, dict(CFG, merge_methods=[self.RULE]), False)
         self.assertEqual(api.writes[0][2]["merge_method"], "merge")
+
+
+class CloseIssues(unittest.TestCase):
+    EVENT = {"pull_request": {"number": 7}}
+
+    def api(self, body, head_ref="claude/fix-5-x", base="batch/x", issues=None):
+        api = FakeApi(pr=make_pr(body=body, base={"ref": base, "repo": {"full_name": REPO}},
+                                 head={"sha": "abc", "ref": head_ref, "repo": {"full_name": REPO}}))
+        api.issues = {5: {"state": "open"}, 6: {"state": "open"}} if issues is None else issues
+        return api
+
+    def closed(self, api):
+        return [int(w[1].rsplit("/", 1)[1]) for w in api.writes if w[0] == "PATCH"]
+
+    def test_parses_closing_keywords(self):
+        self.assertEqual(bot.closing_issues("Closes #5\nfixes #6, Resolves: #7 and closes #5"), [5, 6, 7])
+        self.assertEqual(bot.closing_issues("Refs #9, see #10, o/r#11, Closes o/r#12, <!-- Closes #13 -->"), [])
+        self.assertEqual(bot.closing_issues(None), [])
+        for body in ("```\nCloses #5\n```", "~~~\nCloses #5\n~~~", "`Closes #6`", "> Closes #7", "  > Fixes #7",
+                     "Closes\n#17", "issue-closes #19", "```\nunterminated\nCloses #5"):
+            self.assertEqual(bot.closing_issues(body), [], body)
+        self.assertEqual(bot.closing_issues("```\nx\n```\nCloses #8, `code`\n> Fixes #9"), [8])
+        self.assertEqual(bot.closing_issues("unfixes #4, Closes#4"), [])
+        self.assertEqual(bot.closing_issues("Example:\n\n    Closes #5\n\twith tab Fixes #6\nCloses #7"), [7])
+
+    def test_indented_lines_continuing_a_list_or_paragraph_still_count(self):
+        for body in ("- item\n    Closes #5", "- item\n\n    Closes #5", "1. item\n    Closes #5", "* a\n    - b\n        Closes #5",
+                     "text\n    Closes #5", "text\n\tCloses #5"):
+            self.assertEqual(bot.closing_issues(body), [5], body)
+        self.assertEqual(bot.closing_issues("    Closes #5"), [])
+        self.assertEqual(bot.closing_issues("para\n\n    Closes #5\n    Fixes #6\n\n    more\nCloses #7"), [7])
+        self.assertEqual(bot.closing_issues("- item\n\npara\n\n    Closes #5"), [])
+
+    def test_closes_named_issues_with_a_comment_linking_the_pr(self):
+        api = self.api("Closes #5\n\nResolves #6")
+        res = bot.run(api, self.EVENT, CFG, False)
+        self.assertEqual(res[0]["decision"], "merge")
+        self.assertEqual(self.closed(api), [5, 6])
+        comment = next(w for w in api.writes if w[1].endswith("/issues/5/comments"))
+        self.assertIn(f"https://github.com/{REPO}/pull/7", comment[2]["body"])
+        self.assertEqual(next(w for w in api.writes if w[0] == "PATCH")[2], {"state": "closed", "state_reason": "completed"})
+        order = [w[0] for w in api.writes]
+        self.assertLess(order.index("PUT"), order.index("PATCH"))   # only after the merge
+
+    def test_only_for_claude_prs_into_batch(self):
+        for head, base in (("feat", "batch/x"), ("claude/fix-5-x", "rc/2026-12-10")):
+            api = self.api("Closes #5", head_ref=head, base=base)
+            bot.run(api, self.EVENT, dict(CFG, target_branches=["batch/*", "rc/*"]), False)
+            self.assertEqual(self.closed(api), [], (head, base))
+
+    def test_skips_closed_issues_prs_missing_issues_and_the_pr_itself(self):
+        api = self.api("Closes #5 Closes #6 Closes #7 Closes #8 Closes #9", issues={
+            5: {"state": "closed"}, 6: {"state": "open", "pull_request": {"url": "x"}}, 7: {"state": "open"},
+            8: {"state": "open"}})
+        res = bot.run(api, self.EVENT, CFG, False)
+        self.assertEqual(self.closed(api), [8])
+        self.assertEqual(res[0]["decision"], "merge")   # a missing #9 (404) is no warning
+
+    def test_failure_to_close_is_a_warning_not_a_failed_merge(self):
+        api = self.api("Closes #5 Closes #6")
+        real = api.request
+        def flaky(method, path, body=None):
+            if method == "PATCH" and path.endswith("/issues/5"):
+                raise bot.ApiError(403, "no")
+            return real(method, path, body)
+        api.request = flaky
+        with redirect_stderr(io.StringIO()):
+            res = bot.run(api, self.EVENT, CFG, False)
+        self.assertEqual(res[0]["decision"], "merged")
+        self.assertIn("#5", res[0]["reasons"][0])
+        self.assertIn(6, self.closed(api))
+
+    def test_dry_run_closes_nothing(self):
+        api = self.api("Closes #5")
+        api.dry_run = True
+        bot.run(api, self.EVENT, CFG, True)
+        self.assertEqual(api.writes, [])
+
+
+class CancelledSuperseded(unittest.TestCase):
+    def cancelled(self, i, **kw):
+        r, j = run_(i, conclusion="cancelled", **kw)
+        r["conclusion"] = "cancelled"
+        return r, j
+
+    ACCEPT = dict(CFG, accept_dispatch_runs=True)
+
+    def test_cancelled_run_replaced_by_a_newer_in_scope_pr_run_waits(self):
+        newer = run_(2, status="in_progress")
+        d, r = decide(FakeApi(runs=[self.cancelled(1), newer]))
+        self.assertEqual(d, "wait")
+
+    def test_cancelled_pr_run_replaced_by_a_dispatch_run_in_progress_waits(self):
+        newer = run_(2, status="in_progress", event="workflow_dispatch", prs=())
+        d, r = decide(FakeApi(runs=[self.cancelled(1), newer]), self.ACCEPT)
+        self.assertEqual(d, "wait")
+        self.assertIn("still", r[0])  # the dispatch run is judged
+
+    def test_cancelled_pr_run_replaced_by_a_completed_success_dispatch_run_passes(self):
+        newer = run_(2, event="workflow_dispatch", prs=())
+        self.assertEqual(decide(FakeApi(runs=[self.cancelled(1), newer]), self.ACCEPT)[0], "merge")
+
+    def test_cancelled_pr_run_replaced_by_a_failed_dispatch_run_refuses(self):
+        newer = run_(2, conclusion="failure", event="workflow_dispatch", prs=())
+        d, r = decide(FakeApi(runs=[self.cancelled(1), newer]), self.ACCEPT)
+        self.assertEqual(d, "refuse")
+        self.assertIn("failure", r[0])
+
+    def test_dispatch_run_not_accepted_cannot_replace_a_cancelled_run(self):
+        # never wait for a run the bot would not read: refuse visibly, as before
+        newer = run_(2, status="in_progress", event="workflow_dispatch", prs=())
+        self.assertEqual(decide(FakeApi(runs=[self.cancelled(1), newer]))[0], "refuse")
+
+    def test_dispatch_run_older_than_a_cancelled_pr_run_does_not_replace_it(self):
+        old = run_(1, event="workflow_dispatch", prs=())
+        self.assertEqual(decide(FakeApi(runs=[old, self.cancelled(2)]), self.ACCEPT)[0], "refuse")
+
+    def test_dispatch_run_still_never_hides_a_live_pr_run(self):
+        pr_run = run_(1, conclusion="failure")
+        self.assertEqual(decide(FakeApi(runs=[pr_run, run_(2, event="workflow_dispatch", prs=())]), self.ACCEPT)[0], "refuse")
+
+    def test_cancelled_run_with_nothing_newer_still_refuses(self):
+        self.assertEqual(decide(FakeApi(runs=[self.cancelled(1)]))[0], "refuse")
+
+    def test_cancelled_run_of_another_workflow_is_not_superseded(self):
+        self.assertEqual(decide(FakeApi(runs=[self.cancelled(1, wf=1), run_(2, wf=2, name="other")]))[0], "refuse")
+
+    def test_a_successful_newer_run_decides(self):
+        self.assertEqual(decide(FakeApi(runs=[self.cancelled(1), run_(2)]))[0], "merge")
+
+    def test_a_cancelled_newest_run_is_not_superseded(self):
+        self.assertEqual(decide(FakeApi(runs=[run_(1), self.cancelled(2)]))[0], "refuse")
 
 
 if __name__ == "__main__":
