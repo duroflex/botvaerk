@@ -836,10 +836,6 @@ class CancelledSuperseded(unittest.TestCase):
         self.assertEqual(decide(FakeApi(runs=[run_(1), self.cancelled(2)]))[0], "refuse")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class WorkflowPermissions(unittest.TestCase):
     """close_linked_issues writes to the issues API (comment + PATCH state), which needs `issues: write` on the job and
     on every caller (their top level is `permissions: {}`). A missing right is a 403 the bot only logs as a warning."""
@@ -870,3 +866,7 @@ class WorkflowPermissions(unittest.TestCase):
             self.assertEqual(rights.get("issues"), "write", f"{rel}: {rights}")
             for need in ("contents", "pull-requests", "actions"):
                 self.assertEqual(rights.get(need), "write", f"{rel}: {need}")
+
+
+if __name__ == "__main__":
+    unittest.main()
