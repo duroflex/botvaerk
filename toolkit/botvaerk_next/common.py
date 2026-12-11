@@ -42,12 +42,13 @@ def load_cfg(env=None):
 
 
 def commit_state(api, sha, branch, required):
-    """State of the required job names on one commit, read from the Actions runs the bot itself dispatched on `branch`
+    """State of the required job names on one commit, read from the workflow_dispatch runs the bot itself dispatched on `branch`
     (a dispatch by a person or a local script is ignored, see botvaerk_merge_bot.in_scope).
 
     Returns {"state": green|wait|red, "failed": [job names], "attempt": highest run attempt, "failed_runs": [run ids],
     "reasons": [...]}. A failure only counts once nothing is still running."""
-    runs = api.paged(f"/repos/{api.repo}/actions/runs?head_sha={sha}", "workflow_runs")
+    runs = [r for r in api.paged(f"/repos/{api.repo}/actions/runs?head_sha={sha}", "workflow_runs")
+            if r.get("event") == "workflow_dispatch"]   # never a pull_request run (e.g. of a next -> main PR)
     in_scope = [r for r in runs if bot.in_scope(r, api.repo, None, branch, True)]
     latest = bot.latest_runs(runs, api.repo, None, branch, True)
     replaced = [r for r in latest if bot.superseded(r, in_scope)]
@@ -63,6 +64,12 @@ def commit_state(api, sha, branch, required):
     return {"state": state, "failed": failed, "reasons": failures or waits,
             "attempt": max((r.get("run_attempt") or 1 for r in latest), default=1),
             "failed_runs": [r["id"] for r in latest if r.get("conclusion") not in (None, "success")]}
+
+
+def dispatch(api, cfg, ref):
+    """Start the check workflows on `ref` (a push or merge made with the Actions token starts no run by itself)."""
+    for wf in cfg["check_workflows"]:
+        api.request("POST", f"/repos/{api.repo}/actions/workflows/{wf}/dispatches", {"ref": ref})
 
 
 def head_sha(api, branch):

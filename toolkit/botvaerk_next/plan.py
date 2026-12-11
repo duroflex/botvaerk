@@ -66,6 +66,16 @@ def revert_target(commit):
     return int(m.group(1)), ""
 
 
+GROUP_TRAILER = re.compile(r"^Next-group: ([\d,]+)$", re.M)
+
+
+def group_numbers(commit):
+    """PR numbers tested and landed together with this PR merge commit (its `Next-group:` trailer, oldest first);
+    just the PR itself for a merge without the trailer."""
+    m = GROUP_TRAILER.search((commit.get("commit") or {}).get("message") or "")
+    return [int(n) for n in m[1].split(",")] if m else []
+
+
 def sync_decision(compare_status):
     """compare is `next...main`. merge: main has commits next lacks (ahead or diverged); none: next already contains
     main (identical or behind); anything else is reported."""

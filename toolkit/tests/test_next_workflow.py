@@ -7,6 +7,8 @@ from botvaerk_checks.api import Status
 from botvaerk_checks.checks.build_base_allowed import BaseAllowed
 from botvaerk_checks.context.fixture import FixtureContext
 
+from botvaerk_next import common
+
 from .helpers import pr
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
@@ -72,6 +74,19 @@ class NextBotWorkflowTest(unittest.TestCase):
         self.assertNotRegex(caller, r"(?m)^  pull_request(?:_target)?:")
         self.assertIn("workflow_run:", caller)
         self.assertEqual(len(re.findall(r"@<pinned-sha-or-tag>", caller)), 3)
+
+    def test_every_action_of_the_example_callers_is_one_the_bot_has(self):
+        from botvaerk_next.__main__ import ACTIONS
+        caller = read("examples", "merge-bot", "next-bot-caller.yml")
+        used = re.findall(r"^\s+action: (\S+)", caller, re.M)
+        self.assertEqual(sorted(used), sorted(ACTIONS))   # each action once, none unknown
+        self.assertNotRegex(caller, r"\bff\b")
+
+    def test_job_timeout_covers_the_group_timeout_with_room_for_several_groups(self):
+        job = int(re.search(r"timeout-minutes: (\d+)", self.text)[1])
+        default = int(re.search(r"timeout_minutes:.*?default: \"(\d+)\"", self.text, re.S)[1])
+        self.assertEqual(default, common.load_cfg({"INPUT_BASE": "next"})["timeout_minutes"])
+        self.assertGreaterEqual(job, 3 * default)   # a run that is cut leaves only a temp branch; nothing lands half
 
 
 if __name__ == "__main__":

@@ -78,5 +78,13 @@ class SyncDecisionTest(unittest.TestCase):
         self.assertEqual(plan.sync_decision(None), "report")
 
 
+class GroupTest(unittest.TestCase):
+    def test_group_numbers_come_from_the_trailer(self):
+        msg = lambda m: {"commit": {"message": m}}
+        self.assertEqual(plan.group_numbers(msg("Merge pull request #5 from o/b\n\nT\n\nNext-group: 3,5")), [3, 5])
+        self.assertEqual(plan.group_numbers(msg("Merge pull request #5 from o/b")), [])
+        self.assertEqual(plan.group_numbers({}), [])
+
+
 if __name__ == "__main__":
     unittest.main()

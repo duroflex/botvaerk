@@ -37,17 +37,27 @@ Keep `next` in `protected_branches` so the guard hook stops pushes to it. A `cla
    open, not a draft, mergeable, no protected path (`.github/workflows/**`, `.botvaerk/**`, `toolkit/`, `protected_paths`),
    `pr_checks` green on the head by runs of this repository. A failure is a comment plus the label removed.
 3. The first `group_size` ready PRs (default 1) become one group. The bot reads the head of `base`, creates the branch
-   `next-test/<numbers>` there, and merges each PR head into it (merge commits through the merges API, no force push). A
-   conflict is red.
+   `next-test/<numbers>` there, and merges each PR head into it (merge commits through the merges API, no force push).
+   The messages are GitHub's own (`Merge pull request #N from owner/branch`, so the watch can revert them) plus a
+   `Next-group: 3,5` trailer. A conflict is red.
 4. It dispatches `check_workflows` on the test branch and waits (polling, up to `timeout_minutes`) for `tested_checks`,
-   counting only runs the bot itself dispatched.
-5. Green: it checks that `base` did not move, then merges every PR with `merge_method: merge` and `sha` = the head it
-   tested, re-running `evaluate` right before each merge, and dispatches `check_workflows` on `base` (a token merge
-   starts no run by itself). Red: a group of several is split in halves, tested one after the other (the second half on
-   the new `base`); a single red PR is refused with the failed check names. The test branch is always deleted, also
-   stale ones of a crashed run.
+   counting only `workflow_dispatch` runs the bot itself dispatched.
+5. Green: every PR is re-checked with `evaluate`; if one fails nothing lands. Then the bot advances `base` to the tested
+   tip with `PATCH git/refs/heads/<base>` `{sha, force: false}`, so the landed commit is exactly the one the checks ran
+   on. The update is atomic: if `base` moved it fails and nothing lands (the next run starts over, never forced). The
+   PR merge API is not used (it would merge onto a possibly moved base). GitHub normally marks the PRs merged because
+   their heads are now in `base`; that is not guaranteed for a REST ref update, so the bot reads each PR afterwards and,
+   if it is not merged, comments the landing commit and closes it. Then it dispatches `check_workflows` on `base` (a
+   token update starts no run by itself). Red: a group of several is split in halves, tested one after the other (the
+   second half on the new `base`); a single red PR is refused with the failed check names. The test branch is always
+   deleted, also stale ones of a crashed run.
 
-If `base` moved while the group was tested nothing is merged and the next run starts over.
+Before step 1 every queue run first runs the sync (below). The queue stops without landing anything when that sync
+conflicts or cannot read the branches (exit 1).
+
+Timeouts: `timeout_minutes` (default 45) limits the wait of one group; the job's `timeout-minutes` (180) must stay at
+least three times that. A run cut by the job timeout leaves only a temp branch (removed by the next run) and lands
+nothing half-way, because landing is one ref update.
 
 ## Watch (`action: watch`)
 
@@ -58,9 +68,12 @@ Run it when the checks on `base` finish (`workflow_run` with `head_branch == 'ne
 - red after the re-run and every failed job is in the **known-flake file** (`flake_file`, read from the default branch,
   one exact job name per line, `#` comments): no revert, the run reports it.
 - red after the re-run otherwise: revert. The bot only reverts when the head of `base` is a `Merge pull request #N`
-  commit with two parents. It creates a normal commit with the tree of the first parent and moves `base` to it with a
-  non-forced ref update (it fails if `base` moved). Anything else on top is reported (exit 1), never guessed.
-- The PR cannot be reopened (GitHub does not reopen merged PRs). It gets a comment with the failure and the label
+  commit with two parents. It creates a normal commit with the tree before the merge and moves `base` to it with a
+  non-forced ref update (it fails if `base` moved). If the head is the last merge of a group (`Next-group:` trailer)
+  the whole group is reverted by one commit (tree before its first merge), so no culprit stays; the merges of the
+  group must all be on top, else it is reported. Anything else on top is reported (exit 1), never guessed. The bot then
+  dispatches `check_workflows` (give them to the watch job too) on the new head.
+- The PRs cannot be reopened (GitHub does not reopen merged PRs). Each gets a comment with the failure and the label
   `revert_label` (default `next:reverted`) so the owning agent is woken, and re-lands with a fix and `merge:ready`.
 
 ## Sync (`action: sync`)
@@ -73,6 +86,8 @@ API, one normal merge commit, never forced.
 - Conflict: the bot stops, changes nothing, exits 1 and opens an issue ("next: syncing main into next needs a person")
   or comments on the one still open. A person merges `main` into `next` by hand.
 - Pause: `queue` and `sync` share one concurrency group in `next-bot.yml`, so the queue does not run while a sync runs.
+  GitHub keeps one pending run per group and a newer pending run replaces it, so a waiting sync can be lost to a
+  queue run. That is why every queue run syncs first.
 
 ## Security
 
@@ -86,5 +101,5 @@ API, one normal merge commit, never forced.
 ## Not verified by tests
 
 Real GitHub behaviour is covered only through a fake API: that pushes and merges by `GITHUB_TOKEN` start no checks (the
-bot dispatches them, as in the batch flow), that the merges API merge commit tree equals the later PR merge, and the
+bot dispatches them, as in the batch flow), that GitHub marks PRs merged after a REST ref update (the bot closes them itself if not), and the
 self-hosted runner timing. See the PR description.

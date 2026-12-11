@@ -1,6 +1,7 @@
 # Reusable "next" bot (toolkit/docs/next-flow.md, ADR 0370 of the first adopter): one integration branch, tested merges.
 # Three actions, one workflow, chosen by the caller (the old batch flow is merge-bot.yml and stays as it is):
-#   queue  PRs labelled merge:ready into `base`, oldest first: test base + PR on `next-test/<n>`, merge only if green
+#   queue  (syncs main first, then) PRs labelled merge:ready into `base`, oldest first: test base + PR on `next-test/<n>`,
+#          advance base to the tested tip only if green
 #   watch  base is red after a merge: re-run once, then revert the last merge commit (normal commit, never forced)
 #   sync   base -> main was squash-merged by the owner: merge main into base with one normal merge commit (never forced;
 #          nothing if base has main already; on a conflict change nothing and open/comment an issue)
@@ -85,7 +86,8 @@ jobs:
     name: next bot
     # One run per action group and repository. queue and sync share a group, so the queue is paused while a sync runs
     # (and the other way round). Only one run can wait in a group and a newer waiting run replaces it: every run reads
-    # the whole queue / compares the branches again, so callers trigger sync on every push to the default branch.
+    # the whole queue / compares the branches again, and the queue syncs first, so a replaced sync run loses nothing.
+    # timeout-minutes must stay >= 3x the timeout_minutes input (a cut run leaves a temp branch, never a half landing).
     # The ref updates are never forced, so no action can overwrite another.
     concurrency:
       group: next-bot-${{ inputs.action == 'watch' && 'watch' || 'write' }}-${{ github.repository }}

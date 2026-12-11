@@ -12,7 +12,7 @@ on:
     types: [completed]
   workflow_dispatch:
   push:
-    branches: [main]   # ff only: the owner merged next -> main
+    branches: [main]   # the owner merged next -> main: sync main back into next
 
 permissions: {}
 
@@ -46,12 +46,16 @@ jobs:
       tested_checks: |
         checks
         security
+      check_workflows: |
+        pr-checks.yml
+        security.yml
       flake_file: .botvaerk/known-flakes.txt
-  ff:
+  # The owner squash-merged next -> main: merge main into next. The queue syncs first too, so a replaced run loses nothing.
+  sync:
     if: github.event_name == 'push'
     permissions: {contents: write, pull-requests: write, issues: write, actions: write}
     uses: duroflex/botvaerk/.github/workflows/next-bot.yml@<pinned-sha-or-tag>
     with:
-      action: ff
+      action: sync
       toolkit_ref: <same-pinned-sha-or-tag>
       base: next

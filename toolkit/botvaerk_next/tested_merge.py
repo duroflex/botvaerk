@@ -2,9 +2,10 @@
 
 For each group of PRs (oldest first) the bot builds the temporary branch `next-test/<numbers>` = current base + the PR
 heads (merge commits, no force push), dispatches the check workflows on it and reads the required jobs. Green: every PR
-is merged with its exact head sha. Red: the group is split into halves; a single red PR is refused with a comment.
+lands as exactly that tested tip (the base ref is advanced to it, never forced). Red: the group is split into halves; a single red PR is refused with a comment.
 The label is only a request: every PR goes through `botvaerk_merge_bot.evaluate` (same-repo, not draft, mergeable, no
-protected path, the PR-level gate jobs green on its head) when it is queued and again right before it is merged.
+protected path, the PR-level gate jobs green on its head) when it is queued and again right before it lands. Each run first syncs main into the base (sync_main), so a newer queue run that replaces
+a waiting sync run in the shared concurrency group loses nothing; on a sync conflict nothing lands.
 """
 import json
 import sys
@@ -12,7 +13,8 @@ import sys
 import botvaerk_merge_bot as bot
 
 from . import plan
-from .common import commit_state, head_sha
+from . import sync_main
+from .common import commit_state, dispatch, head_sha
 
 MOVED = "moved"   # the base branch moved while the group was tested: nothing is landed, the next run starts over
 
@@ -38,67 +40,80 @@ def queue(api, cfg, dry_run):
     return ready, rows
 
 
-def dispatch(api, cfg, ref):
-    for wf in cfg["check_workflows"]:
-        api.request("POST", f"/repos/{api.repo}/actions/workflows/{wf}/dispatches", {"ref": ref})
+def merge_message(pr, numbers):
+    """GitHub's own message of a PR merge commit (watch's revert_target matches it) plus the group trailer."""
+    head = pr["head"]
+    return (f"Merge pull request #{pr['number']} from {head['repo']['full_name'].split('/')[0]}/{head['ref']}\n\n"
+            f"{pr.get('title') or ''}\n\nNext-group: {','.join(str(n) for n in numbers)}")
 
 
 def test_group(api, cfg, group):
-    """Build the temp branch, run the checks on it, delete it. Returns (state, reasons, base sha that was tested)."""
+    """Build the temp branch (the PR merge commits on the current base), run the checks on it and, if they are green,
+    land it before the branch is deleted. Returns (state, reasons, landed): landed is MOVED or the PR numbers."""
     base_sha = head_sha(api, cfg["base"])
-    name = cfg["test_prefix"] + "-".join(str(p["number"]) for p in group)
+    numbers = [p["number"] for p in group]
+    name = cfg["test_prefix"] + "-".join(str(n) for n in numbers)
     api.request("POST", f"/repos/{api.repo}/git/refs", {"ref": f"refs/heads/{name}", "sha": base_sha})
     try:
         tip = base_sha
         for pr in group:
             try:
                 made = api.request("POST", f"/repos/{api.repo}/merges", {
-                    "base": name, "head": pr["head"]["sha"], "commit_message": f"Test merge of #{pr['number']}"})
+                    "base": name, "head": pr["head"]["sha"], "commit_message": merge_message(pr, numbers)})
             except bot.ApiError as e:
                 if e.status != 409:
                     raise
-                return plan.RED, [f"#{pr['number']} conflicts with {bot.code(cfg['base'])} (merged on top of the queue)"], base_sha
+                return plan.RED, [f"#{pr['number']} conflicts with {bot.code(cfg['base'])} (merged on top of the queue)"], []
             tip = made.get("sha") or tip
         if tip == base_sha:
-            return plan.RED, ["the PRs add nothing to " + bot.code(cfg["base"])], base_sha
+            return plan.RED, ["the PRs add nothing to " + bot.code(cfg["base"])], []
         dispatch(api, cfg, name)
         deadline = cfg["clock"]() + cfg["timeout_minutes"] * 60
         while True:
             st = commit_state(api, tip, name, cfg["tested_checks"])
+            if st["state"] == plan.GREEN:
+                return st["state"], [], land(api, cfg, group, base_sha, tip)
             if st["state"] != plan.WAIT:
-                failed = [f"required check {bot.code(n)} failed on the merged result" for n in st["failed"]]
-                return st["state"], failed or st["reasons"], base_sha
+                return st["state"], [f"required check {bot.code(n)} failed on the merged result" for n in st["failed"]] \
+                    or st["reasons"], []
             if cfg["clock"]() > deadline:
-                return plan.RED, [f"the checks did not finish within {cfg['timeout_minutes']} minutes"], base_sha
+                return plan.RED, [f"the checks did not finish within {cfg['timeout_minutes']} minutes"], []
             cfg["sleep"](cfg["poll_seconds"])
     finally:
         api.request("DELETE", f"/repos/{api.repo}/git/refs/heads/{name}")
 
 
-def land(api, cfg, group, tested_base):
-    """Merge every PR of a green group with its exact head sha. Returns the PR numbers merged. Stops at the first PR
-    that fails the re-check (the rest were tested together with it and are queued again)."""
-    if head_sha(api, cfg["base"]) != tested_base:
-        return MOVED
+def land(api, cfg, group, tested_base, tip):
+    """Advance base to the tested tip: the landed commit is exactly the one the checks ran on. Every PR is re-checked
+    first and if one fails nothing lands (the group was tested as a whole; the next run starts over). The ref update
+    is not forced and fails when base moved since `tested_base` (MOVED). Then every PR that GitHub did not mark as
+    merged by itself is commented and closed. Returns the PR numbers landed, or MOVED."""
     pr_cfg = {"target_branches": [cfg["base"]], "required_checks": cfg["pr_checks"],
               "protected_paths": cfg["protected_paths"], "accept_dispatch_runs": True, "sleep": cfg["sleep"]}
-    merged = []
     for pr in group:
         fresh = api.get(f"/repos/{api.repo}/pulls/{pr['number']}")
         decision, _ = bot.evaluate(api, fresh, pr_cfg)
         if decision != "merge" or fresh["head"]["sha"] != pr["head"]["sha"] or fresh.get("_sync_exempt"):
-            break
-        api.request("PUT", f"/repos/{api.repo}/pulls/{pr['number']}/merge",
-                    {"merge_method": "merge", "sha": pr["head"]["sha"]})
-        merged.append(pr["number"])
-    return merged
+            return []
+    try:
+        api.request("PATCH", f"/repos/{api.repo}/git/refs/heads/{cfg['base']}", {"sha": tip, "force": False})
+    except bot.ApiError as e:
+        if e.status != 422:   # "not a fast forward": base moved
+            raise
+        return MOVED
+    for pr in group:
+        if not api.get(f"/repos/{api.repo}/pulls/{pr['number']}").get("merged"):   # not guaranteed by GitHub
+            api.request("POST", f"/repos/{api.repo}/issues/{pr['number']}/comments", {
+                "body": f"Merged into {bot.code(cfg['base'])} by the merge bot in {bot.code(tip[:7])}, the commit the "
+                        "checks ran on. GitHub did not mark the PR as merged, so the bot closes it." + bot.FOOTER})
+            api.request("PATCH", f"/repos/{api.repo}/pulls/{pr['number']}", {"state": "closed"})
+    return [pr["number"] for pr in group]
 
 
 def process(api, cfg, group, rows):
     """Test a group; on red split it. Appends one result row per PR it decided. Returns True if the base moved."""
-    state, reasons, tested_base = test_group(api, cfg, group)
+    state, reasons, landed = test_group(api, cfg, group)
     if state == plan.GREEN:
-        landed = land(api, cfg, group, tested_base)
         if landed == MOVED:
             return True
         rows += [{"pr": n, "decision": "merged", "reasons": []} for n in landed]
@@ -119,6 +134,9 @@ def process(api, cfg, group, rows):
 
 def run(api, cfg, dry_run):
     """One pass over the queue. Returns result rows (one per PR decided)."""
+    synced = sync_main.run(api, cfg, dry_run)   # first: a waiting sync run can be replaced by a newer queue run
+    if synced["decision"] in ("report", "conflict"):
+        return [synced]   # base cannot take main: land nothing on top of it
     ready, rows = queue(api, cfg, dry_run)
     if dry_run:
         return rows + [{"pr": p["number"], "decision": "merge", "reasons": [], "dry_run": True} for p in ready]
@@ -140,4 +158,4 @@ def main(api, cfg, dry_run):
         return 1
     for r in rows:
         print(json.dumps(r))
-    return 0
+    return 1 if any(r.get("decision") in ("report", "conflict") for r in rows) else 0
