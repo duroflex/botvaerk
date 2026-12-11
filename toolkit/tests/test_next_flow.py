@@ -74,7 +74,7 @@ class FakeGh:
                 if self.pending[n] <= 0:
                     self.prs[n].update(state="closed", merged=True)
                     del self.pending[n]
-            return self.prs[n]
+            return dict(self.prs[n])
         if method == "GET" and re.fullmatch(r"/pulls/\d+/files", p):
             return [{"filename": "src/a.py"}]
         if method == "GET" and p == "/actions/runs":
@@ -228,7 +228,7 @@ class QueueTest(unittest.TestCase):
 
         def request(method, path, body=None):
             if method == "PATCH" and "/git/refs/" in path:
-                gh.prs[3]["head"] = {**gh.prs[3]["head"], "sha": "h3-new"}
+                gh.prs[3]["head"] = {**gh.prs[3]["head"], "sha": "h30"}
             return inner(method, path, body)
         gh.request = request
         self.assertEqual(self.merged(run_queue(gh)), [3])
