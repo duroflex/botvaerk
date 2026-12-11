@@ -9,7 +9,9 @@ Options (or env INPUT_TARGET_BRANCHES, INPUT_REQUIRED_CHECKS, INPUT_PROTECTED_PA
   --target-branches   comma or newline separated globs, e.g. "batch/*"
   --required-checks   comma or newline separated exact job names (Actions runs API; no checks scope needed)
   --protected-paths   optional comma or newline separated path prefixes that make a PR unmergeable by the bot,
-                      added to the built-in list (e.g. scripts/check_fragments.py)
+                      added to the built-in list (e.g. scripts/check_fragments.py). A pure main -> batch sync PR
+                      (see pure_sync: same repo, head is the default branch, bot author, head is an ancestor of the
+                      default branch tip) is exempt and is always merged with a merge commit.
   --post-merge-workflow  workflow file name dispatched on the base branch after a merge
   --merge-methods     optional JSON list of {"base": "<glob>", "head": "<glob>", "method": "squash|merge"}; the first
                       rule whose globs match the PR's base and head ref wins, no match (or empty) means squash.
@@ -34,6 +36,7 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 LABEL = "merge:ready"
@@ -318,6 +321,38 @@ def base_reasons(api, base, cfg):
     return []
 
 
+SHA_RE = re.compile(r"[0-9a-f]{40}")
+
+
+def pure_sync(api, pr, cfg):
+    """(ok, why): True only for a pure main -> batch sync PR, verified from the API now, never from PR text. ALL of:
+    same-repo PR (head repo == base repo == this repo, so no fork); head ref is the repo's default branch; base is not
+    the default branch or main/release and matches target_branches; author is the Actions bot (login
+    github-actions[bot] and type Bot); the head sha is a full sha that is an ancestor of, or equal to, the default branch
+    tip (compare default...sha is identical or behind, ahead_by 0), so the diff against the batch consists only of
+    commits already on the default branch. Reads only."""
+    repo = api.repo
+    head, base = pr.get("head") or {}, pr.get("base") or {}
+    if ((head.get("repo") or {}).get("full_name") != repo
+            or (base.get("repo") or {}).get("full_name", repo) != repo):
+        return False, "not a same-repository PR"
+    default = api.get(f"/repos/{repo}").get("default_branch")
+    if not default or head.get("ref") != default:
+        return False, "head is not the default branch"
+    if base_reasons(api, base.get("ref") or "", cfg):
+        return False, "base is not a target branch"
+    user = pr.get("user") or {}
+    if user.get("login") != BOT_LOGIN or user.get("type") != "Bot":
+        return False, "author is not the Actions bot"
+    sha = head.get("sha") or ""
+    if not SHA_RE.fullmatch(sha):
+        return False, "head sha is not a full commit sha"
+    cmp = api.get(f"/repos/{repo}/compare/{urllib.parse.quote(default, safe='/')}...{sha}")
+    if cmp.get("status") not in ("identical", "behind") or cmp.get("ahead_by") != 0:
+        return False, "head is not an ancestor of the default branch"
+    return True, ""
+
+
 def evaluate(api, pr, cfg):
     """Return (decision, reasons) for one PR dict; reads only. Decisions: merge, refuse, wait, skip.
 
@@ -363,7 +398,9 @@ def evaluate(api, pr, cfg):
     prefixes = PROTECTED_PREFIXES + tuple(p.lstrip("/") for p in cfg.get("protected_paths", []) if p.lstrip("/"))
     touched = sorted({p for f in files for p in (f.get("filename"), f.get("previous_filename"))
                       if p and p.startswith(prefixes)})
-    if touched:
+    if touched and pure_sync(api, pr, cfg)[0]:
+        pr["_sync_exempt"] = True   # merge() re-verifies pure_sync on the fresh PR before merging
+    elif touched:
         failures.append("PR touches files that decide how PRs are judged: " + ", ".join(code(t) for t in touched[:10]))
 
     if pr.get("draft"):
@@ -415,7 +452,12 @@ def merge(api, pr, cfg):
     problems += base_reasons(api, base, cfg) if base else ["base branch unknown"]
     if problems:
         return False, problems
-    method = pick_merge_method(cfg.get("merge_methods", []), base, (fresh.get("head") or {}).get("ref"))
+    # A pure sync is always a merge commit (never squash); a PR that skipped the protected-path refusal as a pure sync
+    # must still be one on the fresh PR and the current default branch tip (ancestry re-checked here).
+    sync = pure_sync(api, fresh, cfg)[0]
+    if pr.get("_sync_exempt") and not sync:
+        return False, ["no longer a pure main -> batch sync PR (re-checked right before merging)"]
+    method = "merge" if sync else pick_merge_method(cfg.get("merge_methods", []), base, (fresh.get("head") or {}).get("ref"))
     api.request("PUT", f"/repos/{api.repo}/pulls/{n}/merge", {"merge_method": method, "sha": sha})
     warnings = []
     if fnmatch.fnmatchcase(base, "batch/*") and fnmatch.fnmatchcase((fresh.get("head") or {}).get("ref") or "", "claude/*"):

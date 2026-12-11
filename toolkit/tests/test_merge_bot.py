@@ -47,11 +47,14 @@ class FakeApi:
         self.files = files or [{"filename": "src/a.py"}]
         self.default, self.pr = default, pr or make_pr()
         self.writes, self.gets, self.fresh = [], [], None
+        self.compare = {"status": "behind", "ahead_by": 0, "behind_by": 3}
 
     def get(self, path):
         self.gets.append(path)
         if path == f"/repos/{REPO}":
             return {"default_branch": self.default}
+        if path.startswith(f"/repos/{REPO}/compare/"):
+            return self.compare
         if path.startswith(f"/repos/{REPO}/pulls/7"):
             self.pr_gets = getattr(self, "pr_gets", 0) + 1
             # first GET is the event's PR; later GETs (pre-merge re-fetch) may see a changed PR
@@ -870,3 +873,214 @@ class WorkflowPermissions(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+SHA = "a" * 40
+BOT = {"login": "github-actions[bot]", "type": "Bot"}
+PROT = [{"filename": "toolkit/x.py"}, {"filename": ".github/workflows/a.yml"}]
+
+
+def sync_pr(user=BOT, head_ref="main", head_repo=REPO, base="batch/x", base_repo=REPO, sha=SHA, **kw):
+    return make_pr(user=user, base={"ref": base, "repo": {"full_name": base_repo}},
+                   head={"sha": sha, "ref": head_ref, "repo": {"full_name": head_repo}}, **kw)
+
+
+class PureSync(unittest.TestCase):
+    """A main -> batch sync PR by the Actions bot may touch protected paths; nothing else may."""
+    EVENT = {"pull_request": {"number": 7}}
+
+    def api(self, files=PROT, runs=None, **kw):
+        return FakeApi(pr=sync_pr(**kw), files=files, runs=runs)
+
+    def assert_refused(self, api, cfg=CFG):
+        d, r = decide(api, cfg)
+        self.assertEqual(d, "refuse")
+        self.assertTrue(any("decide how PRs are judged" in x for x in r), r)
+        res = bot.run(api, self.EVENT, cfg, False)
+        self.assertEqual(res[0]["decision"], "refuse")
+        self.assertFalse([w for w in api.writes if w[0] == "PUT"], "must not merge")
+
+    def test_positive_merges_with_merge_commit(self):
+        api = self.api()
+        self.assertEqual(decide(api), ("merge", []))
+        api = self.api()
+        res = bot.run(api, self.EVENT, CFG, False)
+        self.assertEqual(res[0]["decision"], "merge")
+        self.assertEqual(api.writes[0], ("PUT", f"/repos/{REPO}/pulls/7/merge", {"merge_method": "merge", "sha": SHA}))
+
+    def test_positive_identical_status(self):
+        api = self.api()
+        api.compare = {"status": "identical", "ahead_by": 0}
+        self.assertEqual(decide(api)[0], "merge")
+
+    def test_merge_method_is_merge_even_with_squash_rule_and_no_rules(self):
+        for rules in ([], [{"base": "batch/*", "head": "main", "method": "squash"}]):
+            api = self.api()
+            bot.run(api, self.EVENT, dict(CFG, merge_methods=rules), False)
+            self.assertEqual(api.writes[0][2]["merge_method"], "merge", rules)
+
+    def test_ordinary_pr_keeps_squash(self):
+        api = FakeApi()
+        bot.run(api, self.EVENT, CFG, False)
+        self.assertEqual(api.writes[0][2]["merge_method"], "squash")
+
+    def test_other_rules_unchanged_failed_check(self):
+        d, _ = decide(self.api(runs=[run_(1, conclusion="failure", branch="main")]))
+        self.assertEqual(d, "refuse")
+
+    def test_other_rules_unchanged_conflict_draft_label(self):
+        self.assertEqual(decide(self.api(mergeable=False))[0], "refuse")
+        self.assertEqual(decide(self.api(draft=True))[0], "refuse")
+        self.assertEqual(decide(self.api(labels=[]))[0], "skip")
+
+    def test_sync_without_protected_files_unchanged(self):
+        self.assertEqual(decide(self.api(files=[{"filename": "a.md"}]))[0], "merge")
+
+    def test_abuse_fork_pr_with_main_head(self):
+        d, r = decide(self.api(head_repo="evil/r"))
+        self.assertEqual(d, "skip")
+        api = self.api(head_repo="evil/r")
+        bot.run(api, self.EVENT, CFG, False)
+        self.assertEqual(api.writes, [])
+
+    def test_abuse_base_repo_other(self):
+        self.assertEqual(decide(self.api(base_repo="evil/r"))[0], "skip")
+
+    def test_abuse_human_author_with_head_main(self):
+        self.assert_refused(self.api(user={"login": "mallory", "type": "User"}))
+
+    def test_abuse_bot_login_but_user_type(self):
+        self.assert_refused(self.api(user={"login": "github-actions[bot]", "type": "User"}))
+
+    def test_abuse_bot_type_but_other_login(self):
+        self.assert_refused(self.api(user={"login": "dependabot[bot]", "type": "Bot"}))
+        self.assert_refused(self.api(user={"login": "github-actions", "type": "Bot"}))
+
+    def test_abuse_missing_user(self):
+        self.assert_refused(self.api(user=None))
+
+    def test_abuse_bot_authored_other_branch(self):
+        self.assert_refused(self.api(head_ref="claude/feat-1-x"))
+        self.assert_refused(self.api(head_ref="release"))
+        self.assert_refused(self.api(head_ref="main2"))
+
+    def test_abuse_head_ahead_of_main(self):
+        api = self.api()
+        api.compare = {"status": "ahead", "ahead_by": 1, "behind_by": 0}
+        self.assert_refused(api)
+
+    def test_abuse_head_diverged(self):
+        api = self.api()
+        api.compare = {"status": "diverged", "ahead_by": 2, "behind_by": 5}
+        self.assert_refused(api)
+
+    def test_abuse_behind_but_ahead_by_nonzero(self):
+        api = self.api()
+        api.compare = {"status": "behind", "ahead_by": 1}
+        self.assert_refused(api)
+        api.compare = {"status": "identical"}   # ahead_by missing
+        self.assert_refused(api)
+
+    def test_abuse_compare_not_a_known_status(self):
+        api = self.api()
+        api.compare = {}
+        self.assert_refused(api)
+
+    def test_abuse_short_or_odd_sha_never_reaches_compare(self):
+        for sha in ("abc", "main", "../x", SHA.upper(), SHA + "0"):
+            api = self.api(sha=sha)
+            api.compare = {"status": "identical", "ahead_by": 0}
+            self.assert_refused(api)
+            self.assertFalse([g for g in api.gets if "/compare/" in g], sha)
+
+    def test_abuse_base_is_default_branch(self):
+        cfg = dict(CFG, target_branches=["*"])
+        d, r = decide(self.api(base="main"), cfg)
+        self.assertEqual(d, "refuse")
+        self.assertIn("never merged", r[0])
+
+    def test_abuse_base_not_in_targets(self):
+        self.assert_refused(self.api(base="feature/x"))
+        d, r = decide(self.api(base="feature/x"))
+        self.assertTrue(any("target_branches" in x for x in r))
+
+    def test_abuse_custom_default_branch_name(self):
+        api = FakeApi(pr=sync_pr(head_ref="main"), files=PROT, default="trunk")
+        self.assert_refused(api)
+
+    def test_sync_with_custom_default_branch(self):
+        api = FakeApi(pr=sync_pr(head_ref="trunk"), files=PROT, default="trunk")
+        self.assertEqual(decide(api)[0], "merge")
+        self.assertIn(f"/repos/{REPO}/compare/trunk...{SHA}", api.gets)
+
+    def test_compare_uses_main_as_base_and_head_sha(self):
+        api = self.api()
+        decide(api)
+        self.assertIn(f"/repos/{REPO}/compare/main...{SHA}", api.gets)
+
+    def test_toctou_head_moved_before_merge(self):
+        api = self.api()
+        api.fresh = sync_pr(sha="b" * 40)
+        res = bot.run(api, self.EVENT, CFG, False)
+        self.assertEqual(res[0]["decision"], "refuse")
+        self.assertFalse([w for w in api.writes if w[0] == "PUT"])
+
+    def test_toctou_no_longer_ancestor_at_merge(self):
+        api = self.api()
+        orig_get = api.get
+        calls = []
+
+        def get(path):
+            if "/compare/" in path:
+                calls.append(path)
+                if len(calls) > 1:   # evaluate saw an ancestor; main rewound / head not an ancestor by merge time
+                    return {"status": "diverged", "ahead_by": 1}
+            return orig_get(path)
+        api.get = get
+        res = bot.run(api, self.EVENT, CFG, False)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(res[0]["decision"], "refuse")
+        self.assertFalse([w for w in api.writes if w[0] == "PUT"])
+        self.assertIn("pure main", api.writes[0][2]["body"])
+
+    def test_toctou_author_or_head_ref_changed_at_merge(self):
+        for fresh in (sync_pr(user={"login": "mallory", "type": "User"}), sync_pr(head_ref="feat")):
+            api = self.api()
+            api.fresh = fresh
+            res = bot.run(api, self.EVENT, CFG, False)
+            self.assertEqual(res[0]["decision"], "refuse")
+            self.assertFalse([w for w in api.writes if w[0] == "PUT"])
+
+    def test_put_carries_evaluated_sha(self):
+        api = self.api()
+        bot.run(api, self.EVENT, CFG, False)
+        self.assertEqual(api.writes[0][2]["sha"], SHA)
+
+    def test_sync_closes_no_issues(self):
+        api = self.api()
+        api.pr["body"] = "Closes #5"
+        bot.run(api, self.EVENT, CFG, False)
+        self.assertEqual([w for w in api.writes if w[0] == "PATCH"], [])
+
+
+class PureSyncDirect(unittest.TestCase):
+    """pure_sync is also called on the fresh PR at merge time, so each guard is pinned on its own."""
+
+    def ok(self, **kw):
+        return bot.pure_sync(FakeApi(pr=sync_pr(**kw)), sync_pr(**kw), CFG)[0]
+
+    def test_positive(self):
+        self.assertTrue(self.ok())
+
+    def test_fork_head_repo(self):
+        self.assertFalse(self.ok(head_repo="evil/r"))
+        self.assertFalse(self.ok(head_repo=None))
+
+    def test_other_base_repo(self):
+        self.assertFalse(self.ok(base_repo="evil/r"))
+
+    def test_status_must_be_identical_or_behind(self):
+        for status in ("ahead", "diverged", None):
+            api = FakeApi(pr=sync_pr())
+            api.compare = {"status": status, "ahead_by": 0}
+            self.assertFalse(bot.pure_sync(api, sync_pr(), CFG)[0], status)
