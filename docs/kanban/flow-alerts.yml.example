@@ -1,12 +1,12 @@
 # Template: copy to .github/workflows/kanban-alerts.yml in your project.
-# Event driven, no schedule: when an issue is labeled or unlabeled, or gets a comment, the bot checks it
+# Event driven, no schedule: when an issue is labeled, unlabeled, closed, or gets a comment, the bot checks it
 # and keeps ONE comment up to date when it is blocked too long or sits too long in a stage.
 # Thresholds are hours, not due dates. Pin both SHAs in YOUR project, never in Botværk.
 name: kanban alerts
 
 on:
   issues:
-    types: [labeled, unlabeled]
+    types: [labeled, unlabeled, closed]
   issue_comment:
     types: [created]
 
@@ -19,7 +19,7 @@ concurrency:
 jobs:
   alert:
     name: flow alert
-    if: github.event.issue.state == 'open' && !github.event.issue.pull_request
+    if: ${{ !github.event.issue.pull_request && (github.event.issue.state == 'open' || github.event.action == 'closed') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -39,11 +39,16 @@ jobs:
           STAGE_HOURS: "ready=168,build=168,validate=72,deliver=72"   # a stage left out is never flagged
         run: |
           set -euo pipefail
-          text=$(PYTHONPATH=toolkit python3 -m botvaerk_kanban alerts --issue "$ISSUE" \
-                   --blocked-hours "$BLOCKED_HOURS" --stage-hours "$STAGE_HOURS")
+          if [ "${{ github.event.action }}" = "closed" ]; then
+            text=""                                  # closed: the alert is stale, remove it below
+          else
+            text=$(PYTHONPATH=toolkit python3 -m botvaerk_kanban alerts --issue "$ISSUE" \
+                     --blocked-hours "$BLOCKED_HOURS" --stage-hours "$STAGE_HOURS")
+          fi
           marker='<!-- botvaerk-kanban-alert -->'
+          # --paginate prints one JSON array per page; slurp them into one list before picking the first match
           existing=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" --paginate \
-                       --jq "[.[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\")))][0].id // empty")
+                       | jq -rs --arg m "$marker" '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith($m)))][0].id // empty')
           if [ -n "$text" ] && [ -n "$existing" ]; then
             jq -n --arg b "$text" '{body: $b}' | gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" --input - > /dev/null
           elif [ -n "$text" ]; then

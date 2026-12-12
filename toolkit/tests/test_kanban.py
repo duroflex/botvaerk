@@ -67,7 +67,37 @@ class MetricsTest(unittest.TestCase):
                              ev("reopened", "2026-12-01T05:00:00Z"),
                              ev("closed", "2026-12-01T06:00:00Z")])
         self.assertEqual(r["stage_seconds"]["build"], 2 * H)
-        self.assertEqual(r["lead_seconds"], 6 * H)
+        self.assertEqual(r["lead_seconds"], 2 * H)  # closed gap (1h..5h) is subtracted
+
+    def test_current_stage_is_furthest_and_since_is_last_application(self):
+        evs = [ev("labeled", "2026-12-01T00:00:00Z", "stage:build"),
+               ev("labeled", "2026-12-01T05:00:00Z", "stage:validate"),
+               ev("unlabeled", "2026-12-01T06:00:00Z", "stage:validate"),
+               ev("labeled", "2026-12-01T08:00:00Z", "stage:build")]  # back to build, re-applied
+        r = metrics.compute(evs, now=T("2026-12-01T09:00:00Z"))
+        self.assertEqual((r["stage"], r["stage_since"]), ("build", T("2026-12-01T08:00:00Z")))
+        self.assertEqual(r["stage_age"], 1 * H)
+        # an earlier stage label added while a later one is on does not change the current stage
+        r = metrics.compute([ev("labeled", "2026-12-01T00:00:00Z", "stage:validate"),
+                             ev("labeled", "2026-12-01T01:00:00Z", "stage:build")])
+        self.assertEqual(r["stage"], "validate")
+
+    def test_ages_count_open_time_only(self):
+        evs = [ev("labeled", "2026-12-01T00:00:00Z", "stage:build"),
+               ev("labeled", "2026-12-01T00:00:00Z", "blocked"),
+               ev("closed", "2026-12-01T01:00:00Z"),
+               ev("reopened", "2026-12-11T00:00:00Z")]
+        r = metrics.compute(evs, now=T("2026-12-11T02:00:00Z"))
+        self.assertEqual(r["stage_age"], 3 * H)
+        self.assertEqual(r["blocked_age"], 3 * H)
+
+    def test_label_names_are_case_insensitive(self):
+        r = metrics.compute([ev("labeled", "2026-12-01T00:00:00Z", "Stage:Build"),
+                             ev("labeled", "2026-12-01T00:00:00Z", "BLOCKED"),
+                             ev("closed", "2026-12-01T01:00:00Z")])
+        self.assertEqual((r["stage_seconds"]["build"], r["blocked_seconds"]), (1 * H, 1 * H))
+        self.assertEqual(metrics.normalize([{"event": "labeled", "created_at": "2026-12-01T00:00:00Z",
+                                             "label": {"name": "Stage:Ready"}}])[0]["label"], "stage:ready")
 
     def test_no_stage_label_means_no_lead_time(self):
         r = metrics.compute([ev("closed", "2026-12-01T01:00:00Z")])
@@ -99,6 +129,7 @@ class MetricsTest(unittest.TestCase):
     def test_duration_words(self):
         self.assertEqual([metrics.fmt_duration(s) for s in (60 * 12, 5 * H + 600, 51 * H)],
                          ["12m", "5h 10m", "2d 3h"])
+        self.assertEqual(metrics.fmt_duration(-500), "0m")
 
 
 class MoverTest(unittest.TestCase):
@@ -119,6 +150,11 @@ class MoverTest(unittest.TestCase):
     def test_api_label_objects_and_unknown_stage(self):
         self.assertEqual(mover.column_for([{"name": "stage:ready"}]), "Ready")
         self.assertEqual(mover.column_for(["stage:weird"]), "New")
+
+    def test_labels_are_case_insensitive_and_share_the_metrics_rule(self):
+        self.assertEqual(mover.column_for(["Stage:Build", "STAGE:VALIDATE"]), "Validate")
+        self.assertEqual(metrics.current_stage(["build", "validate", "weird"]), "validate")
+        self.assertIsNone(metrics.current_stage([]))
 
     def test_columns(self):
         self.assertEqual(mover.COLUMNS, ("New", "Ready", "Build", "Validate", "Deliver", "Operate", "Done"))
@@ -154,6 +190,26 @@ class AlertsTest(unittest.TestCase):
         op = [ev("labeled", "2026-12-01T00:00:00Z", "stage:operate")]
         self.assertEqual(alerts.find(op, T("2027-06-01T00:00:00Z")), [])
         self.assertEqual(alerts.find(FLOW, T("2027-06-01T00:00:00Z")), [])
+
+    def test_no_false_alert_right_after_reopen(self):
+        evs = [ev("labeled", "2026-12-01T00:00:00Z", "stage:build"),
+               ev("labeled", "2026-12-01T00:00:00Z", "blocked"),
+               ev("closed", "2026-12-02T00:00:00Z"),
+               ev("reopened", "2026-12-20T00:00:00Z")]
+        self.assertEqual(alerts.find(evs, T("2026-12-20T01:00:00Z")), [])
+        out = alerts.find(evs, T("2026-12-23T00:00:00Z"))  # 1d + 3d open: blocked over 72h
+        self.assertEqual(len(out), 1)
+        self.assertIn("Blocked for 4d 0h", out[0])
+
+    def test_threshold_is_strictly_greater_than(self):
+        self.assertEqual(alerts.find(self.BUILD, T("2026-12-08T00:00:00Z")), [])
+        self.assertEqual(len(alerts.find(self.BUILD, T("2026-12-08T00:00:01Z"))), 1)
+
+    def test_back_to_earlier_stage_restarts_age(self):
+        evs = self.BUILD + [ev("labeled", "2026-12-05T00:00:00Z", "stage:validate"),
+                            ev("unlabeled", "2026-12-08T00:00:00Z", "stage:validate"),
+                            ev("labeled", "2026-12-08T00:00:00Z", "stage:build")]
+        self.assertEqual(alerts.find(evs, T("2026-12-09T00:00:00Z")), [])
 
     def test_comment_text_has_marker(self):
         text = alerts.comment(["Blocked for 4d 0h."])

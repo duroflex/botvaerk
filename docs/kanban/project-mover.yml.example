@@ -1,7 +1,9 @@
 # Template: copy to .github/workflows/kanban-mover.yml in your project.
 # Keeps the Project (v2) card of an issue in the Status column that its stage:* label says.
-# Pin both SHAs in YOUR project, never in Botværk. Needs the secret PROJECT_TOKEN: a fine-grained token,
-# repository access = this repo only, permissions = Projects read/write and nothing else.
+# Pin both SHAs in YOUR project, never in Botværk. Needs the secret PROJECT_TOKEN, a token that can edit the Project.
+# Projects is an ACCOUNT permission (not a repository one), so do not assume a fine-grained "Projects,
+# repo-only" token works. A user-owned Project may need a classic token with only the `project` scope;
+# private repos may also need Issues read. Try it once with a real token before relying on it.
 # Variables to set (Settings > Secrets and variables > Actions > Variables):
 #   KANBAN_PROJECT_ID   node id of the Project (starts with PVT_)
 # The Project needs a single-select field "Status" with the options New, Ready, Build, Validate,
