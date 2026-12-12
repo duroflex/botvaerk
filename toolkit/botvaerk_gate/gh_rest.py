@@ -33,7 +33,7 @@ class GhApi:
             cmd += ["--input", "-"]
         try:
             out = self._run(cmd, input=json.dumps(body) if body is not None else None,
-                            capture_output=True, text=True, timeout=120)
+                            capture_output=True, text=True, timeout=self.timeout)
         except (subprocess.SubprocessError, OSError) as e:
             raise ApiError(0, str(e)[:200], where) from None
         if out.returncode != 0:
