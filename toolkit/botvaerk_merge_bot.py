@@ -368,6 +368,12 @@ def repo_info(api):
     return info
 
 
+def targets_base(base, cfg):
+    """True when the bot may merge into this base by its names alone (no API read): matches a target glob, is not
+    main/release. The default branch is checked separately in base_reasons."""
+    return base not in HARD_BLOCKED and any(fnmatch.fnmatchcase(base, g) for g in cfg["target_branches"])
+
+
 def base_reasons(api, base, cfg):
     default_branch = repo_info(api).get("default_branch")
     if base in HARD_BLOCKED or base == default_branch:
@@ -423,6 +429,11 @@ def evaluate(api, pr, cfg):
         return "skip", ["PR is not open"]
     if LABEL not in labels:
         return "skip", [f"label {LABEL} is not set"]
+
+    if pr.get("_sweep_only") and not targets_base(pr["base"]["ref"], cfg):
+        # Swept in, not named by the event: a base outside target_branches belongs to another bot or to the owner (e.g. a
+        # `next` branch with its own bot). Leave it alone: no refusal, no comment, the label stays (#196).
+        return "skip", [f"base branch {code(pr['base']['ref'])} is not one of target_branches (swept in, left alone)"]
 
     runs = None
     if pr.get("_sweep_only") and cfg["required_checks"]:
