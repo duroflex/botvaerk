@@ -1252,6 +1252,151 @@ class EveryRunSweeps(unittest.TestCase):
         self.assertEqual(go(7), 1)   # the event's own PR
 
 
+class ApiBudget(unittest.TestCase):
+    """GITHUB_TOKEN allows 1000 REST requests/hour/repo and every bot run sweeps: a swept-in PR that only waits must be
+    cheap, one that failed must still be refused, and the event's own PR is always judged in full."""
+
+    def waiting(self, **kw):
+        return ([run_(8, prs=(8,), branch="feat8", status="in_progress", **kw)], [{"filename": "a"}])
+
+    def test_waiting_swept_in_pr_costs_at_most_two_reads(self):
+        api = MultiApi({7: green(7), 8: self.waiting()})
+        pr8 = api.prs[8]
+        pr8["_sweep_only"] = True
+        before = len(api.gets)
+        self.assertEqual(bot.evaluate(api, pr8, CFG)[0], "wait")
+        reads = api.gets[before:]
+        self.assertLessEqual(len(reads), 2, reads)
+        self.assertTrue(reads[0].startswith(f"/repos/{REPO}/actions/runs?head_sha=sha8"), reads)
+        self.assertFalse([g for g in reads if g.endswith("/jobs") or g.endswith("/files") or g == f"/repos/{REPO}"], reads)
+
+    def test_swept_in_pr_with_no_run_yet_waits_cheaply(self):
+        api = MultiApi({7: green(7), 8: ([], [{"filename": "a"}])})
+        api.prs[8]["_sweep_only"] = True
+        before = len(api.gets)
+        self.assertEqual(bot.evaluate(api, api.prs[8], CFG)[0], "wait")
+        self.assertLessEqual(len(api.gets) - before, 2)
+
+    def test_event_pr_is_still_evaluated_fully(self):
+        api = MultiApi({7: ([run_(7, prs=(7,), branch="feat7", status="in_progress")], [{"filename": "a"}]),
+                        8: self.waiting()})
+        prs = bot.find_prs(api, {"workflow_run": {"head_sha": "sha7"}})
+        self.assertTrue(prs[0]["_event"] and not prs[0].get("_sweep_only"))
+        self.assertTrue(prs[1]["_sweep_only"])
+        api.gets.clear()
+        for p in prs:
+            bot.evaluate(api, p, CFG)
+        self.assertTrue([g for g in api.gets if g.endswith("/jobs")], "the event PR reads its jobs")
+        self.assertTrue([g for g in api.gets if "pulls/7/files" in g], "the event PR reads its files")
+        self.assertFalse([g for g in api.gets if "pulls/8/files" in g or "actions/runs/8/jobs" in g], "the swept PR does not")
+
+    def test_swept_in_pr_with_a_completed_failed_run_is_refused_even_beside_a_running_one(self):
+        runs = [run_(8, prs=(8,), branch="feat8", conclusion="failure"),
+                run_(9, prs=(8,), branch="feat8", status="in_progress", wf=2, name="other")]
+        api = MultiApi({7: green(7), 8: (runs, [{"filename": "a"}])})
+        res = bot.run(api, {"workflow_run": {"head_sha": "sha7"}}, CFG, False)
+        self.assertEqual({r["pr"]: r["decision"] for r in res}, {7: "merge", 8: "refuse"})
+        self.assertEqual([w[0] for w in api.writes if "/issues/8/" in w[1]], ["DELETE", "POST"])
+
+    def test_cheap_path_never_merges(self):
+        # a swept-in PR whose runs are all green is judged in full (and may merge); the cheap path only returns wait
+        api = MultiApi({7: green(7), 8: green(8)})
+        res = bot.run(api, {"workflow_run": {"head_sha": "sha7"}}, CFG, False)
+        self.assertEqual({r["pr"]: r["decision"] for r in res}, {7: "merge", 8: "merge"})
+        api = MultiApi({7: green(7), 8: self.waiting()})
+        res = bot.run(api, {"workflow_run": {"head_sha": "sha7"}}, CFG, False)
+        self.assertFalse([w for w in api.writes if "/pulls/8/" in w[1] or "/issues/8/" in w[1]])
+
+    def test_runs_read_is_reused_by_the_full_evaluation(self):
+        api = MultiApi({7: green(7), 8: green(8)})
+        bot.run(api, {"workflow_run": {"head_sha": "sha7"}}, CFG, True)
+        self.assertEqual(len([g for g in api.gets if "head_sha=sha8" in g]), 1)
+
+    def test_repo_is_read_once_per_run(self):
+        api = MultiApi({7: green(7), 8: green(8), 9: green(9)})
+        bot.run(api, {"workflow_run": {"head_sha": "sha7"}}, CFG, True)
+        self.assertEqual(api.gets.count(f"/repos/{REPO}"), 1)
+
+    def test_caps_event_runs_ten_and_sweeps_twenty_five(self):
+        self.assertEqual((bot.EVENT_MAX_PRS, bot.MAX_PRS), (10, 25))
+        specs = {n: green(n) for n in range(1, 41)}
+        err = io.StringIO()
+        with redirect_stderr(err):
+            ev = bot.find_prs(MultiApi(specs), {"workflow_run": {"head_sha": "sha40"}})
+            sw = bot.find_prs(MultiApi(specs), {"schedule": "x"})
+            dp = bot.find_prs(MultiApi(specs), {"inputs": {}})
+        self.assertEqual(len(ev), 10)
+        self.assertEqual(ev[0]["number"], 40)   # the event's own PR is always kept
+        self.assertEqual(len(sw), 25)
+        self.assertEqual(len(dp), 25)
+        self.assertIn("::warning::", err.getvalue())
+
+
+class EventErrors(unittest.TestCase):
+    def main(self, event, broken):
+        api = MultiApi({7: green(7), 8: green(8)})
+        real = api.get
+        def get(path):
+            return real(path)
+        api.get = get
+        realp = api.paged
+        def paged(path, key=None):   # the failure happens while EVALUATING the PR (not while reading it)
+            if f"head_sha=sha{broken}" in path:
+                raise RuntimeError("runs boom")
+            return realp(path, key)
+        api.paged = paged
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump(event, f)
+        env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO}
+        with mock.patch.dict(os.environ, env), mock.patch.object(bot, "Api", lambda *a, **k: api), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            return bot.main(["--event-path", f.name, "--required-checks", "build", "--target-branches", "batch/*",
+                             "--dry-run"])
+
+    def test_dispatch_with_pr_fails_when_that_pr_errors_even_if_a_swept_pr_succeeds(self):
+        self.assertEqual(self.main({"inputs": {"pr": "7"}}, 7), 1)
+        self.assertEqual(self.main({"inputs": {"pr": "7"}}, 8), 0)   # only the swept-in PR broke
+        self.assertEqual(self.main({"inputs": {}}, 8), 0)            # pure sweep: one of two broke
+        self.assertEqual(self.main({"pull_request": {"number": 7}}, 7), 1)
+
+    def test_event_pr_error_inside_the_run_is_flagged_event_not_sweep_only(self):
+        api = MultiApi({7: green(7), 8: green(8)})
+        res = bot.run(api, {"inputs": {"pr": "7"}}, CFG, True)
+        self.assertNotIn("sweep_only", [r for r in res if r["pr"] == 7][0])
+        self.assertTrue([r for r in res if r["pr"] == 8][0]["sweep_only"])
+
+    def test_event_run_with_no_matching_pr_is_a_skip_when_listing_fails(self):
+        api = MultiApi({7: green(7)})
+        real = api.paged
+        def paged(path, key=None):
+            if "/issues?" in path:
+                raise bot.ApiError(500, "x")
+            return real(path, key)
+        api.paged = paged
+        err = io.StringIO()
+        with redirect_stderr(err):
+            res = bot.run(api, {"workflow_run": {"head_sha": "nomatch"}}, CFG, True)   # e.g. a push run on main
+        self.assertEqual([(r["pr"], r["decision"]) for r in res], [(None, "skip")])
+        self.assertIn("could not list", err.getvalue())
+        with self.assertRaises(bot.ApiError):
+            bot.run(api, {"schedule": "x"}, CFG, True)
+
+    def test_refusal_comment_failure_after_label_removal_warns_naming_the_pr(self):
+        api = FakeApi()
+        real = api.request
+        def request(method, path, body=None):
+            if method == "POST":
+                raise bot.ApiError(403, "no")
+            return real(method, path, body)
+        api.request = request
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(bot.ApiError):
+            bot.refuse(api, make_pr(), ["required check `build` concluded `failure`"])
+        self.assertIn("::warning::PR 7", err.getvalue())
+        self.assertIn("concluded", err.getvalue())
+        self.assertEqual([w[0] for w in api.writes], ["DELETE"])
+
+
 class WorkflowPermissions(unittest.TestCase):
     """close_linked_issues writes to the issues API (comment + PATCH state), which needs `issues: write` on the job and
     on every caller (their top level is `permissions: {}`). A missing right is a 403 the bot only logs as a warning."""
