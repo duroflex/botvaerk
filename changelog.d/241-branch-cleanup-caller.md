@@ -1,0 +1,1 @@
+- New workflow botvaerk-branch-cleanup.yml: Botværk's own caller of the reusable branch cleanup. A merged PR's branch is deleted right after the merge, a daily sweep deletes branches of merged PRs and the known leftover batch/* branches; by hand it is a dry run by default.
