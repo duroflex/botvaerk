@@ -48,6 +48,16 @@ class NextFlowSwitch(unittest.TestCase):
         self.assertEqual(job["needs"], ["queue", "watch"])
         self.assertEqual(job["permissions"], {"actions": "write"})
         self.assertIn("botvaerk-release-pr.yml/dispatches", str(job["steps"]))
+        self.assertIn("needs.watch.result != 'failure'", job["if"])
+        self.assertIn("!cancelled()", job["if"])
+        self.assertIn("default_branch", job["if"])
+
+    def test_release_pr_gates_on_tree_comparison(self):
+        run = str(load("botvaerk-release-pr.yml")["jobs"]["release-pr"]["steps"])
+        self.assertIn("tree.sha", run)
+        self.assertNotIn("ahead_by", run)
+        self.assertIn("::warning::", run)
+        self.assertIn("env.SINCE", run)
 
 if __name__ == "__main__":
     unittest.main()

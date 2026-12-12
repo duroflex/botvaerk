@@ -92,7 +92,7 @@ jobs:
   # After every wake: open or refresh the one release PR next -> main (botvaerk-release-pr.yml, dispatched on main).
   release-pr:
     needs: [queue, watch]
-    if: ${{ !cancelled() && vars.NEXT_FLOW == 'on' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') }}
+    if: ${{ !cancelled() && needs.watch.result != 'failure' && vars.NEXT_FLOW == 'on' && (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
