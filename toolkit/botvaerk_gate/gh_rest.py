@@ -11,20 +11,23 @@ import subprocess
 
 
 class ApiError(Exception):
-    def __init__(self, status, message=""):
-        super().__init__(f"HTTP {status}: {message}")
+    def __init__(self, status, message="", where=""):
+        super().__init__(f"{where}: HTTP {status}: {message}" if where else f"HTTP {status}: {message}")
         self.status = status
         self.message = message
+        self.where = where   # "GET repos/o/r/...": which call failed
 
 
 class GhApi:
-    def __init__(self, repo=None, run=subprocess.run):
+    def __init__(self, repo=None, run=subprocess.run, timeout=self.timeout):
         self.repo = repo or os.environ.get("GH_REPO") or os.environ.get("GITHUB_REPOSITORY", "")
         self._run = run
+        self.timeout = timeout   # seconds per call
 
     def request(self, method, path, body=None):
         """Return the parsed JSON answer ({} for an empty one). `{repo}` in path is filled in."""
         path = path.replace("{repo}", self.repo)
+        where = f"{method} {path}"
         cmd = ["gh", "api", "-X", method, path]
         if body is not None:
             cmd += ["--input", "-"]
@@ -32,15 +35,15 @@ class GhApi:
             out = self._run(cmd, input=json.dumps(body) if body is not None else None,
                             capture_output=True, text=True, timeout=120)
         except (subprocess.SubprocessError, OSError) as e:
-            raise ApiError(0, str(e)[:200]) from None
+            raise ApiError(0, str(e)[:200], where) from None
         if out.returncode != 0:
             err = (out.stderr or out.stdout or "").strip()
             m = re.search(r"HTTP (\d{3})", err)
-            raise ApiError(int(m.group(1)) if m else 0, err[:300])
+            raise ApiError(int(m.group(1)) if m else 0, err[:300], where)
         try:
             return json.loads(out.stdout) if out.stdout.strip() else {}
         except ValueError as e:
-            raise ApiError(0, f"bad JSON: {e}") from None
+            raise ApiError(0, f"bad JSON: {e}", where) from None
 
     def get(self, path):
         return self.request("GET", path)
