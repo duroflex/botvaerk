@@ -24,6 +24,7 @@ jobs:
   cleanup:
     permissions:
       contents: write
+      pull-requests: read
     uses: duroflex/botvaerk/.github/workflows/branch-cleanup.yml@<botvaerk-commit-sha> # pin to a full commit SHA
     with:
       branches: ${{ inputs.branches }}

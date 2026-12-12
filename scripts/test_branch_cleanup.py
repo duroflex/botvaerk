@@ -156,8 +156,9 @@ class Workflow(unittest.TestCase):
         self.assertEqual(re.findall(r"^  (\w+):", on, re.M), ["workflow_call"])
         self.assertEqual(re.findall(r"^      (\w+):$", on, re.M), ["branches", "stale", "dry_run", "runs_on"])
         self.assertRegex(WF, r"\npermissions: \{\}\n")
-        self.assertEqual(re.findall(r"^\s+([\w-]+): (?:read|write)$", WF, re.M), ["contents"])
+        self.assertEqual(re.findall(r"^\s+([\w-]+): (?:read|write)$", WF, re.M), ["contents", "pull-requests"])
         self.assertIn("contents: write", WF)
+        self.assertIn("pull-requests: read", WF)
 
     def test_dry_run_defaults_true_and_inputs_only_reach_the_script_through_env(self):
         self.assertRegex(WF, r"dry_run:\n(?:        .*\n)*?        default: true\n")
