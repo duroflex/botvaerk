@@ -1,0 +1,53 @@
+# Template: copy to .github/workflows/kanban-alerts.yml in your project.
+# Event driven, no schedule: when an issue is labeled or unlabeled, or gets a comment, the bot checks it
+# and keeps ONE comment up to date when it is blocked too long or sits too long in a stage.
+# Thresholds are hours, not due dates. Pin both SHAs in YOUR project, never in Botværk.
+name: kanban alerts
+
+on:
+  issues:
+    types: [labeled, unlabeled]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+concurrency:
+  group: kanban-alerts-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  alert:
+    name: flow alert
+    if: github.event.issue.state == 'open' && !github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write        # read the timeline, write one comment; contents is none
+    steps:
+      - uses: actions/checkout@<full-commit-sha> # pin to a full commit SHA (public repo: needs no contents scope)
+        with:
+          repository: duroflex/botvaerk
+          ref: <botvaerk-commit-sha>              # pin to a full commit SHA
+          persist-credentials: false
+      - name: Check the issue and write the alert
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number }}
+          BLOCKED_HOURS: "72"                      # blocked longer than this is flagged
+          STAGE_HOURS: "ready=168,build=168,validate=72,deliver=72"   # a stage left out is never flagged
+        run: |
+          set -euo pipefail
+          text=$(PYTHONPATH=toolkit python3 -m botvaerk_kanban alerts --issue "$ISSUE" \
+                   --blocked-hours "$BLOCKED_HOURS" --stage-hours "$STAGE_HOURS")
+          marker='<!-- botvaerk-kanban-alert -->'
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" --paginate \
+                       --jq "[.[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\")))][0].id // empty")
+          if [ -n "$text" ] && [ -n "$existing" ]; then
+            jq -n --arg b "$text" '{body: $b}' | gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" --input - > /dev/null
+          elif [ -n "$text" ]; then
+            jq -n --arg b "$text" '{body: $b}' | gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" --input - > /dev/null
+          elif [ -n "$existing" ]; then
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/comments/$existing"   # all fine again: remove the alert
+          fi
