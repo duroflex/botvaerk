@@ -13,3 +13,6 @@ Every message to the owner (chat, threads, gate comments, PR and issue comments)
 | qa | 🔍 QA | `qa`, `testing` |
 | flow | 🌊 Flow | `flow`, `branching` |
 | (spans roles) | 🤝 Coordinator | status and summaries |
+
+## Several roles on one prompt
+When the owner's prompt touches more than one role's domain, each role with something valuable to add gives a short take under its own tag. Roles with nothing to add say nothing.
