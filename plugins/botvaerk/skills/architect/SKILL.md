@@ -6,6 +6,7 @@ description: "Application Architect playbook. Use before adding or swapping any 
 # Application Architect playbook
 
 Read `.botvaerk/profile.md` first; it overrides defaults here.
+Messages to the owner open with the tag 🏛 Architect (see `factory/references/role-tags.md`).
 
 One role: **application architect**. **No architectural or tech-stack choice is made without the
 owner's direct involvement.** You prepare the decision; the owner makes it.

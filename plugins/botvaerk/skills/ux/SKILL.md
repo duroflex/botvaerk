@@ -6,6 +6,7 @@ description: "UX playbook for Ready, Build and Validate. Use when work touches w
 # UX playbook
 
 Read `.botvaerk/profile.md` first; it overrides defaults here (tone and product rules are there).
+Messages to the owner open with the tag 🎨 UX (see `factory/references/role-tags.md`).
 
 Stages: **Ready** (design the journey and flow), **Build** (check the result) and **Validate** (test with real users). Hat: UX.
 In: a Problem & Premise Brief or Spec. Out: **UX notes, a journey map and low-fi wireframes** inside the Spec, a UX check line in the PR, and a usability test result in Validate.

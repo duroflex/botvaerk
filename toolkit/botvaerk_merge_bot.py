@@ -22,8 +22,11 @@ Options (or env INPUT_TARGET_BRANCHES, INPUT_REQUIRED_CHECKS, INPUT_PROTECTED_PA
 Output: one JSON object per PR: {"pr", "decision", "reasons": [...]}.
 After a merge of a claude/* PR into a batch/* branch the bot closes the issues the PR body names with Closes/Fixes/Resolves #N
 (GitHub only does that for the default branch), each with a comment linking the PR.
-Wake events: pull_request labeled, workflow_run completed, and schedule / workflow_dispatch (sweep of all open PRs
-labelled merge:ready, or the one in the dispatch input `pr`).
+Wake events: pull_request labeled, workflow_run completed, schedule and workflow_dispatch (optional input `pr`).
+EVERY run evaluates the event's own PR(s) AND all other open PRs labelled merge:ready (deduplicated, at most 25 with a
+::warning:: when more): all bot runs share one concurrency group with one running and ONE pending run, and a newer narrow
+run replaces a pending one, so whichever run survives must cover everything. Cost per evaluated PR: the PR, its runs for
+the head sha (paged), the jobs of each latest run, its files (paged) and the repository, about 5 + 1 per workflow reads.
 A pull_request run that completed unsuccessfully with zero jobs (a parked run turned failed) never counts.
 A cancelled run that a newer run of the same workflow replaced is a wait, never a refusal.
 decision: merge|merged|refuse|wait|skip|error. wait (checks queued/running or not started, mergeable unknown) is
@@ -144,11 +147,29 @@ def code(text, limit=120):
 BOT_LOGIN = "github-actions[bot]"
 
 
+def run_attempt(run):
+    """The run's attempt number (1 for the first run, +1 for every re-run); missing or malformed counts as 1."""
+    n = run.get("run_attempt")
+    return n if isinstance(n, int) and not isinstance(n, bool) and n >= 1 else 1
+
+
 def started_by_bot(run):
-    """True if the run's actor and triggering_actor (each one that is present, at least one) are the Actions bot, so a
-    human dispatch or a human re-run of a bot dispatch does not count."""
-    logins = [(run.get(k) or {}).get("login") for k in ("actor", "triggering_actor") if run.get(k)]
-    return bool(logins) and all(login == BOT_LOGIN for login in logins)
+    """True if the run was started by the Actions bot, judged by the run's ORIGINAL starter.
+
+    GitHub semantics (docs: contexts, `github.actor` vs `github.triggering_actor`; REST workflow run `actor` and
+    `triggering_actor`): `actor` is the user that triggered the INITIAL run and never changes; `triggering_actor` is the
+    user that triggered the latest ATTEMPT, so it differs from `actor` only on a re-run. A re-run reuses the original
+    event, ref, head sha and inputs and runs the same workflow file at that sha; GitHub runs it with the privileges of
+    `actor`. So a human who clicks "Re-run failed jobs" on a run the bot dispatched cannot change what is judged, and
+    the guard (a human with Actions write must not DISPATCH a fake run, see in_scope) is not weakened by it.
+
+    Rule: `actor` must be present and be the bot (a human-started run is never ok, whoever re-runs it, even the bot).
+    `triggering_actor`, when present, must be the bot too for a first attempt (run_attempt 1: a fresh run); a human
+    `triggering_actor` is accepted only when run_attempt > 1 (a re-run of a bot-started run)."""
+    if ((run.get("actor") or {}).get("login")) != BOT_LOGIN:
+        return False
+    trigger = (run.get("triggering_actor") or {}).get("login") if run.get("triggering_actor") else None
+    return trigger in (None, BOT_LOGIN) or run_attempt(run) > 1
 
 
 def in_scope(run, repo, number, head_ref, accept_dispatch=False):
@@ -337,8 +358,18 @@ def check_status(jobs, required, runs_done=False):
     return failures, waits
 
 
+def repo_info(api):
+    """The `/repos/{repo}` object, read ONCE per bot run and cached on the client (every PR needs the default branch;
+    the REST budget of GITHUB_TOKEN is 1000 requests per hour per repository)."""
+    info = getattr(api, "_repo_info", None)
+    if info is None:
+        info = api.get(f"/repos/{api.repo}")
+        api._repo_info = info
+    return info
+
+
 def base_reasons(api, base, cfg):
-    default_branch = api.get(f"/repos/{api.repo}").get("default_branch")
+    default_branch = repo_info(api).get("default_branch")
     if base in HARD_BLOCKED or base == default_branch:
         return [f"base branch {code(base)} is never merged by the bot (main, release and the default branch)"]
     if not any(fnmatch.fnmatchcase(base, g) for g in cfg["target_branches"]):
@@ -361,7 +392,7 @@ def pure_sync(api, pr, cfg):
     if ((head.get("repo") or {}).get("full_name") != repo
             or (base.get("repo") or {}).get("full_name", repo) != repo):
         return False, "not a same-repository PR"
-    default = api.get(f"/repos/{repo}").get("default_branch")
+    default = repo_info(api).get("default_branch")
     if not default or head.get("ref") != default:
         return False, "head is not the default branch"
     if base_reasons(api, base.get("ref") or "", cfg):
@@ -393,6 +424,21 @@ def evaluate(api, pr, cfg):
     if LABEL not in labels:
         return "skip", [f"label {LABEL} is not set"]
 
+    runs = None
+    if pr.get("_sweep_only") and cfg["required_checks"]:
+        # Cheap path for a PR that was only swept in (the event did not name it): read the runs of its head sha FIRST and,
+        # when a latest in-scope run is still queued or running (and no latest run finished unsuccessfully) or none exist
+        # yet, return a silent wait without reading jobs, files or the repository. This only ever returns `wait`, never
+        # `merge`; its own workflow_run or the next wake judges the PR in full. Any completed run that is not a success
+        # takes the full path below, which refuses it (a failure is never hidden by a run that is still going).
+        runs = api.paged(f"/repos/{repo}/actions/runs?head_sha={pr['head']['sha']}", "workflow_runs")
+        latest = latest_runs(runs, repo, pr["number"], (pr["head"] or {}).get("ref"), cfg.get("accept_dispatch_runs", False))
+        if not latest:
+            return "wait", ["no workflow run for the head commit yet"]
+        if (any(r.get("status") != "completed" for r in latest)
+                and all(r.get("status") != "completed" or r.get("conclusion") == "success" for r in latest)):
+            return "wait", ["a workflow run for the head commit is still queued or running"]
+
     failures, waits = [], []
     failures += base_reasons(api, pr["base"]["ref"], cfg)
 
@@ -401,7 +447,8 @@ def evaluate(api, pr, cfg):
     else:
         # Actions runs API (not check-runs), so the token needs no `checks` scope.
         sha = pr["head"]["sha"]
-        runs = api.paged(f"/repos/{repo}/actions/runs?head_sha={sha}", "workflow_runs")
+        if runs is None:
+            runs = api.paged(f"/repos/{repo}/actions/runs?head_sha={sha}", "workflow_runs")
         jobs_of = {}   # run id -> jobs, fetched once and reused below
         runs = drop_empty_pr_runs(api, runs, jobs_of, pr["number"], (pr["head"] or {}).get("ref"),
                                   cfg.get("accept_dispatch_runs", False))
@@ -463,7 +510,12 @@ def refuse(api, pr, reasons):
     except ApiError as e:
         if e.status != 404:
             raise
-    api.request("POST", f"/repos/{api.repo}/issues/{n}/comments", {"body": body})
+    try:
+        api.request("POST", f"/repos/{api.repo}/issues/{n}/comments", {"body": body})
+    except Exception as e:   # label gone, comment lost: never an unexplained refusal, put the reasons in the log
+        print(f"::warning::PR {n}: the {LABEL} label was removed but the refusal comment failed ({type(e).__name__}: {e}); "
+              "reasons: " + "; ".join(str(r) for r in reasons), file=sys.stderr)
+        raise
 
 
 def merge(api, pr, cfg):
@@ -505,42 +557,43 @@ def merge(api, pr, cfg):
     return True, warnings
 
 
-def sweep_prs(api, event):
-    """schedule or workflow_dispatch wake: the PR in the dispatch input `pr` (digits), else every open PR carrying the
-    label. This is the wake for PRs the bot opened itself: their checks are dispatched with GITHUB_TOKEN, and a run
-    started that way fires no workflow_run event, so nothing else would ever look at the PR again."""
+MAX_PRS = 25         # PRs a schedule / dispatch run evaluates; the REST budget is 1000 requests/hour/repo (rc-flow.md)
+EVENT_MAX_PRS = 10   # PRs an event run (workflow_run, labeled) evaluates: these are the frequent wakes
+
+
+def labelled_prs(api, skip=(), limit=None):
+    """Open PRs carrying the label (except the numbers in `skip`), oldest first, each read once. Returns (prs, left_out):
+    at most `limit` PRs are read (the API cost is bounded), `left_out` are the numbers not read. This is the
+    wake for PRs the bot opened itself (their checks are dispatched with GITHUB_TOKEN and fire no workflow_run event)
+    and the safety net for a wake GitHub dropped. An unreadable PR becomes a {"fetch_error"} stub that run() reports as
+    that PR's error."""
     repo = api.repo
-    pr = str(((event.get("inputs") or {}).get("pr")) or "").strip()
-    if pr:
-        if not re.fullmatch(r"[0-9]{1,9}", pr):
-            raise ValueError("dispatch input pr must be 1 to 9 ASCII digits")
-        return [api.get(f"/repos/{repo}/pulls/{int(pr)}")]
     issues = api.paged(f"/repos/{repo}/issues?state=open&labels={urllib.parse.quote(LABEL)}")
+    numbers = sorted(i["number"] for i in issues if "pull_request" in i and i["number"] not in skip)
+    numbers, left_out = (numbers, []) if limit is None else (numbers[:limit], numbers[limit:])
     out = []
-    for i in issues:
-        if "pull_request" not in i:
-            continue
+    for n in numbers:
         try:
-            out.append(api.get(f"/repos/{repo}/pulls/{i['number']}"))
+            out.append(api.get(f"/repos/{repo}/pulls/{n}"))
         except Exception as e:  # one unreadable PR must not stop the sweep: run() reports it as that PR's error
-            out.append({"number": i["number"], "fetch_error": f"{type(e).__name__}: {e}"})
-    return out
+            out.append({"number": n, "fetch_error": f"{type(e).__name__}: {e}"})
+    return out, left_out
 
 
-def is_sweep(event):
-    return not event.get("pull_request") and "workflow_run" not in event and ("schedule" in event or "inputs" in event)
-
-
-def find_prs(api, event):
-    """PR dicts for the event: labeled -> that PR; workflow_run -> open PRs with the head SHA; schedule or
-    workflow_dispatch -> sweep_prs (one PR by input, else all labelled open PRs)."""
+def event_prs(api, event):
+    """The PR(s) the event itself names: labeled -> that PR; workflow_run -> open PRs with the head SHA;
+    workflow_dispatch with input `pr` (digits) -> that PR; schedule / dispatch without `pr` -> none."""
     repo = api.repo
     if event.get("pull_request") and "workflow_run" not in event:
         return [api.get(f"/repos/{repo}/pulls/{event['pull_request']['number']}")]
     if "workflow_run" not in event and ("schedule" in event or "inputs" in event):
-        return sweep_prs(api, event)
-    run = event.get("workflow_run") or {}
-    sha = run.get("head_sha")
+        pr = str(((event.get("inputs") or {}).get("pr")) or "").strip()
+        if not pr:
+            return []
+        if not re.fullmatch(r"[0-9]{1,9}", pr):
+            raise ValueError("dispatch input pr must be 1 to 9 ASCII digits")
+        return [api.get(f"/repos/{repo}/pulls/{int(pr)}")]
+    sha = (event.get("workflow_run") or {}).get("head_sha")
     if not sha:
         return []
     out = []
@@ -548,6 +601,38 @@ def find_prs(api, event):
         if (p.get("head") or {}).get("sha") == sha:
             out.append(api.get(f"/repos/{repo}/pulls/{p['number']}"))  # list view lacks mergeable
     return out
+
+
+def find_prs(api, event, max_prs=None):
+    """PR dicts one run evaluates: the event's own PR(s) first, then every other open PR labelled merge:ready.
+    EVERY event does the sweep, because all bot runs share one concurrency group that keeps one running and ONE pending
+    run: a newer narrow run replaces a pending one, so each run that survives must cover everything. Deduplicated by PR
+    number; at most max_prs (event PRs always kept, the sweep set is cut oldest-first) with a visible ::warning:: when
+    PRs are left out (the next wake takes them). Sweep-only PRs carry `_sweep_only`; a failure to list them is a warning
+    for event runs, not a failure of the event's own PRs. The event's own PRs carry `_event`. max_prs defaults to
+    MAX_PRS for schedule/dispatch and EVENT_MAX_PRS for event runs."""
+    if max_prs is None:
+        max_prs = MAX_PRS if is_sweep(event) else EVENT_MAX_PRS
+    prs = event_prs(api, event)
+    for p in prs:
+        p["_event"] = True
+    try:
+        extra, left_out = labelled_prs(api, {p.get("number") for p in prs}, max(max_prs - len(prs), 0))
+    except Exception as e:
+        if is_sweep(event) and not prs:   # a pure sweep with nothing to sweep is a failed run, not a silent one
+            raise
+        print(f"::warning::could not list open merge:ready PRs: {type(e).__name__}: {e}", file=sys.stderr)
+        extra, left_out = [], []
+    if left_out:
+        print(f"::warning::{len(prs) + len(extra) + len(left_out)} open PRs to evaluate, more than the cap of {max_prs}; "
+              f"leaving out {', '.join('#' + str(n) for n in left_out)} until the next bot run", file=sys.stderr)
+    for p in extra:
+        p["_sweep_only"] = True
+    return prs + extra
+
+
+def is_sweep(event):
+    return not event.get("pull_request") and "workflow_run" not in event and ("schedule" in event or "inputs" in event)
 
 
 def run(api, event, cfg, dry_run):
@@ -572,7 +657,10 @@ def run(api, event, cfg, dry_run):
                         decision, reasons = "merged", problems
         except Exception as e:  # isolate every failure to this PR
             decision, reasons = "error", [f"{type(e).__name__}: {e}"]
-        results.append({"pr": pr.get("number"), "decision": decision, "reasons": reasons, "dry_run": dry_run})
+        item = {"pr": pr.get("number"), "decision": decision, "reasons": reasons, "dry_run": dry_run}
+        if pr.get("_sweep_only"):
+            item["sweep_only"] = True
+        results.append(item)
     return results
 
 
@@ -612,12 +700,15 @@ def main(argv=None):
     for r in results:
         print(json.dumps(r))
     errors = [r for r in results if r["decision"] == "error"]
-    if is_sweep(event) and errors and len(errors) < len(results):
-        # a sweep walks many PRs: one broken PR must not fail the scheduled run (and notify) every 30 minutes
+    if [r for r in errors if not r.get("sweep_only")]:   # an error on a PR the event itself names always fails the run
+        return 1
+    if errors:
+        # swept-in PRs only: one broken PR must not fail the (scheduled) run every 30 minutes and notify, unless NOTHING
+        # could be evaluated (all results are errors)
         for r in errors:
             print(f"::warning::PR {r['pr']}: {'; '.join(r['reasons'])}", file=sys.stderr)
-        return 0
-    return 1 if errors else 0
+        return 1 if len(errors) == len(results) else 0
+    return 0
 
 
 if __name__ == "__main__":

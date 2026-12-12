@@ -6,6 +6,7 @@ description: "Reviewer playbook for the Build stage. Use for the pre-merge revie
 # Reviewer playbook
 
 Read `.botvaerk/profile.md` first; it overrides defaults here.
+Messages to the owner open with the tag 🛠 Dev (see `factory/references/role-tags.md`).
 
 Stage: **Build**. Hat: Reviewer. Run it as a **fresh sub-agent** with no memory of writing the code.
 In: an open PR, its Spec and Build plan. Out: review comments on the PR. The author fixes or explains each.
