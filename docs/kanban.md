@@ -32,7 +32,7 @@ All code is in `toolkit/botvaerk_kanban/`, Python standard library only.
 
 Thresholds are in hours and only describe how long is too long to stay silent. They are not deadlines. A stage you leave out is never flagged. An alert fires only when the age is strictly greater than the threshold (exactly 72h with a 72h limit is still quiet). Time while an issue is closed does not count: not in stage or blocked time, not in lead time (closed gaps are subtracted), and not in the age used for alerts, so an issue that is reopened gets no false alert.
 
-**One rule for the current stage** (metrics, alerts and the Project column): of the `stage:*` labels on the issue, the furthest stage wins (New < Ready < Build < Validate < Deliver < Operate). The stage age starts when that stage label was last (re)applied, so moving back to an earlier stage restarts the clock. Label names are compared in lower case.
+**One rule for the current stage** (metrics, alerts and the Project column): of the `stage:*` labels on the issue, the furthest stage wins (New < Ready < Build < Validate < Deliver < Operate). The stage age starts when that stage label was last (re)applied, so re-applying an earlier stage label restarts the clock. Label names are compared in lower case.
 
 ## Examples to copy
 
@@ -46,5 +46,5 @@ Pin every action and the Botværk checkout to a full commit SHA, in your project
 ## Limits
 
 - Lead time starts at the first stage label. Time before that is not counted.
-- With two stage labels at once, the newest one is the current stage in the metrics, and the furthest one is the column.
+- With two stage labels at once, the furthest one wins everywhere (metrics, alerts and the column). Remove the old label when you move on.
 - The alert fires on an event. If nothing happens on an issue, nothing is checked; that is on purpose.
