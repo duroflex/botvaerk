@@ -7,9 +7,10 @@ import subprocess
 import tempfile
 
 from ..config import Config, Profile
+from .trust import TrustDefaults
 
 
-class LocalContext:
+class LocalContext(TrustDefaults):
     def __init__(self, base="origin/main", body_file=None, cwd="."):
         self.cwd = cwd
         self.base = base
@@ -40,6 +41,10 @@ class LocalContext:
         rows = [l.split("\t", 2) for l in self._git("diff", "--numstat", "--no-renames", self._merge_base, "HEAD").splitlines()]
         return [(0 if a == "-" else int(a), 0 if d == "-" else int(d), p) for a, d, p in rows]
 
+    @property
+    def head_sha(self):
+        return self._git("rev-parse", "HEAD").strip()
+
     @functools.cached_property
     def pr(self):
         user = subprocess.run(["git", "config", "user.name"], cwd=self.cwd, capture_output=True, text=True).stdout.strip()
@@ -58,7 +63,7 @@ class LocalContext:
 
     @functools.cached_property
     def tree(self):
-        return sorted(p for p in self._git("ls-files", "-z").split("\0") if p)
+        return sorted(p for p in self._git("ls-files", "-z", "--full-name", ":/").split("\0") if p)
 
     @functools.cached_property
     def diff_stat(self):

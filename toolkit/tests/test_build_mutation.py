@@ -1,14 +1,22 @@
 import json
+import os
+import tempfile
 import unittest
+from unittest import mock
 
 from botvaerk_checks.api import Status
-from botvaerk_checks.checks.build_mutation import Mutation, ToolMissing, report_runner
+from botvaerk_checks.checks.build_mutation import ENV_REPORT, Mutation, ParamError, ToolMissing, is_test_path, read_params, report_runner
 from botvaerk_checks.context.fixture import FixtureContext
 
+SHA = "a" * 40
 
-def ctx(changed, files=None, params=None):
-    cfg = {"params": {"build.mutation": params}} if params else {}
-    return FixtureContext({"changed_files": changed, "files": files or {}, "config": cfg})
+
+def ctx(changed, files=None, params=None, tree=None, **extra):
+    cfg = {"params": {"build.mutation": params}} if params is not None else {}
+    data = {"changed_files": changed, "files": files or {}, "config": cfg, "head_sha": SHA, **extra}
+    if tree is not None:
+        data["tree"] = tree
+    return FixtureContext(data)
 
 
 def fake(mutants, killed):
@@ -21,38 +29,104 @@ def fake(mutants, killed):
     return runner
 
 
-def report(**d):
-    return {"mutation-report.json": json.dumps({"scope": "changed-lines", **d})}
-
-
 class FakeRunnerTest(unittest.TestCase):
     def test_pass_at_threshold(self):
         r = Mutation(fake(10, 8)).run(ctx(["a.py"]))
         self.assertEqual(r.status, Status.PASS)
-        self.assertIn("80%", r.evidence)
+        self.assertEqual(r.evidence, "8/10 mutants killed = 80.0%, threshold 80%, 1 files")
+
+    def test_fractional_boundary(self):
+        self.assertEqual(Mutation(fake(1000, 799)).run(ctx(["a.py"])).status, Status.FAIL)  # 79.9%
+        self.assertEqual(Mutation(fake(1000, 800)).run(ctx(["a.py"])).status, Status.PASS)
+        self.assertEqual(Mutation(fake(1000, 799)).run(ctx(["a.py"], params={"threshold": 79})).status, Status.PASS)
 
     def test_fail_below_default_threshold(self):
         r = Mutation(fake(10, 7)).run(ctx(["a.py"]))
         self.assertEqual(r.status, Status.FAIL)
-        self.assertIn("3 mutants survived", r.findings[0])
+        self.assertIn("mutation score 70.0% on changed lines is below 80%; 3 mutants survived", r.findings[0])
 
     def test_threshold_from_config(self):
         self.assertEqual(Mutation(fake(10, 7)).run(ctx(["a.py"], params={"threshold": 70})).status, Status.PASS)
         self.assertEqual(Mutation(fake(10, 8)).run(ctx(["a.py"], params={"threshold": 90})).status, Status.FAIL)
 
+    def test_threshold_validated(self):
+        for v in ("80", 0, -5, 101, 79.5, True, None, [80]):
+            with self.subTest(v=v):
+                r = Mutation(fake(10, 10)).run(ctx(["a.py"], params={"threshold": v}))
+                self.assertEqual(r.status, Status.FAIL)
+                self.assertIn("params threshold must be a whole number from 1 to 100", r.findings[0])
+                self.assertNotIn("crashed", r.findings[0])
+        for v in (1, 100):
+            self.assertEqual(Mutation(fake(10, 10)).run(ctx(["a.py"], params={"threshold": v})).status, Status.PASS)
+
+    def test_exclude_globs_validated(self):
+        for g in ("*", ["*"], ["**/*.py"], ["*.py"], [""], [5], ["./"], ["  "]):
+            with self.subTest(g=g):
+                r = Mutation(fake(10, 10)).run(ctx(["a.py"], params={"exclude_globs": g}))
+                self.assertEqual(r.status, Status.FAIL)
+                self.assertIn("exclude_globs", r.findings[0])
+        with self.assertRaises(ParamError):
+            read_params({"exclude_globs": ["*"]})
+        self.assertEqual(read_params({}), (80, None))
+        self.assertEqual(read_params({"exclude_globs": ["gen/*"]}), (80, ["gen/*"]))
+
     def test_no_changed_code_is_explicit_pass_and_tool_not_called(self):
         runner = fake(0, 0)
-        r = Mutation(runner).run(ctx(["README.md", "a.js"]))
+        r = Mutation(runner).run(ctx(["README.md", "a.js", "types.pyi"]))
         self.assertEqual((r.status, r.evidence), (Status.PASS, "n/a: no changed code"))
         self.assertEqual(runner.calls, [])
 
     def test_test_files_do_not_count_as_code(self):
-        r = Mutation(fake(0, 0)).run(ctx(["tests/test_a.py", "x/tests/b.py", "test_c.py", "d_test.py", "conftest.py"]))
+        r = Mutation(fake(0, 0)).run(ctx(["tests/test_a.py", "x/tests/b.py", "test_c.py", "d_test.py", "conftest.py", "src/test_x.py", "a/test/b.py"]))
         self.assertEqual(r.evidence, "n/a: no changed code")
+
+    def test_test_matching_is_by_path_component(self):
+        self.assertTrue(is_test_path("tests/a.py"))
+        self.assertTrue(is_test_path("pkg/tests/a.py"))
+        self.assertTrue(is_test_path("pkg/test/a.py"))
+        self.assertTrue(is_test_path("pkg/test_a.py"))
+        self.assertTrue(is_test_path("pkg/a_test.py"))
+        self.assertTrue(is_test_path("conftest.py"))
+        self.assertFalse(is_test_path("pkg/attests/a.py"))  # substring of a folder name
+        self.assertFalse(is_test_path("pkg/contests.py"))
+        self.assertFalse(is_test_path("pkg/mytest_helper.py"))
+        self.assertFalse(is_test_path("tests.py"))  # a file named tests.py is code
+        self.assertFalse(is_test_path("src/app.py"))
+        self.assertFalse(is_test_path("test_dir/a.py"))
+        r = Mutation(fake(1, 1)).run(ctx(["pkg/attests/a.py"]))
+        self.assertEqual(r.status, Status.PASS)
+        self.assertIn("1 files", r.evidence)
 
     def test_exclude_globs_configurable(self):
         r = Mutation(fake(0, 0)).run(ctx(["gen/a.py"], params={"exclude_globs": ["gen/*"]}))
         self.assertEqual(r.evidence, "n/a: no changed code")
+        r = Mutation(fake(1, 1)).run(ctx(["tests/a.py"], params={"exclude_globs": ["gen/*"]}))  # custom replaces the defaults
+        self.assertIn("1 files", r.evidence)
+        r = Mutation(fake(0, 0)).run(ctx(["x/gen_a.py"], params={"exclude_globs": ["gen_*.py"]}))  # basename match
+        self.assertEqual(r.evidence, "n/a: no changed code")
+
+    def test_code_kinds(self):
+        runner = fake(1, 1)
+        c = ctx(["a.py", "b.pyw", "bin/tool", "bin/sh", "bin/none", "bin/late", "docs/x.txt"],
+                files={"bin/late": "#!/bin/sh\n# python is mentioned on line two","bin/tool": "#!/usr/bin/env python3\nprint(1)", "bin/sh": "#!/bin/sh\necho", "bin/none": "print(2)"})
+        Mutation(runner).run(c)
+        self.assertEqual(runner.calls, [["a.py", "b.pyw", "bin/tool"]])
+
+    def test_deleted_files_need_no_report(self):
+        runner = fake(0, 0)
+        r = Mutation(runner).run(ctx(["old.py"], tree=["keep.py"]))
+        self.assertEqual((r.status, r.evidence), (Status.PASS, "n/a: no changed code (1 deleted)"))
+        self.assertEqual(runner.calls, [])
+
+    def test_deleted_files_are_dropped_from_the_runner_list(self):
+        runner = fake(1, 1)
+        Mutation(runner).run(ctx(["old.py", "new.py"], tree=["new.py"]))
+        self.assertEqual(runner.calls, [["new.py"]])
+
+    def test_empty_tree_means_unknown_so_files_count(self):
+        runner = fake(1, 1)
+        Mutation(runner).run(ctx(["old.py"], tree=[]))
+        self.assertEqual(runner.calls, [["old.py"]])
 
     def test_runner_gets_sorted_unique_files(self):
         runner = fake(1, 1)
@@ -63,46 +137,178 @@ class FakeRunnerTest(unittest.TestCase):
         def boom(c, f, p):
             raise ToolMissing("install mutmut")
         r = Mutation(boom).run(ctx(["a.py"]))
-        self.assertEqual((r.status, r.findings), (Status.FAIL, ("install mutmut",)))
+        self.assertEqual((r.status, r.findings, r.evidence), (Status.FAIL, ("install mutmut",), "1 changed Python files"))
 
     def test_zero_mutants_fails(self):
-        self.assertEqual(Mutation(fake(0, 0)).run(ctx(["a.py"])).status, Status.FAIL)
+        r = Mutation(fake(0, 0)).run(ctx(["a.py", "b.py"]))
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertEqual(r.evidence, "2 changed Python files")
 
 
 class ReportRunnerTest(unittest.TestCase):
-    def run_with(self, files, params=None):
-        return Mutation().run(ctx(["a.py"], files, params))
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = os.path.join(os.path.realpath(self.tmp.name), "m.json")
+        env = mock.patch.dict(os.environ, {ENV_REPORT: self.path})
+        env.start()
+        self.addCleanup(env.stop)
 
-    def test_missing_report_fails(self):
-        r = self.run_with({})
+    def write(self, **d):
+        data = {"scope": "changed-lines", "head_sha": SHA, "files": ["a.py"], "mutants": 5, "killed": 5, **d}
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump({k: v for k, v in data.items() if v is not ...}, f)
+
+    def run_with(self, changed=("a.py",), **kw):
+        return Mutation().run(ctx(list(changed), **kw))
+
+    def fails(self, text, **kw):
+        r = self.run_with(**kw)
+        self.assertEqual(r.status, Status.FAIL, r)
+        self.assertIn(text, r.findings[0])
+        return r
+
+    def test_ci_report_pass_and_fail(self):
+        self.write()
+        self.assertEqual(self.run_with().status, Status.PASS)
+        self.write(killed=1)
+        self.assertEqual(self.run_with().status, Status.FAIL)
+
+    def test_report_path_param_absolute(self):
+        self.write()
+        with mock.patch.dict(os.environ, clear=False) as env:
+            env.pop(ENV_REPORT)
+            r = self.run_with(params={"report_path": self.path})
+        self.assertEqual(r.status, Status.PASS)
+
+    def test_env_wins_over_param(self):
+        self.write()
+        r = self.run_with(params={"report_path": "/nonexistent/x.json"})
+        self.assertEqual(r.status, Status.PASS)
+
+    def test_no_report_configured_fails(self):
+        with mock.patch.dict(os.environ, clear=False) as env:
+            env.pop(ENV_REPORT)
+            self.fails(f"no CI report: a trusted CI step must run the mutation tool on the changed lines, write the report outside the checkout and set {ENV_REPORT}")
+
+    def test_non_text_report_path_param_fails_cleanly(self):
+        with mock.patch.dict(os.environ, clear=False) as env:
+            env.pop(ENV_REPORT)
+            for v in (5, ["x"], "", True):
+                with self.subTest(v=v):
+                    self.fails("no CI report", params={"report_path": v})
+
+    def test_relative_path_refused(self):
+        with mock.patch.dict(os.environ, {ENV_REPORT: "out/m.json"}):
+            self.fails("is not absolute")
+
+    def test_report_inside_checkout_refused(self):
+        inside = os.path.join(os.getcwd(), "m.json")
+        with mock.patch.dict(os.environ, {ENV_REPORT: inside}):
+            self.fails("inside the checkout")
+        with mock.patch.dict(os.environ, {ENV_REPORT: os.path.join(self.tmp.name, "m.json")}):
+            self.write()
+            self.fails("inside the checkout", checkout_roots=[self.tmp.name])
+            self.assertEqual(self.run_with().status, Status.PASS)
+
+    def test_trusted_dir_counts_as_checkout(self):
+        self.write()
+        c = ctx(["a.py"])
+        c.trusted_dir = os.path.dirname(self.path)
+        r = Mutation().run(c)
         self.assertEqual(r.status, Status.FAIL)
-        self.assertIn("mutation-report.json is missing", r.findings[0])
+        self.assertIn("inside the checkout", r.findings[0])
 
-    def test_report_pass_and_fail(self):
-        self.assertEqual(self.run_with(report(mutants=5, killed=5)).status, Status.PASS)
-        self.assertEqual(self.run_with(report(mutants=5, killed=1)).status, Status.FAIL)
+    def test_report_committed_in_the_pr_refused(self):
+        self.write()
+        self.fails("the PR commits a mutation report (mutation-report.json)", tree=["mutation-report.json", "a.py"])
+        self.fails("the PR commits a mutation report (sub/mutation-report.json)", tree=["sub/mutation-report.json", "a.py"])
+        self.fails("the PR commits a mutation report", files={"mutation-report.json": "{}"})
 
-    def test_custom_report_path(self):
-        files = {"out/m.json": json.dumps({"scope": "changed-lines", "mutants": 2, "killed": 2})}
-        self.assertEqual(self.run_with(files, {"report_path": "out/m.json"}).status, Status.PASS)
+    def test_missing_or_unreadable_report(self):
+        self.fails("cannot read the CI mutation report")
+        os.mkdir(self.path)
+        self.fails("cannot read the CI mutation report")
+
+    def test_report_for_another_head_refused(self):
+        self.write(head_sha="b" * 40)
+        self.fails("is for head_sha 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', this PR head is")
+        self.write(head_sha=...)
+        self.fails("head_sha None")
+
+    def test_unknown_head_refused(self):
+        self.write(head_sha=None)
+        r = Mutation().run(FixtureContext({"changed_files": ["a.py"]}))
+        self.assertEqual(r.status, Status.FAIL)
+
+    def test_report_must_list_covered_files(self):
+        self.write(files=...)
+        self.fails('needs "files"')
+        self.write(files="a.py")
+        self.fails('needs "files"')
+        self.write(files=[1])
+        self.fails('needs "files"')
+
+    def test_report_must_cover_every_changed_file(self):
+        self.write(files=["zzz.py"])
+        self.fails("does not cover changed files: a.py")
+        self.write(files=["a.py"])
+        self.fails("does not cover changed files: b.py", changed=("a.py", "b.py"))
+        self.write(files=["a.py", "b.py", "extra.py"])
+        self.assertEqual(self.run_with(changed=("a.py", "b.py")).status, Status.PASS)
+
+    def test_deleted_and_test_files_need_not_be_covered(self):
+        self.write(files=["a.py"])
+        r = self.run_with(changed=("a.py", "gone.py", "tests/test_a.py"), tree=["a.py", "tests/test_a.py"])
+        self.assertEqual(r.status, Status.PASS)
 
     def test_whole_repo_scope_rejected(self):
-        files = {"mutation-report.json": json.dumps({"scope": "all", "mutants": 5, "killed": 5})}
-        r = self.run_with(files)
-        self.assertEqual(r.status, Status.FAIL)
-        self.assertIn("changed-lines", r.findings[0])
+        self.write(scope="all")
+        self.fails('"scope": "changed-lines"')
 
     def test_malformed_reports_fail(self):
-        for text in ("{nope", "[]", json.dumps({"scope": "changed-lines"}),
-                     json.dumps({"scope": "changed-lines", "mutants": 1, "killed": 2}),
-                     json.dumps({"scope": "changed-lines", "mutants": "5", "killed": 1}),
-                     json.dumps({"scope": "changed-lines", "mutants": True, "killed": True})):
+        for text in ("{nope", "[]", "5", "null", json.dumps({"scope": "changed-lines"})):
             with self.subTest(text=text):
-                self.assertEqual(self.run_with({"mutation-report.json": text}).status, Status.FAIL)
+                with open(self.path, "w", encoding="utf-8") as f:
+                    f.write(text)
+                self.fails("is not valid JSON of the form")
+
+    def test_impossible_counts_fail(self):
+        for kw in ({"mutants": 1, "killed": 2}, {"mutants": "5", "killed": 1}, {"mutants": True, "killed": True},
+                   {"mutants": 1.0, "killed": 1.0}, {"mutants": -1, "killed": -2}, {"mutants": 5, "killed": -1}):
+            with self.subTest(kw=kw):
+                self.write(**kw)
+                self.fails("impossible counts")
+
+    def test_zero_counts_are_valid_numbers_but_no_mutants_fails(self):
+        self.write(mutants=0, killed=0)
+        self.fails("no mutants were generated")
 
     def test_report_runner_direct(self):
         with self.assertRaises(ToolMissing):
             report_runner(ctx([]), ["a.py"], {})
+
+
+class IdentityTest(unittest.TestCase):
+    def test_identity(self):
+        m = Mutation()
+        self.assertEqual((m.id, m.stage, m.owner), ("build.mutation", "build", "qa"))
+        self.assertEqual(m.events, frozenset({"pr", "local"}))
+        self.assertEqual(m.requires, frozenset({"changed_files"}))
+        self.assertEqual(ENV_REPORT, "BOTVAERK_MUTATION_REPORT")
+
+    def test_param_error_is_reported_under_params(self):
+        r = Mutation(fake(1, 1)).run(ctx(["a.py"], params={"threshold": 0}))
+        self.assertEqual((r.evidence, r.findings), ("params", ("params threshold must be a whole number from 1 to 100, got 0",)))
+
+    def test_extension_decides_before_shebang(self):
+        runner = fake(1, 1)
+        Mutation(runner).run(ctx(["docs/x.txt", "a.py"], files={"docs/x.txt": "#!/usr/bin/python\n"}))
+        self.assertEqual(runner.calls, [["a.py"]])
+
+    def test_absolute_message_and_counts_message(self):
+        r = Mutation(fake(1, 1)).run(ctx(["a.py"]))
+        self.assertEqual(r.evidence, "1/1 mutants killed = 100.0%, threshold 80%, 1 files")
 
 
 class EmptyContextTest(unittest.TestCase):

@@ -96,9 +96,26 @@ Only the owner can waive, in two ways. A WAIVED result always shows the reason.
 
 ## Doctor and the manifest
 
-**Rules alive (`any.rules-alive`).** A project declares the rules it agreed on in `.botvaerk/rules.json` (schema `schema/rules.v1.json`): `id`, `role`, `decision` (link where it was decided), `enforced_by` (`{"check": id}` or `{"workflow": path}`), `evidence_run` (link to a real run), `run_posted_at` (link where that run link was posted), `last_run` (YYYY-MM-DD), `max_age_days` (default param `default_max_age_days`, 30). The check fails a rule with no enforcement, a check or workflow that does not exist, no real run recorded, a last run older than `max_age_days`, or a decided rule whose run link is not posted at its decision. Findings are grouped per role, and `doctor` adds a `doctor.role-liveness` row (SKIP without the file) that lists every role as alive or with its flagged rules.
+**Rules alive (`any.rules-alive`).** A project declares the rules it agreed on in `.botvaerk/rules.json` (schema `schema/rules.v1.json`, no keys besides `rules`). Per rule: `id`, `role` (exact role id), `decision` (required: a link, an ADR path such as `docs/adr/0003-x.md` that exists, or the explicit `"none-recorded"`, which is a WARN), `enforced_by` (`{"check": id}` and/or `{"workflow": path}`; every one named must hold), `evidence_run` (a real run, `https://github.com/<owner>/<repo>/actions/runs/<id>`; placeholders like `<owner>` fail), `run_posted_at` (link where that run link was posted), `last_run` (`YYYY-MM-DD`, or an ISO timestamp, read in UTC; a future date fails), `max_age_days` (1 to 365; default param `default_max_age_days`, 30), and optional `decided_on` / `run_posted_on` (dates: the run and the posting must not predate the decision).
 
-**Mutation (`build.mutation`).** Judges the mutation score of the changed Python lines only: PASS "n/a: no changed code" when the PR changes no non-test Python (`exclude_globs`), FAIL below `threshold` (default 80), FAIL when the tool result is missing. The default runner reads `report_path` (default `mutation-report.json`, `{"scope": "changed-lines", "mutants": N, "killed": K}`); the runner is injectable in `Mutation(runner=...)`.
+- **The file is read from the base commit** (the trusted root, like config and profile), never from the PR head. A PR that deletes, empties or edits it is still judged by the old file; `build.rule-change-notice` lists the change for the owner. A missing file FAILs when the trusted manifest mentions `any.rules-alive` / `rules.json` or params say `required: true`; otherwise the check SKIPs and says why. An empty `rules` list FAILs.
+- **Wired:** a `{"check": id}` must appear in a workflow of the base commit (comments do not count), or a workflow must call `botvaerk_checks run` for an event the check handles (no `--only`, or `--only` this id). A `{"workflow": path}` must exist and be a file under `.github/workflows/` or a CronJob manifest, never `rules.json` or a README. `project.*` ids count only when the runner discovered them in the base commit's `.botvaerk/checks/`.
+- **Verified runs:** when the context has a token (`--context github`), each `evidence_run` is fetched: it must exist, have concluded `success`, belong to the enforcing workflow and have run on the `last_run` date. Offline (fixture or local) only the link syntax is checked, and the evidence line says `OFFLINE`.
+- A rule with `"decision": "none-recorded"` makes the check WARN (it never blocks), and the flag shows in the per-role liveness. `doctor` adds `doctor.role-liveness` (SKIP without the file) with the same judgement, minus the run lookup.
+
+**Mutation (`build.mutation`).** Judges the mutation score of the changed Python lines only: PASS "n/a: no changed code" when the PR changes no non-test Python (test files are found by path component: a `tests/` or `test/` folder, `test_*.py`, `*_test.py`, `conftest.py`; custom `exclude_globs` replace that and may not exclude everything) or only deletes it; FAIL below `threshold` (whole number 1 to 100, default 80); FAIL when there is no trustworthy tool result.
+
+The report is **never self-attested**. A trusted CI step writes it to an absolute path outside the checkout and exports `BOTVAERK_MUTATION_REPORT=/that/path` (or sets params `report_path`, absolute) before the checks run. A `mutation-report.json` committed in the PR is refused. The report must hold `{"scope": "changed-lines", "head_sha": "<PR head sha>", "files": [<every changed non-test .py file it covered>], "mutants": N, "killed": K}`; another sha or a missing file FAILs. Example CI step (runs the PR's code and tests, so it gets no token; the judging step runs after it, with the base checkout's toolkit):
+
+    - name: Mutation testing (changed lines)
+      run: |
+        mkdir -p "$RUNNER_TEMP/mutation"
+        python3 tools/mutate_changed.py --base "$BASE_SHA" --head "$HEAD_SHA" --out "$RUNNER_TEMP/mutation/report.json"   # your tool; writes the JSON above
+        echo "BOTVAERK_MUTATION_REPORT=$RUNNER_TEMP/mutation/report.json" >> "$GITHUB_ENV"
+    - name: Judge
+      run: python3 -m botvaerk_checks run --event pr --only build.mutation --context github --repo "$REPO" --pr "$PR" --trusted-root "$GITHUB_WORKSPACE/trusted-base"
+
+This repository ships the judge only; the tool that writes the report (for example a mutmut wrapper) is the project's own, so botvaerk itself does not run `build.mutation` in CI yet.
 
 `doctor` checks a project against its own declaration. No list of project parts lives in the toolkit, so projects of any shape can use it.
 

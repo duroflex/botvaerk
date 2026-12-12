@@ -122,7 +122,7 @@ New → Ready → Build → Validate → Deliver → Operate
 - **Gate:** none to leave. The loop closes by feeding New.
 
 ### Definition of done for a decision (every role, every stage)
-A rule agreed in chat or on an issue is not done until it runs. A decision is only done when its enforcing check exists, is wired into a workflow or CronJob, has run for real once, and the link to that run is posted where the decision was made (issue, ADR or PR). Declare it in `.botvaerk/rules.json`; the `any.rules-alive` check and `doctor` (role liveness) flag a rule that has no enforcement, names a check or workflow that does not exist, has no real run recorded, has not run within `max_age_days`, or is decided without its run link posted. Prose alone never closes a decision.
+A rule agreed in chat or on an issue is not done until it runs. A decision is only done when its enforcing check exists, is wired into a workflow or CronJob, has run for real once, and the link to that run is posted where the decision was made (issue, ADR or PR). Declare it in `.botvaerk/rules.json` (judged from the base commit, so a PR cannot loosen its own rules); the `any.rules-alive` check and `doctor` (role liveness) flag a rule that has no recorded decision, no enforcement, names a check or workflow that does not exist or is not wired into a workflow, has no real GitHub Actions run link, has not run within `max_age_days`, or is decided without its run link posted. Prose alone never closes a decision.
 
 ### Learn: every miss becomes a rule
 Runs after any escaped bug, incident or owner correction, in the step where the miss happened (not only in Operate).

@@ -98,20 +98,28 @@ def check_inventory(m, root, known_ids, path):
 
 
 def check_role_liveness(root, known_ids, today=None):
-    """Per-role liveness: lists the declared rules (.botvaerk/rules.json) that are not alive, grouped by role."""
-    text = root.read(rl.PATH)
+    """Per-role liveness: lists the declared rules (.botvaerk/rules.json, read from the trusted side) that are not alive, grouped by role.
+    Run links are checked by syntax only here (doctor holds no token for runs); any.rules-alive verifies them against GitHub."""
+    text = root.read_code(rl.PATH)
     if text is None:
-        return _result("doctor.role-liveness", [f"no {rl.PATH}; rule liveness not checked"], skip=True)
+        return _result("doctor.role-liveness", [f"no {rl.PATH} at the trusted root; rule liveness not checked"], skip=True)
     try:
         rules = rl.parse(text)
+        default_age = rl.check_default_max_age(root.config.params("any.rules-alive").get("default_max_age_days"))
     except rl.RulesError as e:
         return _result("doctor.role-liveness", [str(e)])
-    ids = set(known_ids)
-    flagged = rl.by_role(rules, check_exists=lambda c: c in ids, workflow_exists=root.exists,
-                         today=today or datetime.date.today(),
-                         default_max_age=root.config.params("any.rules-alive").get("default_max_age_days", rl.DEFAULT_MAX_AGE_DAYS))
+    builtin = {c.id: c for c in runner.discover(project_dir=None)}
+    ids = {i: builtin.get(i) for i in known_ids}
+    workflows = {p: root.read_code(p) or "" for p in root.list_code(".github/workflows/") if p.endswith((".yml", ".yaml"))}
+    flagged = rl.by_role(rules, check_exists=lambda c: c in ids, check_wired=lambda c: rl.wired_workflows(c, ids.get(c), workflows),
+                         workflow_problem=lambda p: rl.workflow_problem(p, root.read_code),
+                         today=today or rl.utc_today(), default_max_age=default_age,
+                         adr_exists=lambda p: root.read_code(p) is not None or root.read(p) is not None)
     findings = [f"[{role}] {sentence}" for role in sorted(flagged) for _, _, sentence in flagged[role]]
-    return _result("doctor.role-liveness", findings, "; ".join(roles.liveness(flagged)))
+    result = _result("doctor.role-liveness", findings, "; ".join(roles.liveness(flagged)))
+    if findings and not rl.blocking(flagged):
+        return dataclasses.replace(result, status=Status.WARN)
+    return result
 
 
 def _unique(results):
@@ -149,7 +157,7 @@ def diagnose(root, manifest_text, known_ids=(), inventory=None, mode="all", toda
     return _unique(results)
 
 
-RULE_FILES = (".botvaerk/manifest.json", ".botvaerk/config.json", ".botvaerk/profile.md", ".github/CODEOWNERS")
+RULE_FILES = (".botvaerk/manifest.json", ".botvaerk/config.json", ".botvaerk/profile.md", ".botvaerk/rules.json", ".github/CODEOWNERS")
 RULE_DIRS = (CHECK_DIR, ".github/workflows")
 BOOTSTRAP_NOTE = "no manifest at base: bootstrapping, the manifest applies after the owner merges"
 

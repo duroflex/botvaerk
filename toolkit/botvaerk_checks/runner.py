@@ -89,11 +89,41 @@ def discover(project_dir=".botvaerk/checks", root=None):
     return [found[k] for k in sorted(found)]
 
 
+def _trusted_path(trusted_dir, path):
+    if not trusted_dir:
+        return None
+    root = os.path.realpath(trusted_dir)
+    full = os.path.realpath(os.path.join(root, path))
+    return full if full == root or full.startswith(root + os.sep) else None
+
+
 class TrustedView:
     """Context whose config and profile come from the trusted root; everything else is delegated."""
 
-    def __init__(self, ctx, config, profile):
+    def __init__(self, ctx, config, profile, trusted_dir=None, checks=None):
         self._ctx, self.config, self.profile = ctx, config, profile
+        self.trusted_dir = trusted_dir
+        self.trusted_checks = {c.id: c for c in checks or ()}  # every check the runner discovered from the trusted root
+
+    def trusted_read(self, path):
+        """Text of `path` at the trusted (base) root, or None. Never the PR head."""
+        full = _trusted_path(self.trusted_dir, path)
+        if not full or not os.path.isfile(full):
+            return None
+        try:
+            with open(full, encoding="utf-8") as f:
+                return f.read()
+        except (OSError, UnicodeDecodeError):
+            return None
+
+    def trusted_list(self, prefix):
+        """Sorted repo-relative files under `prefix` at the trusted root."""
+        base = _trusted_path(self.trusted_dir, prefix)
+        if not base or not os.path.isdir(base):
+            return []
+        root = os.path.realpath(self.trusted_dir)
+        return sorted(os.path.relpath(os.path.join(d, f), root).replace(os.sep, "/")
+                      for d, _, fs in os.walk(base) for f in fs)
 
     def __getattr__(self, name):
         return getattr(self._ctx, name)
@@ -189,8 +219,8 @@ def main(argv=None):
             if config.unknown_keys:
                 print(f"note: ignoring unknown config key(s): {', '.join(config.unknown_keys)} "
                       f"(known: {', '.join(sorted(KEYS))})", file=sys.stderr)
-            ctx = TrustedView(ctx, config,
-                              Profile.load(os.path.join(base, "profile.md")))
+            ctx = TrustedView(ctx, config, Profile.load(os.path.join(base, "profile.md")),
+                              trusted_dir=trusted, checks=all_checks)
         selected = select(all_checks, a.event, a.stage, a.only)
         if not selected:
             print(f"error: no checks selected (event={a.event}, stage={a.stage}, only={a.only})", file=sys.stderr)

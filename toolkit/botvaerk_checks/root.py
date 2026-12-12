@@ -24,6 +24,10 @@ class Root:
         """Source text of code that will be executed. The same as read() unless the root splits rules from data."""
         return self.read(path)
 
+    def list_code(self, prefix):
+        """Sorted paths of files under `prefix`, as read_code sees them (the trusted side for a split root)."""
+        raise NotImplementedError
+
     def required_status_checks(self):
         """Names of required status checks, or None when unreadable (see status_checks_note)."""
         return None
@@ -41,6 +45,9 @@ class MemoryRoot(Root):
 
     def exists(self, path):
         return path in self.files or any(p.startswith(path.rstrip("/") + "/") for p in self.files)
+
+    def list_code(self, prefix):
+        return sorted(p for p in self.files if p.startswith(prefix))
 
     def required_status_checks(self):
         return self._status
@@ -75,6 +82,12 @@ class FsRoot(Root):
     def exists(self, path):
         full = self._path(path)
         return bool(full) and os.path.exists(full)
+
+    def list_code(self, prefix):
+        base = self._path(prefix)
+        if not base or not os.path.isdir(base):
+            return []
+        return sorted(os.path.relpath(os.path.join(d, f), self.dir).replace(os.sep, "/") for d, _, fs in os.walk(base) for f in fs)
 
     def required_status_checks(self):
         if not self.repo:
@@ -117,6 +130,9 @@ class SplitRoot(Root):
 
     def read_code(self, path):
         return self.trusted.read(path)
+
+    def list_code(self, prefix):
+        return self.trusted.list_code(prefix)
 
     def code_exists_in_data(self, path):
         return self.data.exists(path)

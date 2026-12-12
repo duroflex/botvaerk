@@ -21,6 +21,12 @@ class FixtureContext:
         self.config = Config(d.get("config"))
         self.profile = Profile(d.get("profile_text", ""))
         self._files = d.get("files", {})
+        # The trusted (base) view. Default: same as the head files (no PR); a fixture sets trusted_files to model a PR that changed them.
+        self._trusted = d.get("trusted_files", self._files)
+        self.trusted_checks = d.get("trusted_checks")  # None: only the built-in checks are known
+        self.head_sha = d.get("head_sha")
+        self.checkout_roots = d.get("checkout_roots", [])
+        self._runs = d.get("runs")  # {run id (str): Actions run dict}; None = offline, run links are checked by syntax only
 
     @classmethod
     def from_file(cls, path):
@@ -32,3 +38,16 @@ class FixtureContext:
 
     def read(self, path):
         return self._files.get(path)
+
+    def trusted_read(self, path):
+        return self._trusted.get(path)
+
+    def trusted_list(self, prefix):
+        return sorted(p for p in self._trusted if p.startswith(prefix))
+
+    @property
+    def can_verify_runs(self):
+        return self._runs is not None
+
+    def run_info(self, owner, repo, run_id):
+        return self._runs.get(str(run_id)) if self._runs is not None else None

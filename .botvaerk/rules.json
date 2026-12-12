@@ -1,0 +1,13 @@
+{
+  "rules": [
+    {
+      "id": "no-stacked-prs",
+      "role": "developer",
+      "decision": "https://github.com/duroflex/botvaerk/pull/103",
+      "enforced_by": {"check": "build.base-allowed"},
+      "evidence_run": "https://github.com/duroflex/botvaerk/actions/runs/48960368786",
+      "run_posted_at": "https://github.com/duroflex/botvaerk/pull/191",
+      "last_run": "2026-12-12"
+    }
+  ]
+}
