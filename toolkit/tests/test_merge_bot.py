@@ -17,8 +17,9 @@ CFG = {"target_branches": ["batch/*"], "required_checks": ["build"], "post_merge
 
 
 def run_(i, name="build", conclusion="success", status="completed", wf=1, number=None, event="pull_request",
-         prs=(7,), branch="feat", repo=REPO, actor=None):
-    """A workflow run with one job `name`, in scope for PR 7 by default; returns (run, job)."""
+         prs=(7,), branch="feat", repo=REPO, actor=None, run_conclusion=None):
+    """A workflow run with one job `name`, in scope for PR 7 by default; returns (run, job). run_conclusion sets the
+    run-level conclusion (absent by default, as the job's `conclusion` is what most tests exercise)."""
     run = {"id": i, "workflow_id": wf, "run_number": number or i, "created_at": f"2026-01-01T00:00:{i:02d}Z",
            "status": status, "event": event, "pull_requests": [{"number": n} for n in prs], "head_branch": branch,
            "head_repository": {"full_name": repo}}
@@ -26,6 +27,8 @@ def run_(i, name="build", conclusion="success", status="completed", wf=1, number
         actor = actor or "github-actions[bot]"
     if actor:
         run["actor"] = run["triggering_actor"] = {"login": actor}
+    if run_conclusion:
+        run["conclusion"] = run_conclusion
     job = {"name": name, "status": status, "conclusion": conclusion if status == "completed" else None}
     return run, job
 
@@ -688,6 +691,20 @@ class Sweep(unittest.TestCase):
         self.assertEqual(go(False), 0)
         self.assertEqual(go(True), 1)
 
+    def test_dispatch_with_pr_still_judges_that_pr_when_the_label_listing_fails(self):
+        api = FakeApi()
+        orig_paged = api.paged
+        def paged(path, key=None):
+            if "labels=" in path:
+                raise bot.ApiError(500, "boom")
+            return orig_paged(path, key)
+        api.paged = paged
+        err = io.StringIO()
+        with redirect_stderr(err):
+            res = bot.run(api, {"inputs": {"pr": "7"}}, CFG, True)
+        self.assertEqual([(r["pr"], r["decision"]) for r in res], [(7, "merge")])
+        self.assertIn("could not list", err.getvalue())
+
     def test_sweep_waiting_pr_stays_silent(self):
         api = FakeApi(runs=[run_(1, status="in_progress")])
         res = bot.run(api, {"schedule": "x"}, CFG, False)
@@ -1306,6 +1323,23 @@ class ApiBudget(unittest.TestCase):
         api = MultiApi({7: green(7), 8: self.waiting()})
         res = bot.run(api, {"workflow_run": {"head_sha": "sha7"}}, CFG, False)
         self.assertFalse([w for w in api.writes if "/pulls/8/" in w[1] or "/issues/8/" in w[1]])
+
+    def test_cheap_path_does_not_merge_when_all_runs_are_green_but_the_pr_is_unmergeable(self):
+        # run-level conclusion "success" on every completed run: the cheap path must not return merge by itself; the
+        # full path still refuses a draft and a protected path
+        def swept(**kw):
+            specs = {7: green(7), 8: green(8, run_conclusion="success")}
+            if "files" in kw:
+                specs[8] = (specs[8][0], kw.pop("files"))
+            api = MultiApi(specs)
+            api.prs[8].update(kw)
+            api.prs[8]["_sweep_only"] = True
+            return api
+        for label, kw in (("draft", {"draft": True}), ("protected path", {"files": [{"filename": "toolkit/x.py"}]})):
+            api = swept(**kw)
+            self.assertEqual(bot.evaluate(api, api.prs[8], CFG)[0], "refuse", label)
+        api = swept()
+        self.assertEqual(bot.evaluate(api, api.prs[8], CFG)[0], "merge")   # control: otherwise mergeable
 
     def test_runs_read_is_reused_by_the_full_evaluation(self):
         api = MultiApi({7: green(7), 8: green(8)})
