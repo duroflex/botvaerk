@@ -1,6 +1,6 @@
 """Tiny GitHub REST client (standard library only) shared by the Botvaerk bots.
 
-Api(repo, token, dry_run) offers get / paginate / post / patch / delete. In dry-run mode
+Api(repo, token, dry_run) offers get / paginate(path, key=None) / post / patch / delete. In dry-run mode
 writes are printed and not sent. Tests use a fake with the same methods.
 """
 import json
@@ -34,11 +34,14 @@ class Api:
     def get(self, path):
         return self._call("GET", path)
 
-    def paginate(self, path):
+    def paginate(self, path, key=None):
+        """All pages of a list endpoint; `key` names the list inside an object answer (e.g. "workflow_runs")."""
         out, page = [], 1
         sep = "&" if "?" in path else "?"
         while True:
             chunk = self._call("GET", f"{path}{sep}per_page=100&page={page}") or []
+            if key:
+                chunk = chunk[key]
             out += chunk
             if len(chunk) < 100:
                 return out

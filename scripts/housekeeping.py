@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Housekeeping: delete parked runs, expire old logs and artifacts, and flag stale work in one tracking issue.
+
+1. Parked runs: workflow runs waiting for approval (conclusion or status action_required) on the head branch of an open
+   PR opened by github-actions[bot], or older than 1 day on a closed PR. The run record is deleted. No other run is touched.
+2. Expiry: logs and artifacts of completed runs older than RETENTION_DAYS (7 or more), unless the run's head commit is the
+   head of an open PR. Run records stay.
+3. Flag, never delete or close: open issues with a `stage:` label and open draft PRs with no update for STALE_DAYS, listed
+   in the single open issue "Housekeeping: stale items" (label `cleanup`), which is rewritten each run and closed when empty.
+At most MAX_DELETIONS deletions per run (a dry run counts what it would delete). An error on one item does not stop the rest.
+Environment: GITHUB_REPOSITORY, GITHUB_TOKEN, DRY_RUN (anything but "false" sends no writes), RETENTION_DAYS (30),
+STALE_DAYS (7), GITHUB_STEP_SUMMARY (optional). Exit 2 on bad input, 1 on an API error.
+"""
+import os
+import sys
+import urllib.error
+from datetime import datetime, timedelta, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from botvaerk_gh import Api  # noqa: E402
+from monthly_cleanup import safe  # noqa: E402
+from stage_bot import ensure_label  # noqa: E402
+
+BOT = "github-actions[bot]"
+TITLE = "Housekeeping: stale items"
+LABEL = "cleanup"
+MIN_RETENTION_DAYS = 7
+CLOSED_PR_GRACE = timedelta(days=1)
+MAX_DELETIONS = 300
+MAX_LISTED = 200  # lines in the tracking issue, so the body stays far below the size limit
+
+
+def parse(date):
+    return datetime.fromisoformat(date.replace("Z", "+00:00"))
+
+
+class Housekeeping:
+    def __init__(self, api, retention_days, stale_days, now=None, out=sys.stdout):
+        self.api, self.out = api, out
+        self.now = now or datetime.now(timezone.utc)
+        self.retention, self.stale = timedelta(days=retention_days), timedelta(days=stale_days)
+        self.verb = "would delete" if api.dry_run else "deleted"
+        self.deletions = self.errors = 0
+        self.gone = set()  # ids of runs deleted in step 1
+        self.counts = {"runs": 0, "run logs": 0, "artifacts": 0, "flagged": 0}
+        self.open_prs = []
+
+    def say(self, line):
+        print(line, file=self.out)
+
+    def full(self):
+        return self.deletions >= MAX_DELETIONS
+
+    def attempt(self, what, action):
+        """Run one API call; True when it worked, False (counted as an error) when it failed. A 404 or 410 is already done."""
+        try:
+            action()
+            return True
+        except OSError as e:
+            if getattr(e, "code", None) in (404, 410):
+                return False
+            self.errors += 1
+            self.say(f"error {what}: {e}")
+            return False
+
+    def run_step(self, name, step):
+        try:
+            step()
+            return True
+        except OSError as e:  # a failed list call: this job is skipped, the others still run
+            self.errors += 1
+            self.say(f"error {name}: {e}")
+            return False
+
+    def delete_run(self, run, why):
+        if self.full():
+            return
+        if self.attempt(f"run {run['id']}", lambda: self.api.delete(f"actions/runs/{run['id']}")):
+            self.deletions += 1
+            self.counts["runs"] += 1
+            self.gone.add(run["id"])
+            self.say(f"{self.verb} run {run['id']} ({why})")
+
+    def parked(self):
+        runs = {}
+        for status in ("action_required", "waiting"):
+            for r in self.api.paginate(f"actions/runs?status={status}", "workflow_runs"):
+                if r.get("conclusion") == "action_required" or r.get("status") == "action_required":
+                    runs[r["id"]] = r
+        bot_branches = {p["head"]["ref"]: p["number"] for p in self.open_prs
+                        if p["user"]["login"] == BOT and p["head"]["repo"]["full_name"] == self.api.repo}
+        for r in sorted(runs.values(), key=lambda r: r["id"]):
+            if r["head_branch"] in bot_branches:
+                self.delete_run(r, f"parked on bot PR #{bot_branches[r['head_branch']]}")
+            elif self.now - parse(r["created_at"]) > CLOSED_PR_GRACE:
+                self.delete_closed_pr_run(r)
+
+    def delete_closed_pr_run(self, run):
+        for ref in run.get("pull_requests") or []:
+            pr = self.api.get(f"pulls/{ref['number']}")
+            if pr["state"] == "closed":
+                self.delete_run(run, f"parked, PR #{pr['number']} is closed")
+                return
+
+    def expire(self):
+        cutoff = self.now - self.retention
+        open_shas = {p["head"]["sha"] for p in self.open_prs}
+        old = {r["id"]: r for r in self.api.paginate(f"actions/runs?status=completed&created=<{cutoff:%Y-%m-%d}", "workflow_runs")
+               if parse(r["created_at"]) < cutoff and r["id"] not in self.gone and r["head_sha"] not in open_shas}
+        artifacts = {}
+        for a in self.api.paginate("actions/artifacts", "artifacts"):
+            if not a["expired"] and a["workflow_run"]["id"] in old:
+                artifacts.setdefault(a["workflow_run"]["id"], []).append(a)
+        for run in sorted(old.values(), key=lambda r: r["id"]):
+            if self.full():
+                return
+            self.expire_logs(run)
+            self.expire_artifacts(run, artifacts.get(run["id"], []))
+
+    def expire_logs(self, run):
+        if self.full():
+            return
+        if self.attempt(f"logs of run {run['id']}", lambda: self.api.delete(f"actions/runs/{run['id']}/logs")):
+            self.deletions += 1
+            self.counts["run logs"] += 1
+            self.say(f"{self.verb} logs of run {run['id']} (older than {self.retention.days} days)")
+
+    def expire_artifacts(self, run, artifacts):
+        n = 0
+        for a in artifacts:
+            if self.full():
+                break
+            if self.attempt(f"artifact {a['id']}", lambda: self.api.delete(f"actions/artifacts/{a['id']}")):
+                self.deletions += 1
+                n += 1
+        if n:
+            self.counts["artifacts"] += n
+            self.say(f"{self.verb} artifacts {n} of run {run['id']}")
+
+    def findings(self):
+        cutoff = self.now - self.stale
+        out = []
+        for i in self.api.paginate("issues?state=open"):
+            stages = [l["name"] for l in i["labels"] if l["name"].startswith("stage:")]
+            if "pull_request" not in i and stages and parse(i["updated_at"]) < cutoff:
+                out.append(f"- issue #{i['number']} {safe(i['title'])} ({stages[0]}): {self.idle(i)}")
+        out += [f"- draft PR #{p['number']} {safe(p['title'])}: {self.idle(p)}"
+                for p in self.open_prs if p["draft"] and parse(p["updated_at"]) < cutoff]
+        return out
+
+    def idle(self, item):
+        return f"no update for {(self.now - parse(item['updated_at'])).days} days"
+
+    def flag(self):
+        found, dry = self.findings(), self.api.dry_run
+        self.counts["flagged"] = len(found)
+        tracking = next((i for i in self.api.paginate(f"issues?state=open&labels={LABEL}")
+                         if "pull_request" not in i and i["title"] == TITLE), None)
+        self.say("\n".join(["stale items:"] + found) if found else "no stale items")
+        if found:
+            body = ("Written by `scripts/housekeeping.py`. Nothing here is closed or deleted for you; "
+                    "this list is rewritten on every run.\n\n" + "\n".join(found[:MAX_LISTED])
+                    + (f"\n... {len(found) - MAX_LISTED} more, see the workflow log" if len(found) > MAX_LISTED else ""))
+            if tracking is None:
+                ensure_label(self.api, LABEL, "c5def5")
+                self.api.post("issues", {"title": TITLE, "labels": [LABEL], "body": body})
+                self.say(f"{'would open' if dry else 'opened'} issue '{TITLE}'")
+            elif tracking["body"] != body:
+                self.api.patch(f"issues/{tracking['number']}", {"body": body})
+                self.say(f"{'would update' if dry else 'updated'} issue #{tracking['number']}")
+        elif tracking is not None:
+            self.api.post(f"issues/{tracking['number']}/comments", {"body": "Nothing is stale any more, closing."})
+            self.api.patch(f"issues/{tracking['number']}", {"state": "closed"})
+            self.say(f"{'would close' if dry else 'closed'} issue #{tracking['number']}")
+
+    def run(self):
+        if self.run_step("open PRs", lambda: setattr(self, "open_prs", self.api.paginate("pulls?state=open"))):  # without them nothing is deleted
+            self.run_step("parked runs", self.parked)
+            self.run_step("expiry", self.expire)
+        self.run_step("flagging", self.flag)
+        c = self.counts
+        capped = f", stopped at the cap of {MAX_DELETIONS} deletions" if self.full() else ""
+        self.summary = (f"{c['runs']} run(s), {c['run logs']} run log(s) and {c['artifacts']} artifact(s) "
+                        f"{'would be deleted' if self.api.dry_run else 'deleted'}, {c['flagged']} stale item(s), "
+                        f"{self.errors} error(s){capped} in {self.api.repo}")
+        self.say(f"# summary: {self.summary}")
+        return self.errors
+
+
+def days(env, name, default, minimum):
+    try:
+        value = int(env.get(name, "").strip() or default)
+    except ValueError:
+        value = minimum - 1
+    if value < minimum:
+        print(f"::error::{name} must be a whole number of days, {minimum} or more")
+        return None
+    return value
+
+
+def main(env=os.environ, out=sys.stdout):
+    repo, token = env.get("GITHUB_REPOSITORY"), env.get("GITHUB_TOKEN")
+    if not repo or not token:
+        print("::error::GITHUB_REPOSITORY and GITHUB_TOKEN are required")
+        return 2
+    retention, stale = days(env, "RETENTION_DAYS", 30, MIN_RETENTION_DAYS), days(env, "STALE_DAYS", 7, 1)
+    if retention is None or stale is None:
+        return 2
+    dry_run = env.get("DRY_RUN", "true") != "false"
+    work = Housekeeping(Api(repo, token, dry_run=dry_run), retention, stale, out=out)
+    errors = work.run()
+    if env.get("GITHUB_STEP_SUMMARY"):
+        with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+            f.write(f"## Housekeeping ({'dry run' if dry_run else 'live'})\n\n{work.summary}\n")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
