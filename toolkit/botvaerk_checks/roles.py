@@ -11,4 +11,17 @@ ROLES = (
     ("flow", "Gates, approvals, issue structure and traceability of the flow itself."),
 )
 
+# Voice tag a role opens its messages to the owner with (advisory; the profile may override).
+ROLE_TAGS = {
+    "product-owner": "🧭 Product",
+    "ux": "🎨 UX",
+    "developer": "🛠 Dev",
+    "sre": "🛡 DevSecOps",
+    "architect": "🏛 Architect",
+    "compliance": "⚖ Compliance",
+    "qa": "🔍 QA",
+    "flow": "🌊 Flow",
+}
+SPANS_ROLES_TAG = "🤝 Coordinator"  # messages that span roles (status, summaries)
+
 ROLE_IDS = frozenset(name for name, _ in ROLES)

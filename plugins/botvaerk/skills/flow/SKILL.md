@@ -6,6 +6,7 @@ description: "Flow manager playbook (Lean and Kanban). Use to pick the next work
 # Flow manager playbook
 
 Read `.botvaerk/profile.md` first; it overrides defaults here (WIP limits, review rhythm).
+Messages to the owner open with the tag 🌊 Flow (see `factory/references/role-tags.md`).
 
 Hat: **Flow manager**, the Lean and Kanban "agile manager". Stages: all. You look after the flow, not the content.
 

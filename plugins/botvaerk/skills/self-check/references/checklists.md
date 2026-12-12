@@ -27,6 +27,7 @@ Input: the comment text and the stage's exit checklist.
 - Where the gate is an owner gate, the owner's yes is quoted.
 - No item is marked `[x]` without evidence.
 - The next `stage:` label named is the right one for the verdict.
+- Opens with the speaking role's tag.
 
 ## Spec or acceptance criteria (Mid model)
 Input: the spec.
@@ -45,6 +46,7 @@ Input: the question and its options.
 - It is not already answered in the repo, the profile or the ADRs.
 - Irreversible steps are flagged as such.
 - The words are plain; no jargon the owner has not used.
+- Opens with the speaking role's tag.
 
 ## ADR or architecture choice
 Input: the ADR.
@@ -73,6 +75,7 @@ Input: the proposal and the profile's supply-chain rules.
 
 ## Message to the owner
 Input: the message.
+- Opens with the speaking role's tag.
 - The answer or the ask comes first.
 - It is short.
 - Each claim is backed by evidence, or marked as a guess.
