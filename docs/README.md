@@ -18,6 +18,7 @@ Reference, one topic each:
 | Release flow with one integration branch | `toolkit/docs/next-flow.md` |
 | Branch policy check and ruleset | [branch-policy-setup.md](branch-policy-setup.md) |
 | Stage bot | [stage-bot/README.md](stage-bot/README.md) |
+| Lean Kanban: metrics, Project mover, alerts | [kanban.md](kanban.md) |
 | Weekly flow report and monthly cleanup | [flow-report/README.md](flow-report/README.md) |
 | Secret hygiene defaults | [secret-hygiene.md](secret-hygiene.md) |
 | Housekeeping and branch cleanup | [housekeeping.md](housekeeping.md), [branch-cleanup.md](branch-cleanup.md) |

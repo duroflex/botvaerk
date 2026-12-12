@@ -1,0 +1,68 @@
+# Template: copy to .github/workflows/kanban-mover.yml in your project.
+# Keeps the Project (v2) card of an issue in the Status column that its stage:* label says.
+# Pin both SHAs in YOUR project, never in Botværk. Needs the secret PROJECT_TOKEN, a token that can edit the Project.
+# Projects is an ACCOUNT permission (not a repository one), so do not assume a fine-grained "Projects,
+# repo-only" token works. A user-owned Project may need a classic token with only the `project` scope;
+# private repos may also need Issues read. Try it once with a real token before relying on it.
+# Variables to set (Settings > Secrets and variables > Actions > Variables):
+#   KANBAN_PROJECT_ID   node id of the Project (starts with PVT_)
+# The Project needs a single-select field "Status" with the options New, Ready, Build, Validate,
+# Deliver, Operate, Done.
+name: kanban mover
+
+on:
+  issues:
+    types: [labeled, unlabeled, closed, reopened, opened]
+
+permissions: {}
+
+concurrency:
+  group: kanban-mover-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  move:
+    name: move card
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}          # PROJECT_TOKEN does the writing; the default token gets no scope at all
+    steps:
+      - uses: actions/checkout@<full-commit-sha> # pin to a full commit SHA (public repo: needs no token scope)
+        with:
+          repository: duroflex/botvaerk
+          ref: <botvaerk-commit-sha>              # pin to a full commit SHA
+          persist-credentials: false
+      - name: Set the Status column
+        env:
+          GH_TOKEN: ${{ secrets.PROJECT_TOKEN }}
+          PROJECT_ID: ${{ vars.KANBAN_PROJECT_ID }}
+          ISSUE_NODE_ID: ${{ github.event.issue.node_id }}
+          ISSUE_STATE: ${{ github.event.issue.state }}
+          # a list of label names, joined by the script below; never pasted into the shell text
+          ISSUE_LABELS: ${{ join(github.event.issue.labels.*.name, ',') }}
+        run: |
+          set -euo pipefail
+          column=$(PYTHONPATH=toolkit python3 -m botvaerk_kanban column --labels "$ISSUE_LABELS" --state "$ISSUE_STATE")
+
+          # 1. the Status field and the id of the wanted option
+          gh api graphql -f project="$PROJECT_ID" -f query='
+            query($project: ID!) { node(id: $project) { ... on ProjectV2 {
+              field(name: "Status") { ... on ProjectV2SingleSelectField { id options { id name } } } } } }' > field.json
+          field_id=$(jq -r '.data.node.field.id' field.json)
+          option_id=$(jq -r --arg c "$column" '.data.node.field.options[] | select(.name == $c) | .id' field.json)
+          if [ -z "$option_id" ] || [ "$field_id" = "null" ]; then
+            echo "::error::Status option '$column' not found in the Project"; exit 1
+          fi
+
+          # 2. the card of this issue (adding an issue that is already in the Project returns the same card)
+          item_id=$(gh api graphql -f project="$PROJECT_ID" -f content="$ISSUE_NODE_ID" -f query='
+            mutation($project: ID!, $content: ID!) {
+              addProjectV2ItemById(input: {projectId: $project, contentId: $content}) { item { id } } }' \
+            --jq '.data.addProjectV2ItemById.item.id')
+
+          # 3. set the column
+          gh api graphql -f project="$PROJECT_ID" -f item="$item_id" -f field="$field_id" -f option="$option_id" -f query='
+            mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) {
+              updateProjectV2ItemFieldValue(input: {projectId: $project, itemId: $item, fieldId: $field,
+                value: {singleSelectOptionId: $option}}) { projectV2Item { id } } }' > /dev/null
+          echo "Moved to $column"
