@@ -7,7 +7,7 @@ the PR head, so a PR cannot change the rules that judge it. The workflow first r
 
   1. batch/<issue>-* -> rc/*: the outcome issue's sub-issues are re-read through the REST API and ALL must be closed
      (same rule as cut_rc: zero sub-issues, an unreadable issue or any API error = not ready, fail closed).
-  2. claude/* -> batch/* (only with --require-qa): independent QA. A comment on the PR must start with `### QA report`
+  2. claude/* -> batch/* and claude/* -> next (base exactly `next`) (only with --require-qa): independent QA. A comment on the PR must start with `### QA report`
      and carry `QA by: <thread> | <model>` and exactly one `Verdict: PASS` line; the QA model must differ from the model
      on the `Built by: <thread> | <model>` line (PR body or a comment). Only the LATEST report counts; only comments whose author_association is OWNER, MEMBER or
      COLLABORATOR count, for reports and for `Built by:` comments alike (the PR body is the PR author's). The template
@@ -127,7 +127,7 @@ def evaluate(head, base, api, pr_body, comments, require_qa=True):
         else:
             ready, why = batch_ready(api, issue)
             gates.append(("sub-issues", [] if ready else [why]))
-    if require_qa and fnmatch.fnmatchcase(head, "claude/*") and fnmatch.fnmatchcase(base, "batch/*"):
+    if require_qa and fnmatch.fnmatchcase(head, "claude/*") and (fnmatch.fnmatchcase(base, "batch/*") or base == "next"):
         gates.append(("independent-qa", check_qa(pr_body, comments)))
     return gates
 
@@ -163,7 +163,7 @@ def main(argv=None, api=None):
     p.add_argument("--pr", type=int)
     p.add_argument("--repo", default="")
     p.add_argument("--require-qa", action=argparse.BooleanOptionalAction, default=True,
-                   help="independent QA report for claude/* -> batch/* (default on)")
+                   help="independent QA report for claude/* -> batch/* and claude/* -> next (default on)")
     p.add_argument("--export-trusted-root", metavar="DIR")
     p.add_argument("--config", default=".botvaerk/config.json", help="with --export-trusted-root")
     p.add_argument("--drop-key", action="append", default=[], help="with --export-trusted-root; repeatable")

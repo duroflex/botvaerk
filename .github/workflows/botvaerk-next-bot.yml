@@ -76,6 +76,21 @@ jobs:
         repo-checks.yml
         changelog-fragments.yml
         secret-scan.yml
+  # Bot pushes to next (GITHUB_TOKEN) start no push run, so botvaerk-release-pr.yml would never fire after a landing:
+  # after every wake or scheduled poll, dispatch it on the default branch. It refreshes the one release PR next -> main.
+  release-pr:
+    needs: [queue, watch]
+    if: ${{ !cancelled() && vars.NEXT_FLOW == 'on' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write   # dispatch botvaerk-release-pr.yml; nothing else
+    steps:
+      - name: Dispatch botvaerk-release-pr.yml
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh api -X POST "repos/$GH_REPO/actions/workflows/botvaerk-release-pr.yml/dispatches" -f ref=main
   # The owner squash-merged next -> main: merge main into next (one normal merge commit, never forced).
   sync:
     if: vars.NEXT_FLOW == 'on' && github.event_name == 'push'
