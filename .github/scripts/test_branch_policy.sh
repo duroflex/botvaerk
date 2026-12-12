@@ -46,5 +46,22 @@ t 1 "bot/fix-1-a" "Closes #1" PREFIX=bot/ TYPES=feat
 # The workflow carries an inline copy of branch_policy.sh; it must match exactly.
 inline=$(python3 -c 'import yaml,sys;w=yaml.safe_load(open("../workflows/branch-policy.yml"));print(w["jobs"]["branch-policy"]["steps"][-1]["run"],end="")')
 if [ "$inline" = "$(cat ./branch_policy.sh)" ]; then pass=$((pass+1)); else bad=$((bad+1)); echo "FAIL: workflow inline copy differs from branch_policy.sh"; fi
+# The dispatch path (#225): the job name is unchanged, the PR is read through the REST API (digits only) and feeds the same env.
+python3 - <<'PY' || bad=$((bad+1))
+import yaml,sys
+w=yaml.safe_load(open("../workflows/branch-policy.yml"))
+on=w.get("on",w.get(True))
+job=w["jobs"]["branch-policy"]
+steps=job["steps"]
+ok=(job["name"]=="branch policy" and "pull_request" in on and "workflow_call" in on
+    and on["workflow_dispatch"]["inputs"]["pr"]["type"]=="string"
+    and "pull-requests" not in job["permissions"]
+    and "gh api" in steps[0]["run"] and "pulls/$PR" in steps[0]["run"] and "[0-9]" in steps[0]["run"]
+    and steps[-1]["env"]["HEAD_REF"].startswith("${{ github.head_ref ||")
+    and "steps.pr.outputs.body" in steps[-1]["env"]["PR_BODY"]
+    and "steps.pr.outputs.same_repo" in steps[-1]["env"]["SAME_REPO"]
+    and "${{" not in steps[0]["run"])
+if not ok: print("FAIL: branch-policy.yml dispatch path is missing or changed"); sys.exit(1)
+PY
 echo "passed $pass, failed $bad"
 [ "$bad" = 0 ]
