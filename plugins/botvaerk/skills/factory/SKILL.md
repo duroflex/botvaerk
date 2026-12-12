@@ -22,6 +22,8 @@ Read `.botvaerk/profile.md` first; it overrides defaults here (owner, merger, ar
 - **Clean and small by default.** Every code-writing role follows [clean-code.md](references/clean-code.md): smallest change, delete what it makes obsolete, refactor what it touches, tests first.
 - **Deterministic steps are scripts.** Anything whose expected result is deterministic (a check, a format, a count, a lookup, a repeated command sequence) is a script, not agent reasoning, to save tokens and reduce variance. The agent runs the script and reads its result. Agree a new script with the owner first; once they have agreed, add it yourself.
 - **Every role's exit artifact is checked by a script.** Not left to prose. A role with a playbook but nothing checking its artifact is a miss (see Learn): add the script, and a CI check where it can run on a PR. Today these are engine checks (`python3 -m botvaerk_checks list`): `build.pr-evidence`, `build.pr-replaces`, `ready.test-plan` (test plan per criterion), `validate.qa-report` (independent QA report), `build.ci-green`; `gate:waived` set by the owner is the only escape. Per release, `scripts/test_report.py` (per release: tests per level, and per merged PR the plan, evidence and QA verdict; gaps listed).
+- **Say who is speaking.** Every message to the owner (chat, threads, gate comments, PR and issue comments) opens with the speaking role's tag; a message that spans roles (status, summaries) uses 🤝 Coordinator. Tags and the role each skill speaks as: [role-tags.md](references/role-tags.md). The profile may override tags.
+- **Roles pitch in.** When more than one role has something valuable to add to the owner's prompt, each adds a short input under its own tag, from its own perspective. A role with nothing valuable to add stays silent; no filler turns.
 - **Owner gates** (default, the profile can change them): New to Ready (the owner picks the solution), Ready to Build (the owner approves the spec), Build to Validate (the owner merges), Deliver (the owner authorises each prod release). Validate to Deliver and Deliver to Operate pass on PASS alone.
 
 ## Auto-continue (the owner is in the loop only for real decisions)
@@ -169,6 +171,8 @@ For an owner-given outcome the agent loops through the stages alone and asks the
 - **Auto-merge:** the merger stays human. Revisit when checks are enforced and trusted.
 - **Sprints and estimates:** Kanban pull with WIP limits gives flow without ceremony.
 - **Committing hand-over documents:** they go stale in the repo; the issue is the record. Only ADRs are files.
+
+- **An engine check that the tag is present on gate comments:** gate comments are written via agents and the tag is an advisory voice convention enforced by `self-check`. Revisit if tags are missed.
 
 ## Sources
 - Anthropic, [The AI-native SDLC playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook): each stage commits an artifact the next reads; human gates; tiered prod autonomy; rehearsed rollback.

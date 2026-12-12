@@ -1,0 +1,76 @@
+"""Shared config and check-reading code of the `next` flow. Standard library only; reuses the rules of botvaerk_merge_bot."""
+import os
+import re
+import time
+
+import botvaerk_merge_bot as bot
+
+from . import plan
+
+WORKFLOW_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.ya?ml")   # fullmatch: a bare file name, never a path
+BRANCH_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9._-]+)*")
+
+
+def load_cfg(env=None):
+    """Config from INPUT_* variables (the reusable workflow's inputs). ValueError names the first bad input."""
+    env = os.environ if env is None else env
+    cfg = {
+        "base": env.get("INPUT_BASE", "").strip(),
+        "pr_checks": bot.split_list(env.get("INPUT_PR_CHECKS")),
+        "tested_checks": bot.split_list(env.get("INPUT_TESTED_CHECKS")),
+        "check_workflows": bot.split_list(env.get("INPUT_CHECK_WORKFLOWS")),
+        "protected_paths": bot.split_list(env.get("INPUT_PROTECTED_PATHS")),
+        "flake_file": env.get("INPUT_FLAKE_FILE", "").strip(),
+        "revert_label": env.get("INPUT_REVERT_LABEL", "next:reverted").strip(),
+        "test_prefix": "next-test/",
+        "sleep": time.sleep, "clock": time.monotonic,
+    }
+    for key, default in (("group_size", 1), ("timeout_minutes", 45), ("poll_seconds", 30)):
+        raw = env.get("INPUT_" + key.upper(), "").strip()
+        try:
+            cfg[key] = int(raw) if raw else default
+        except ValueError:
+            raise ValueError(f"{key} must be a whole number, got {raw!r}") from None
+        if cfg[key] < 1:
+            raise ValueError(f"{key} must be at least 1")
+    if not BRANCH_RE.fullmatch(cfg["base"]) or cfg["base"] in bot.HARD_BLOCKED:
+        raise ValueError("base must be an integration branch name (never main or release)")
+    for wf in cfg["check_workflows"]:
+        if not WORKFLOW_RE.fullmatch(wf):
+            raise ValueError(f"check_workflows: {wf!r} is not a workflow file name like checks.yml")
+    return cfg
+
+
+def commit_state(api, sha, branch, required):
+    """State of the required job names on one commit, read from the workflow_dispatch runs the bot itself dispatched on `branch`
+    (a dispatch by a person or a local script is ignored, see botvaerk_merge_bot.in_scope).
+
+    Returns {"state": green|wait|red, "failed": [job names], "attempt": highest run attempt, "failed_runs": [run ids],
+    "reasons": [...]}. A failure only counts once nothing is still running."""
+    runs = [r for r in api.paged(f"/repos/{api.repo}/actions/runs?head_sha={sha}", "workflow_runs")
+            if r.get("event") == "workflow_dispatch"]   # never a pull_request run (e.g. of a next -> main PR)
+    in_scope = [r for r in runs if bot.in_scope(r, api.repo, None, branch, True)]
+    latest = bot.latest_runs(runs, api.repo, None, branch, True)
+    replaced = [r for r in latest if bot.superseded(r, in_scope)]
+    latest = [r for r in latest if r not in replaced]
+    jobs = []
+    for r in latest:
+        jobs += api.paged(f"/repos/{api.repo}/actions/runs/{r['id']}/jobs", "jobs")
+    done = bool(latest) and not replaced and all(r.get("status") == "completed" for r in latest)
+    failures, waits = bot.check_status(jobs, required, done)
+    failed = sorted({j["name"] for j in jobs if j.get("name") in required and j.get("status") == "completed"
+                     and j.get("conclusion") != "success"})
+    state = plan.WAIT if waits or replaced else plan.RED if failures else plan.GREEN
+    return {"state": state, "failed": failed, "reasons": failures or waits,
+            "attempt": max((r.get("run_attempt") or 1 for r in latest), default=1),
+            "failed_runs": [r["id"] for r in latest if r.get("conclusion") not in (None, "success")]}
+
+
+def dispatch(api, cfg, ref):
+    """Start the check workflows on `ref` (a push or merge made with the Actions token starts no run by itself)."""
+    for wf in cfg["check_workflows"]:
+        api.request("POST", f"/repos/{api.repo}/actions/workflows/{wf}/dispatches", {"ref": ref})
+
+
+def head_sha(api, branch):
+    return api.get(f"/repos/{api.repo}/git/ref/heads/{branch}")["object"]["sha"]

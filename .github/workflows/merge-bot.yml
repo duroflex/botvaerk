@@ -1,6 +1,7 @@
-# Reusable merge bot. Callers trigger it on workflow_run (completed) only (the label arrives through merge-request.yml, whose completion is a workflow_run) and pin this file's ref. Never on pull_request: that would run the PR's own copy of the caller.
+# Reusable merge bot. Callers trigger it on workflow_run (completed) (the label arrives through merge-request.yml, whose completion is a workflow_run) and pin this file's ref. Optional sweep: schedule / workflow_dispatch (see below). Never on pull_request: that would run the PR's own copy of the caller.
 # Decision logic: toolkit/botvaerk_merge_bot.py (merge of a PR labelled merge:ready when all checks hold; squash by default, per-rule via merge_methods).
-# No cron: event-driven only.
+# Wake events of the caller: workflow_run (the label arrives via a workflow whose completion is that run), and optionally schedule / workflow_dispatch (sweep of
+# every open PR labelled merge:ready, or the PR in the dispatch input `pr`). The reusable workflow itself has no trigger of its own.
 # Callers must grant the job `contents: write`, `pull-requests: write`, `issues: write` and `actions: write` (their top-level is
 # `permissions: {}`, and a called workflow cannot hold more than its caller grants). `issues: write` is what closes the issues
 # named by `Closes #N` after a merge into a batch branch; without it that step gets a 403 and only logs a warning.
@@ -33,7 +34,7 @@ on:
         required: false
         default: ""
       accept_dispatch_runs:
-        description: 'Opt-in. Also count workflow_dispatch runs of this repo on the PR head branch and head SHA, but only runs dispatched with the GITHUB_TOKEN of a workflow in this repository (actor github-actions[bot]); a human dispatch, a human re-run of a dispatch run (triggering_actor changes) and a local `gh`/script run with a personal login are ignored, so the bot waits. Re-dispatch from a workflow instead of re-running by hand. Residual risk: any workflow in this repo with actions: write can dispatch, so required checks must not take caller-chosen inputs that change what is judged, and never for a workflow that has a pull_request run on this head SHA (that workflow is judged on its pull_request runs only, so a dispatch run cannot hide a failing one). For PRs the bot opened itself with GITHUB_TOKEN, which start no pull_request runs, so the bot dispatches the required workflows on the head branch. Note: a dispatch run tests the branch head, not the merge result with the base branch. Default false keeps only pull_request and pull_request_target runs.'
+        description: 'Opt-in. Also count workflow_dispatch runs of this repo on the PR head branch and head SHA, but only runs dispatched with the GITHUB_TOKEN of a workflow in this repository (actor github-actions[bot]); a human dispatch and a local `gh`/script run with a personal login (actor is a human) are ignored, so the bot waits. A human re-run (run_attempt > 1) of a run the bot dispatched counts: `actor` stays the original starter and the re-run uses the same sha. Residual risk: any workflow in this repo with actions: write can dispatch, so required checks must not take caller-chosen inputs that change what is judged, and never for a workflow that has a pull_request run on this head SHA (that workflow is judged on its pull_request runs only, so a dispatch run cannot hide a failing one). For PRs the bot opened itself with GITHUB_TOKEN, which start no pull_request runs, so the bot dispatches the required workflows on the head branch. Note: a dispatch run tests the branch head, not the merge result with the base branch. Default false keeps only pull_request and pull_request_target runs.'
         type: boolean
         required: false
         default: false
@@ -54,8 +55,9 @@ jobs:
   merge:
     name: merge bot
     # One bot run at a time per repository: a workflow_run event can cover several PRs and merges move the base branch.
-    # Per repo (not per PR) because no PR number is reliably available inside workflow_call. A queued run may be
-    # replaced by a newer queued one; re-adding the label retries.
+    # Per repo (not per PR) because no PR number is reliably available inside workflow_call. GitHub keeps one running
+    # and ONE pending run, a newer queued run replaces the pending one. Nothing is lost by that because EVERY run
+    # (workflow_run, labeled, schedule, dispatch) evaluates all open merge:ready PRs, not only the event's own.
     concurrency:
       group: merge-bot-${{ github.repository }}
       cancel-in-progress: false

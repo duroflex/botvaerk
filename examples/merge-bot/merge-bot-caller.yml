@@ -16,12 +16,24 @@ on:
   workflow_run:
     workflows: ["repo checks", "changelog fragments", "merge request"]   # the PR-check workflows plus the label wake-up
     types: [completed]
+  # Optional sweep for PRs opened by bot workflows (cut rc, sync batches): the runs they dispatch with GITHUB_TOKEN
+  # fire no workflow_run event, so nothing else wakes the bot for those PRs. It checks every open PR labelled
+  # merge:ready (or the one in input `pr`); a PR still waiting is left silently alone. Remove it if you have no such PRs.
+  # Best-effort backstop only: GitHub drops scheduled runs under load. A dispatch only counts from the default branch.
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Optional PR number; empty = every open PR labelled merge:ready"
+        type: string
+        default: ""
 
 permissions: {}
 
 jobs:
   merge:
-    if: github.event_name == 'workflow_run'
+    if: github.event_name == 'workflow_run' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     permissions:
       contents: write
       pull-requests: write
@@ -44,9 +56,9 @@ jobs:
       # Optional, default false: also count workflow_dispatch runs on the PR head branch and head SHA. For PRs the bot
       # opened itself (GITHUB_TOKEN starts no pull_request runs), so the required workflows are dispatched on the head
       # branch. Only runs dispatched with the GITHUB_TOKEN of a workflow in this repository (actor
-      # github-actions[bot]) count; a human dispatch, a human re-run of a dispatch run (triggering_actor changes) and a
-      # local gh/script run with a personal login are ignored, so the bot waits. Re-dispatch from a workflow instead of
-      # re-running by hand. Residual risk: any workflow in this repo with actions: write can dispatch, so required
+      # github-actions[bot]) count; a human dispatch and a local gh/script run with a personal login (actor is a human)
+      # are ignored, so the bot waits. A human re-run (run_attempt > 1) of a run the bot dispatched counts, because
+      # actor stays the original starter. Residual risk: any workflow in this repo with actions: write can dispatch, so required
       # checks must not take caller-chosen inputs that change what is judged. A workflow that has a pull_request run on the head SHA is judged on
       # those runs only. Dispatch runs test the branch head, not the merge result. Forks, other branches, push and workflow_run runs never count.
       # accept_dispatch_runs: true
