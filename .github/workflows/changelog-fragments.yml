@@ -82,3 +82,15 @@ jobs:
           CHANGED_FILES=$(git diff --name-only "$BASE_SHA...HEAD")
           export CHANGED_FILES
           python3 trusted-base/scripts/check_fragments.py
+
+  # Wakes the merge bot after a dispatch with `pr` (a GITHUB_TOKEN dispatch fires no workflow_run event). Not a required
+  # check, and it never fails: see wake-merge-bot.yml.
+  wake:
+    needs: [fragments]
+    if: always() && github.event_name == 'workflow_dispatch' && inputs.pr != ''
+    permissions:
+      actions: write
+    uses: ./.github/workflows/wake-merge-bot.yml
+    with:
+      pr: ${{ inputs.pr }}
+      bot_workflow: botvaerk-merge-bot.yml
