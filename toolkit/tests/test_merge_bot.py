@@ -1269,6 +1269,38 @@ class EveryRunSweeps(unittest.TestCase):
         self.assertEqual(go(7), 1)   # the event's own PR
 
 
+class SweptInOtherBase(unittest.TestCase):
+    """#196: a PR only swept in (not named by the event) whose base is outside target_branches belongs to another bot."""
+
+    def go(self, event, base="next"):
+        api = MultiApi({7: green(7), 8: green(8)})
+        api.prs[8]["base"] = {"ref": base, "repo": {"full_name": REPO}}
+        return api, bot.run(api, event, CFG, False)
+
+    def test_swept_in_pr_on_next_is_skipped_label_kept_no_comment(self):
+        api, res = self.go({"workflow_run": {"head_sha": "sha7"}})
+        self.assertEqual({r["pr"]: r["decision"] for r in res}, {7: "merge", 8: "skip"})
+        self.assertFalse([w for w in api.writes if "/issues/8/" in w[1] or "/pulls/8/" in w[1]])
+        self.assertNotIn(f"/repos/{REPO}/pulls/8/files", " ".join(api.gets))   # nothing else was read for it
+
+    def test_swept_in_pr_on_main_is_skipped_too(self):
+        api, res = self.go({"schedule": "x"}, base="main")
+        self.assertEqual({r["pr"]: r["decision"] for r in res}, {7: "merge", 8: "skip"})
+        self.assertFalse([w for w in api.writes if "/issues/8/" in w[1]])
+
+    def test_event_pr_on_a_non_target_base_is_still_refused(self):
+        api = MultiApi({7: green(7)})
+        api.prs[7]["base"] = {"ref": "next", "repo": {"full_name": REPO}}
+        res = bot.run(api, {"workflow_run": {"head_sha": "sha7"}}, CFG, False)
+        self.assertEqual(res[0]["decision"], "refuse")
+        self.assertIn("target_branches", res[0]["reasons"][0])
+        self.assertEqual([w[0] for w in api.writes if "/issues/7/" in w[1]], ["DELETE", "POST"])
+
+    def test_swept_in_pr_on_a_target_base_is_still_judged(self):
+        api, res = self.go({"workflow_run": {"head_sha": "sha7"}}, base="batch/y")
+        self.assertEqual({r["pr"]: r["decision"] for r in res}, {7: "merge", 8: "merge"})
+
+
 class ApiBudget(unittest.TestCase):
     """GITHUB_TOKEN allows 1000 REST requests/hour/repo and every bot run sweeps: a swept-in PR that only waits must be
     cheap, one that failed must still be refused, and the event's own PR is always judged in full."""
