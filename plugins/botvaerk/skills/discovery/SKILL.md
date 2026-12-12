@@ -6,6 +6,7 @@ description: "Discovery playbook for the New stage. Use when an idea, pain point
 # Discovery playbook
 
 Read `.botvaerk/profile.md` first; it overrides defaults here.
+Messages to the owner open with the tag 🧭 Product (see `factory/references/role-tags.md`).
 
 Stage: **New**. Hats: Researcher (what the repo and the evidence say), Skeptic (should this be built at all), Product owner (value, with the owner).
 In: an issue labelled `stage:new`. Out: a **Problem & Premise Brief** comment (template in the `factory` skill, `references/artifacts.md`) that the owner approves.

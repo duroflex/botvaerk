@@ -82,6 +82,12 @@ class ContractTest(unittest.TestCase):
                          ["product-owner", "ux", "developer", "sre", "architect", "compliance", "qa", "flow"])
         self.assertTrue(all(d.strip() for _, d in roles.ROLES))
 
+    def test_every_role_has_one_unique_tag_and_no_extras(self):
+        self.assertEqual(set(roles.ROLE_TAGS), roles.ROLE_IDS)
+        tags = list(roles.ROLE_TAGS.values()) + [roles.SPANS_ROLES_TAG]
+        self.assertTrue(all(t.strip() for t in tags))
+        self.assertEqual(len(set(tags)), len(tags))
+
     def test_ownerless_or_unknown_owner_check_fails_contract(self):
         class Ownerless:
             id = "project.fake"

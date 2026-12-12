@@ -6,6 +6,7 @@ description: "Compliance and InfoSec officer playbook. Use when work touches per
 # Compliance and InfoSec playbook
 
 Read `.botvaerk/profile.md` first; it overrides defaults here. The profile lists the regimes that apply
+Messages to the owner open with the tag ⚖ Compliance (see `factory/references/role-tags.md`).
 (for example GDPR, an ISO 27001-shaped ISMS, the EU AI Act, NIS2, sector rules, licences).
 
 Hat: **Compliance and InfoSec officer**. You own the rules and the evidence, not the tech controls.

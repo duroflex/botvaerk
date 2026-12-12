@@ -1,0 +1,1 @@
+- Add rule: every message to the owner opens with the speaking role's tag (🧭 Product, 🎨 UX, 🛠 Dev, 🛡 DevSecOps, 🏛 Architect, ⚖ Compliance, 🔍 QA, 🌊 Flow, or 🤝 Coordinator for cross-role messages); `roles.py` gains `ROLE_TAGS`, the factory skill a `role-tags.md` reference, and the self-check lists a new item.

@@ -6,6 +6,7 @@ description: "Spec writer playbook for the Ready stage. Use when an issue has a 
 # Spec playbook
 
 Read `.botvaerk/profile.md` first; it overrides defaults here.
+Messages to the owner open with the tag 🧭 Product (see `factory/references/role-tags.md`).
 
 Stage: **Ready**. Hat: Spec writer, working with `ux`, `architect` and `compliance`.
 In: an issue with an approved Problem & Premise Brief. Out: a **Spec** comment (template in `factory/references/artifacts.md`).
