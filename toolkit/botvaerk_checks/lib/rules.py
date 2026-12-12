@@ -7,6 +7,7 @@ that look at files and runs. Schema: toolkit/schema/rules.v1.json.
 """
 import datetime
 import re
+import shlex
 
 from .. import roles, strict_json
 
@@ -138,12 +139,13 @@ def decision_kind(rule):
 
 
 def flags(rule, check_exists, check_wired, workflow_problem, today, default_max_age=DEFAULT_MAX_AGE_DAYS,
-          verify_run=None, adr_exists=None):
+          verify_run=None, adr_exists=None, verify_posted=None):
     """Return [(flag, sentence)] for one rule; empty means alive. Each sentence says how to fix.
 
     check_exists(id) -> bool; check_wired(id) -> list of workflow paths that invoke it; workflow_problem(path) -> None or
     why the path is no workflow; verify_run(rule, workflow_paths) -> list of problems, or None when offline;
-    adr_exists(path) -> bool (None = not checked)."""
+    adr_exists(path) -> bool (None = not checked); verify_posted(rule) -> list of problems with where the run link was posted
+    (None = offline: only the link syntax is checked)."""
     rid, out, wired = rule["id"], [], []
     kind, value = decision_kind(rule)
     if kind == "missing":
@@ -191,9 +193,16 @@ def flags(rule, check_exists, check_wired, workflow_problem, today, default_max_
     decided_on = parse_date(rule.get("decided_on"))
     if decided_on and run_date and run_date < decided_on:
         out.append((RUN_BEFORE_DECISION, f"rule '{rid}' last ran on {run_date}, before it was decided on {decided_on}; run the enforcement after the decision"))
-    if kind in ("url", "adr") and not URL.match(_text(rule.get("run_posted_at"))):
-        out.append((RUN_NOT_POSTED, f"rule '{rid}' is decided at {value} but its run link is not posted there; "
-                                    "post the evidence_run link in that issue, ADR or PR and set run_posted_at to that link"))
+    if kind in ("url", "adr"):
+        posted = _text(rule.get("run_posted_at"))
+        if not URL.match(posted):
+            out.append((RUN_NOT_POSTED, f"rule '{rid}' is decided at {value} but its run link is not posted there; "
+                                        "post the evidence_run link in that issue, ADR or PR and set run_posted_at to that link"))
+        else:
+            problems = verify_posted(rule) if verify_posted is not None else (
+                [] if posted_ref(posted) else ["is not a link to an issue, PR or ADR on GitHub"])
+            for p in problems:
+                out.append((RUN_NOT_POSTED, f"rule '{rid}' run_posted_at {p}"))
     posted_on = parse_date(rule.get("run_posted_on"))
     if decided_on and posted_on and posted_on < decided_on:
         out.append((RUN_BEFORE_DECISION, f"rule '{rid}' run link was posted on {posted_on}, before the decision on {decided_on}; post it after"))
@@ -214,26 +223,195 @@ def blocking(flagged):
     return any(f not in WARN_FLAGS for items in flagged.values() for _, f, _ in items)
 
 
+POSTED_THREAD = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(?:issues|pull)/([0-9]+)(?:#issuecomment-[0-9]+)?/?$")
+POSTED_ADR = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/blob/[^/\s]+/((?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\.md)(?:#\S*)?$")
+
+
+def posted_ref(url):
+    """('thread', 'owner/repo', number) for an issue or PR link (a comment anchor is allowed), ('adr', 'owner/repo', path) for a
+    markdown file link, else None."""
+    url = url.strip() if isinstance(url, str) else ""
+    m = POSTED_THREAD.match(url)
+    if m:
+        return "thread", m.group(1), int(m.group(2))
+    m = POSTED_ADR.match(url)
+    return ("adr", m.group(1), m.group(2)) if m else None
+
+
+def run_base_url(url):
+    m = RUN_URL.match(url.strip())
+    return f"https://github.com/{m.group(1)}/{m.group(2)}/actions/runs/{m.group(3)}" if m else None
+
+
+def mentions_run(text, url):
+    base = run_base_url(url)
+    return bool(base and re.search(re.escape(base) + r"(?![0-9])", text or "", re.I))
+
+
+def mentions_ref(text, ref):
+    """True when `text` links to the thread or file `ref` (a posted_ref tuple); #N counts for a thread of the same repo."""
+    kind, repo, what = ref
+    if kind == "thread":
+        pat = rf"github\.com/{re.escape(repo)}/(?:issues|pull)/{what}(?![0-9])|(?<![\w/&]){'#'}{what}(?![0-9])"
+    else:
+        pat = rf"github\.com/{re.escape(repo)}/blob/[^/\s]+/{re.escape(what)}(?![\w.-])|(?<![\w./-]){re.escape(what)}(?![\w.-])"
+    return bool(re.search(pat, text or "", re.I))
+
+
+# ---- reading workflow files: a small YAML subset (comments dropped, nested maps and lists, block scalars)
+
+def _strip_comment(line):
+    quote = None
+    for i, ch in enumerate(line):
+        if quote:
+            quote = None if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "#" and (i == 0 or line[i - 1].isspace()):
+            return line[:i].rstrip()
+    return line.rstrip()
+
+
+_KEY = re.compile(r"""^("[^"]*"|'[^']*'|[^\s:'"\-#{\[][^:]*?|-[^\s:][^:]*?)\s*:(?:\s+(.*))?$""")
+
+
+def load_workflow(text):
+    """Parse workflow text into nested dicts, lists and strings. Anything it cannot read is skipped, never guessed."""
+    raw = [_strip_comment(l.expandtabs()) for l in re.sub(r"\\[ \t]*\n[ \t]*", " ", text).splitlines()]
+    pos = 0
+
+    def indent(l):
+        return len(l) - len(l.lstrip())
+
+    def more():
+        nonlocal pos
+        while pos < len(raw) and not raw[pos].strip():
+            pos += 1
+        return pos < len(raw)
+
+    def block(min_indent):
+        if not more() or indent(raw[pos]) < min_indent:
+            return None
+        ind = indent(raw[pos])
+        return seq(ind) if raw[pos].lstrip().startswith("- ") or raw[pos].strip() == "-" else mapping(ind)
+
+    def seq(ind):
+        nonlocal pos
+        out = []
+        while more() and indent(raw[pos]) == ind and (raw[pos].lstrip().startswith("- ") or raw[pos].strip() == "-"):
+            rest = raw[pos].lstrip()[1:]
+            if not rest.strip():
+                pos += 1
+                out.append(block(ind + 1))
+            elif _KEY.match(rest.strip()):
+                raw[pos] = " " * (ind + 1) + rest
+                out.append(block(ind + 1))
+            else:
+                out.append(rest.strip())
+                pos += 1
+        return out
+
+    def mapping(ind):
+        nonlocal pos
+        out = {}
+        while more() and indent(raw[pos]) == ind and not raw[pos].lstrip().startswith("- "):
+            m = _KEY.match(raw[pos].strip())
+            pos += 1
+            if not m:
+                continue
+            key, val = m.group(1).strip("'\""), (m.group(2) or "").strip()
+            if val[:1] in ("|", ">"):
+                body = []
+                while pos < len(raw) and (not raw[pos].strip() or indent(raw[pos]) > ind):
+                    body.append(raw[pos].strip())
+                    pos += 1
+                out[key] = "\n".join(body)
+            elif val == "":
+                if more() and indent(raw[pos]) == ind and raw[pos].lstrip().startswith("- "):
+                    out[key] = seq(ind)
+                else:
+                    out[key] = block(ind + 1)
+            else:
+                out[key] = val[1:-1] if len(val) > 1 and val[0] == val[-1] and val[0] in "'\"" else val
+        return out
+
+    result = block(0)
+    return result if result is not None else {}
+
+
+def _id_tokens(value):
+    return [t for t in re.split(r"[\s,\[\]{}\"']+", value) if t] if isinstance(value, str) else []
+
+
+def _command_tokens(line):
+    try:
+        return shlex.split(line)
+    except ValueError:
+        return line.split()
+
+
+def _option(tokens, name):
+    """Value of `--name v` or `--name=v` in tokens, or None."""
+    for i, t in enumerate(tokens):
+        if t == name and i + 1 < len(tokens):
+            return tokens[i + 1]
+        if t.startswith(name + "="):
+            return t[len(name) + 1:]
+    return None
+
+
+def _command_wires(line, check_id, check):
+    tokens = _command_tokens(line)
+    if not any(t == "botvaerk_checks" or t.endswith("/botvaerk_checks") for t in tokens):
+        return False
+    only, checks = _option(tokens, "--only"), _option(tokens, "--checks")
+    if check_id in _id_tokens(only) or check_id in _id_tokens(checks):
+        return True
+    if only is not None or checks is not None or "run" not in tokens:
+        return False  # names other checks, or is not a run
+    events, stage = getattr(check, "events", ()), getattr(check, "stage", None)
+    event, st = _option(tokens, "--event"), _option(tokens, "--stage")
+    return bool(event and event in events and (not st or st == stage))
+
+
+def _falsy(value):
+    return isinstance(value, str) and re.sub(r"[\s${}]", "", value).lower() in ("false", "0")
+
+
+def _node_wires(node, check_id, check):
+    if isinstance(node, list):
+        return any(_node_wires(n, check_id, check) for n in node)
+    if not isinstance(node, dict) or _falsy(node.get("if")):
+        return False
+    run, uses, with_ = node.get("run"), node.get("uses"), node.get("with")
+    if isinstance(run, str) and any(_command_wires(l, check_id, check) for l in run.splitlines()):
+        return True
+    if isinstance(uses, str) and re.search(r"/toolkit-[\w-]+\.ya?ml(@|$)", uses):
+        params = with_ if isinstance(with_, dict) else {}
+        named = [t for k in ("only", "checks") for t in _id_tokens(params.get(k))]
+        if check_id in named:
+            return True
+        if not named and check is not None:
+            event = str(params.get("event") or "pr").strip("\"'")
+            if event in getattr(check, "events", ()):
+                return True
+    return any(_node_wires(v, check_id, check) for k, v in node.items() if k not in ("env", "name", "with") and isinstance(v, (dict, list)))
+
+
 def wired_workflows(check_id, check, workflows):
-    """Workflow paths that run the check. workflows: {path: text}. A path counts when its text (comments dropped) holds the
-    check id, or invokes `botvaerk_checks run` for an event the check handles (with no --only, or --only this id)."""
+    """Workflow paths that run the check. workflows: {path: text}. The text is parsed (comments dropped); a path counts when an
+    enabled (`if` not false) step's `run:` line holds `botvaerk_checks ... --only <id>` / `--checks <ids>` as a whole token, or
+    runs `botvaerk_checks run` for an event the check handles with no --only/--checks, or `uses:` the reusable toolkit
+    workflow (`with: only/checks` naming the id, or no such param and an event the check handles). Names, env values and
+    echo text never count."""
     out = []
     for path, text in sorted(workflows.items()):
-        lines = re.sub(r"\\\n\s*", " ", text).splitlines()
-        code = [l for l in lines if not l.lstrip().startswith("#")]
-        if any(check_id in l for l in code):
-            out.append(path)
+        try:
+            tree = load_workflow(text)
+        except (RecursionError, IndexError, ValueError):
             continue
-        events, stage = getattr(check, "events", ()), getattr(check, "stage", None)
-        for l in code:
-            if not re.search(r"botvaerk_checks\s+(--\S+\s+\S+\s+)*run\b", l):
-                continue
-            ev, st, only = (re.search(rf"--{k}[ =](\S+)", l) for k in ("event", "stage", "only"))
-            if only:
-                continue  # --only a different id (the same id was matched above)
-            if ev and ev.group(1).strip("\"'") in events and (not st or st.group(1).strip("\"'") == stage):
-                out.append(path)
-                break
+        if _node_wires(tree, check_id, check):
+            out.append(path)
     return out
 
 

@@ -5,13 +5,22 @@ PR head: a PR that deletes, empties or edits the file is still judged by the old
 change). No rules file: FAIL when the project's trusted config (params for this check) or manifest says rules are in use,
 else SKIP with that said. A rule is flagged when it has no real decision, no enforcement, names a check or workflow that
 does not exist or is not wired, has no real Actions run link, ran in the future or longer ago than max_age_days, or its run
-link was not posted at its decision. When the context can ask GitHub, the run is verified (success, the enforcing workflow,
-the date of last_run); offline, only the link syntax is checked and the output says so. Params: default_max_age_days (1..365,
-default 30), required (true: a missing rules file fails). Findings are listed per role.
+link was not posted at its decision.
+
+What is verified, exactly. With a GitHub context (token): evidence_run belongs to THIS repository, exists, concluded success,
+is a run of the enforcing workflow and ran on the last_run date; run_posted_at is an issue, PR or ADR link of this repository
+whose body, a comment or text contains the evidence_run link, and it is the decision thread itself or a thread the decision
+links to. NOT verified: that the run really exercised the rule (only that the enforcing workflow ran and passed), who wrote
+the comment, or that the checks in the run were not weakened. Offline (fixture, local, no token) none of that is looked up,
+only the link syntax: the output says UNVERIFIED and the status is WARN, never PASS, unless trusted params set
+allow_unverified: true. Without a trusted root and with a rules file in the head the check FAILs (head rules would judge
+themselves). Params: default_max_age_days (1..365, default 30), required (true: a missing rules file fails), allow_unverified.
+Findings are listed per role.
 """
 
 from .. import roles, runner
 from ..api import Result, Status
+from ..context.github import GhError
 from ..lib import rules as rl
 
 WORKFLOW_DIR = ".github/workflows/"
@@ -54,6 +63,9 @@ class RulesAlive:
     def run(self, ctx):
         params = ctx.config.params(self.id)
         text = _trusted_read(ctx, rl.PATH)
+        if text is None and not getattr(ctx, "has_trusted_root", False) and ctx.read(rl.PATH) is not None:
+            return Result(self.id, Status.FAIL, (f"{rl.PATH} exists in the PR head but there is no trusted root (base checkout), so the rules "
+                                                "cannot be read from the base and would judge themselves. Pass --trusted-root with the base checkout.",), rl.PATH)
         if text is None:
             if rules_in_use(ctx, params):
                 return Result(self.id, Status.FAIL, (f"{rl.PATH} is missing at the base commit, but this project declares rules in use "
@@ -70,30 +82,52 @@ class RulesAlive:
         today = self._today or rl.utc_today()
         objects = self._check_objects(ctx)
         workflows = {p: ctx.trusted_read(p) or "" for p in ctx.trusted_list(WORKFLOW_DIR) if p.endswith((".yml", ".yaml"))}
-        verifier = _verifier(ctx)
+        notes = []
+        verifier, posted = _verifier(ctx, notes), _posted_verifier(ctx, notes)
         flagged = rl.by_role(
             rules, check_exists=lambda c: c in objects,
             check_wired=lambda c: rl.wired_workflows(c, objects.get(c), workflows),
             workflow_problem=lambda p: rl.workflow_problem(p, lambda q: ctx.trusted_read(q)),
-            today=today, default_max_age=default_age, verify_run=verifier,
+            today=today, default_max_age=default_age, verify_run=verifier, verify_posted=posted,
             adr_exists=lambda p: ctx.trusted_read(p) is not None or ctx.read(p) is not None)
-        mode = "run links verified via the GitHub API" if verifier else "OFFLINE: run links checked by syntax only, not verified against GitHub"
+        unverified = verifier is None or bool(notes)
+        if verifier is None:
+            mode = "UNVERIFIED (OFFLINE): run links and posting places checked by syntax only, not looked up on GitHub"
+        elif notes:
+            mode = "UNVERIFIED: " + "; ".join(sorted(set(notes)))
+        else:
+            mode = "run links and where they were posted verified via the GitHub API"
         evidence = f"{len(rules)} rules, read from the base commit; {mode}"
-        if not flagged:
-            return Result(self.id, Status.PASS, evidence=evidence)
         findings = tuple(f"[{role}] {sentence}" for role in sorted(flagged) for _, _, sentence in flagged[role])
-        status = Status.FAIL if rl.blocking(flagged) else Status.WARN
-        return Result(self.id, status, findings, evidence + "; " + "; ".join(roles.liveness(flagged)))
+        evidence += ("; " + "; ".join(roles.liveness(flagged))) if flagged else ""
+        if flagged:
+            return Result(self.id, Status.FAIL if rl.blocking(flagged) else Status.WARN, findings, evidence)
+        if unverified and params.get("allow_unverified") is not True:
+            return Result(self.id, Status.WARN, (f"UNVERIFIED: {mode.split(': ', 1)[1]}; the rules look alive on paper only. Run with a GitHub token "
+                                                  "(--context github) or set params allow_unverified: true in the trusted config",), evidence)
+        return Result(self.id, Status.PASS, evidence=evidence)
 
 
-def _verifier(ctx):
+def _same_repo(a, b):
+    return bool(a) and bool(b) and a.lower() == b.lower()
+
+
+def _verifier(ctx, notes):
     """verify_run(rule, workflow_paths) -> [problem] using the context's run_info, or None when it cannot ask GitHub."""
     if not getattr(ctx, "can_verify_runs", False):
         return None
 
     def verify(rule, workflow_paths):
         m = rl.RUN_URL.match(rule["evidence_run"].strip())
-        info = ctx.run_info(*m.groups())
+        owner, repo, run_id = m.groups()
+        here = getattr(ctx, "repo", None)
+        if not _same_repo(f"{owner}/{repo}", here):
+            return [f"is a run of {owner}/{repo}, not of this repository ({here or 'unknown'}); link a run of this repository"]
+        try:
+            info = ctx.run_info(owner, repo, run_id)
+        except GhError as e:
+            notes.append("the run lookup was refused or failed (the workflow token needs actions: read)")
+            return []
         if not info:
             return ["does not exist on GitHub; link a real run"]
         out = []
@@ -107,6 +141,56 @@ def _verifier(ctx):
         if last not in days:
             out.append(f"ran on {', '.join(sorted(str(d) for d in days)) or 'an unknown date'} (UTC), not on last_run {last}; set last_run to the run date")
         return out
+    return verify
+
+
+def _posted_verifier(ctx, notes):
+    """verify_posted(rule) -> [problem]: run_posted_at is an issue, PR or ADR of this repository that holds the evidence_run link,
+    and is the decision itself or is linked from the decision. None when the context cannot ask GitHub."""
+    if not getattr(ctx, "can_verify_runs", False):
+        return None
+    here = getattr(ctx, "repo", None)
+
+    def text_of(ref):
+        kind, repo, what = ref
+        if kind == "adr":
+            return ctx.trusted_read(what) if ctx.trusted_read(what) is not None else ctx.read(what)
+        try:
+            texts = ctx.thread_texts(repo, what)
+        except GhError:
+            notes.append("the issue and PR lookup failed (the workflow token needs issues: read)")
+            return ""
+        return None if texts is None else "\n".join(texts)
+
+    def verify(rule):
+        run, posted = str(rule.get("evidence_run") or "").strip(), rule["run_posted_at"].strip()
+        if not rl.run_base_url(run):
+            return []  # no real run link: reported as no-run, there is nothing to look for
+        ref = rl.posted_ref(posted)
+        if not ref:
+            return ["is not a link to an issue, PR or ADR file on GitHub"]
+        if not _same_repo(ref[1], here):
+            return [f"points at {ref[1]}, not this repository ({here or 'unknown'}); post the run link in this repository"]
+        text = text_of(ref)
+        if text is None:
+            return [f"{posted} does not exist"]
+        if text and not rl.mentions_run(text, run):
+            return [f"{posted} does not contain the evidence_run link; post {run} there"]
+        kind, value = rl.decision_kind(rule)
+        dref = rl.posted_ref(value) if kind == "url" else (("adr", here, value) if kind == "adr" else None)
+        if not dref:
+            return [f"cannot be tied to the decision {value!r}: the decision is not an issue, PR or ADR of this repository"]
+        if not _same_repo(dref[1], here):
+            return [f"cannot be tied to the decision: it is in {dref[1]}, not this repository ({here or 'unknown'})"]
+        if dref[0] == ref[0] and dref[2] == ref[2] and _same_repo(dref[1], ref[1]):
+            return []  # posted in the decision thread itself
+        dtext = text_of(dref)
+        if dtext is None:
+            return [f"cannot be tied to the decision: {value} does not exist"]
+        if dtext and not rl.mentions_ref(dtext, ref):
+            return [f"{posted} is not the decision thread {value} and the decision does not link to it; post the run link in the decision "
+                    "thread, or link the posting thread from the decision"]
+        return []
     return verify
 
 

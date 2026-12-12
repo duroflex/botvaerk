@@ -23,10 +23,20 @@ def rule(**over):
     return {k: v for k, v in r.items() if v is not None}
 
 
-def run(rules, tree=(), files=None, known=("build.pr-size",), config=None, trusted=None, **extra):
+ALLOW = {"params": {"any.rules-alive": {"allow_unverified": True}}}
+POSTED = {"o/r#5": [f"the run: {RUN}"]}
+
+
+def run(rules, tree=(), files=None, known=("build.pr-size",), config=None, trusted=None, strict=False, **extra):
+    """Fixture run. Offline runs would WARN (UNVERIFIED) so tests opt in with allow_unverified unless strict=True."""
     text = rules if isinstance(rules, str) else json.dumps({"rules": rules})
     all_files = {rl.PATH: text, WF: WF_TEXT, **(files or {})}
-    data = {"tree": list(tree) or sorted(all_files), "files": all_files, "config": config or {}, **extra}
+    cfg = config or {}
+    if not strict:
+        cfg = {**cfg, "params": {**cfg.get("params", {}), "any.rules-alive": {"allow_unverified": True, **cfg.get("params", {}).get("any.rules-alive", {})}}}
+    if "runs" in extra:
+        extra.setdefault("threads", POSTED)
+    data = {"tree": list(tree) or sorted(all_files), "files": all_files, "config": cfg, **extra}
     if trusted is not None:
         data["trusted_files"] = trusted
     ctx = FixtureContext(data)
@@ -54,21 +64,21 @@ class AliveTest(unittest.TestCase):
 
     def test_project_check_found_in_trusted_registry(self):
         ctx = FixtureContext({"files": {rl.PATH: json.dumps({"rules": [rule(enforced_by={"check": "project.mine"})]}),
-                                        WF: "run: x --only project.mine"},
-                              "trusted_checks": {"project.mine": object()}})
+                                        WF: "run: python3 -m botvaerk_checks run --event pr --only project.mine"},
+                              "trusted_checks": {"project.mine": object()}, "config": ALLOW})
         self.assertEqual(RulesAlive(today=TODAY).run(ctx).status, Status.PASS)
 
     def test_builtin_ids_used_without_registry_or_injection(self):
         self.assertIn("build.pr-size", builtin_check_ids())
-        ctx = FixtureContext({"files": {rl.PATH: json.dumps({"rules": [rule()]}), WF: WF_TEXT}})
+        ctx = FixtureContext({"files": {rl.PATH: json.dumps({"rules": [rule()]}), WF: WF_TEXT}, "config": ALLOW})
         self.assertEqual(RulesAlive(today=TODAY).run(ctx).status, Status.PASS)
 
     def test_injected_known_checks_may_be_a_dict(self):
-        ctx = FixtureContext({"files": {rl.PATH: json.dumps({"rules": [rule()]}), WF: WF_TEXT}})
+        ctx = FixtureContext({"files": {rl.PATH: json.dumps({"rules": [rule()]}), WF: WF_TEXT}, "config": ALLOW})
         self.assertEqual(RulesAlive(today=TODAY, known_checks=lambda: {"build.pr-size": None}).run(ctx).status, Status.PASS)
 
     def test_default_today_is_utc_today(self):
-        ctx = FixtureContext({"files": {rl.PATH: json.dumps({"rules": [rule(last_run=rl.utc_today().isoformat())]}), WF: WF_TEXT}})
+        ctx = FixtureContext({"files": {rl.PATH: json.dumps({"rules": [rule(last_run=rl.utc_today().isoformat())]}), WF: WF_TEXT}, "config": ALLOW})
         self.assertEqual(RulesAlive(known_checks=lambda: ["build.pr-size"]).run(ctx).status, Status.PASS)
 
 
@@ -277,7 +287,7 @@ class ContractTest(unittest.TestCase):
 
     def test_evidence_lists_modes_and_findings_join(self):
         r = run([rule(enforced_by=None, last_run="2020-01-01")])
-        self.assertIn("1 rules, read from the base commit; OFFLINE: run links checked by syntax only, not verified against GitHub; product-owner: alive; ux: alive; developer: alive; sre: alive; architect: alive; compliance: alive; qa: 2 flagged (", r.evidence)
+        self.assertIn("1 rules, read from the base commit; UNVERIFIED (OFFLINE): run links and posting places checked by syntax only, not looked up on GitHub; product-owner: alive; ux: alive; developer: alive; sre: alive; architect: alive; compliance: alive; qa: 2 flagged (", r.evidence)
         self.assertIn("(r1: no-enforcement, r1: stale-run)", r.evidence)
 
     def test_exact_messages(self):
@@ -347,7 +357,7 @@ class TrustBoundaryTest(unittest.TestCase):
         self.assertIn("last ran", r.findings[0])
 
     def test_pr_deleting_rules_file_does_not_pass_or_skip(self):
-        ctx = FixtureContext({"files": {WF: WF_TEXT}, "trusted_files": {rl.PATH: self.good(), WF: WF_TEXT}})
+        ctx = FixtureContext({"files": {WF: WF_TEXT}, "trusted_files": {rl.PATH: self.good(), WF: WF_TEXT}, "config": ALLOW})
         self.assertEqual(RulesAlive(today=TODAY, known_checks=lambda: ["build.pr-size"]).run(ctx).status, Status.PASS)  # judged by base
         bad = FixtureContext({"files": {WF: WF_TEXT}, "trusted_files": {rl.PATH: json.dumps({"rules": [rule(last_run="2020-01-01")]}), WF: WF_TEXT}})
         self.assertEqual(RulesAlive(today=TODAY, known_checks=lambda: ["build.pr-size"]).run(bad).status, Status.FAIL)
@@ -406,7 +416,7 @@ class WiringTest(unittest.TestCase):
         return rl.wired_workflows("build.pr-size", check, {"w.yml": text})
 
     def test_id_in_workflow_counts(self):
-        self.assertEqual(self.wired("run: x --only build.pr-size"), ["w.yml"])
+        self.assertEqual(self.wired("run: python3 -m botvaerk_checks run --event pr --only build.pr-size"), ["w.yml"])
 
     def test_id_only_in_a_comment_does_not_count(self):
         self.assertEqual(self.wired("# build.pr-size is great\nrun: echo"), [])
@@ -478,9 +488,9 @@ class VerifiedRunTest(unittest.TestCase):
 
     def test_context_that_cannot_ask_github_is_offline(self):
         from botvaerk_checks.checks.any_rules_alive import _verifier
-        self.assertIsNone(_verifier(object()))
-        self.assertIsNone(_verifier(FixtureContext()))
-        self.assertIsNotNone(_verifier(FixtureContext({"runs": {}})))
+        self.assertIsNone(_verifier(object(), []))
+        self.assertIsNone(_verifier(FixtureContext(), []))
+        self.assertIsNotNone(_verifier(FixtureContext({"runs": {}}), []))
 
     def test_run_without_path_names_the_run(self):
         r = run([rule()], runs={"1": {**RUN_OK, "path": None, "name": "mystery"}})
@@ -612,3 +622,175 @@ class DoctorLivenessTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SecondRoundTest(unittest.TestCase):
+    """QA re-check findings on #191: each probe that used to pass must now fail or be flagged."""
+    OK = {"1": RUN_OK}
+    DECISION_TEXT = {"o/r#5": ["decided here"]}
+
+    def v(self, threads=None, runs=None, **over):
+        return run([rule(**over)], runs=runs or self.OK, threads=threads if threads is not None else POSTED)
+
+    def test_run_of_another_repository_fails(self):
+        r = run([rule(evidence_run="https://github.com/evil/fork/actions/runs/1")], runs=self.OK, threads={"o/r#5": ["https://github.com/evil/fork/actions/runs/1"]})
+        one(self, r, "is a run of evil/fork, not of this repository (o/r)")
+        self.assertEqual(run([rule(evidence_run="https://github.com/O/R/actions/runs/1")], runs=self.OK, threads={"o/r#5": ["https://github.com/O/R/actions/runs/1"]}).status, Status.PASS)
+
+    def test_posted_at_must_be_a_github_issue_pr_or_adr_even_offline(self):
+        for url in ("https://example.com/x", "https://github.com/o/r/actions/runs/1", "https://github.com/o/r"):
+            with self.subTest(url=url):
+                one(self, run([rule(run_posted_at=url)]), "is not a link to an issue, PR or ADR on GitHub")
+        for url in ("https://github.com/o/r/issues/5", "https://github.com/o/r/pull/5#issuecomment-9", "https://github.com/o/r/blob/main/docs/adr/0001-x.md"):
+            self.assertEqual(run([rule(run_posted_at=url)]).status, Status.PASS, url)
+
+    def test_posted_thread_must_contain_the_run_link(self):
+        self.assertEqual(self.v().status, Status.PASS)
+        one(self, self.v(threads={"o/r#5": ["nothing here"]}), "does not contain the evidence_run link")
+        one(self, self.v(threads={"o/r#5": ["https://github.com/o/r/actions/runs/12"]}), "does not contain the evidence_run link")  # 12 is not 1
+        self.assertEqual(self.v(threads={"o/r#5": ["x", "comment " + RUN + "/attempts/2"]}).status, Status.PASS)  # a comment counts
+
+    def test_posted_thread_must_exist_and_be_in_this_repository(self):
+        one(self, self.v(threads={}), "does not exist")
+        one(self, self.v(run_posted_at="https://github.com/evil/fork/issues/5"), "points at evil/fork, not this repository (o/r)")
+
+    def test_posted_thread_must_be_the_decision_or_linked_from_it(self):
+        other = "https://github.com/o/r/issues/9"
+        threads = {"o/r#9": [f"posted {RUN}"], "o/r#5": ["the decision, no link"]}
+        one(self, self.v(threads=threads, run_posted_at=other), "is not the decision thread")
+        threads["o/r#5"] = [f"decision, see {other}"]
+        self.assertEqual(self.v(threads=threads, run_posted_at=other).status, Status.PASS)
+        threads["o/r#5"] = ["decision, see #9"]
+        self.assertEqual(self.v(threads=threads, run_posted_at=other).status, Status.PASS)
+        threads["o/r#5"] = ["decision, see #99 and #90"]  # not #9
+        one(self, self.v(threads=threads, run_posted_at=other), "is not the decision thread")
+        self.assertEqual(self.v(run_posted_at=ISSUE + "#issuecomment-3").status, Status.PASS)  # same thread, comment anchor
+
+    def test_decision_must_be_of_this_repository_online(self):
+        r = self.v(decision="https://example.com/x", run_posted_at="https://github.com/o/r/issues/9", threads={"o/r#9": [RUN]})
+        one(self, r, "cannot be tied to the decision")
+        r = self.v(decision="https://github.com/evil/fork/issues/1")
+        one(self, r, "it is in evil/fork")
+
+    def test_adr_decision_is_tied_through_its_file(self):
+        adr = "docs/adr/0001-x.md"
+        files = {adr: f"# ADR\nrun: {RUN}"}
+        r = run([rule(decision=adr, run_posted_at=f"https://github.com/o/r/blob/main/{adr}")], files=files, runs=self.OK)
+        self.assertEqual(r.status, Status.PASS)
+        r = run([rule(decision=adr, run_posted_at=ISSUE)], files={adr: "# ADR, see https://github.com/o/r/issues/5"}, runs=self.OK)
+        self.assertEqual(r.status, Status.PASS)
+        r = run([rule(decision=adr, run_posted_at=ISSUE)], files={adr: "# ADR no link"}, runs=self.OK)
+        one(self, r, "does not link to it")
+
+    def test_offline_is_unverified_and_warns_unless_allowed(self):
+        r = run([rule()], strict=True)
+        self.assertEqual(r.status, Status.WARN)
+        self.assertIn("UNVERIFIED", r.findings[0])
+        self.assertIn("UNVERIFIED (OFFLINE)", r.evidence)
+        ok = run([rule()], config={"params": {"any.rules-alive": {"allow_unverified": True}}}, strict=True)
+        self.assertEqual(ok.status, Status.PASS)
+        self.assertIn("UNVERIFIED (OFFLINE)", ok.evidence)  # still says so
+        for v in ("true", 1, "yes"):
+            self.assertEqual(run([rule()], config={"params": {"any.rules-alive": {"allow_unverified": v}}}, strict=True).status, Status.WARN)
+
+    def test_offline_blocking_flag_still_fails(self):
+        self.assertEqual(run([rule(enforced_by=None)], strict=True).status, Status.FAIL)
+
+    def test_verified_run_passes_without_allow(self):
+        r = run([rule()], runs=self.OK, threads=POSTED, strict=True)
+        self.assertEqual(r.status, Status.PASS)
+        self.assertIn("verified via the GitHub API", r.evidence)
+
+    def test_refused_lookup_is_unverified_not_a_crash(self):
+        from botvaerk_checks.context.github import GhError
+
+        class Refusing(FixtureContext):
+            def run_info(self, *a):
+                raise GhError("403")
+        data = {"files": {rl.PATH: json.dumps({"rules": [rule()]}), WF: WF_TEXT}, "runs": {}, "threads": POSTED}
+        r = RulesAlive(today=TODAY, known_checks=lambda: ["build.pr-size"]).run(Refusing(data))
+        self.assertEqual(r.status, Status.WARN)
+        self.assertIn("actions: read", r.evidence)
+
+    def test_no_trusted_root_with_rules_in_head_fails(self):
+        from botvaerk_checks.context.trust import TrustDefaults
+        from botvaerk_checks.config import Config
+
+        class Raw(TrustDefaults):
+            config = Config({})
+            read = staticmethod(lambda p: json.dumps({"rules": [rule()]}) if p == rl.PATH else None)
+        r = RulesAlive(today=TODAY).run(Raw())
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("no trusted root", r.findings[0])
+
+        class Empty(Raw):
+            read = staticmethod(lambda p: None)
+        self.assertEqual(RulesAlive(today=TODAY).run(Empty()).status, Status.SKIP)  # nothing to judge, no rules file
+
+    def test_github_context_has_no_trusted_root_by_itself(self):
+        from botvaerk_checks.context.github import GitHubContext
+        self.assertFalse(GitHubContext("o/r", 1, gh=lambda p: None).has_trusted_root)
+
+
+class WiringParseTest(unittest.TestCase):
+    class C:
+        events = frozenset({"pr"})
+        stage = "build"
+
+    def wired(self, text, cid="build.pr", check=C()):
+        return rl.wired_workflows(cid, check, {"w.yml": text})
+
+    CMD = "python3 -m botvaerk_checks run --event pr --only "
+
+    def test_D_whole_token_not_prefix(self):
+        text = f"jobs:\n  a:\n    steps:\n      - run: {self.CMD}build.pr-size\n"
+        self.assertEqual(self.wired(text, "build.pr"), [])
+        self.assertEqual(self.wired(text, "build.pr-size"), ["w.yml"])
+        self.assertEqual(self.wired(f"jobs:\n  a:\n    steps:\n      - run: {self.CMD}build.pr,build.pr-size\n".replace("--only", "--checks"), "build.pr"), ["w.yml"])
+        self.assertEqual(self.wired(f"jobs:\n  a:\n    steps:\n      - run: {self.CMD}build.pr_size\n", "build.pr"), [])
+        self.assertEqual(self.wired(f"jobs:\n  a:\n    steps:\n      - run: {self.CMD}=build.pr\n".replace("--only =", "--only="), "build.pr"), ["w.yml"])
+
+    def test_D2_name_and_echo_do_not_count(self):
+        text = "jobs:\n  x:\n    name: build.pr-size\n    steps:\n      - name: run build.pr-size\n        run: echo build.pr-size\n"
+        self.assertEqual(self.wired(text, "build.pr-size"), [])
+        text = f"jobs:\n  x:\n    steps:\n      - run: echo \"{self.CMD}build.pr-size\"\n"
+        self.assertEqual(self.wired(text, "build.pr-size"), [])  # inside an echo: no botvaerk_checks command of its own
+
+    def test_D3_comments_do_not_count(self):
+        for text in (f"      - run: echo hi  # {self.CMD}build.pr-size\n", f"# {self.CMD}build.pr-size\n",
+                     f"jobs:\n  a:\n    steps:\n      - run: |\n          echo hi\n          # {self.CMD}build.pr-size\n"):
+            with self.subTest(text=text):
+                self.assertEqual(self.wired(text, "build.pr-size"), [])
+
+    def test_D4_disabled_steps_and_jobs_do_not_count(self):
+        step = f"jobs:\n  a:\n    steps:\n      - if: false\n        run: {self.CMD}build.pr-size\n"
+        self.assertEqual(self.wired(step, "build.pr-size"), [])
+        self.assertEqual(self.wired(step.replace("if: false", "if: ${{ false }}"), "build.pr-size"), [])
+        self.assertEqual(self.wired(step.replace("if: false", "if: github.event_name == 'pull_request'"), "build.pr-size"), ["w.yml"])
+        job = f"jobs:\n  a:\n    if: false\n    steps:\n      - run: {self.CMD}build.pr-size\n"
+        self.assertEqual(self.wired(job, "build.pr-size"), [])
+
+    def test_D5_env_and_with_values_do_not_count(self):
+        text = f"on: {{}}\nenv:\n  X: build.pr-size\njobs:\n  a:\n    steps:\n      - env:\n          ONLY: build.pr-size\n        run: echo $ONLY\n      - uses: actions/checkout@v4\n        with:\n          ref: build.pr-size\n"
+        self.assertEqual(self.wired(text, "build.pr-size"), [])
+
+    def test_block_scalar_and_continuation_run_lines(self):
+        text = "jobs:\n  a:\n    steps:\n      - run: |\n          cd x\n          python3 -m botvaerk_checks run \\\n            --event pr \\\n            --only build.pr-size\n"
+        self.assertEqual(self.wired(text, "build.pr-size"), ["w.yml"])
+
+    def test_reusable_toolkit_workflow_wires_checks_of_its_event(self):
+        text = "jobs:\n  t:\n    uses: duroflex/botvaerk/.github/workflows/toolkit-pr.yml@abc\n    with:\n      toolkit_ref: abc\n"
+        self.assertEqual(self.wired(text, "build.pr-size"), ["w.yml"])
+        self.assertEqual(self.wired(text.replace("toolkit_ref: abc", "toolkit_ref: abc\n      event: weekly"), "build.pr-size"), [])
+        self.assertEqual(self.wired(text.replace("toolkit_ref: abc", "toolkit_ref: abc\n      only: build.other"), "build.pr-size"), [])
+        self.assertEqual(self.wired(text.replace("toolkit_ref: abc", "toolkit_ref: abc\n      only: build.pr-size"), "build.pr-size"), ["w.yml"])
+        self.assertEqual(self.wired(text.replace("    uses:", "    if: false\n    uses:"), "build.pr-size"), [])
+        self.assertEqual(self.wired(text.replace("toolkit-pr.yml", "other.yml"), "build.pr-size"), [])
+
+    def test_unreadable_workflow_text_is_not_wired(self):
+        for text in ("", ":::\n\t- - -\n", "{", "- a\n- b\n", "key\n  : x"):
+            self.assertEqual(self.wired(text, "build.pr-size"), [])
+
+    def test_loader_reads_nested_structures(self):
+        t = rl.load_workflow("a:\n  - x: 1\n    y:\n      - z\n  - w\nb:\n- q\nc: 'quoted # not comment' # comment\n")
+        self.assertEqual(t, {"a": [{"x": "1", "y": ["z"]}, "w"], "b": ["q"], "c": "quoted # not comment"})

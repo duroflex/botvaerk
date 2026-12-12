@@ -5,6 +5,8 @@ class TrustDefaults:
     trusted_checks = None  # {id: check} the runner discovered from the trusted root; None = unknown
     checkout_roots = ()  # extra directories that count as the checkout
     can_verify_runs = False  # True when run_info asks GitHub
+    has_trusted_root = False  # True when trusted_read reads a base checkout
+    repo = None  # OWNER/NAME of the repository under check, when known
 
     def trusted_read(self, path):
         return None
@@ -13,4 +15,8 @@ class TrustDefaults:
         return []
 
     def run_info(self, owner, repo, run_id):
+        return None
+
+    def thread_texts(self, repo, number):
+        """Body and comment texts of issue or PR `number` of `repo`, or None when it does not exist (offline: None)."""
         return None

@@ -100,9 +100,11 @@ def _trusted_path(trusted_dir, path):
 class TrustedView:
     """Context whose config and profile come from the trusted root; everything else is delegated."""
 
-    def __init__(self, ctx, config, profile, trusted_dir=None, checks=None):
+    def __init__(self, ctx, config, profile, trusted_dir=None, checks=None, data_root=None):
         self._ctx, self.config, self.profile = ctx, config, profile
         self.trusted_dir = trusted_dir
+        self.has_trusted_root = bool(trusted_dir)
+        self.checkout_roots = [r for r in (data_root, *getattr(ctx, "checkout_roots", ())) if r]  # every directory the PR could have written
         self.trusted_checks = {c.id: c for c in checks or ()}  # every check the runner discovered from the trusted root
 
     def trusted_read(self, path):
@@ -220,7 +222,7 @@ def main(argv=None):
                 print(f"note: ignoring unknown config key(s): {', '.join(config.unknown_keys)} "
                       f"(known: {', '.join(sorted(KEYS))})", file=sys.stderr)
             ctx = TrustedView(ctx, config, Profile.load(os.path.join(base, "profile.md")),
-                              trusted_dir=trusted, checks=all_checks)
+                              trusted_dir=trusted, checks=all_checks, data_root=a.data_root)
         selected = select(all_checks, a.event, a.stage, a.only)
         if not selected:
             print(f"error: no checks selected (event={a.event}, stage={a.stage}, only={a.only})", file=sys.stderr)

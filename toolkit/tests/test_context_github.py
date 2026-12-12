@@ -142,7 +142,7 @@ class ContractTest(unittest.TestCase):
         fx = names(FixtureContext())
         gh = names(GitHubContext(R, 5, gh=fake()))
         lo = names(make_local())
-        gh -= {"repo", "number"}
+        gh -= {"number"}  # repo is on every context (None locally)
         lo -= {"cwd", "base"}
         self.assertEqual(fx, gh)
         self.assertEqual(fx, lo)

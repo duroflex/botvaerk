@@ -2,17 +2,18 @@ import json
 import os
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from botvaerk_checks.api import Status
-from botvaerk_checks.checks.build_mutation import ENV_REPORT, Mutation, ParamError, ToolMissing, is_test_path, read_params, report_runner
+from botvaerk_checks.checks.build_mutation import Mutation, ParamError, ToolMissing, is_test_path, read_params, report_runner
 from botvaerk_checks.context.fixture import FixtureContext
 
 SHA = "a" * 40
 
 
 def ctx(changed, files=None, params=None, tree=None, **extra):
-    cfg = {"params": {"build.mutation": params}} if params is not None else {}
+    cfg = {"params": {"build.mutation": {"enabled": True, **(params or {})}}}
     data = {"changed_files": changed, "files": files or {}, "config": cfg, "head_sha": SHA, **extra}
     if tree is not None:
         data["tree"] = tree
@@ -60,7 +61,8 @@ class FakeRunnerTest(unittest.TestCase):
             self.assertEqual(Mutation(fake(10, 10)).run(ctx(["a.py"], params={"threshold": v})).status, Status.PASS)
 
     def test_exclude_globs_validated(self):
-        for g in ("*", ["*"], ["**/*.py"], ["*.py"], [""], [5], ["./"], ["  "]):
+        for g in ("*", ["*"], ["**/*.py"], ["*.py"], [""], [5], ["./"], ["  "], ["**.py"], ["*py"], ["*.py*"], ["?*.py"], ["[a-z]*.py"],
+                  ["gen/*"], ["*test*"], ["a*tests"], ["tests*/x"], ["*.py", "tests/*"]):
             with self.subTest(g=g):
                 r = Mutation(fake(10, 10)).run(ctx(["a.py"], params={"exclude_globs": g}))
                 self.assertEqual(r.status, Status.FAIL)
@@ -68,7 +70,9 @@ class FakeRunnerTest(unittest.TestCase):
         with self.assertRaises(ParamError):
             read_params({"exclude_globs": ["*"]})
         self.assertEqual(read_params({}), (80, None))
-        self.assertEqual(read_params({"exclude_globs": ["gen/*"]}), (80, ["gen/*"]))
+        self.assertEqual(read_params({"exclude_globs": ["gen/tests/*"]}), (80, ["gen/tests/*"]))
+        for ok in (["tests/*"], ["**/test/**"], ["test_*.py"], ["**/*_test.py"], ["a/tests/gen_*.py"], ["pkg/test_*"]):
+            self.assertEqual(read_params({"exclude_globs": ok}), (80, ok))
 
     def test_no_changed_code_is_explicit_pass_and_tool_not_called(self):
         runner = fake(0, 0)
@@ -98,11 +102,11 @@ class FakeRunnerTest(unittest.TestCase):
         self.assertIn("1 files", r.evidence)
 
     def test_exclude_globs_configurable(self):
-        r = Mutation(fake(0, 0)).run(ctx(["gen/a.py"], params={"exclude_globs": ["gen/*"]}))
+        r = Mutation(fake(0, 0)).run(ctx(["gen/tests/a.py"], params={"exclude_globs": ["gen/tests/*"]}))
         self.assertEqual(r.evidence, "n/a: no changed code")
-        r = Mutation(fake(1, 1)).run(ctx(["tests/a.py"], params={"exclude_globs": ["gen/*"]}))  # custom replaces the defaults
+        r = Mutation(fake(1, 1)).run(ctx(["src/a.py"], params={"exclude_globs": ["gen/tests/*"]}))  # code stays code
         self.assertIn("1 files", r.evidence)
-        r = Mutation(fake(0, 0)).run(ctx(["x/gen_a.py"], params={"exclude_globs": ["gen_*.py"]}))  # basename match
+        r = Mutation(fake(0, 0)).run(ctx(["x/test_a.py"], params={"exclude_globs": ["test_*.py"]}))  # basename match
         self.assertEqual(r.evidence, "n/a: no changed code")
 
     def test_code_kinds(self):
@@ -150,7 +154,7 @@ class ReportRunnerTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.path = os.path.join(os.path.realpath(self.tmp.name), "m.json")
-        env = mock.patch.dict(os.environ, {ENV_REPORT: self.path})
+        env = mock.patch.dict(os.environ, {"BOTVAERK_MUTATION_REPORT": self.path})  # must be ignored
         env.start()
         self.addCleanup(env.stop)
 
@@ -159,8 +163,8 @@ class ReportRunnerTest(unittest.TestCase):
         with open(self.path, "w", encoding="utf-8") as f:
             json.dump({k: v for k, v in data.items() if v is not ...}, f)
 
-    def run_with(self, changed=("a.py",), **kw):
-        return Mutation().run(ctx(list(changed), **kw))
+    def run_with(self, changed=("a.py",), params=None, **kw):
+        return Mutation().run(ctx(list(changed), params={"report_path": self.path, **(params or {})}, **kw))
 
     def fails(self, text, **kw):
         r = self.run_with(**kw)
@@ -174,46 +178,64 @@ class ReportRunnerTest(unittest.TestCase):
         self.write(killed=1)
         self.assertEqual(self.run_with().status, Status.FAIL)
 
-    def test_report_path_param_absolute(self):
+    def test_env_var_is_ignored(self):
         self.write()
-        with mock.patch.dict(os.environ, clear=False) as env:
-            env.pop(ENV_REPORT)
-            r = self.run_with(params={"report_path": self.path})
-        self.assertEqual(r.status, Status.PASS)
-
-    def test_env_wins_over_param(self):
-        self.write()
-        r = self.run_with(params={"report_path": "/nonexistent/x.json"})
-        self.assertEqual(r.status, Status.PASS)
+        r = Mutation().run(ctx(["a.py"]))  # env points at a valid report, params name none
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("no CI report", r.findings[0])
+        r = self.run_with(params={"report_path": "/nonexistent/x.json"})  # env does not override the trusted param
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("cannot read", r.findings[0])
 
     def test_no_report_configured_fails(self):
-        with mock.patch.dict(os.environ, clear=False) as env:
-            env.pop(ENV_REPORT)
-            self.fails(f"no CI report: a trusted CI step must run the mutation tool on the changed lines, write the report outside the checkout and set {ENV_REPORT}")
+        r = Mutation().run(ctx(["a.py"]))
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("no CI report: a separate trusted CI job must run the mutation tool", r.findings[0])
 
     def test_non_text_report_path_param_fails_cleanly(self):
-        with mock.patch.dict(os.environ, clear=False) as env:
-            env.pop(ENV_REPORT)
-            for v in (5, ["x"], "", True):
-                with self.subTest(v=v):
-                    self.fails("no CI report", params={"report_path": v})
+        for v in (5, ["x"], "", True):
+            with self.subTest(v=v):
+                self.fails("no CI report", params={"report_path": v})
 
     def test_relative_path_refused(self):
-        with mock.patch.dict(os.environ, {ENV_REPORT: "out/m.json"}):
-            self.fails("is not absolute")
+        self.fails("is not absolute", params={"report_path": "out/m.json"})
 
     def test_report_inside_checkout_refused(self):
-        inside = os.path.join(os.getcwd(), "m.json")
-        with mock.patch.dict(os.environ, {ENV_REPORT: inside}):
-            self.fails("inside the checkout")
-        with mock.patch.dict(os.environ, {ENV_REPORT: os.path.join(self.tmp.name, "m.json")}):
-            self.write()
-            self.fails("inside the checkout", checkout_roots=[self.tmp.name])
-            self.assertEqual(self.run_with().status, Status.PASS)
+        self.fails("inside the checkout", params={"report_path": os.path.join(os.getcwd(), "m.json")})
+        self.write()
+        self.fails("inside the checkout", checkout_roots=[self.tmp.name])
+        self.assertEqual(self.run_with().status, Status.PASS)
+
+    def test_data_root_counts_as_checkout(self):
+        from botvaerk_checks import runner
+        from botvaerk_checks.config import Config, Profile
+        self.write()
+        view = runner.TrustedView(ctx(["a.py"], params={"report_path": self.path}), Config({"params": {"build.mutation": {"enabled": True, "report_path": self.path}}}),
+                                  Profile(), trusted_dir="/nonexistent-trusted", data_root=self.tmp.name)
+        r = Mutation().run(view)
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("inside the checkout", r.findings[0])
+
+    def test_symlinks_refused_both_ways(self):
+        self.write()
+        link = os.path.join(os.path.realpath(self.tmp.name), "link.json")
+        os.symlink(self.path, link)  # a link outside the checkout to a real file
+        self.fails("is a symlink", params={"report_path": link})
+        target = os.path.join(os.getcwd(), "reqa_target.json")
+        inside_link = os.path.join(os.path.realpath(self.tmp.name), "in.json")
+        with open(target, "w") as f:
+            f.write(Path(self.path).read_text())
+        self.addCleanup(os.remove, target)
+        os.symlink(target, inside_link)  # a link outside that points INTO the checkout
+        self.fails("is a symlink", params={"report_path": inside_link})
+        # a directory symlink that leads into the checkout resolves to a checkout path
+        d = os.path.join(os.path.realpath(self.tmp.name), "dir")
+        os.symlink(os.getcwd(), d)
+        self.fails("inside the checkout", params={"report_path": os.path.join(d, "reqa_target.json")})
 
     def test_trusted_dir_counts_as_checkout(self):
         self.write()
-        c = ctx(["a.py"])
+        c = ctx(["a.py"], params={"report_path": self.path})
         c.trusted_dir = os.path.dirname(self.path)
         r = Mutation().run(c)
         self.assertEqual(r.status, Status.FAIL)
@@ -238,7 +260,7 @@ class ReportRunnerTest(unittest.TestCase):
 
     def test_unknown_head_refused(self):
         self.write(head_sha=None)
-        r = Mutation().run(FixtureContext({"changed_files": ["a.py"]}))
+        r = Mutation().run(FixtureContext({"changed_files": ["a.py"], "config": {"params": {"build.mutation": {"enabled": True, "report_path": self.path}}}}))
         self.assertEqual(r.status, Status.FAIL)
 
     def test_report_must_list_covered_files(self):
@@ -288,6 +310,14 @@ class ReportRunnerTest(unittest.TestCase):
         with self.assertRaises(ToolMissing):
             report_runner(ctx([]), ["a.py"], {})
 
+    def test_inert_unless_enabled(self):
+        for params in (None, {"enabled": False}, {"enabled": "true"}, {"enabled": 1}):
+            with self.subTest(params=params):
+                c = FixtureContext({"changed_files": ["a.py"], "head_sha": SHA, "config": {"params": {"build.mutation": params}} if params is not None else {}})
+                r = Mutation(fake(0, 0)).run(c)
+                self.assertEqual(r.status, Status.SKIP)
+                self.assertIn("build.mutation is not enabled: set params enabled: true", r.findings[0])
+
 
 class IdentityTest(unittest.TestCase):
     def test_identity(self):
@@ -295,7 +325,6 @@ class IdentityTest(unittest.TestCase):
         self.assertEqual((m.id, m.stage, m.owner), ("build.mutation", "build", "qa"))
         self.assertEqual(m.events, frozenset({"pr", "local"}))
         self.assertEqual(m.requires, frozenset({"changed_files"}))
-        self.assertEqual(ENV_REPORT, "BOTVAERK_MUTATION_REPORT")
 
     def test_param_error_is_reported_under_params(self):
         r = Mutation(fake(1, 1)).run(ctx(["a.py"], params={"threshold": 0}))
@@ -313,7 +342,7 @@ class IdentityTest(unittest.TestCase):
 
 class EmptyContextTest(unittest.TestCase):
     def test_empty_context_passes_na(self):
-        self.assertEqual(Mutation().run(FixtureContext()).evidence, "n/a: no changed code")
+        self.assertEqual(Mutation().run(FixtureContext({"config": {"params": {"build.mutation": {"enabled": True}}}})).evidence, "n/a: no changed code")
 
 
 if __name__ == "__main__":

@@ -77,6 +77,14 @@ class GitHubContext(TrustDefaults):
         except GhNotFound:
             return None
 
+    def thread_texts(self, repo, number):
+        """Body and every comment of issue or PR `number` of `repo` (one list of texts), or None when it does not exist."""
+        try:
+            r = self._gh(f"repos/{repo}/issues/{number}")
+        except GhNotFound:
+            return None
+        return [(r or {}).get("body") or ""] + [c.get("body") or "" for c in self._pages(f"repos/{repo}/issues/{number}/comments")]
+
     @functools.cached_property
     def pr(self):
         r = self._pr_raw

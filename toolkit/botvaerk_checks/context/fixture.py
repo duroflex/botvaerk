@@ -26,6 +26,9 @@ class FixtureContext:
         self.trusted_checks = d.get("trusted_checks")  # None: only the built-in checks are known
         self.head_sha = d.get("head_sha")
         self.checkout_roots = d.get("checkout_roots", [])
+        self.repo = d.get("repo", "o/r")
+        self.has_trusted_root = True
+        self._threads = d.get("threads", {})  # {"owner/repo#N": [body, comment, ...]}; a missing key is a thread that does not exist
         self._runs = d.get("runs")  # {run id (str): Actions run dict}; None = offline, run links are checked by syntax only
 
     @classmethod
@@ -51,3 +54,6 @@ class FixtureContext:
 
     def run_info(self, owner, repo, run_id):
         return self._runs.get(str(run_id)) if self._runs is not None else None
+
+    def thread_texts(self, repo, number):
+        return self._threads.get(f"{repo}#{number}")
