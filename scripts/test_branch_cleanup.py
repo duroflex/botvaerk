@@ -90,7 +90,7 @@ class Rules(unittest.TestCase):
 
     def test_tip_newer_than_24h_is_skipped_and_missing_branch_is_gone(self):
         api = FakeApi({"x": NEW})
-        self.assertEqual(bc.Cleanup(api, False, False, now=NOW).check("x", True)[1], "tip commit is newer than 24 h")
+        self.assertEqual(bc.Cleanup(api, False, False, now=NOW).check("x", True)[1], bc.TOO_NEW)
         self.assertEqual(bc.Cleanup(api, False, False, now=NOW).check("y", True)[1], "branch is already gone")
 
     def test_stale_means_latest_pr_closed_unmerged(self):
@@ -123,7 +123,7 @@ class Run(unittest.TestCase):
         self.assertEqual((done, skipped, errors), (["a", "b"], 2, 0))
         self.assertEqual(api.deleted, ["a", "b"])
         self.assertIn("deleted b  # PR #5 was closed unmerged", out)
-        self.assertIn("skipped c: tip commit is newer than 24 h", out)
+        self.assertIn("skipped c: " + bc.TOO_NEW, out)
         self.assertIn("skipped gone: branch is already gone", out)
         self.assertNotIn("keep", out)
         self.assertIn("# summary: 2 deleted, 2 skipped, 0 error(s) in o/r", out)
@@ -182,9 +182,61 @@ class Run(unittest.TestCase):
         self.assertIn("error a:", out)
 
 
+class Only(unittest.TestCase):
+    MERGED = "2026-01-01T00:00:00Z"
+
+    def test_only_picks_just_that_branch(self):
+        api = FakeApi({"a": OLD, "b": OLD, "trunk": OLD}, prs={"a": [closed(1, self.MERGED)], "b": [closed(2, self.MERGED)]})
+        (done, _, _), _ = run_only(api, "b", merged=True)
+        self.assertEqual((done, api.deleted), (["b"], ["b"]))
+
+    def test_only_branch_still_needs_the_merged_or_stale_rule(self):
+        api = FakeApi({"a": OLD, "trunk": OLD})
+        (done, skipped, _), out = run_only(api, "a", merged=True)
+        self.assertEqual((done, skipped, api.deleted), ([], 1, []))
+        self.assertIn("skipped a: " + bc.NO_RULE, out)
+
+    def test_min_age_zero_deletes_a_fresh_merged_branch_with_only(self):
+        api = FakeApi({"a": NEW, "trunk": OLD}, prs={"a": [closed(1, self.MERGED)]})
+        (done, _, _), _ = run_only(api, "a", merged=True)
+        self.assertEqual(done, [])
+        (done, _, _), _ = run_only(api, "a", merged=True, min_age=timedelta(0))
+        self.assertEqual((done, api.deleted), (["a"], ["a"]))
+
+    def test_min_age_zero_keeps_the_other_safety_rules(self):
+        api = FakeApi({"a": NEW, "trunk": OLD}, prs={"a": [closed(1, self.MERGED, "old")]})
+        (done, _, _), out = run_only(api, "a", merged=True, min_age=timedelta(0))
+        self.assertEqual(done, [])
+        self.assertIn(bc.MOVED_ON, out)
+
+
+def run_only(api, only, min_age=bc.FRESH, **kw):
+    out = io.StringIO()
+    return bc.run(api, [], kw.get("stale", False), kw.get("merged", False), False, out, only, min_age), out.getvalue()
+
+
 class Main(unittest.TestCase):
     def env(self, **kw):
         return {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t", **kw}
+
+    def test_min_age_below_24_needs_only_and_only_excludes_branches(self):
+        for env in ({"MIN_AGE_HOURS": "0"}, {"MIN_AGE_HOURS": "23.9", "BRANCHES": "a"}, {"ONLY": "a", "BRANCHES": "b"},
+                    {"ONLY": "a", "MIN_AGE_HOURS": "-1"}, {"ONLY": "a", "MIN_AGE_HOURS": "soon"}, {"ONLY": "a", "MIN_AGE_HOURS": "nan"}):
+            out = io.StringIO()
+            self.assertEqual(bc.main(self.env(**env), out), 2, env)
+            self.assertIn("::error::", out.getvalue())
+
+    def test_only_with_a_low_min_age_reaches_run(self):
+        calls = {}
+        orig = bc.run
+        bc.run = lambda api, listed, stale, merged, dry_run, out, only, min_age: calls.update(only=only, age=min_age) or ([], 0, 0)
+        try:
+            self.assertEqual(bc.main(self.env(ONLY="a", MIN_AGE_HOURS="0"), io.StringIO()), 0)
+            self.assertEqual(calls, {"only": "a", "age": timedelta(0)})
+            self.assertEqual(bc.main(self.env(MIN_AGE_HOURS="48"), io.StringIO()), 0)
+            self.assertEqual(calls["age"], timedelta(hours=48))
+        finally:
+            bc.run = orig
 
     def test_missing_env_is_an_error(self):
         self.assertEqual(bc.main({}, io.StringIO()), 2)
@@ -192,11 +244,11 @@ class Main(unittest.TestCase):
     def test_dry_run_is_the_default_and_summary_lists_names(self):
         calls = {}
         orig = bc.run
-        bc.run = lambda api, listed, stale, merged, dry_run, out: calls.update(listed=listed, stale=stale, merged=merged, dry=dry_run) or (["a"], 0, 0)
+        bc.run = lambda api, listed, stale, merged, dry_run, out, only, min_age: calls.update(listed=listed, stale=stale, merged=merged, dry=dry_run, only=only, age=min_age) or (["a"], 0, 0)
         try:
             summary = os.path.join(tempfile.mkdtemp(), "s.md")
             self.assertEqual(bc.main(self.env(BRANCHES="a\nb  a", GITHUB_STEP_SUMMARY=summary), io.StringIO()), 0)
-            self.assertEqual(calls, {"listed": ["a", "b"], "stale": False, "merged": False, "dry": True})
+            self.assertEqual(calls, {"listed": ["a", "b"], "stale": False, "merged": False, "dry": True, "only": "", "age": timedelta(hours=24)})
             self.assertIn("- `a`", open(summary).read())
             bc.main(self.env(DRY_RUN="false", STALE="true", MERGED="true"), io.StringIO())
             self.assertEqual((calls["dry"], calls["stale"], calls["merged"]), (False, True, True))
@@ -208,7 +260,7 @@ class Workflow(unittest.TestCase):
     def test_reusable_only_and_least_privilege(self):
         on = WF.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
         self.assertEqual(re.findall(r"^  (\w+):", on, re.M), ["workflow_call"])
-        self.assertEqual(re.findall(r"^      (\w+):$", on, re.M), ["branches", "stale", "merged", "dry_run", "runs_on"])
+        self.assertEqual(re.findall(r"^      (\w+):$", on, re.M), ["branches", "stale", "merged", "only", "min_age_hours", "dry_run", "runs_on"])
         self.assertRegex(WF, r"\npermissions: \{\}\n")
         self.assertEqual(re.findall(r"^\s+([\w-]+): (?:read|write)$", WF, re.M), ["contents", "pull-requests"])
         self.assertIn("contents: write", WF)

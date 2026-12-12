@@ -1,6 +1,6 @@
 # Reusable branch cleanup: deletes listed branches (and, with `stale`, branches whose PR was closed unmerged, and with `merged`, branches whose PR was merged) in the CALLER repo.
 #   uses: duroflex/botvaerk/.github/workflows/branch-cleanup.yml@<commit sha>
-# Dry run by default. Never main, release, test, next, the default branch, the head or base of an open PR, or a tip newer than 24 h.
+# Dry run by default. Never main, release, test, next, the default branch, the head or base of an open PR, or a tip newer than min_age_hours (24 unless `only` lowers it).
 # The job runs only this repo's script at the pinned toolkit commit; no caller code is executed, so the write token is safe here.
 name: branch cleanup
 
@@ -22,6 +22,16 @@ on:
         type: boolean
         required: false
         default: false
+      only:
+        description: "Consider just this one branch (the merged or stale rule must hold, e.g. right after its PR merged). Not together with branches."
+        type: string
+        required: false
+        default: ""
+      min_age_hours:
+        description: "Minimum age of the tip commit in hours. Below 24 only together with only."
+        type: string
+        required: false
+        default: "24"
       dry_run:
         description: "Only print what would be deleted. Set false to delete."
         type: boolean
@@ -66,6 +76,8 @@ jobs:
           BRANCHES: ${{ inputs.branches }}
           STALE: ${{ inputs.stale }}
           MERGED: ${{ inputs.merged }}
+          ONLY: ${{ inputs.only }}
+          MIN_AGE_HOURS: ${{ inputs.min_age_hours }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           python3 -I botvaerk/scripts/branch_cleanup.py

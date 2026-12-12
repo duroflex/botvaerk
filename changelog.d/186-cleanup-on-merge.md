@@ -1,0 +1,1 @@
+- Branch cleanup can target one branch with the new `only` input and lower the 24 h freshness rule with `min_age_hours` (only together with `only`), so a merged PR branch can be deleted right after the merge. All other safety rules are unchanged.
