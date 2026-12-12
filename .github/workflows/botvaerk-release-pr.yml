@@ -1,0 +1,53 @@
+# Opens the one release PR next -> main (#225) and starts `branch policy` on it. Dispatched by botvaerk-next-bot.yml.
+# A PR opened with GITHUB_TOKEN gets no pull_request runs, and the main ruleset requires `branch policy`, so the check
+# is dispatched on `next` with the PR number (branch-policy.yml reads the PR through the API). Always dispatches: it is cheap.
+# Skipped until the repo variable NEXT_FLOW is 'on'.
+name: botvaerk release pr
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: botvaerk-release-pr
+  cancel-in-progress: false
+
+jobs:
+  release-pr:
+    if: ${{ vars.NEXT_FLOW == 'on' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: write
+    steps:
+      - name: Open the release PR and start branch policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          # Gate on CONTENT: after a squash-merge and the sync merge, next is "ahead" of main by commits whose tree is already on main.
+          main_tree="$(gh api "repos/$GH_REPO/commits/main" --jq .commit.tree.sha)"
+          next_tree="$(gh api "repos/$GH_REPO/commits/next" --jq .commit.tree.sha)"
+          if [ "$main_tree" = "$next_tree" ]; then echo "next and main have the same tree: nothing to release"; exit 0; fi
+          SINCE="$(gh api "repos/$GH_REPO/commits/main" --jq .commit.committer.date)"
+          export SINCE
+          merged="$(gh api "repos/$GH_REPO/pulls?state=closed&base=next&sort=updated&direction=desc&per_page=100" --jq '.[] | select(.merged_at != null and .merged_at > env.SINCE) | "- #\(.number) \(.title)"')"
+          body="$(printf 'Merged on next since the last release:\n%s' "$merged")"
+          pr="$(gh api "repos/$GH_REPO/pulls?state=open&base=main&head=$OWNER:next" --jq '.[0].number // empty')"
+          if [ -z "$pr" ]; then
+            pr="$(gh api -X POST "repos/$GH_REPO/pulls" -f title="Release: next to main" -f head=next -f base=main -f body="$body" --jq .number)"
+            echo "opened #$pr"
+          else
+            gh api -X PATCH "repos/$GH_REPO/pulls/$pr" -f body="$body" --silent
+            echo "refreshed #$pr"
+          fi
+          # Until next has the workflow_dispatch trigger on branch-policy.yml (sync lag) this is a 422: warn, the next run retries.
+          if ! err="$(gh api -X POST "repos/$GH_REPO/actions/workflows/branch-policy.yml/dispatches" -f ref=next -f "inputs[pr]=$pr" 2>&1)"; then
+            echo "::warning::could not dispatch branch policy on next for #$pr (retried on the next run): $err"
+            exit 0
+          fi

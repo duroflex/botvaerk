@@ -25,6 +25,12 @@ on:
         default: ubuntu-latest
   pull_request:
     types: [opened, edited, reopened, synchronize]
+  workflow_dispatch:   # the release-PR bot: a PR it opens with GITHUB_TOKEN starts no pull_request run (#225)
+    inputs:
+      pr:
+        description: Pull request number (digits only)
+        type: string
+        required: true
 
 permissions: {}
 
@@ -36,17 +42,37 @@ jobs:
     permissions:
       contents: read
     steps:
+      # Dispatch only: read the PR through the REST API, then feed the same env the pull_request event fills.
+      # contents: read is enough, the repository is public (a reusable workflow cannot ask for more than its caller grants).
+      - name: Read the pull request (dispatch)
+        id: pr
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ inputs.pr }}
+        run: |
+          [[ "$PR" =~ ^[0-9]{1,9}$ ]] || { echo "::error::pr must be digits only"; exit 1; }
+          json="$(gh api "repos/$REPO/pulls/$PR" --jq '{head_ref: .head.ref, body: (.body // ""), same_repo: (.head.repo.full_name == "'"$REPO"'")}')"
+          delim="EOF_$(openssl rand -hex 8)"
+          {
+            echo "head_ref=$(jq -r .head_ref <<<"$json")"
+            echo "same_repo=$(jq -r .same_repo <<<"$json")"
+            echo "body<<$delim"
+            jq -r .body <<<"$json"
+            echo "$delim"
+          } >> "$GITHUB_OUTPUT"
       # The logic is inlined, because a reusable workflow cannot read files from its own repo.
       # Source of truth: .github/scripts/branch_policy.sh (tested); test_branch_policy.sh fails if
       # this copy drifts from it. No third-party action, no network.
       - name: Check branch name and PR description
         env:
-          HEAD_REF: ${{ github.head_ref }}
-          PR_BODY: ${{ github.event.pull_request.body }}
+          HEAD_REF: ${{ github.head_ref || steps.pr.outputs.head_ref }}
+          PR_BODY: ${{ github.event.pull_request.body || steps.pr.outputs.body }}
           PREFIX: ${{ inputs.prefix || 'claude/' }}
           TYPES: ${{ inputs.types || 'feat,fix,chore,docs,eval,sec' }}
           REQUIRE_ISSUE_TYPES: ${{ inputs.require_issue_types || 'feat,fix' }}
-          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          SAME_REPO: ${{ github.event_name == 'workflow_dispatch' && steps.pr.outputs.same_repo || github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
           #!/usr/bin/env bash
           # Branch policy check. See the `branching` skill (plugins/botvaerk/skills/branching/SKILL.md).
