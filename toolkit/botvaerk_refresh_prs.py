@@ -25,7 +25,7 @@ Default: the bot never pushes to a PR branch. A commit authored by github-action
 user with write access to approve them (GitHub, 2026-05-21), so the required checks stay pending until a person clicks. The
 owner of the PR (the agent that pushes it, whose pushes run checks normally) is told instead: one comment per base tip plus
 the label needs:base-merge. With --update-branch (input update_branch: true) the bot merges the base itself, as below.
-Per open PR whose base (the update-branch steps below are the opt-in mode) is the branch (same repo only, drafts and heads named `main` skipped; main-to-batch syncs stay with sync-batches):
+Per open PR whose base (the update-branch steps below are the opt-in mode) is the branch (same repo only, drafts and heads named `main` skipped; main-to-next syncs stay with the next bot):
   not behind the base        -> up-to-date (a workflow with no run on the head, e.g. after a cancelled refresh, is dispatched: redispatched)
   update-branch (merge commit, expected_head_sha) accepted -> updated, then the workflows are dispatched on the PR branch
   conflict, or a token may not write the base's workflow files -> conflict: label needs:base-merge + one comment; the
@@ -68,7 +68,7 @@ def eligible(pr, repo):
     if pr.get("draft"):
         return False, "draft"
     if head.get("ref") == "main":
-        return False, "head is main (main-to-batch syncs belong to sync-batches)"
+        return False, "head is main (main-to-next syncs belong to the next bot)"
     return True, ""
 
 
