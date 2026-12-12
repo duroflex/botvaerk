@@ -1,0 +1,41 @@
+# Lessons ledger
+
+One file per lesson: `learning/ledger/<id>.md`. Generic lessons only, no project data or names. Nothing is deleted; low scorers are retired. See `docs/adr/0165-learning-loop.md`.
+
+## Format
+
+```
+---
+id: stale-pr-status
+role: flow-steward
+area: relay
+files: scripts/pr_state.py
+failure_type: stale-state
+status: proposed
+usefulness: 0
+date: 2026-12-12
+occurrences: 3
+---
+Problem: what went wrong, in two lines.
+Change: the small rule, check or script change.
+Expected effect: which scorecard metric should move.
+```
+
+| Field | Values |
+|---|---|
+| `id` | Same as the file name without `.md` |
+| `role` | The role that loads it, or `any` |
+| `area` | Topic tag used to fetch by relevance (for example `ci`, `relay`, `runner`), or `any` |
+| `files` | Comma-separated paths the lesson is about |
+| `failure_type` | Short tag for the kind of failure |
+| `status` | `proposed`, `probation`, `kept`, `reverted`, `retired` |
+| `usefulness` | Votes: +1 when the problem did not recur, -1 when it did |
+| `date` | Last update, `YYYY-MM-DD` |
+| `occurrences` | Times the problem was seen |
+| `promoted` | Optional. Where the lesson became a playbook rule or script check; set when occurrences reach 3 and it is promoted |
+
+## Loading
+
+`python3 scripts/learning_ledger.py select --role R --area A [--budget-words 2000]` prints the lessons to load before a task, best first. Rank is `(usefulness + 1) x recency`, where recency halves every 90 days. Loading stops at the soft word budget. `reverted` and `retired` lessons are never loaded. There is no cap on what is stored.
+
+`python3 scripts/learning_ledger.py promote` lists lessons seen 3 or more times that have no `promoted` field yet.
