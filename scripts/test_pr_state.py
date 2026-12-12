@@ -18,8 +18,8 @@ def pr(**kw):
     return {"state": "open", "draft": False, "merged_at": None, "mergeable_state": "clean", "head": {"sha": "abc"}, **kw}
 
 
-def done(conclusion="success"):
-    return {"status": "completed", "conclusion": conclusion}
+def done(conclusion="success", name="build", started="2026-12-12T08:00:00Z", id=1):
+    return {"status": "completed", "conclusion": conclusion, "name": name, "started_at": started, "id": id}
 
 
 class StateLine(unittest.TestCase):
@@ -38,10 +38,23 @@ class StateLine(unittest.TestCase):
         self.assertIn("state=closed draft=true", out)
 
     def test_checks_red_pending_green(self):
-        self.assertIn("checks=red", self.line(pr(), [done(), done("failure")]))
-        self.assertIn("checks=pending", self.line(pr(), [done(), {"status": "in_progress"}]))
+        self.assertIn("checks=red", self.line(pr(), [done(), done("failure", name="lint")]))
+        self.assertIn("checks=pending", self.line(pr(), [done(), {"status": "in_progress", "name": "lint"}]))
         self.assertIn("checks=pending", self.line(pr(), []))
-        self.assertIn("checks=green", self.line(pr(), [done(), done("skipped")]))
+        self.assertIn("checks=green", self.line(pr(), [done(), done("skipped", name="lint")]))
+
+    def test_superseded_runs_do_not_count(self):
+        runs = [done("failure", started="2026-12-12T08:00:00Z", id=1), done(started="2026-12-12T08:05:00Z", id=2),
+                done("failure", name="lint", started="2026-12-12T08:00:00Z", id=3)]
+        self.assertIn("checks=red", self.line(pr(), runs))        # lint's newest run still fails
+        runs[2] = done("success", name="lint", id=3)
+        self.assertIn("checks=green", self.line(pr(), runs))
+        self.assertIn("checks=red", self.line(pr(), [done(started="2026-12-12T08:00:00Z", id=1),
+                                                     done("failure", started="2026-12-12T08:05:00Z", id=2)]))
+
+    def test_same_start_newest_id_wins(self):
+        runs = [done("failure", id=1), done(id=2)]
+        self.assertIn("checks=green", self.line(pr(), runs))
 
     def test_unknown_mergeable(self):
         self.assertIn("mergeable=unknown", self.line(pr(mergeable_state=None), [done()]))

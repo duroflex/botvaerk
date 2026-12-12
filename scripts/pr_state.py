@@ -20,7 +20,18 @@ def gh_api(path):
     return json.loads(subprocess.run(["gh", "api", path], check=True, capture_output=True, text=True).stdout)
 
 
+def latest_per_name(runs):
+    """The newest run (by started_at, then id) of each check name; earlier runs were superseded."""
+    newest = {}
+    for r in runs:
+        key = (r.get("started_at") or "", r.get("id") or 0)
+        if r.get("name") not in newest or key > newest[r.get("name")][0]:
+            newest[r.get("name")] = (key, r)
+    return [r for _, r in newest.values()]
+
+
 def checks_state(runs):
+    runs = latest_per_name(runs)
     if any(r.get("conclusion") in RED for r in runs):
         return "red"
     if not runs or any(r.get("status") != "completed" for r in runs):
