@@ -51,7 +51,7 @@ Or commit it to the project so everyone gets it, in `.claude/settings.json`:
 
 Claude looks at the repository first, then asks a few questions with a suggested answer for each: who the owner is and who merges, the `area:` labels, which gates you keep, which environments exist, whether personal data or a regulated domain is involved, and which model does what. It writes `.botvaerk/profile.md`. Use `/botvaerk:setup full` to walk through every section.
 
-Every skill reads the profile first, and the profile wins over the defaults. Product-specific things (threat model, personas, tone rules) go in your own skills, listed in the profile.
+You can also copy `plugins/botvaerk/templates/profile.md` to `.botvaerk/profile.md` and fill it in by hand. Every skill reads the profile first, and the profile wins over the defaults. Product-specific things (threat model, personas, tone rules) go in your own skills, listed in the profile.
 
 ## 3. Take an issue through the factory
 
@@ -80,7 +80,7 @@ A passed gate is not a stopping point: Claude carries on into the next stage and
 
 The guard is a hook that blocks commits on protected branches, pushes to them, plain `--force`, badly named branches and `gh pr merge`. It is a separate plugin so that `botvaerk` itself stays skills and templates only. Without it the branch rules still apply as instructions, backed by your GitHub branch protection.
 
-To change the defaults, copy `plugins/botvaerk/templates/config.json` to `.botvaerk/config.json`. Defaults: protected branches `main` and `release`, branch prefix `claude/`, types `feat,fix,chore,docs,eval,sec`, issue number required for `feat` and `fix`.
+To change the defaults, copy `plugins/botvaerk/templates/config.json` to `.botvaerk/config.json`. A project that already has that file keeps working, because the guard reads the same one. Defaults: protected branches `main` and `release`, branch prefix `claude/`, types `feat,fix,chore,docs,eval,sec`, issue number required for `feat` and `fix`.
 
 ## 5. Put the checks in CI
 
@@ -106,7 +106,7 @@ When several agents open small PRs, reviewing each one becomes your bottleneck. 
 | Batch and release candidate | `claude/*` to `batch/*` to `rc/<date>` to `main` | `toolkit/docs/rc-flow.md` |
 | Next | `claude/*` to `next` to `main`, each merge tested first, a red `next` reverted | `toolkit/docs/next-flow.md` |
 
-Caller workflows to copy are in `examples/merge-bot/`.
+Caller workflows to copy are in `examples/merge-bot/`. Templates for per-PR sandboxes on Kubernetes (PR generator, project fence, guard-rails chart, alerts) are in `examples/sandbox/`.
 
 ## Where next
 

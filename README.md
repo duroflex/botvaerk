@@ -5,13 +5,13 @@
 
 **Your agents write code faster than you can review it. Botværk makes them prove it first.**
 
-Botværk is a software factory for Claude Code. Every piece of work is a GitHub issue that moves through six stages, with a playbook per role, a gate between stages and a script behind every rule. You make the few decisions that are expensive to undo. Everything else runs without you, and leaves evidence.
+Botværk is a software factory for Claude Code: a plugin with a playbook per role, plus a Python check toolkit (standard library only) that runs in GitHub Actions. Every piece of work is a GitHub issue that moves through six stages, with a playbook per role, a gate between stages and a script behind every rule. You make the few decisions that are expensive to undo. Everything else runs without you, and leaves evidence.
 
 It is built on one lesson, learned the hard way:
 
 > **A rule that only lives in a prompt is not followed.**
 
-When our stage rules were prose in a playbook, 26 of 28 closed issues had skipped stages. So Botværk turns rules into checks, wires the checks into CI, and then checks that the checks really ran.
+In the private project Botværk grew out of, the stage rules were first prose in a playbook. An audit found 26 of 28 closed issues stuck at Build or Ready, and none had reached Deliver. A longer CLAUDE.md does not fix that: it costs tokens every session and the agent can still skip it. So Botværk turns rules into checks, wires the checks into CI, and then checks that the checks really ran.
 
 ## See it catch a sloppy PR in 60 seconds
 
@@ -34,7 +34,7 @@ The fixture is a pull request the way an unsupervised agent likes to open one: n
 | build.pr-replaces | developer | FAIL | PR description needs a 'Removes / replaces:' line saying what this change removes or replaces (or 'Nothing, because ...') |
 | build.review-stamps | compliance | FAIL | post a '### Security check' comment with a PASS or FAIL line; post a '### Compliance check' comment with a PASS or FAIL line |
 
-`31 checks, 7 failed`, exit code 1. In CI that is a red PR, and the agent fixes it before you ever look.
+`31 checks, 7 failed`, exit code 1. Wired into CI ([quick start](docs/quick-start.md), step 5) that is a red PR, and the agent fixes it before you ever look.
 
 ## How it works
 
@@ -49,11 +49,11 @@ flowchart LR
 ```
 
 1. **One agent, many hats.** Claude loads the playbook for the role it is playing (product, UX, developer, architect, DevSecOps, compliance, QA, flow). No swarm to babysit, one line of accountability.
-2. **Independence where it counts.** The reviewer is a fresh agent that did not write the code. QA runs in a separate thread on a different model, and a check verifies that it did.
+2. **Independence where it counts.** The reviewer is a fresh agent that did not write the code. QA runs in a separate thread on a different model, and the merge gate refuses a PR whose QA report does not name a different model than the build.
 3. **Proof over green builds.** Every acceptance criterion needs pasted output from a real run. "Looks fine" is not evidence.
 4. **The PR is data, never rules.** Config, waivers and project checks are read from the base commit, so a pull request cannot loosen the rules it is judged by.
 5. **Every rule must be alive.** A decision is done only when its check exists, is wired into a workflow, has run for real, and the link to that run is posted where the decision was made.
-6. **You hold four gates.** Which solution, which spec, what merges to `main`, what ships to prod. Between them the factory carries on by itself.
+6. **You hold four gates.** Which solution, which spec, what merges to `main` (always you, never the merge bot), what ships to prod. Between them the factory carries on by itself.
 
 More in [docs/how-it-works.md](docs/how-it-works.md).
 
@@ -63,10 +63,12 @@ Botværk is built with Botværk, in this repository, in public. Twelve days in (
 
 | What | Figure | Where to check |
 |---|---|---|
-| Pull requests merged | 98 | [merged PRs](https://github.com/duroflex/botvaerk/pulls?q=is%3Apr+is%3Amerged) |
+| Pull requests merged | 98, of which 94 into `main` | [merged PRs](https://github.com/duroflex/botvaerk/pulls?q=is%3Apr+is%3Amerged) |
 | GitHub Actions runs | 2,990 | [Actions](https://github.com/duroflex/botvaerk/actions) |
 | Checks in the engine | 47, one file and one owner role each | `toolkit/botvaerk_checks/checks/` |
-| Tests | 1,304 for the engine, 253 for the scripts, 37 for the git guard | [repo checks](https://github.com/duroflex/botvaerk/actions/workflows/repo-checks.yml) |
+| Tests | 1,304 for the engine and 253 for the scripts, run on every PR | [repo checks](https://github.com/duroflex/botvaerk/actions/workflows/repo-checks.yml) |
+| Git guard tests | 37, run locally (not in CI yet) | [docs/contributing.md](docs/contributing.md) |
+| Engine checks this repository's own CI runs | 1 of 47 (`build.base-allowed`); the rest run in a private project | [docs/proof.md](docs/proof.md) |
 | Third-party dependencies in the toolkit | 0 | `toolkit/README.md` |
 
 Three real moments worth a click:
@@ -114,7 +116,7 @@ The step by step guide, including CI checks and the guard, is [docs/quick-start.
 
 ## Status
 
-Young and moving fast: the first commit was on 2026-11-30. The pipeline, the check engine, the stage bot, the merge bot and the guard are live and used every day. Some newer parts are shipped but not yet wired everywhere, and a few are still on a branch. [docs/proof.md](docs/proof.md) says exactly which, with no rounding up.
+Young and moving fast: the first commit was on 2026-11-30. The playbooks, the stage bot, the merge bot and the branch, changelog and secret checks run in this repository on every PR. The full check engine, the release flows and the guard are in daily use in a private project, where the runs cannot be linked. Some newer parts are shipped but not wired here yet, and one is still on a branch. [docs/proof.md](docs/proof.md) says exactly which, with no rounding up.
 
 ## The name
 
