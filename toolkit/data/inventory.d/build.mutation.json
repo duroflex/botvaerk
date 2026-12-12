@@ -4,6 +4,6 @@
   "kind": "D",
   "check": "build.mutation",
   "stamp": null,
-  "planned": true,
+  "planned": false,
   "step": "Mutation score at or above threshold on changed code"
 }

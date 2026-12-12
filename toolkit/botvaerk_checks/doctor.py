@@ -1,13 +1,15 @@
 """doctor: check a project against its own manifest. No fixed list of project parts lives here."""
 import argparse
 import dataclasses
+import datetime
 import os
 import sys
 
 from . import inventory as inv
 from . import manifest as mf
 from . import parts as parts_pkg
-from . import report, runner
+from . import report, roles, runner
+from .lib import rules as rl
 from .parts import check_module
 from .api import Result, Status
 from .config import ConfigError
@@ -95,6 +97,31 @@ def check_inventory(m, root, known_ids, path):
     return _result("doctor.inventory", findings, f"{len(steps)} steps ({planned} planned, not required), stages in use: {', '.join(sorted(used))}")
 
 
+def check_role_liveness(root, known_ids, today=None):
+    """Per-role liveness: lists the declared rules (.botvaerk/rules.json, read from the trusted side) that are not alive, grouped by role.
+    Run links are checked by syntax only here (doctor holds no token for runs); any.rules-alive verifies them against GitHub."""
+    text = root.read_code(rl.PATH)
+    if text is None:
+        return _result("doctor.role-liveness", [f"no {rl.PATH} at the trusted root; rule liveness not checked"], skip=True)
+    try:
+        rules = rl.parse(text)
+        default_age = rl.check_default_max_age(root.config.params("any.rules-alive").get("default_max_age_days"))
+    except rl.RulesError as e:
+        return _result("doctor.role-liveness", [str(e)])
+    builtin = {c.id: c for c in runner.discover(project_dir=None)}
+    ids = {i: builtin.get(i) for i in known_ids}
+    workflows = {p: root.read_code(p) or "" for p in root.list_code(".github/workflows/") if p.endswith((".yml", ".yaml"))}
+    flagged = rl.by_role(rules, check_exists=lambda c: c in ids, check_wired=lambda c: rl.wired_workflows(c, ids.get(c), workflows, getattr(root, "repo", None)),
+                         workflow_problem=lambda p: rl.workflow_problem(p, root.read_code),
+                         today=today or rl.utc_today(), default_max_age=default_age,
+                         adr_exists=lambda p: root.read_code(p) is not None)  # the trusted side only
+    findings = [f"[{role}] {sentence}" for role in sorted(flagged) for _, _, sentence in flagged[role]]
+    result = _result("doctor.role-liveness", findings, "; ".join(roles.liveness(flagged)))
+    if findings and not rl.blocking(flagged):
+        return dataclasses.replace(result, status=Status.WARN)
+    return result
+
+
 def _unique(results):
     """Report ids must be unique; a repeat gets '#2', '#3', ... appended."""
     seen, out = {}, []
@@ -104,7 +131,7 @@ def _unique(results):
     return out
 
 
-def diagnose(root, manifest_text, known_ids=(), inventory=None, mode="all"):
+def diagnose(root, manifest_text, known_ids=(), inventory=None, mode="all", today=None):
     """Return the list of Results. Raises ManifestError for an unreadable or invalid manifest.
     mode: "all"; "skip-token" (parts needing the token report SKIP, nothing reads the repo API);
     "token-only" (only those parts run, so no project code is executed)."""
@@ -126,10 +153,11 @@ def diagnose(root, manifest_text, known_ids=(), inventory=None, mode="all"):
         if p["kind"] == check_module.KIND and isinstance(p.get("path"), str):
             ids.update(check_module.check_ids(p["path"], root))
     results.append(check_inventory(m, root, ids, inventory))
+    results.append(check_role_liveness(root, ids, today))
     return _unique(results)
 
 
-RULE_FILES = (".botvaerk/manifest.json", ".botvaerk/config.json", ".botvaerk/profile.md", ".github/CODEOWNERS")
+RULE_FILES = (".botvaerk/manifest.json", ".botvaerk/config.json", ".botvaerk/profile.md", ".botvaerk/rules.json", ".github/CODEOWNERS")
 RULE_DIRS = (CHECK_DIR, ".github/workflows")
 BOOTSTRAP_NOTE = "no manifest at base: bootstrapping, the manifest applies after the owner merges"
 

@@ -25,3 +25,15 @@ ROLE_TAGS = {
 SPANS_ROLES_TAG = "🤝 Coordinator"  # messages that span roles (status, summaries)
 
 ROLE_IDS = frozenset(name for name, _ in ROLES)
+
+
+def liveness(flagged):
+    """Per-role liveness lines. `flagged` maps role -> [(rule id, flag, sentence)] (see lib.rules.by_role).
+
+    One line per role, in ROLES order: "<role>: alive" or "<role>: N flagged (<rule>: <flag>, ...)".
+    """
+    lines = []
+    for name, _ in ROLES:
+        items = flagged.get(name, [])
+        lines.append(f"{name}: " + (f"{len(items)} flagged ({', '.join(f'{r}: {f}' for r, f, _ in items)})" if items else "alive"))
+    return lines
