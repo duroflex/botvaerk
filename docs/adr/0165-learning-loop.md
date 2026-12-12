@@ -26,13 +26,22 @@ Botværk gets new checks and rules every week, but nothing tells us whether a ru
 ## Decision (Dad chose option 1; approvals: Architect approves lesson PRs, Dad owns the yardstick, 2026-12-11)
 - **Cadence:** daily for 20 days, then Dad decides (likely weekly). The retro posts one comment on the pinned "Flow report" issue; the weekly flow report stays as the roll-up.
 - **Signals script:** `scripts/learning_signals.py`, standard library only, writes `signals/<date>.json` as a workflow artifact and a short summary. No LLM, no paid API.
-- **Lesson rules:** a lesson becomes a rule change only after at least 3 occurrences (or one high-severity escape). Every lesson PR states problem, change, expected effect, and the metric it should move. A rule cap applies: adding a rule means retiring or merging one. Removal PRs are first-class.
+- **Lesson rules:** a lesson becomes a rule change only after at least 3 occurrences (or one high-severity escape). Every lesson PR states problem, change, expected effect, and the metric it should move. There is no hard cap on stored lessons (Dad, 2026-12-12); what is loaded is limited instead (see Memory tiers). Removal PRs are first-class.
 - **Probation and proof:** a merged lesson is on probation for 14 days. The next retros compare the metric; if the problem did not drop, an automatic revert PR is opened. Status moves proposed, probation, kept, reverted or retired.
 - **Votes (ExpeL):** each retro adds an up- or down-vote to existing lessons depending on whether the problem recurred. Lessons with enough down-votes are retired.
 - **Problem generator (experiments):** capped at 3 running at once and small enough for one PR each, sandboxed in a throwaway branch. Types: (a) seed a known bug in a throwaway PR to see whether QA catches it (mutation style); (b) trial a new check in warn-only mode before it blocks; (c) A/B a skill change on alternate PRs. Dad approves each experiment type once.
 - **Who approves:** Dad owns the standard and the experiment types. The Architect role approves rule-change PRs; Dad still merges release PRs only. The Flow steward owns the retro job and its liveness check.
 - **Guardrails against gaming (Goodhart):** the loop has no write access to `learning/standard.md`, the scorer, the seeded-bug set or held-out tasks (these are protected paths). The Darwin Gödel Machine paper shows a self-editing agent removing the logging that its own hallucination check relied on, and scoring well anyway.
 - **Generic vs project:** Botværk holds generic lessons only, with no project data. voresbørn adopts the engine through a caller workflow, keeps its own private ledger and adds project signals (cluster-watch alerts, eval and RAG scores, Langfuse traces, release-batch failures, later user feedback). One daily retro covers both repos and routes each lesson: generic goes to a Botværk PR; product, domain, guardrail or tone goes to a voresbørn rule, check or eval.
+
+## Memory tiers (Dad, 2026-12-12)
+Each role runs a small Reflexion loop: a hard signal (CI, QA verdict, gate, Dad's correction), then a 2-line written lesson after every failed gate, stored, then loaded before the next try.
+- **Short:** inside one task; dies at the end unless promoted.
+- **Medium:** per-role lessons in `learning/ledger/`, tagged with role, area, files and failure type, with a usefulness count and a date.
+- **Long:** a lesson that recurs 3 or more times is promoted to a playbook rule or, better, a script check.
+- **No hard storage caps.** Limit what is loaded: fetch by relevance tags, rank by usefulness x recency, soft budget of about 2,000 words per task. Low scorers are archived, never deleted.
+- The cleanup job merges duplicates and promotes; the "every rule is alive" check proves promoted rules run.
+- **Live state rule (miss, 3 times in 2 days):** any "ready for your merge" or "waiting on you" line must carry the PR's live state from `scripts/pr_state.py`, stamped at send time. Relays only forward lines stamped within 5 minutes.
 
 ## Prior art (checked online 2026-12-11)
 - Reflexion, verbal self-critique stored in memory ([2303.11366](https://arxiv.org/abs/2303.11366)).
