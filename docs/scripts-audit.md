@@ -4,8 +4,8 @@ Rule (owner): a step with a deterministic expected result is a script or a block
 
 | Step | Skill | Deterministic? | Becomes | Reason |
 |---|---|---|---|---|
-| Branch name `claude/<type>-<issue>-<topic>`, allowed type | branching, reviewer, self-check | yes | already hook (`git_guard.py`) and CI (`.github/scripts/branch_policy.sh`) | exists; prose now says "run/see the check" |
-| `Closes #N` matches the branch issue, one issue per PR | branching, reviewer, self-check | yes | CI script (`branch_policy.sh`) plus engine check `build.pr-closes` | exists in CI; the engine check also runs locally |
+| Branch name `claude/<type>-<issue>-<topic>`, allowed type | branching, reviewer, self-check | yes | already hook (`git_guard.py`) and CI (reusable `branch-policy.yml` running engine check `build.branch-name`) | exists; prose now says "run/see the check" |
+| `Closes #N` matches the branch issue, one issue per PR | branching, reviewer, self-check | yes | engine check `build.pr-closes`, run in CI by `branch-policy.yml` | exists in CI; the engine check also runs locally |
 | PR body has a "How it was verified" block with real output | self-check, reviewer | partly: presence yes, truth no | engine check `build.pr-evidence` (presence); reviewer still judges the content | presence is a pattern match; whether the output is real needs judgement |
 | Type or label of the PR/issue (`stage:` label) | factory, flow | yes for "label exists", no for "right label" | stays prose | needs the verdict; label existence is a one-line `gh` lookup, low value |
 | Mergeable (no conflicts with `main`, no overlap with open PRs) | branching, self-check | yes | engine checks `build.ready-means-ready` (conflict, QA) and `build.no-file-overlap` (WARN), plus the `refresh-open-prs` guard that drafts the PR | decided 2026-12-10 (#134); GitHub's own flag is the source |
