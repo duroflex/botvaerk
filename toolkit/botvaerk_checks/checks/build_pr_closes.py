@@ -25,7 +25,7 @@ class PrCloses:
         if ref.startswith("dependabot/"):
             return Result(self.id, Status.PASS, evidence=f"branch {ref}")
         prefix = ctx.config.params("build.branch-name").get("prefix", "claude/")  # same prefix as build.branch-name
-        m = re.match(rf"^{re.escape(prefix)}[a-z]+-(\d+)-", ref)
+        m = re.match(rf"^{re.escape(prefix)}[^-]+-(\d+)-", ref)
         closed = sorted(set(CLOSE.findall(body)))
         if not m:
             if closed:

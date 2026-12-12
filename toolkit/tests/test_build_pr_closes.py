@@ -23,6 +23,10 @@ class PrClosesTest(unittest.TestCase):
         self.assertEqual(run("bot/feat-68-x", "no link", prefix="bot/").status, Status.FAIL)
         self.assertEqual(run("bot/feat-68-x", "Closes #7", prefix="bot/").status, Status.FAIL)
 
+    def test_type_with_digits(self):
+        self.assertEqual(run("claude/e2e-68-x", "Closes #68").status, Status.PASS)
+        self.assertEqual(run("claude/e2e-68-x", "no link").status, Status.FAIL)
+
     def test_pass_dependabot(self):
         self.assertEqual(run("dependabot/pip/x").status, Status.PASS)
 

@@ -48,6 +48,7 @@ jobs:
     runs-on: ${{ inputs.runs_on || 'ubuntu-latest' }}
     permissions:
       contents: read
+      pull-requests: read   # private caller repos need it to read the PR through the API
     timeout-minutes: 10
     steps:
       - name: Validate inputs
@@ -62,7 +63,8 @@ jobs:
       # target is judged by build.base-allowed. Exempt only when the head lives in this repository: a fork's own
       # main or next is still judged. The PR is read through the REST API, which also serves the dispatch trigger
       # (a PR the release bot opens with GITHUB_TOKEN starts no pull_request run, #225).
-      # contents: read is enough, the repository is public (a reusable workflow cannot ask for more than its caller grants).
+      # Needs contents: read and pull-requests: read (a private caller repo cannot read the PR otherwise); a reusable
+      # workflow cannot ask for more than its caller grants, so the caller must grant both.
       - name: Read the pull request
         id: pr
         env:
