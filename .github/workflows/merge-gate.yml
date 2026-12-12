@@ -106,6 +106,10 @@ jobs:
           REPO: ${{ github.repository }}
           PYTHONPATH: .botvaerk-toolkit/toolkit
         run: |
+          # bootstrap only: the PR that adds this check runs this file with a toolkit_ref (main) that lacks it yet
+          if ! python3 -m botvaerk_checks list | cut -f1 | grep -qx build.next-mergeable; then
+            echo "::notice::toolkit_ref has no build.next-mergeable yet; skipped"; exit 0
+          fi
           python3 -m botvaerk_checks run --event pr --only build.next-mergeable \
             --context github --repo "$REPO" --pr "$PR" --trusted-root "$RUNNER_TEMP/trusted"
 
