@@ -137,3 +137,45 @@ class NextCallerWakeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NextWakeJobSnippetTest(unittest.TestCase):
+    """The copy-paste wake job (examples/merge-bot/next-wake-job.yml) must really wake the bot for `next`."""
+
+    text = read("examples", "merge-bot", "next-wake-job.yml")
+    reusable = read(".github", "workflows", "wake-merge-bot.yml")
+
+    def cond(self):
+        return re.search(r"(?m)^    if: \$\{\{ (.*) \}\}$", self.text)[1]
+
+    def test_the_condition_holds_for_a_dispatch_on_next_only(self):
+        expr = self.cond()
+        def ev(event, ref):
+            py = re.sub(r"startsWith\(([^,]+),\s*'([^']*)'\)", r"str(\1).startswith('\2')", expr)
+            py = py.replace("github.event_name", "EV").replace("github.ref_name", "REF").replace("!cancelled()", "True")
+            py = re.sub(r"!(?!=)", " not ", py.replace("&&", " and ").replace("||", " or "))
+            return eval(py, {}, {"EV": event, "REF": ref})   # noqa: S307  (our own example file)
+        self.assertTrue(ev("workflow_dispatch", "next"))
+        self.assertTrue(ev("workflow_dispatch", "next-test/5"))
+        self.assertFalse(ev("pull_request", "next"))
+        self.assertFalse(ev("pull_request", "claude/feat-1-x"))
+        self.assertFalse(ev("workflow_dispatch", "main"))
+        self.assertFalse(ev("workflow_dispatch", "nextgen"))
+        self.assertNotIn("inputs.pr", expr)   # the bot dispatches without inputs
+
+    def test_pr_passes_the_reusables_digit_rule_and_the_rest_matches(self):
+        rule = re.search(r'\[\[ "\$PR" =~ \^(\[0-9\]\{1,9\})\$ \]\]', self.reusable)
+        self.assertTrue(rule, "the reusable's pr validation changed: update the snippet")
+        pr = re.search(r"(?m)^      pr: '([^']*)'", self.text)[1]
+        self.assertRegex(pr, r"^[0-9]{1,9}$")
+        self.assertRegex(self.text, r"(?m)^      bot_workflow: next-bot\.yml$")
+        bot_rule = re.search(r'\[\[ "\$BOT" =~ \^(.+)\$ \]\]', self.reusable)[1]
+        self.assertRegex("next-bot.yml", "^" + bot_rule + "$")
+        self.assertRegex(self.text, r"(?m)^      actions: write")
+        self.assertEqual(len(re.findall(r"(?m)^      \w+: (?:read|write)", self.text)), 1)   # actions: write only
+        self.assertIn("wake-merge-bot.yml@", self.text)
+
+    def test_the_docs_carry_the_same_job(self):
+        docs = read("toolkit", "docs", "next-flow.md")
+        for line in (self.cond(), "pr: '0'", "bot_workflow: next-bot.yml", "actions: write"):
+            self.assertIn(line, docs)

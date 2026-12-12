@@ -22,6 +22,9 @@ def cfg(**env):
     return c
 
 
+BOT_USER = {"login": "github-actions[bot]", "type": "Bot"}
+
+
 class FakeGh:
     """next + open PRs. A PR in `bad` makes the `checks` job red on any commit that contains it."""
 
@@ -108,12 +111,13 @@ class FakeGh:
         if (method, p) == ("GET", "/issues"):
             return list(self.issues)
         if (method, p) == ("POST", "/issues"):
-            self.issues.append({"number": 77, "title": body["title"], "body": body.get("body"), "labels": body.get("labels")})
+            self.issues.append({"number": 77, "title": body["title"], "body": body.get("body"), "user": BOT_USER,
+                                "labels": body.get("labels")})
             return {"number": 77}
         if m := re.fullmatch(r"/issues/(\d+)/comments", p):
             issue = next((i for i in self.issues if i["number"] == int(m[1])), None)
             if method == "GET":
-                return [{"body": b} for b in (issue or {}).get("comments", [])]
+                return [b if isinstance(b, dict) else {"body": b, "user": BOT_USER} for b in (issue or {}).get("comments", [])]
             if issue is not None:
                 issue.setdefault("comments", []).append(body["body"])
             return {}
@@ -692,7 +696,7 @@ class RevertWriteFailureTest(unittest.TestCase):
     def test_a_report_comments_on_the_open_issue_once(self):
         gh = WatchTest().red_next(attempt=2)
         gh.commits["m1"]["commit"]["message"] = "Fix by hand"
-        gh.issues = [{"number": 9, "title": "next is red: m1", "body": "old"}]
+        gh.issues = [{"number": 9, "title": "next is red: m1", "body": "old", "user": BOT_USER, "labels": [{"name": "next-red"}]}]
         for _ in range(2):
             with redirect_stdout(StringIO()):
                 self.assertEqual(watch.main(gh, cfg(), False), 0)
@@ -877,3 +881,48 @@ class StateTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IssueTrustTest(unittest.TestCase):
+    """The human signal is only trusted when the bot wrote it: label next-red AND author github-actions[bot]."""
+
+    def api(self, issue):
+        gh = WatchTest().red_next(attempt=2)
+        gh.issues = [issue]
+        return gh
+
+    def issue(self, **kw):
+        base = {"number": 9, "title": "next is red: m1", "body": "old", "user": BOT_USER, "labels": [{"name": "next-red"}]}
+        base.update(kw)
+        return base
+
+    def test_find_needs_label_and_bot_author_not_the_title_alone(self):
+        from botvaerk_next import report
+        self.assertEqual(report.find(self.api(self.issue()), "m1")["number"], 9)
+        for bad in (self.issue(labels=[]), self.issue(user={"login": "mallory", "type": "User"}), self.issue(user=None),
+                    self.issue(pull_request={})):
+            self.assertIsNone(report.find(self.api(bad), "m1"))
+
+    def test_the_failed_marker_is_only_trusted_in_bot_comments(self):
+        from botvaerk_next import report
+        marker = report.failed_marker("m1")
+        forged = {"body": marker, "user": {"login": "mallory", "type": "User"}}
+        self.assertFalse(report.revert_failed(self.api(self.issue(comments=[forged])), "m1"))
+        self.assertTrue(report.revert_failed(self.api(self.issue(comments=[forged, marker])), "m1"))
+        self.assertTrue(report.revert_failed(self.api(self.issue(body=marker)), "m1"))
+
+    def test_a_human_made_look_alike_issue_is_not_the_signal_a_new_one_is_opened(self):
+        gh = self.api(self.issue(user={"login": "mallory", "type": "User"}))
+        gh.commits["m1"]["commit"]["message"] = "Fix by hand"
+        with redirect_stdout(StringIO()):
+            watch.main(gh, cfg(), False)
+        self.assertEqual(len(gh.issues), 2)
+
+    def test_the_same_error_text_is_not_commented_twice_but_a_new_one_is(self):
+        from botvaerk_next import report
+        gh = self.api(self.issue())
+        for lines in (["writing failed: 500"], ["writing failed: 500"], ["writing failed: 502"], ["writing failed: 502"]):
+            report.report(gh, cfg(), "m1", lines, write_failed=True)
+        self.assertEqual(len(gh.issues[0]["comments"]), 2)
+        report.report(gh, cfg(), "m1", ["writing failed: 500"], write_failed=True)
+        self.assertEqual(len(gh.issues[0]["comments"]), 3)

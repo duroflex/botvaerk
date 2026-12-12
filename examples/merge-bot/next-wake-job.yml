@@ -1,0 +1,22 @@
+# Copy-paste job: wake the `next` bot when the checks on `next` have finished. Add it to the workflow that holds your checks
+# (the one the bot dispatches, with `on: workflow_dispatch`), as the LAST job. Used as is by voresborn (job `wake-next`).
+# WHY this exact shape:
+#   - the bot dispatches the checks on `next` / `next-test/*` WITHOUT inputs, and a GITHUB_TOKEN dispatch fires no workflow_run,
+#     so nothing else wakes the bot; the `if:` runs the job only for such a dispatch on `next` or `next-test/*`;
+#   - the reusable wake-merge-bot.yml requires `pr` as 1 to 9 digits (it only logs it), so `'0'` is passed: there is no PR;
+#   - the reusable dispatches `bot_workflow` on the DEFAULT branch, never on `next`;
+#   - `actions: write` is the only right; not a required check; never red; `!cancelled()` so a red check still wakes the bot
+#     (the watch needs to see red). If the same workflow also has a `wake` job for PRs (`inputs.pr != ''`), the two never
+#     run together. Replace `needs`, the pin and `runs_on` (drop it for GitHub-hosted runners).
+# The file is parsed by toolkit/tests/test_next_workflow.py: keep the job name `wake-next` and the `if:` on ONE line.
+jobs:
+  wake-next:
+    needs: [checks]   # the jobs whose end means "the checks on next are done"
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (github.ref_name == 'next' || startsWith(github.ref_name, 'next-test/')) }}
+    permissions:
+      actions: write   # dispatch next-bot.yml; nothing else
+    uses: duroflex/botvaerk/.github/workflows/wake-merge-bot.yml@<pinned-sha-or-tag>
+    with:
+      pr: '0'   # no PR here; the reusable requires 1 to 9 digits and only logs it
+      bot_workflow: next-bot.yml
+      # runs_on: my-runner-scale-set   # optional; default ubuntu-latest

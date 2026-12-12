@@ -125,6 +125,25 @@ check workflow dispatches the caller on the default branch (`workflow_dispatch`)
 (`examples/merge-bot/next-bot-caller.yml`: both jobs accept `workflow_dispatch`), so the watch sees the finished checks
 of `next` and the queue lands the next PR. Without a wake, queued PRs wait for the next gate or label event.
 
+**The `wake-merge-bot.yml` call must be shaped for `next`.** The bot dispatches the checks on `next` (and `next-test/*`)
+with no inputs, but the reusable requires `pr` as 1 to 9 digits (otherwise it only warns and wakes nothing), and the
+rc-flow `wake` template runs only when `inputs.pr != ''`. So use a second job that runs for exactly that dispatch and passes
+`pr: '0'`. Copy-paste (also in `examples/merge-bot/next-wake-job.yml`, which a test checks; voresborn runs it as `wake-next`):
+
+```yaml
+  wake-next:
+    needs: [checks]   # the jobs whose end means "the checks on next are done"
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (github.ref_name == 'next' || startsWith(github.ref_name, 'next-test/')) }}
+    permissions:
+      actions: write   # dispatch next-bot.yml; nothing else
+    uses: duroflex/botvaerk/.github/workflows/wake-merge-bot.yml@<pinned-sha-or-tag>
+    with:
+      pr: '0'   # no PR here; the reusable requires 1 to 9 digits and only logs it
+      bot_workflow: next-bot.yml
+```
+
+It is not a required check and never fails the run. The bot is dispatched on the default branch, never on `next`.
+
 ## Sync (`action: sync`)
 
 The owner squash-merges `next` -> `main`, so `next` can never be fast-forwarded: the squash commit is not a descendant
