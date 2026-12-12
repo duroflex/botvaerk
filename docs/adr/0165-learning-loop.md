@@ -59,7 +59,7 @@ Each role runs a small Reflexion loop: a hard signal (CI, QA verdict, gate, Dad'
 
 ## Dimensions
 - Data: public repo, so no project data, names or personal data in signals or lessons; the collector scrubs to counts and PR numbers.
-- Security: loop identity is `github-actions[bot]` with read plus issues write; protected paths guard the standard and scorer.
+- Security: loop identity is `github-actions[bot]` with read plus issues write; protected paths guard the scorer; the standard is intended to be protected, pending Dad's decision (until then the Architect reviews any PR touching it).
 - Cost: no paid API in CI; Claude usage only via the scheduled task, capped at one run a day.
 - Operations: liveness check, the retro must have run in the last 26 hours or the flow report flags it. Undo: revert PR per lesson.
 - Reliability, scaling, storage: n/a, small text files.
