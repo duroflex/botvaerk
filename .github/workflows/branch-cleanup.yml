@@ -1,0 +1,64 @@
+# Reusable branch cleanup: deletes listed branches (and, with `stale`, branches whose PR was closed unmerged) in the CALLER repo.
+#   uses: duroflex/botvaerk/.github/workflows/branch-cleanup.yml@<commit sha>
+# Dry run by default. Never main, release, test, next, the default branch, the head or base of an open PR, or a tip newer than 24 h.
+# The job runs only this repo's script at the pinned toolkit commit; no caller code is executed, so the write token is safe here.
+name: branch cleanup
+
+on:
+  workflow_call:
+    inputs:
+      branches:
+        description: "Branch names to delete, separated by newlines or spaces. rc/* and dependabot/* are deleted only when listed here."
+        type: string
+        required: false
+        default: ""
+      stale:
+        description: "Also delete branches whose latest PR was closed unmerged."
+        type: boolean
+        required: false
+        default: false
+      dry_run:
+        description: "Only print what would be deleted. Set false to delete."
+        type: boolean
+        required: false
+        default: true
+      runs_on:
+        description: "Runner label for the job, e.g. a self-hosted runner scale set name. Default: GitHub-hosted ubuntu-latest."
+        type: string
+        required: false
+        default: ubuntu-latest
+
+permissions: {}
+
+jobs:
+  cleanup:
+    name: branch cleanup
+    runs-on: ${{ inputs.runs_on }}
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Require a toolkit ref
+        env:
+          TOOLKIT_REF: ${{ job.workflow_sha }}
+        run: |
+          if [ -z "$TOOLKIT_REF" ]; then
+            echo "::error::job.workflow_sha is empty, so the toolkit commit is unknown; call this workflow by full commit SHA (uses: duroflex/botvaerk/.github/workflows/branch-cleanup.yml@<sha>)"
+            exit 1
+          fi
+      - name: Check out the toolkit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ job.workflow_sha }}
+          path: botvaerk
+          persist-credentials: false
+      - name: Delete the branches (token; runs only the toolkit script)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          BRANCHES: ${{ inputs.branches }}
+          STALE: ${{ inputs.stale }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          python3 -I botvaerk/scripts/branch_cleanup.py
