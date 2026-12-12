@@ -34,7 +34,8 @@ jobs:
           main_tree="$(gh api "repos/$GH_REPO/commits/main" --jq .commit.tree.sha)"
           next_tree="$(gh api "repos/$GH_REPO/commits/next" --jq .commit.tree.sha)"
           if [ "$main_tree" = "$next_tree" ]; then echo "next and main have the same tree: nothing to release"; exit 0; fi
-          SINCE="$(gh api "repos/$GH_REPO/commits/main" --jq .commit.committer.date)"
+          # SINCE is the last MERGED release PR (next -> main), not main's head date: protected-path PRs go straight to main, so main's head moves between releases.
+          SINCE="$(gh api "repos/$GH_REPO/pulls?state=closed&base=main&head=$OWNER:next&sort=updated&direction=desc&per_page=100" --jq '[.[] | select(.merged_at != null) | .merged_at] | max // "1970-01-01T00:00:00Z"')"
           export SINCE
           merged="$(gh api "repos/$GH_REPO/pulls?state=closed&base=next&sort=updated&direction=desc&per_page=100" --jq '.[] | select(.merged_at != null and .merged_at > env.SINCE) | "- #\(.number) \(.title)"')"
           body="$(printf 'Merged on next since the last release:\n%s' "$merged")"
