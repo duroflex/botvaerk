@@ -3,13 +3,15 @@
 
 1. Parked runs: workflow runs waiting for approval (conclusion or status action_required) whose head repository is this
    repository and whose head commit is the head of an open PR opened by github-actions[bot], or that are older than 1 day
-   and belong to a closed PR. The run record is deleted. No other run is touched (a fork PR is never touched).
+   and whose linked PRs are all closed, while its head commit is not the head of any open PR. The run record is deleted. No other run is touched (a fork PR is never touched).
 2. Expiry: logs and artifacts of completed runs created between RETENTION_DAYS + 30 days and RETENTION_DAYS ago (a moving
-   window, oldest first), unless the run's head commit is the head of an open PR. Artifacts that were deliberately kept
+   window). GitHub lists runs newest first and returns at most 1000 per query, so in a window with more runs the oldest
+   are not reached; those fall back to GitHub's own 90-day expiry. The runs that were listed are handled oldest first,
+   unless the run's head commit is the head of an open PR. Artifacts that were deliberately kept
    longer (expires_at more than 31 days after creation) stay. Run records stay.
 3. Flag, never delete or close: open issues with a `stage:` label and open draft PRs with no update for STALE_DAYS, listed
    in the single open issue "Housekeeping: stale items" (label `cleanup`), which is rewritten each run and closed when empty.
-At most MAX_DELETIONS deletions and MAX_CALLS API calls per run (a dry run counts what it would do), one second between
+At most MAX_DELETIONS deletions and MAX_CALLS API calls per run (list calls are not counted in MAX_CALLS; a dry run counts what it would do), one second between
 writes. The first rate-limit answer (403/429) stops all deletions and exits 1. An error on one item does not stop the rest.
 Environment: GITHUB_REPOSITORY, GITHUB_TOKEN, DRY_RUN (anything but "false" sends no writes), RETENTION_DAYS (30),
 STALE_DAYS (7), both at most 3650, GITHUB_STEP_SUMMARY (optional). Exit 2 on bad input, 1 on an API error.
@@ -140,12 +142,21 @@ class Housekeeping:
                 self.delete_closed_pr_run(r)
 
     def delete_closed_pr_run(self, run):
-        for ref in run.get("pull_requests") or []:
+        """Delete only when every linked PR is closed, the run's commit is not the head of any open PR and the run
+        belongs to this repository. A failed or skipped look-up keeps the run."""
+        same_repo = (run.get("head_repository") or {}).get("full_name") == self.api.repo
+        refs = run.get("pull_requests") or []
+        if not refs or not same_repo or run["head_sha"] in {p["head"]["sha"] for p in self.open_prs}:
+            return
+        closed = []
+        for ref in refs:
             found = []
-            if self.attempt(f"lookup of PR #{ref['number']}", lambda: found.append(self.api.get(f"pulls/{ref['number']}")), write=False):
-                if found[0]["state"] == "closed":
-                    self.delete_run(run, f"parked, PR #{found[0]['number']} is closed")
-                    return
+            if not self.attempt(f"lookup of PR #{ref['number']}", lambda: found.append(self.api.get(f"pulls/{ref['number']}")), write=False):
+                return
+            if found[0]["state"] != "closed":
+                return
+            closed.append(found[0]["number"])
+        self.delete_run(run, f"parked, PR #{closed[0]} is closed")
 
     def expire(self):
         newest = self.now - self.retention
@@ -225,8 +236,9 @@ class Housekeeping:
 
     def run(self):
         if self.run_step("open PRs", lambda: setattr(self, "open_prs", self.api.paginate("pulls?state=open"))):  # without them nothing is deleted
-            self.run_step("parked runs", self.parked)
-            self.run_step("expiry", self.expire)
+            for name, step in (("parked runs", self.parked), ("expiry", self.expire)):
+                if not self.halted:  # no list call follows a rate-limit answer
+                    self.run_step(name, step)
         if not self.halted:
             self.run_step("flagging", self.flag)
         c = self.counts

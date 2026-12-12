@@ -133,6 +133,22 @@ class Parked(unittest.TestCase):
                       closed_prs=[closed])
         self.assertEqual(deletes(go(api)[0].api), ["actions/runs/1"])
 
+    def test_run_on_a_sha_shared_by_closed_and_open_pr_is_kept(self):
+        api = FakeApi(prs=[pr(10, "other", sha="shared")], runs=[run(1, sha="shared", age=2, conclusion="action_required", prs=[9])],
+                      closed_prs=[{"number": 9, "state": "closed"}])
+        self.assertEqual(deletes(go(api)[0].api), [])
+
+    def test_run_with_one_open_and_one_closed_linked_pr_is_kept(self):
+        api = FakeApi(runs=[run(1, age=2, conclusion="action_required", prs=[9, 11])],
+                      closed_prs=[{"number": 9, "state": "closed"}, {"number": 11, "state": "open"}])
+        self.assertEqual(deletes(go(api)[0].api), [])
+
+    def test_old_run_of_only_closed_prs_is_deleted_but_a_fork_run_is_not(self):
+        api = FakeApi(runs=[run(1, age=2, conclusion="action_required", prs=[9, 11]),
+                            run(2, age=2, conclusion="action_required", prs=[9], repo="fork/r")],
+                      closed_prs=[{"number": 9, "state": "closed"}, {"number": 11, "state": "closed"}])
+        self.assertEqual(deletes(go(api)[0].api), ["actions/runs/1"])
+
     def test_open_pr_run_that_is_not_a_bot_pr_stays(self):
         api = FakeApi(runs=[run(1, age=2, conclusion="action_required", prs=[9])], closed_prs=[{"number": 9, "state": "open"}])
         self.assertEqual(deletes(go(api)[0].api), [])
@@ -230,6 +246,12 @@ class Errors(unittest.TestCase):
             self.assertEqual(deletes(api), ["actions/runs/1/logs", "actions/artifacts/7"])
             self.assertIn("rate limit hit", out)
             self.assertIn("stopped by the rate limit", out)
+
+    def test_no_list_call_follows_a_rate_limit(self):
+        api = FakeApi(runs=[run(1, age=2, conclusion="action_required", prs=[9]), run(2, age=40)], closed_prs=[{"number": 9, "state": "closed"}],
+                      fail={"actions/runs/1": 429})
+        work, errors, _ = go(api)
+        self.assertEqual((errors, api.queries), (1, []))
 
     def test_plain_403_is_an_ordinary_error(self):
         api = FakeApi(runs=[run(1, age=40), run(2, age=40)], fail={"actions/runs/1/logs": 403})
