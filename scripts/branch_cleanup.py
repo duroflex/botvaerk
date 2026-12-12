@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Branch cleanup: delete remote branches that are explicitly listed or stale, after re-checking each one live.
+"""Branch cleanup: delete remote branches that are explicitly listed, stale or merged, after re-checking each one live.
 
 Environment: GITHUB_REPOSITORY, GITHUB_TOKEN, BRANCHES (names separated by newlines or spaces), STALE (true: also delete
-stale branches), DRY_RUN (anything but "false" deletes nothing and prints "would delete"), GITHUB_STEP_SUMMARY (optional).
+stale branches), MERGED (true: also delete branches whose PR was merged), DRY_RUN (anything but "false" deletes nothing and prints "would delete"), GITHUB_STEP_SUMMARY (optional).
 
 NEVER, whatever the input: main, release, test, next, the default branch, the head or base of an open PR, a tip commit
 newer than 24 h, a name that is not a plain branch name. rc/* and dependabot/* only when listed in BRANCHES.
-Stale = the latest same-repo PR with that head is closed and unmerged. Only the git ref of a branch is ever deleted.
+Stale = the latest same-repo PR with that head is closed and unmerged.
+Merged = the latest same-repo PR with that head is merged AND the branch tip is still that PR's head commit, so commits
+pushed after the merge are never lost. Only the git ref of a branch is ever deleted.
 Exit 1 on an API error; a skipped branch is not an error.
 """
 import os
@@ -25,6 +27,9 @@ FRESH = timedelta(hours=24)
 SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
 NO_RULE = "not listed and not stale"
 TOO_NEW = "tip commit is newer than 24 h"
+MOVED_ON = "branch has commits after the PR was merged"
+GONE = "branch is already gone"
+REPORTED = (TOO_NEW, MOVED_ON, GONE)  # skips worth a line even for a branch that was only a candidate
 
 
 def valid_name(name):
@@ -32,8 +37,8 @@ def valid_name(name):
 
 
 class Cleanup:
-    def __init__(self, api, stale, now=None):
-        self.api, self.stale = api, stale
+    def __init__(self, api, stale, merged, now=None):
+        self.api, self.stale, self.merged = api, stale, merged
         self.now = now or datetime.now(timezone.utc)
         self.owner = api.repo.split("/")[0]
         self.default = api.get(f"{api.base}/repos/{api.repo}")["default_branch"]
@@ -52,18 +57,24 @@ class Cleanup:
             return None, "head or base of an open PR"
         prs = self.api.paginate(f"pulls?state=all&head={head}")
         latest = max(prs, key=lambda p: p["number"], default=None)
+        closed = latest is not None and latest["state"] == "closed"
+        is_merged = closed and bool(latest.get("merged_at"))
         if listed:
             reason = "listed"
-        elif self.stale and latest and latest["state"] == "closed" and not latest.get("merged_at"):
+        elif self.stale and closed and not is_merged:
             reason = f"PR #{latest['number']} was closed unmerged"
+        elif self.merged and is_merged:
+            reason = f"PR #{latest['number']} was merged"
         else:
             return None, NO_RULE
         try:
             tip = self.api.get(f"branches/{q}")
         except urllib.error.HTTPError as e:
             if e.code == 404:
-                return None, "branch is already gone"
+                return None, GONE
             raise
+        if not listed and is_merged and latest["head"]["sha"] != tip["commit"]["sha"]:
+            return None, MOVED_ON
         date = tip["commit"]["commit"]["committer"]["date"]
         if self.now - datetime.fromisoformat(date.replace("Z", "+00:00")) < FRESH:
             return None, TOO_NEW
@@ -73,10 +84,11 @@ class Cleanup:
         self.api.delete(f"git/refs/heads/{urllib.parse.quote(name, safe='/')}")
 
 
-def run(api, listed, stale, dry_run, out=sys.stdout):
+def run(api, listed, stale, merged, dry_run, out=sys.stdout):
     """Print one line per branch and a summary; return (done names, skipped count, error count)."""
-    cleanup = Cleanup(api, stale)
-    names = list(dict.fromkeys(listed + ([b["name"] for b in api.paginate("branches")] if stale else [])))
+    cleanup = Cleanup(api, stale, merged)
+    every = stale or merged
+    names = list(dict.fromkeys(listed + ([b["name"] for b in api.paginate("branches")] if every else [])))
     done, skipped, errors = [], 0, 0
     for name in sorted(names):
         try:
@@ -84,13 +96,16 @@ def run(api, listed, stale, dry_run, out=sys.stdout):
             if reason and not dry_run:
                 cleanup.delete(name)
         except urllib.error.HTTPError as e:
-            errors += 1
-            print(f"error {name}: {e}", file=out)
-            continue
+            if e.code == 422 and reason:  # the ref vanished between the check and the delete
+                reason, why = None, GONE
+            else:
+                errors += 1
+                print(f"error {name}: {e}", file=out)
+                continue
         if reason:
             done.append(name)
             print(f"{'would delete' if dry_run else 'deleted'} {name}  # {reason}", file=out)
-        elif name in listed or why == TOO_NEW:  # a stale-mode branch that is not a candidate stays quiet
+        elif name in listed or why in REPORTED:  # a stale/merged-mode branch that is not a candidate stays quiet
             skipped += 1
             print(f"skipped {name}: {why}", file=out)
     print(f"# summary: {len(done)} {'would be deleted' if dry_run else 'deleted'}, {skipped} skipped, {errors} error(s) in {api.repo}", file=out)
@@ -105,7 +120,7 @@ def main(env=os.environ, out=sys.stdout):
     dry_run = env.get("DRY_RUN", "true") != "false"
     try:
         done, _, errors = run(Api(repo, token), list(dict.fromkeys(env.get("BRANCHES", "").split())),
-                              env.get("STALE") == "true", dry_run, out)
+                              env.get("STALE") == "true", env.get("MERGED") == "true", dry_run, out)
     except urllib.error.HTTPError as e:
         print(f"::error::{e}")
         return 1

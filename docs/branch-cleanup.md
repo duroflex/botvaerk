@@ -14,6 +14,9 @@ on:
       stale:
         type: boolean
         default: false
+      merged:
+        type: boolean
+        default: false
       dry_run:
         type: boolean
         default: true
@@ -29,6 +32,7 @@ jobs:
     with:
       branches: ${{ inputs.branches }}
       stale: ${{ inputs.stale }}
+      merged: ${{ inputs.merged }}
       dry_run: ${{ inputs.dry_run }}
 ```
 
@@ -38,6 +42,7 @@ jobs:
 |---|---|---|
 | `branches` | empty | Branch names to delete, separated by newlines or spaces. |
 | `stale` | `false` | Also delete branches whose latest same-repo PR was closed unmerged. |
+| `merged` | `false` | Also delete branches whose latest same-repo PR was merged, but only while the branch tip is still that PR's head commit. |
 | `dry_run` | `true` | Print `would delete <name>  # <reason>` and delete nothing. Set `false` to delete. |
 | `runs_on` | `ubuntu-latest` | Runner label. |
 
@@ -48,8 +53,9 @@ Every branch is re-checked live right before its ref is deleted. A branch that f
 - Never `main`, `release`, `test`, `next` or the default branch.
 - Never the head or base of an open PR.
 - Never a branch whose tip commit is newer than 24 hours.
+- With `merged`, never a branch that has commits after the merged PR's head commit, so nothing pushed after the merge is lost.
 - Plain names only: no wildcards, spaces or `..`.
-- `rc/*` and `dependabot/*` only when listed in `branches` (and still not in an open PR). `stale` never picks them.
+- `rc/*` and `dependabot/*` only when listed in `branches` (and still not in an open PR). `stale` and `merged` never pick them.
 - Only the git ref is deleted; nothing else in the repo changes.
 
 The names and a summary line go to the job log and the job summary.

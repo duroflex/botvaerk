@@ -1,4 +1,4 @@
-# Reusable branch cleanup: deletes listed branches (and, with `stale`, branches whose PR was closed unmerged) in the CALLER repo.
+# Reusable branch cleanup: deletes listed branches (and, with `stale`, branches whose PR was closed unmerged, and with `merged`, branches whose PR was merged) in the CALLER repo.
 #   uses: duroflex/botvaerk/.github/workflows/branch-cleanup.yml@<commit sha>
 # Dry run by default. Never main, release, test, next, the default branch, the head or base of an open PR, or a tip newer than 24 h.
 # The job runs only this repo's script at the pinned toolkit commit; no caller code is executed, so the write token is safe here.
@@ -14,6 +14,11 @@ on:
         default: ""
       stale:
         description: "Also delete branches whose latest PR was closed unmerged."
+        type: boolean
+        required: false
+        default: false
+      merged:
+        description: "Also delete branches whose latest PR was merged, but only while the branch tip is still that PR's head commit."
         type: boolean
         required: false
         default: false
@@ -60,6 +65,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           BRANCHES: ${{ inputs.branches }}
           STALE: ${{ inputs.stale }}
+          MERGED: ${{ inputs.merged }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           python3 -I botvaerk/scripts/branch_cleanup.py
