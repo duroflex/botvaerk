@@ -1,0 +1,1 @@
+- Toolkit release 0.3.0: new checks since 0.2.1 (including `build.mutation` and `any.rules-alive`) and the changes in the entries above; this release commit changes no workflow files, so the tag workflow can tag it.
