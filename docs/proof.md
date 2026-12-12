@@ -24,7 +24,7 @@ One limit, said up front: Botværk also runs a private product repository every 
 
 [PR 191](https://github.com/duroflex/botvaerk/pull/191) added the "every rule must be alive" checks. It was built by one model and tested by another, in a separate thread. Rounds one to five returned FAIL. Every finding was fixed, and the sixth round passed. The [QA report](https://github.com/duroflex/botvaerk/pull/191#issuecomment-7650522119) names both models and lists what is still open.
 
-The same pattern on [PR 194](https://github.com/duroflex/botvaerk/pull/194): a [first QA report](https://github.com/duroflex/botvaerk/pull/194#issuecomment-7650021816) that fails criteria, then a [second one](https://github.com/duroflex/botvaerk/pull/194#issuecomment-7650097691) on the fixed head.
+The same pattern on [PR 194](https://github.com/duroflex/botvaerk/pull/194): a [first QA report](https://github.com/duroflex/botvaerk/pull/194#issuecomment-7650021816) that fails criteria, then a [second one](https://github.com/duroflex/botvaerk/pull/194#issuecomment-7650097691) on the fixed head, which passes.
 
 A builder that marks its own homework would have shipped round one.
 
@@ -59,7 +59,7 @@ No rounding up. "Live here" means it runs in this repository and you can see the
 | Branch policy, changelog fragments, secret scan | Live here | Several hundred green runs each in [Actions](https://github.com/duroflex/botvaerk/actions) |
 | Stage bot | Live here | [stage bot runs](https://github.com/duroflex/botvaerk/actions/workflows/stage-bot.yml) |
 | Merge bot with batch branches | Live here | [merge bot runs](https://github.com/duroflex/botvaerk/actions/workflows/botvaerk-merge-bot.yml), PR 150 |
-| Independent QA report | Live here | PR 191, PR 194. The [merge gate](https://github.com/duroflex/botvaerk/actions/workflows/botvaerk-merge-gate.yml) enforces it for PRs into batch branches. It compares the model named on the `Built by:` line with the one on the `QA by:` line; it cannot prove who wrote the report. The engine check `validate.qa-report` is shipped but not wired here |
+| Independent QA report | Live here | PR 191, PR 194. The [merge gate](https://github.com/duroflex/botvaerk/actions/workflows/botvaerk-merge-gate.yml) enforces it for `claude/*` PRs into batch branches. It compares the model named on the `Built by:` line with the one on the `QA by:` line; it cannot prove who wrote the report. The engine check `validate.qa-report` is shipped but not wired here |
 | Role tags | Live as a convention | In the skills and the self-check. No engine check enforces it; the `factory` skill records that as considered and not done |
 | Release candidate flow (`rc/*`) | Shipped, no public run yet | Code and tests in `toolkit/botvaerk_rc/`. In this repository the cut workflow has never run, and the build workflow ran once, on a branch, and failed |
 | Next flow (one integration branch, tested merges, auto-revert) | Shipped, no public run yet | Code and tests in `toolkit/botvaerk_next/`; this repository uses the batch flow |

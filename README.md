@@ -87,7 +87,7 @@ The full list, with what is live and what is not yet, is in [docs/proof.md](docs
 | `botvaerk-guard` plugin | A hook that blocks commits and pushes to protected branches, plain `--force`, bad branch names and merges by agents |
 | Check engine (`toolkit/`) | 47 deterministic, read-only checks for every stage, plus `doctor`, which checks a project against its own declaration |
 | Stage bot | Moves issues between stages and reopens an issue that closes without a passing gate |
-| Merge bot and release flows | Lands small agent PRs on an integration branch only when checks and independent QA are green, so you review one release PR instead of forty small ones |
+| Merge bot and release flows | Lands small agent PRs (`claude/*`) on an integration branch only when checks and independent QA are green, so you review one release PR instead of forty small ones |
 | Reusable workflows | Branch policy, secret scan, changelog fragments, flow report, housekeeping and branch cleanup |
 
 ## Quick start
@@ -116,7 +116,7 @@ The step by step guide, including CI checks and the guard, is [docs/quick-start.
 
 ## Status
 
-Young and moving fast: the first commit was on 2026-11-30. In this repository the branch, changelog and secret checks run on every PR, the stage bot runs on every merge and issue event, and the merge bot runs whenever checks finish. The full check engine, the release flows and the guard are in daily use in a private project, where the runs cannot be linked. Some newer parts are shipped but not wired here yet, and one is still on a branch. [docs/proof.md](docs/proof.md) says exactly which, with no rounding up.
+Young and moving fast: the first commit was on 2026-11-30. In this repository the branch, changelog and secret checks run on every PR, the stage bot runs on every push to `main` and when an issue is opened, reopened or closed, and the merge bot runs when its required checks complete, plus a sweep every 30 minutes, and acts only on PRs labelled `merge:ready`. The full check engine, the release flows and the guard are in daily use in a private project, where the runs cannot be linked. Some newer parts are shipped but not wired here yet, and one is still on a branch. [docs/proof.md](docs/proof.md) says exactly which, with no rounding up.
 
 ## The name
 
