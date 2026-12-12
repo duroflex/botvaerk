@@ -1,6 +1,6 @@
 """The PR description closes exactly the issue named by the branch.
 
-Branch claude/<type>-<N>-<topic> needs 'Closes #N' (or Fixes/Resolves) in the body and no other
+Branch <prefix><type>-<N>-<topic> (prefix from build.branch-name, default claude/) needs 'Closes #N' (or Fixes/Resolves) in the body and no other
 closed issue. Dependabot branches pass; a branch without an issue number is skipped,
 unless the body closes an issue (then it fails).
 """
@@ -9,7 +9,6 @@ import re
 from ..api import Result, Status
 
 CLOSE = re.compile(r"\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?):?\s+#(\d+)", re.I)
-BRANCH = re.compile(r"^claude/[a-z]+-(\d+)-")
 
 
 class PrCloses:
@@ -25,14 +24,15 @@ class PrCloses:
         ref, body = ctx.pr.get("head_ref", ""), ctx.pr.get("body") or ""
         if ref.startswith("dependabot/"):
             return Result(self.id, Status.PASS, evidence=f"branch {ref}")
-        m = BRANCH.match(ref)
+        prefix = ctx.config.params("build.branch-name").get("prefix", "claude/")  # same prefix as build.branch-name
+        m = re.match(rf"^{re.escape(prefix)}[^-]+-(\d+)-", ref)
         closed = sorted(set(CLOSE.findall(body)))
         if not m:
             if closed:
                 return Result(
                     self.id, Status.FAIL,
                     (f"PR closes #{closed[0]} but the branch names no issue; "
-                     f"rename the branch to claude/<type>-{closed[0]}-<topic>",),
+                     f"rename the branch to {prefix}<type>-{closed[0]}-<topic>",),
                     f"branch {ref}, closes {closed}",
                 )
             return Result(self.id, Status.SKIP, ("branch names no issue number",), f"branch {ref}")
