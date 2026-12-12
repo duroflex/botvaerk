@@ -10,15 +10,17 @@ link was not posted at its decision.
 What is verified, exactly. With a GitHub context (token): evidence_run belongs to THIS repository, exists, concluded success,
 is a run of the enforcing workflow and ran on the last_run date; run_posted_at is an issue, PR or ADR link of this repository
 whose body, a comment or text contains the evidence_run link, and it is the decision thread itself or a thread the decision
-links to. Wiring is read from the base workflows with a strict reader: the check must be the leading command of a `run:` line in
-jobs.*.steps (`botvaerk_checks run --event E --only <id>`, the last --only wins), or a reusable toolkit workflow job, in a step
-and job that is not disabled (`if` false) and not `continue-on-error`, and the workflow must have a trigger that runs the
-event (pull_request or workflow_call for pr; schedule or workflow_dispatch for weekly). Several YAML documents, tab
-indentation, duplicate keys, echo, `||`, an earlier `exit`, heredocs, `doctor` and unclosed quotes count as not wired. An ADR,
+links to. Wiring is read from the base workflows and counts only through
+two structured forms, everything else is not wired (fail closed): (1) a job that `uses:` exactly `<owner of this repository>/botvaerk/.github/workflows/toolkit-pr.yml@<40-hex
+sha or toolkit-v* tag>` (the local file when the repository is botvaerk itself), with `with.event` an event the check handles and `with.only`, if
+given, naming it; (2) a step whose `run:` is ONE line, exactly `python3 -m botvaerk_checks run --event <ev> --only <id>` plus known flags, optionally after
+`env`/`VAR=x`, with no shell operator, quote, backslash or glob, no `--help`, `--fixture` or head as trusted root. Job and step must have no `if` (or exactly
+`true`), no `continue-on-error`, no `shell` (also not in `defaults.run`), and the workflow a trigger that runs the event (pull_request or workflow_call
+for pr; schedule or workflow_dispatch for weekly). The YAML reader refuses several documents, tabs, duplicate keys, anchors, aliases, tags, flow-style steps,
+escapes in double quotes and scalars that continue on the next line. An ADR,
 and its text, is read from the trusted root only; an issue or ADR with an empty text does not contain the run link.
 NOT verified: that the run really exercised the rule (only that the enforcing workflow ran and passed), who wrote the
-comment, that the checks in the run were not weakened, shell semantics beyond the leading command (functions, `set +e`,
-variables holding the command), branch or path filters of the trigger, `needs`/`environment` gates, and what an `if`
+comment, that the checks in the run were not weakened, what `python3` or PYTHONPATH resolve to on the runner, steps before the command, branch or path filters of the trigger, `needs`/`environment` gates, and what an `if`
 expression with a runtime value evaluates to. Offline (fixture, local, no token) none of that is looked up,
 only the link syntax: the output says UNVERIFIED and the status is WARN, never PASS, unless trusted params set
 allow_unverified: true. Without a trusted root and with a rules file in the head the check FAILs (head rules would judge
@@ -95,7 +97,7 @@ class RulesAlive:
         verifier, posted = _verifier(ctx, notes), _posted_verifier(ctx, notes)
         flagged = rl.by_role(
             rules, check_exists=lambda c: c in objects,
-            check_wired=lambda c: rl.wired_workflows(c, objects.get(c), workflows),
+            check_wired=lambda c: rl.wired_workflows(c, objects.get(c), workflows, getattr(ctx, "repo", None)),
             workflow_problem=lambda p: rl.workflow_problem(p, lambda q: ctx.trusted_read(q)),
             today=today, default_max_age=default_age, verify_run=verifier, verify_posted=posted,
             adr_exists=lambda p: ctx.trusted_read(p) is not None)  # the base only: a PR cannot add the ADR that vouches for itself
@@ -134,7 +136,7 @@ def _verifier(ctx, notes):
             return [f"is a run of {owner}/{repo}, not of this repository ({here or 'unknown'}); link a run of this repository"]
         try:
             info = ctx.run_info(owner, repo, run_id)
-        except GhError as e:
+        except GhError:
             notes.append("the run lookup was refused or failed (the workflow token needs actions: read)")
             return []
         if not info:

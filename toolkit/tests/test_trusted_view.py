@@ -123,7 +123,7 @@ class CliBaseRulesTest(unittest.TestCase):
         rules = {"rules": [{"id": "r1", "role": "qa", "decision": "https://github.com/o/r/issues/5", "enforced_by": {"check": "build.pr-size"},
                             "evidence_run": "https://github.com/o/r/actions/runs/1", "run_posted_at": "https://github.com/o/r/issues/5", "last_run": "2020-01-01"}]}
         write(os.path.join(self.trusted, ".botvaerk/rules.json"), json.dumps(rules))
-        write(os.path.join(self.trusted, ".github/workflows/w.yml"), "on: pull_request\njobs:\n  a:\n    steps:\n      - run: python3 -m botvaerk_checks run --event pr\n")
+        write(os.path.join(self.trusted, ".github/workflows/w.yml"), "on: pull_request\njobs:\n  a:\n    steps:\n      - run: python3 -m botvaerk_checks run --event pr --only build.pr-size\n")
         write(os.path.join(self.trusted, ".botvaerk/config.json"), "{}")
         self.fx = fixture_file(d, pr("claude/feat-1-x", "body"))
 

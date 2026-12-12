@@ -13,6 +13,8 @@ TODAY = datetime.date(2026, 12, 12)
 RUN = "https://github.com/o/r/actions/runs/1"
 ISSUE = "https://github.com/o/r/issues/5"
 WF = ".github/workflows/ci.yml"
+ONLINE = {"1": {"conclusion": "success", "path": ".github/workflows/ci.yml", "run_started_at": "2026-12-01T10:00:00Z"}}
+ADR_URL = "https://github.com/o/r/blob/main/docs/adr/1.md"
 WF_TEXT = "on: pull_request\njobs:\n  x:\n    steps:\n      - run: python3 -m botvaerk_checks run --event pr --only build.pr-size\n"
 
 
@@ -342,12 +344,6 @@ class ContractTest(unittest.TestCase):
         r = run([rule(enforced_by={"check": "build.pr-size", "workflow": "x.yml"})], files={"x.yml": "x"})
         self.assertEqual(len(r.findings), 1)
 
-    def test_quoted_event_and_continuation(self):
-        c = WiringTest.C()
-        self.assertEqual(rl.wired_workflows("x", c, {"w": wf("python3 -m botvaerk_checks run --event \"pr\"")}), ["w"])
-        self.assertEqual(rl.wired_workflows("x", c, {"w": wf("python3 -m botvaerk_checks run \\\n  --event pr")}), ["w"])
-        self.assertEqual(rl.wired_workflows("x", c, {"w": wf("python3 -m botvaerk_checks run \\\n  --event pr \\\n  --only y")}), [])
-        self.assertEqual(rl.wired_workflows("x", c, {"w": wf("python3 -m botvaerk_checks run \\\n--event pr")}), ["w"])
 
 
 class TrustBoundaryTest(unittest.TestCase):
@@ -412,37 +408,7 @@ class TrustBoundaryTest(unittest.TestCase):
         self.assertIn(rl.PATH, r.evidence)
 
 
-class WiringTest(unittest.TestCase):
-    class C:
-        events = frozenset({"pr"})
-        stage = "build"
-
-    def wired(self, text, check=C()):
-        if text.startswith("run: "):
-            text = wf(text[5:])
-        return rl.wired_workflows("build.pr-size", check, {"w.yml": text})
-
-    def test_id_in_workflow_counts(self):
-        self.assertEqual(self.wired("run: python3 -m botvaerk_checks run --event pr --only build.pr-size"), ["w.yml"])
-
-    def test_id_only_in_a_comment_does_not_count(self):
-        self.assertEqual(self.wired("# build.pr-size is great\nrun: echo"), [])
-        self.assertEqual(self.wired("   # build.pr-size\n"), [])
-
-    def test_runner_invocation_for_the_event_counts(self):
-        self.assertEqual(self.wired("run: python3 -m botvaerk_checks run --event pr"), ["w.yml"])
-        self.assertEqual(self.wired("run: python3 -m botvaerk_checks run --event pr --stage build"), ["w.yml"])
-        self.assertEqual(self.wired("run: python3 -m botvaerk_checks run \\\n  --event pr"), ["w.yml"])
-        self.assertEqual(self.wired("run: python3 -m botvaerk_checks --project-checks x run --event=pr"), ["w.yml"])
-        self.assertEqual(self.wired("run: python3 -m botvaerk_checks run --event 'pr'"), ["w.yml"])
-
-    def test_runner_invocation_that_cannot_reach_the_check(self):
-        self.assertEqual(self.wired("run: python3 -m botvaerk_checks run --event weekly"), [])
-        self.assertEqual(self.wired("run: python3 -m botvaerk_checks run --event pr --stage ready"), [])
-        self.assertEqual(self.wired("run: python3 -m botvaerk_checks run --event pr --only build.other"), [])
-        self.assertEqual(self.wired("run: python3 -m botvaerk_checks list"), [])
-        self.assertEqual(self.wired("run: python3 -m botvaerk_checks run --event pr", check=None), [])
-
+class WorkflowProblemTest(unittest.TestCase):
     def test_workflow_problem(self):
         files = {".github/workflows/a.yml": "x", "a.yml": "x", "c.yaml": "kind: CronJob\n", "d.yaml": "# kind: CronJob", "e.md": "kind: CronJob"}
         probs = {p: rl.workflow_problem(p, files.get) for p in (".github/workflows/a.yml", "a.yml", "c.yaml", "d.yaml", "e.md", "gone.yml", 5)}
@@ -739,78 +705,6 @@ class SecondRoundTest(unittest.TestCase):
         self.assertFalse(GitHubContext("o/r", 1, gh=lambda p: None).has_trusted_root)
 
 
-class WiringParseTest(unittest.TestCase):
-    class C:
-        events = frozenset({"pr"})
-        stage = "build"
-
-    def wired(self, text, cid="build.pr", check=C()):
-        if text.startswith("jobs:"):
-            text = "on: pull_request\n" + text
-        return rl.wired_workflows(cid, check, {"w.yml": text})
-
-    CMD = "python3 -m botvaerk_checks run --event pr --only "
-
-    def test_D_whole_token_not_prefix(self):
-        text = f"jobs:\n  a:\n    steps:\n      - run: {self.CMD}build.pr-size\n"
-        self.assertEqual(self.wired(text, "build.pr"), [])
-        self.assertEqual(self.wired(text, "build.pr-size"), ["w.yml"])
-        self.assertEqual(self.wired(f"jobs:\n  a:\n    steps:\n      - run: {self.CMD}build.pr,build.pr-size\n", "build.pr"), [])  # argparse takes one id
-        self.assertEqual(self.wired(f"jobs:\n  a:\n    steps:\n      - run: {self.CMD}build.pr-size --only build.pr\n", "build.pr"), ["w.yml"])  # the last --only wins
-        self.assertEqual(self.wired(f"jobs:\n  a:\n    steps:\n      - run: {self.CMD}build.pr --only build.pr-size\n", "build.pr"), [])
-        self.assertEqual(self.wired(f"jobs:\n  a:\n    steps:\n      - run: {self.CMD}build.pr_size\n", "build.pr"), [])
-        self.assertEqual(self.wired(f"jobs:\n  a:\n    steps:\n      - run: {self.CMD}=build.pr\n".replace("--only =", "--only="), "build.pr"), ["w.yml"])
-
-    def test_D2_name_and_echo_do_not_count(self):
-        text = "jobs:\n  x:\n    name: build.pr-size\n    steps:\n      - name: run build.pr-size\n        run: echo build.pr-size\n"
-        self.assertEqual(self.wired(text, "build.pr-size"), [])
-        text = f"jobs:\n  x:\n    steps:\n      - run: echo \"{self.CMD}build.pr-size\"\n"
-        self.assertEqual(self.wired(text, "build.pr-size"), [])  # inside an echo: no botvaerk_checks command of its own
-
-    def test_D3_comments_do_not_count(self):
-        for text in (f"      - run: echo hi  # {self.CMD}build.pr-size\n", f"# {self.CMD}build.pr-size\n",
-                     f"jobs:\n  a:\n    steps:\n      - run: |\n          echo hi\n          # {self.CMD}build.pr-size\n"):
-            with self.subTest(text=text):
-                self.assertEqual(self.wired(text, "build.pr-size"), [])
-
-    def test_D4_disabled_steps_and_jobs_do_not_count(self):
-        step = f"jobs:\n  a:\n    steps:\n      - if: false\n        run: {self.CMD}build.pr-size\n"
-        self.assertEqual(self.wired(step, "build.pr-size"), [])
-        self.assertEqual(self.wired(step.replace("if: false", "if: ${{ false }}"), "build.pr-size"), [])
-        self.assertEqual(self.wired(step.replace("if: false", "if: github.event_name == 'pull_request'"), "build.pr-size"), ["w.yml"])
-        job = f"jobs:\n  a:\n    if: false\n    steps:\n      - run: {self.CMD}build.pr-size\n"
-        self.assertEqual(self.wired(job, "build.pr-size"), [])
-
-    def test_D5_env_and_with_values_do_not_count(self):
-        text = f"on: {{}}\nenv:\n  X: build.pr-size\njobs:\n  a:\n    steps:\n      - env:\n          ONLY: build.pr-size\n        run: echo $ONLY\n      - uses: actions/checkout@v4\n        with:\n          ref: build.pr-size\n"
-        self.assertEqual(self.wired(text, "build.pr-size"), [])
-
-    def test_block_scalar_and_continuation_run_lines(self):
-        text = "jobs:\n  a:\n    steps:\n      - run: |\n          cd x\n          python3 -m botvaerk_checks run \\\n            --event pr \\\n            --only build.pr-size\n"
-        self.assertEqual(self.wired(text, "build.pr-size"), ["w.yml"])
-
-    def test_reusable_toolkit_workflow_wires_checks_of_its_event(self):
-        text = "jobs:\n  t:\n    uses: duroflex/botvaerk/.github/workflows/toolkit-pr.yml@abc\n    with:\n      toolkit_ref: abc\n"
-        self.assertEqual(self.wired(text, "build.pr-size"), ["w.yml"])
-        self.assertEqual(self.wired(text.replace("toolkit_ref: abc", "toolkit_ref: abc\n      event: weekly"), "build.pr-size"), [])
-        self.assertEqual(self.wired(text.replace("toolkit_ref: abc", "toolkit_ref: abc\n      only: build.other"), "build.pr-size"), [])
-        self.assertEqual(self.wired(text.replace("toolkit_ref: abc", "toolkit_ref: abc\n      only: build.pr-size"), "build.pr-size"), ["w.yml"])
-        self.assertEqual(self.wired(text.replace("    uses:", "    if: false\n    uses:"), "build.pr-size"), [])
-        self.assertEqual(self.wired(text.replace("toolkit-pr.yml", "other.yml"), "build.pr-size"), [])
-
-    def test_unreadable_workflow_text_is_not_wired(self):
-        for text in ("", ":::\n\t- - -\n", "{", "- a\n- b\n", "key\n  : x"):
-            self.assertEqual(self.wired(text, "build.pr-size"), [])
-
-    def test_loader_reads_nested_structures(self):
-        t = rl.load_workflow("a:\n  - x: 1\n    y:\n      - z\n  - w\nb:\n- q\nc: 'quoted # not comment' # comment\n")
-        self.assertEqual(t, {"a": [{"x": "1", "y": ["z"]}, "w"], "b": ["q"], "c": "quoted # not comment"})
-
-
-ONLINE = {"1": {"conclusion": "success", "path": WF, "run_started_at": "2026-12-01T10:00:00Z"}}
-ADR_URL = "https://github.com/o/r/blob/main/docs/adr/1.md"
-
-
 class EmptyTextIsNotPostedTest(unittest.TestCase):
     """QA 3 B1: an empty issue body or ADR is a real, empty text that does not hold the run link."""
 
@@ -857,127 +751,199 @@ class EmptyTextIsNotPostedTest(unittest.TestCase):
         self.assertIn("UNVERIFIED", " ".join(r.findings))
 
 
-def wired(text, cid="build.pr-size", check=None):
-    class C:
-        events = frozenset({"pr", "local"})
-        stage = "build"
-    return rl.wired_workflows(cid, check or C(), {"w.yml": text})
+class Pr:
+    events = frozenset({"pr", "local"})
+    stage = "build"
 
 
-CMD = "python3 -m botvaerk_checks run --event pr --only build.pr-size"
+class Weekly:
+    events = frozenset({"weekly", "local"})
+    stage = "any"
 
 
-def steps(line, on="pull_request"):
-    return f"on: {on}\njobs:\n  a:\n    steps:\n      - {line}\n"
+CID = "build.pr-size"
+CMD = f"python3 -m botvaerk_checks run --event pr --only {CID}"
+SHA = "a" * 40
+REUSE = f"o/botvaerk/.github/workflows/toolkit-pr.yml@{SHA}"
 
 
-class StrictWiringTest(unittest.TestCase):
-    """QA 3 M1, L2, L3: the toolkit must run as a command, in an enabled, blocking step, from a workflow with a fitting trigger."""
+def wired(text, cid=CID, check=Pr(), repo="o/r"):
+    return rl.wired_workflows(cid, check, {"w.yml": text}, repo)
 
-    def test_control_is_wired(self):
-        self.assertEqual(wired(steps(f"run: {CMD}")), ["w.yml"])
 
-    def test_M1_command_position(self):
-        yes = [f"env X=1 {CMD}", f"X=1 {CMD}", f"cd sub && {CMD}", f"export A=b; {CMD}", f"{CMD} | tee out", f"{CMD} > out.txt",
-               f"python3 -P -m botvaerk_checks --project-checks p run --event pr --only build.pr-size", f"botvaerk_checks run --event pr --only build.pr-size",
-               f"/opt/x/botvaerk_checks run --event pr --only=build.pr-size"]
-        for cmd in yes:
-            with self.subTest(cmd=cmd):
-                self.assertEqual(wired(steps(f"run: {cmd}")), ["w.yml"])
-        no = [f"echo {CMD}", f"echo don't  # {CMD}", f"true || {CMD}", f"{CMD} || true", f"{CMD} &", f"echo hi && {CMD}", f"({CMD})",
-              f"cat x; echo {CMD}", f"if true; then {CMD}; fi",
-              "python3 -m botvaerk_checks doctor --only build.pr-size", "python3 -m botvaerk_checks list --only build.pr-size",
-              "python3 -m botvaerk_checks run --only build.pr-size", "python3 -c 'import botvaerk_checks' --event pr --only build.pr-size",
-              f"{CMD} --only build.other", "python3 -m botvaerk_checks run --event pr --only other,build.pr-size",
-              "python3 -m botvaerk_checks run --event weekly --only build.pr-size",
-              f"echo 'unclosed && {CMD}", f"python3 -m botvaerk_checks run --event pr --only 'build.pr-size"]
-        for cmd in no:
-            with self.subTest(cmd=cmd):
-                self.assertEqual(wired(steps(f"run: {cmd}")), [])
+def step_wf(*step_lines, on="pull_request", extra=""):
+    """A workflow with one step made of the given lines (the first gets the `- `)."""
+    body = "\n".join(("      - " if i == 0 else "        ") + l for i, l in enumerate(step_lines))
+    return f"on: {on}\n{extra}jobs:\n  a:\n    runs-on: x\n    steps:\n{body}\n"
 
-    def test_M1_last_only_wins(self):
-        self.assertEqual(wired(steps(f"run: {CMD} --only build.other")), [])
-        self.assertEqual(wired(steps(f"run: python3 -m botvaerk_checks run --event pr --only build.other --only build.pr-size")), ["w.yml"])
 
-    def test_M1_script_lines(self):
-        block = lambda *ls: "on: pull_request\njobs:\n  a:\n    steps:\n      - run: |\n" + "".join(f"          {l}\n" for l in ls)
-        self.assertEqual(wired(block("echo start", CMD)), ["w.yml"])
-        self.assertEqual(wired(block("exit 0", CMD)), [])
-        self.assertEqual(wired(block("return 0", CMD)), [])
-        self.assertEqual(wired(block("cat <<EOF", CMD, "EOF")), [])
-        self.assertEqual(wired(block("cat <<-'EOF'", CMD, "EOF", CMD)), ["w.yml"])
-        self.assertEqual(wired(block(f"# {CMD}", "echo")), [])
-        self.assertEqual(wired(block("if false; then", CMD, "fi")), [])
-        self.assertEqual(wired(block("echo 'open", CMD)), [])
-        self.assertEqual(wired("on: pull_request\njobs:\n  a:\n    steps:\n      - run: >\n          python3 -m botvaerk_checks run\n          --event pr --only build.pr-size\n"), ["w.yml"])
+def block_wf(*lines):
+    return step_wf("run: |", *[f"  {l}" for l in lines])
 
-    def test_M1_event_must_be_one_the_check_handles(self):
-        self.assertEqual(wired(steps("run: python3 -m botvaerk_checks run --event pr")), ["w.yml"])
-        self.assertEqual(wired(steps("run: python3 -m botvaerk_checks run --event weekly")), [])
-        self.assertEqual(wired(steps("run: python3 -m botvaerk_checks run --event pr --stage ready")), [])
-        self.assertEqual(wired(steps('run: python3 -m botvaerk_checks run --event "${EVENT:-pr}" --only build.pr-size')), ["w.yml"])
 
-    def test_L2_loader_rejects_what_it_cannot_judge(self):
-        good = f"jobs:\n  a:\n    steps:\n      - run: {CMD}\n"
-        self.assertEqual(wired("on: pull_request\n" + good), ["w.yml"])
-        for name, text in {"two documents": "on: push\n---\n" + "on: pull_request\n" + good, "document end": "on: pull_request\n...\n" + good,
-                           "tab indentation": "on: pull_request\njobs:\n\ta:\n\t\tsteps:\n\t\t\t- run: " + CMD + "\n",
-                           "duplicate if": f"on: pull_request\njobs:\n  a:\n    steps:\n      - if: false\n        if: true\n        run: {CMD}\n",
-                           "duplicate run": "on: pull_request\njobs:\n  a:\n    steps:\n      - run: echo\n        run: " + CMD + "\n",
-                           "duplicate job": "on: pull_request\njobs:\n  a:\n    steps: []\n  a:\n    steps:\n      - run: " + CMD + "\n",
-                           "run in env": f"on: pull_request\nenv:\n  run: {CMD}\n",
-                           "run at top": f"on: pull_request\nrun: {CMD}\n",
-                           "run under with": f"on: pull_request\njobs:\n  a:\n    steps:\n      - uses: x/y@v1\n        with:\n          run: {CMD}\n",
-                           "no jobs": f"on: pull_request\nsteps:\n  - run: {CMD}\n"}.items():
+def job_wf(job_lines, on="pull_request", extra=""):
+    return f"on: {on}\n{extra}jobs:\n  t:\n" + "".join(f"    {l}\n" for l in job_lines)
+
+
+class StructuredWiringTest(unittest.TestCase):
+    """A rule is wired only through two structured forms; everything else is not wired (fail closed)."""
+
+    def test_form_2_positive_controls(self):
+        for run_line in (CMD, f"env A=1 {CMD}", f"A=1 B=2 {CMD}", f"python3 -P -m botvaerk_checks run --event pr --only {CID}",
+                         f"{CMD} --context github --repo o/r --pr 5 --base main --head x --trusted-root t --data-root d",
+                         f'{CMD} --repo "$REPO" --pr "$PR_NUMBER" --trusted-root "$GITHUB_WORKSPACE/trusted-base"',
+                         f"python3 -m botvaerk_checks run --only {CID} --event pr", f"PYTHONPATH=x {CMD}", f"python -m botvaerk_checks run --event pr --only {CID}"):
+            with self.subTest(run_line=run_line):
+                self.assertEqual(wired(step_wf(f"run: {run_line}")), ["w.yml"])
+        self.assertEqual(wired(step_wf("run: |", f"  {CMD}")), ["w.yml"])  # a block that is exactly the one line
+        self.assertEqual(wired(step_wf("if: true", f"run: {CMD}")), ["w.yml"])
+        self.assertEqual(wired(step_wf(f"run: {CMD}", "working-directory: x", "env:", "  A: b")), ["w.yml"])
+        weekly = "python3 -m botvaerk_checks run --event weekly --only any.x"
+        self.assertEqual(wired(step_wf(f"run: {weekly}", on="schedule"), "any.x", Weekly()), ["w.yml"])
+
+    def test_form_1_positive_controls(self):
+        for uses in (REUSE, f"o/botvaerk/.github/workflows/toolkit-pr.yml@toolkit-v1.2.3"):
+            with self.subTest(uses=uses):
+                self.assertEqual(wired(job_wf([f"uses: {uses}", "with:", f"  toolkit_ref: {SHA}"])), ["w.yml"])
+        self.assertEqual(wired(job_wf([f"uses: {REUSE}", "with:", "  event: pr"])), ["w.yml"])
+        self.assertEqual(wired(job_wf([f"uses: {REUSE}", "with:", f"  only: {CID}"])), ["w.yml"])
+        self.assertEqual(wired(job_wf(["uses: ./.github/workflows/toolkit-pr.yml"]), repo="duroflex/botvaerk"), ["w.yml"])
+
+    def test_form_1_negatives(self):
+        no = {
+            "other owner": f"evil/botvaerk/.github/workflows/toolkit-pr.yml@{SHA}",
+            "other repo": f"o/other/.github/workflows/toolkit-pr.yml@{SHA}",
+            "branch ref": "o/botvaerk/.github/workflows/toolkit-pr.yml@main",
+            "short sha": "o/botvaerk/.github/workflows/toolkit-pr.yml@abc",
+            "upper sha": f"o/botvaerk/.github/workflows/toolkit-pr.yml@{'A' * 40}",
+            "doctor": f"o/botvaerk/.github/workflows/toolkit-doctor.yml@{SHA}",
+            "tag workflow": f"o/botvaerk/.github/workflows/toolkit-tag.yml@{SHA}",
+            "noop toolkit": f"o/botvaerk/.github/workflows/toolkit-noop.yml@{SHA}",
+            "local copy in a project": "./.github/workflows/toolkit-pr.yml",
+            "local other": "./.github/workflows/toolkit-noop.yml",
+            "no ref": "o/botvaerk/.github/workflows/toolkit-pr.yml",
+        }
+        for name, uses in no.items():
+            with self.subTest(name):
+                self.assertEqual(wired(job_wf([f"uses: {uses}"])), [])
+        for name, w in {"other event": ["with:", "  event: weekly"], "expression event": ["with:", "  event: ${{ inputs.e }}"],
+                        "only other": ["with:", "  only: build.other"], "continue-on-error": ["continue-on-error: false"],
+                        "if expression": ["if: github.event_name == 'pull_request'"], "if false": ["if: false"],
+                        "if ${{ true }}": ["if: ${{ true }}"], "defaults shell": ["defaults:", "  run:", "    shell: true {0}"]}.items():
+            with self.subTest(name):
+                self.assertEqual(wired(job_wf([f"uses: {REUSE}", *w])), [])
+        self.assertEqual(wired(job_wf([f"uses: {REUSE}"]), repo=None), [])  # the project's owner is unknown
+        self.assertEqual(wired(job_wf([f"uses: {REUSE}"], on="push")), [])
+        self.assertEqual(wired(job_wf(["uses: ./.github/workflows/toolkit-pr.yml"], on="schedule"), repo="o/botvaerk"), [])
+
+    def test_form_2_negatives(self):
+        no = {
+            "echo": f"echo {CMD}", "true or": f"true || {CMD}", "or true": f"{CMD} || true", "semicolon": f"true; {CMD}",
+            "exit first": f"exit 0; {CMD}", "and": f"cd . && {CMD}", "after": f"{CMD} ; true", "after exit": f"{CMD} ; exit 0",
+            "pipe": f"{CMD} | cat", "pipe tee": f"{CMD} | tee x", "redirect": f"{CMD} > /dev/null", "redirect in": f"{CMD} < x",
+            "background": f"{CMD} &", "subshell": f"({CMD})", "group": f"{{ {CMD}; }}", "negation": f"! {CMD}",
+            "command subst": f"{CMD} $(true)", "backtick": f"{CMD} `true`", "help": f"{CMD} --help", "h": f"{CMD} -h",
+            "fixture": f"{CMD} --fixture ok.json", "fixture ctx": f"{CMD} --context fixture", "trusted head": f"{CMD} --trusted-root head",
+            "trusted head var": f"{CMD} --trusted-root $HEAD_DIR", "trusted head path": f'{CMD} --trusted-root "$W/head"',
+            "var in only": f"python3 -m botvaerk_checks run --event pr --only $ID", "var in event": f"python3 -m botvaerk_checks run --event $E --only {CID}",
+            "other id": f"python3 -m botvaerk_checks run --event pr --only build.other", "two ids": f"python3 -m botvaerk_checks run --event pr --only {CID},x",
+            "only twice": f"{CMD} --only build.other", "only twice first": f"python3 -m botvaerk_checks run --event pr --only build.other --only {CID}",
+            "event twice": f"{CMD} --event weekly", "no only": "python3 -m botvaerk_checks run --event pr",
+            "only=": f"python3 -m botvaerk_checks run --event pr --only={CID}", "abbreviation": f"python3 -m botvaerk_checks run --ev pr --only {CID}",
+            "no event": f"python3 -m botvaerk_checks run --only {CID}", "wrong event": f"python3 -m botvaerk_checks run --event weekly --only {CID}",
+            "doctor": f"python3 -m botvaerk_checks doctor --only {CID}", "list": f"python3 -m botvaerk_checks list --only {CID}",
+            "project checks": f"python3 -m botvaerk_checks --project-checks x run --event pr --only {CID}",
+            "python -c": f"python3 -c pass -m botvaerk_checks run --event pr --only {CID}", "python -W": f"python3 -W ignore -m botvaerk_checks run --event pr --only {CID}",
+            "other exe": f"./python3 -m botvaerk_checks run --event pr --only {CID}", "bare module": f"botvaerk_checks run --event pr --only {CID}",
+            "env -i": f"env -i {CMD}", "PATH": f"PATH=/tmp/fake {CMD}", "BASH_ENV": f"BASH_ENV=x {CMD}", "PYTHONSTARTUP": f"PYTHONSTARTUP=x {CMD}",
+            "LD_PRELOAD": f"LD_PRELOAD=x {CMD}", "command prefix": f"command {CMD}", "time prefix": f"time {CMD}", "exec": f"exec {CMD}",
+            "unclosed quote": f"{CMD} --repo 'x", "single quotes": f"{CMD} --repo 'x'", "backslash": f"{CMD} \\", "glob": f"{CMD} --repo *",
+            "comment glued": f"{CMD} --repo x#y", "tilde": f"{CMD} --repo ~", "two spaces": f"python3  -m botvaerk_checks run --event pr --only {CID}",
+            "value is a flag": f"{CMD} --repo --help", "no value": f"{CMD} --repo", "positional": f"{CMD} extra", "env var value": f"A=$B {CMD}",
+        }
+        for name, cmd in no.items():
+            with self.subTest(name):
+                self.assertEqual(wired(step_wf(f"run: {cmd}")), [], cmd)
+        self.assertEqual(wired(step_wf(f"run: {CMD}"), check=None, repo="o/r"), ["w.yml"])  # no events known: the id still has to match
+        self.assertEqual(wired(step_wf("run: python3 -m botvaerk_checks run --event pr --only any.x", on="pull_request"), "any.x", Weekly()), [])
+
+    def test_blocks_wire_only_the_one_command_line(self):
+        for name, lines in {"exit before": ["true; exit 0", CMD], "exit line": ["exit 0", CMD], "return": ["return 0", CMD], "echo before": ["echo start", CMD],
+                            "cd before": ["cd x", CMD], "trap": ["trap 'exit 0' ERR", CMD], "exec true": ["exec true", CMD],
+                            "function": ["python3() { true; }", CMD], "alias": ["shopt -s expand_aliases; alias python3=true", CMD],
+                            "export path": ["export PATH=/tmp/fake:$PATH", CMD], "after": [CMD, "echo done"], "twice": [CMD, CMD],
+                            "heredoc": ["cat <<EOF", CMD, "EOF"], "set +e": ["set +e", CMD], "if": ["if false; then", CMD, "fi"], "unclosed": ["echo 'open", CMD],
+                            "comment only": [f"# {CMD}", "echo"], "continuation": [f"{CMD} \\", "--repo x"]}.items():
+            with self.subTest(name):
+                self.assertEqual(wired(block_wf(*lines)), [])
+        folded = step_wf("run: >", "  python3 -m botvaerk_checks run", f"  --event pr --only {CID}")
+        self.assertEqual(wired(folded), [])  # two lines
+        self.assertEqual(wired(step_wf("run: |", f"  {CMD}", "", "")), ["w.yml"])  # blank lines are not commands
+
+    def test_step_and_job_must_not_bend_the_command(self):
+        cmd = f"run: {CMD}"
+        for name, text in {
+            "shell true": step_wf("shell: true {0}", cmd), "shell bash": step_wf("shell: bash {0}", cmd), "shell after": step_wf(cmd, "shell: sh"),
+            "workflow defaults shell": step_wf(cmd, extra="defaults:\n  run:\n    shell: true {0}\n"),
+            "job defaults shell": "on: pull_request\njobs:\n  a:\n    defaults:\n      run:\n        shell: true {0}\n    steps:\n      - " + cmd + "\n",
+            "continue-on-error true": step_wf("continue-on-error: true", cmd), "continue-on-error false": step_wf("continue-on-error: false", cmd),
+            "continue-on-error expression": step_wf("continue-on-error: ${{ matrix.x }}", cmd),
+            "job continue-on-error": "on: pull_request\njobs:\n  a:\n    continue-on-error: true\n    steps:\n      - " + cmd + "\n",
+            "if expression": step_wf("if: github.event_name == 'pull_request'", cmd), "if false": step_wf("if: false", cmd),
+            "if 1==2": step_wf("if: ${{ 1 == 2 }}", cmd), "if ${{ true }}": step_wf("if: ${{ true }}", cmd), "if always": step_wf("if: always()", cmd),
+            "if !always": step_wf("if: ${{ !always() }}", cmd), "job if false": "on: pull_request\njobs:\n  a:\n    if: false\n    steps:\n      - " + cmd + "\n",
+            "job if expression": "on: pull_request\njobs:\n  a:\n    if: github.actor != 'x'\n    steps:\n      - " + cmd + "\n",
+            "timeout 0": step_wf("timeout-minutes: 0", cmd),
+            "on push": step_wf(cmd, on="push"), "on dispatch": step_wf(cmd, on="workflow_dispatch"), "on schedule": step_wf(cmd, on="schedule"),
+            "no trigger": f"jobs:\n  a:\n    steps:\n      - {cmd}\n", "run in env": f"on: pull_request\nenv:\n  run: {CMD}\n",
+            "run under with": f"on: pull_request\njobs:\n  a:\n    steps:\n      - uses: x/y@v1\n        with:\n          run: {CMD}\n",
+            "run at top": f"on: pull_request\nrun: {CMD}\n", "no jobs": f"on: pull_request\nsteps:\n  - {cmd}\n",
+            "name only": f"on: pull_request\njobs:\n  a:\n    name: {CID}\n    steps:\n      - name: {CID}\n        run: echo {CID}\n",
+        }.items():
             with self.subTest(name):
                 self.assertEqual(wired(text), [])
+
+    def test_loader_rejects_what_it_cannot_judge(self):
+        good = f"jobs:\n  a:\n    steps:\n      - run: {CMD}\n"
+        self.assertEqual(wired("on: pull_request\n" + good), ["w.yml"])
         self.assertEqual(wired("---\non: pull_request\n" + good), ["w.yml"])  # a leading document start is fine
-
-    def test_L2_if_values_that_can_only_be_false(self):
-        for cond in ("false", "'false'", "no", "0", "off", "false && true", "true && false", "${{ false }}", '"${{ false }}"', "!true", "false || false", "|\n          false"):
-            with self.subTest(cond=cond):
-                text = f"on: pull_request\njobs:\n  a:\n    steps:\n      - if: {cond}\n        run: {CMD}\n"
+        for name, text in {
+            "two documents": "on: push\n---\non: pull_request\n" + good, "document end": "on: pull_request\n...\n" + good,
+            "tab indentation": "on: pull_request\njobs:\n\ta:\n\t\tsteps:\n\t\t\t- run: " + CMD + "\n",
+            "duplicate if": f"on: pull_request\njobs:\n  a:\n    steps:\n      - if: false\n        if: true\n        run: {CMD}\n",
+            "duplicate run": f"on: pull_request\njobs:\n  a:\n    steps:\n      - run: echo\n        run: {CMD}\n",
+            "duplicate job": f"on: pull_request\njobs:\n  a:\n    steps: []\n  a:\n    steps:\n      - run: {CMD}\n",
+            "dq escape newline": f'on: pull_request\njobs:\n  a:\n    steps:\n      - run: "cd .\\nexit 0; {CMD}"\n',
+            "dq escape 2": f'on: pull_request\njobs:\n  a:\n    steps:\n      - run: "export A=1\\nexit 0 ; {CMD}"\n',
+            "dq escape harmless": f'on: pull_request\njobs:\n  a:\n    steps:\n      - run: "{CMD} \\u0020"\n',
+            "anchor on step": f"on: pull_request\njobs:\n  a:\n    steps:\n      - &s\n        run: {CMD}\n",
+            "anchor on value": f"on: pull_request\njobs:\n  a:\n    steps:\n      - run: &c {CMD}\n",
+            "alias": f"on: pull_request\njobs:\n  a:\n    steps:\n      - run: *c\n      - run: {CMD}\n",
+            "merge key": f"on: pull_request\nx: &a\n  b: c\njobs:\n  a:\n    steps:\n      - <<: *a\n        run: {CMD}\n",
+            "tag": f"on: pull_request\njobs:\n  a:\n    steps:\n      - run: !!str {CMD}\n",
+            "flow steps": f"on: pull_request\njobs:\n  a:\n    steps: [{{run: {CMD}}}]\n",
+            "flow step item": f"on: pull_request\njobs:\n  a:\n    steps:\n      - {{run: {CMD}}}\n",
+            "flow job": f"on: pull_request\njobs: {{a: {{steps: []}}}}\n",
+            "plain continuation": f"on: pull_request\njobs:\n  a:\n    steps:\n      - run: {CMD}\n          --help\n",
+            "continuation then key": f"on: pull_request\njobs:\n  a:\n    steps:\n      - run: {CMD}\n          ; exit 0\n        shell: true {{0}}\n",
+            "unplaced line": f"on: pull_request\njobs:\n  a:\n    steps:\n      - run: {CMD}\n        shell\n",
+            "multiline quoted": f'on: pull_request\njobs:\n  a:\n    steps:\n      - run: "{CMD}\n          exit 0"\n',
+            "stray indent": f"on: pull_request\njobs:\n  a:\n    steps:\n      - run: {CMD}\n         if: false\n",
+            "directive": "%YAML 1.2\n---\n" + "on: pull_request\n" + good,
+        }.items():
+            with self.subTest(name):
                 self.assertEqual(wired(text), [])
-                self.assertEqual(wired(f"on: pull_request\njobs:\n  a:\n    if: {cond}\n    steps:\n      - run: {CMD}\n"), [])
-        for cond in ("github.event_name == 'pull_request'", "true", "false || true", "always()", "success() && !cancelled()"):
-            with self.subTest(cond=cond):
-                self.assertEqual(wired(f"on: pull_request\njobs:\n  a:\n    steps:\n      - if: {cond}\n        run: {CMD}\n"), ["w.yml"])
+        self.assertEqual(wired(""), [])
+        for text in (":::\n\t- - -\n", "{", "- a\n- b\n", "key\n  : x"):
+            self.assertEqual(wired(text), [])
 
-    def test_L3_trigger_must_run_the_event(self):
-        cmd = f"run: {CMD}"
-        for on in ("pull_request", "[push, pull_request]", "workflow_call", "pull_request_target", "merge_group"):
-            with self.subTest(on=on):
-                self.assertEqual(wired(steps(cmd, on=on)), ["w.yml"])
-        for on in ("workflow_dispatch", "schedule", "push", "issues", "''"):
-            with self.subTest(on=on):
-                self.assertEqual(wired(steps(cmd, on=on)), [])
-        self.assertEqual(wired(f"jobs:\n  a:\n    steps:\n      - {cmd}\n"), [])  # no trigger at all
-        self.assertEqual(wired(f"on:\n  pull_request:\n    types: [opened]\njobs:\n  a:\n    steps:\n      - {cmd}\n"), ["w.yml"])
-        self.assertEqual(wired(f"on:\n  schedule:\n    - cron: '0 0 * * 1'\njobs:\n  a:\n    steps:\n      - {cmd}\n"), [])
+    def test_loader_reads_nested_structures(self):
+        t = rl.load_workflow("a:\n  - x: 1\n    y:\n      - z\n  - w\nb:\n- q\nc: 'quoted # not comment' # comment\nd: |\n  l1\n\n  l2\n")
+        self.assertEqual(t, {"a": [{"x": "1", "y": ["z"]}, "w"], "b": ["q"], "c": "quoted # not comment", "d": "l1\nl2"})
 
-    def test_L3_weekly_checks_need_schedule_or_dispatch(self):
-        class Weekly:
-            events = frozenset({"weekly", "local"})
-            stage = "any"
-        w = "run: python3 -m botvaerk_checks run --event weekly --only any.x"
-        for on, expect in (("schedule", ["w.yml"]), ("workflow_dispatch", ["w.yml"]), ("pull_request", []), ("push", [])):
-            with self.subTest(on=on):
-                self.assertEqual(wired(steps(w, on=on), "any.x", Weekly()), expect)
-
-    def test_L3_continue_on_error_is_not_blocking(self):
-        cmd = f"run: {CMD}"
-        self.assertEqual(wired(f"on: pull_request\njobs:\n  a:\n    steps:\n      - continue-on-error: true\n        {cmd}\n"), [])
-        self.assertEqual(wired(f"on: pull_request\njobs:\n  a:\n    continue-on-error: true\n    steps:\n      - {cmd}\n"), [])
-        self.assertEqual(wired(f"on: pull_request\njobs:\n  a:\n    steps:\n      - continue-on-error: ${{{{ matrix.x }}}}\n        {cmd}\n"), [])
-        self.assertEqual(wired(f"on: pull_request\njobs:\n  a:\n    steps:\n      - continue-on-error: false\n        {cmd}\n"), ["w.yml"])
-
-    def test_L3_reusable_workflow_job(self):
-        text = lambda on, w="": f"on: {on}\njobs:\n  t:\n    uses: o/r/.github/workflows/toolkit-pr.yml@abc\n{w}"
-        self.assertEqual(wired(text("pull_request")), ["w.yml"])
-        self.assertEqual(wired(text("schedule")), [])
-        self.assertEqual(wired(text("pull_request", "    continue-on-error: true\n")), [])
-
-    def test_end_to_end_echo_only_workflow_is_not_wired(self):
-        echo = f"on: pull_request\njobs:\n  a:\n    steps:\n      - run: echo {CMD}\n"
-        r = run([rule()], files={WF: echo}, runs=ONLINE, strict=True)
-        one(self, r, "no workflow runs it")
+    def test_end_to_end_unwired_workflow_is_flagged(self):
+        for text in (f"on: pull_request\njobs:\n  a:\n    steps:\n      - run: echo {CMD}\n", step_wf(f"run: true; {CMD}"), step_wf(f"run: {CMD} --help")):
+            r = run([rule()], files={WF: text}, runs=ONLINE, strict=True)
+            one(self, r, "no workflow runs it")
+        r = run([rule()], files={WF: step_wf(f"run: {CMD}")}, runs=ONLINE, strict=True)
+        self.assertEqual(r.status, Status.PASS, r)

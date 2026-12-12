@@ -7,7 +7,6 @@ that look at files and runs. Schema: toolkit/schema/rules.v1.json.
 """
 import datetime
 import re
-import shlex
 
 from .. import roles, strict_json
 
@@ -262,7 +261,7 @@ def mentions_ref(text, ref):
 # Anything it is unsure of is rejected (WorkflowError) so the workflow counts as not wired: fail closed.
 
 class WorkflowError(ValueError):
-    """The workflow text uses something this reader will not guess at (several documents, tabs, duplicate keys)."""
+    """The workflow text uses something this reader will not guess at."""
 
 
 def _strip_comment(line):
@@ -277,16 +276,30 @@ def _strip_comment(line):
     return line.rstrip()
 
 
-_KEY = re.compile(r"""^("[^"]*"|'[^']*'|[^\s:'"\-#{\[][^:]*?|-[^\s:][^:]*?)\s*:(?:\s+(.*))?$""")
+_KEY = re.compile(r"""^("[^"]*"|'[^']*'|[^\s:'"\-#{\[&*!][^:]*?|-[^\s:][^:]*?)\s*:(?:\s+(.*))?$""")
+
+
+def _scalar(val):
+    """A plain or quoted one-line scalar. Rejected: anchors, aliases, tags, an unclosed quote, escapes in double quotes."""
+    if val[:1] in "&*!%@`":
+        raise WorkflowError(f"anchor, alias or tag: {val[:20]!r}")
+    if val[:1] in "'\"":
+        if len(val) < 2 or val[-1] != val[0]:
+            raise WorkflowError("quoted scalar that does not close on its line")
+        if val[0] == '"' and "\\" in val:
+            raise WorkflowError("escape in a double-quoted scalar")
+        return val[1:-1]
+    return val
 
 
 def load_workflow(text):
-    """Parse workflow text into nested dicts, lists and strings. Raises WorkflowError for several documents, tab indentation
-    or a duplicate key; anything else it cannot read is skipped, never guessed."""
-    joined = re.sub(r"\\[ \t]*\n[ \t]*", " ", text)
+    """Parse workflow text into nested dicts, lists and strings. Raises WorkflowError for several documents, tab indentation,
+    a duplicate key, an anchor, alias or tag, an escape in a double-quoted scalar, a scalar that continues on the next line,
+    or any line it cannot place. Block scalars (`|`, `>`) keep their lines, joined by newlines. Flow style (`[a]`, `{a: b}`)
+    comes back as the raw string, which no consumer treats as a list or map."""
     raw = []
     started = False
-    for l in joined.splitlines():
+    for l in text.splitlines():
         if re.match(r"[ \t]*\t", l) and l.strip():
             raise WorkflowError("tab indentation")
         s = _strip_comment(l)
@@ -296,6 +309,8 @@ def load_workflow(text):
             started = True
             s = ""
         elif s.strip():
+            if s.startswith("%"):
+                raise WorkflowError("directive")
             started = True
         raw.append(s)
     pos = 0
@@ -308,6 +323,10 @@ def load_workflow(text):
         while pos < len(raw) and not raw[pos].strip():
             pos += 1
         return pos < len(raw)
+
+    def no_continuation(ind):
+        if more() and indent(raw[pos]) > ind:
+            raise WorkflowError("scalar continues on the next line")
 
     def block(min_indent):
         if not more() or indent(raw[pos]) < min_indent:
@@ -327,8 +346,9 @@ def load_workflow(text):
                 raw[pos] = " " * (ind + 1) + rest
                 out.append(block(ind + 1))
             else:
-                out.append(rest.strip())
+                out.append(_scalar(rest.strip()))
                 pos += 1
+                no_continuation(ind)
         return out
 
     def mapping(ind):
@@ -338,26 +358,31 @@ def load_workflow(text):
             m = _KEY.match(raw[pos].strip())
             pos += 1
             if not m:
-                continue
+                raise WorkflowError(f"line is not a key: {raw[pos - 1].strip()[:30]!r}")
             key, val = m.group(1).strip("'\""), (m.group(2) or "").strip()
             if key in out:
                 raise WorkflowError(f"duplicate key {key!r}")
+            if key == "<<":
+                raise WorkflowError("merge key")
             if val[:1] in ("|", ">"):
                 body = []
                 while pos < len(raw) and (not raw[pos].strip() or indent(raw[pos]) > ind):
                     body.append(raw[pos].strip())
                     pos += 1
-                out[key] = (" " if val[0] == ">" else "\n").join(b for b in body if b or val[0] == "|")
+                out[key] = "\n".join(b for b in body if b)
             elif val == "":
                 if more() and indent(raw[pos]) == ind and raw[pos].lstrip().startswith("- "):
                     out[key] = seq(ind)
                 else:
                     out[key] = block(ind + 1)
             else:
-                out[key] = val[1:-1] if len(val) > 1 and val[0] == val[-1] and val[0] in "'\"" else val
+                out[key] = val if val[0] in "[{" else _scalar(val)
+                no_continuation(ind)
         return out
 
     result = block(0)
+    if more():
+        raise WorkflowError("text the reader could not place")
     return result if result is not None else {}
 
 
@@ -365,209 +390,150 @@ def _id_tokens(value):
     return [t for t in re.split(r"[\s,\[\]{}\"']+", value) if t] if isinstance(value, str) else []
 
 
-# ---- reading one `run:` script: the toolkit must be the command that runs, not text, not skipped, not allowed to fail
-
-_PUNCT = set("();<>|&")
-_PRELUDE = {"cd", "export", "set", "pushd", "popd", "unset"}
-_COMPOUND = {"if", "while", "until", "for", "case", "select", "function", "then", "do", "else", "elif", "{", "}", "fi", "done", "esac"}
-_PYTHON = re.compile(r"(?:.*/)?python[0-9.]*$")
-
-
-def _tokens(line):
-    """Shell words of one line, operators as separate tokens; None when the quoting does not close (fail closed)."""
-    lex = shlex.shlex(line, posix=True, punctuation_chars=True)
-    lex.whitespace_split = True
-    lex.commenters = "#"
-    try:
-        return list(lex)
-    except ValueError:
-        return None
-
-
-def _is_punct(tok):
-    return bool(tok) and all(c in _PUNCT for c in tok)
-
-
-def _last_option(args, name):
-    """Value of the last `--name v` / `--name=v` (argparse keeps the last one); '' when given without a value; None when absent."""
-    found = None
-    for i, t in enumerate(args):
-        if t == name:
-            found = args[i + 1] if i + 1 < len(args) else ""
-        elif t.startswith(name + "="):
-            found = t[len(name) + 1:]
-    return found
-
-
-def _runner_args(words):
-    """Arguments after `python -m botvaerk_checks` / `botvaerk_checks` when `words` start that way (after VAR=x or env), else None."""
-    i = 0
-    if words[:1] == ["env"]:
-        i = 1
-    while i < len(words) and re.match(r"[A-Za-z_][A-Za-z0-9_]*=", words[i]):
-        i += 1
-    if i >= len(words):
-        return None
-    exe = words[i]
-    if _PYTHON.match(exe):
-        i += 1
-        while i < len(words) and re.fullmatch(r"-[A-Za-z]+", words[i]) and words[i] != "-m":
-            i += 1
-        if words[i:i + 2] == ["-m", "botvaerk_checks"]:
-            return words[i + 2:]
-        return None
-    return words[i + 1:] if exe == "botvaerk_checks" or exe.endswith("/botvaerk_checks") else None
-
-
-def _line_wires(words, check_id, check):
-    """Events the command on this line runs the check for (a frozenset, or None when it is not the check), or False."""
-    args = _runner_args(words)
-    if args is None:
-        return None
-    rest, i = [], 0
-    while i < len(args):  # global options (--project-checks X) come before the subcommand
-        if args[i] == "--project-checks":
-            i += 2
-        elif args[i].startswith("--project-checks="):
-            i += 1
-        else:
-            break
-    if i >= len(args) or args[i] != "run":
-        return None  # doctor, list, explain ... never run the checks
-    rest = args[i + 1:]
-    event, stage, only = (_last_option(rest, n) for n in ("--event", "--stage", "--only"))
-    if not event:
-        return None  # argparse requires --event
-    events = getattr(check, "events", None)
-    if only is not None:
-        if only != check_id:
-            return None
-    elif check is None or (stage is not None and "$" not in stage and stage != getattr(check, "stage", None)) or (stage == ""):
-        return None
-    if "$" in event:
-        return frozenset(events) if events is not None else frozenset({"?"})
-    if check is not None and event not in events:
-        return None
-    return frozenset({event})
-
-
-def _script_events(script, check_id, check):
-    """Events for which `script` runs the check as the leading command of a line (after `env VAR=x`, `cd x &&`...), else None."""
-    term = None
-    for line in script.splitlines():
-        if term is not None:
-            term = None if line.strip() == term else term
-            continue
-        if not line.strip():
-            continue
-        toks = _tokens(line)
-        if toks is None:
-            return None  # quoting does not close: what follows may be inside a string
-        for j, t in enumerate(toks):
-            if t in ("<<", "<<-") and j + 1 < len(toks):
-                term = toks[j + 1].lstrip("-")
-        if toks and (toks[0] in _COMPOUND or toks[0] in ("exit", "return") or "()" in toks[0]):
-            return None  # control flow or an early exit: later lines may never run
-        if any(t in ("||", "&", "(", ")") for t in toks):
-            continue  # may be skipped or allowed to fail (`true || x`, `x || true`), or run in a subshell
-        segs, cur = [], []
-        for t in toks:
-            if t in ("&&", ";"):
-                segs.append(cur)
-                cur = []
-            elif _is_punct(t):
-                break  # pipe or redirect: the rest is not arguments of the command
-            else:
-                cur.append(t)
-        segs.append(cur)
-        for k, seg in enumerate(segs):
-            if k < len(segs) - 1:
-                if not seg or (seg[0] not in _PRELUDE and not re.match(r"[A-Za-z_][A-Za-z0-9_]*=", seg[0])):
-                    break
-                continue
-            ev = _line_wires(seg, check_id, check) if seg else None
-            if ev is not None:
-                return ev
-    return None
-
-
-# ---- jobs, steps, triggers
+# ---- what counts as wired: two structured forms only, everything else is not wired.
 
 STRICT_TRIGGERS = {"pr": {"pull_request", "pull_request_target", "merge_group", "workflow_call"},
                    "weekly": {"schedule", "workflow_dispatch", "workflow_call"}}
-_FALSE_WORDS = {"false", "0", "no", "off", "null", "", "!true", "!1"}
+_REUSABLE = re.compile(r"^([A-Za-z0-9_.-]+)/botvaerk/\.github/workflows/toolkit-pr\.yml@(?:[0-9a-f]{40}|toolkit-v[A-Za-z0-9_.-]+)$")
+_LOCAL_REUSABLE = "./.github/workflows/toolkit-pr.yml"
+_PYTHON_FLAGS = {"-I", "-P", "-B", "-u"}
+_FLAGS = {"--event", "--only", "--stage", "--context", "--repo", "--pr", "--base", "--head", "--body-file", "--trusted-root",
+          "--data-root", "--format"}
+_CONTEXTS = {"github", "local"}
+_ENV_BLOCKED = re.compile(r"^(PATH|ENV|BASH_ENV|SHELLOPTS|PS4|IFS|LD_[A-Z_]*|PYTHON(?!PATH$)[A-Z_]*)$")
+_VALUE = re.compile(r"(?:\$[A-Za-z_][A-Za-z0-9_]*)?[A-Za-z0-9_./:@+=,-]*")  # at most one variable reference, at the start
+_ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=([A-Za-z0-9_./:@+,-]*)$")
 
 
-def _bare(expr):
-    return re.sub(r"[\s${}()]", "", expr).strip("'\"").lower()
+def _value(tok, allow_var):
+    """A flag value: literal safe characters, or (allow_var) `$NAME`/`"$NAME/x"` as one word. None when it is anything else."""
+    inner = tok[1:-1] if len(tok) > 1 and tok[0] == tok[-1] == '"' else tok
+    if not inner or inner[0] == "-" or not _VALUE.fullmatch(inner) or ("$" in inner and not allow_var):
+        return None
+    return inner
 
 
-def _falsy(value):
-    """True when an `if:` can only be false: a false literal, or an `&&` chain holding one (`false && true`)."""
-    if not isinstance(value, str):
-        return False
-    inner = re.sub(r"^\s*\$\{\{|\}\}\s*$", "", value.strip())
-    return all(any(_bare(op) in _FALSE_WORDS for op in alt.split("&&")) for alt in inner.split("||"))
+def command_event(run, check_id, check):
+    """The event a step `run:` runs the check for, or None. The run must be ONE line of exactly the form
+    `[env] [VAR=x ...] python3 [-I|-P|-B|-u] -m botvaerk_checks run --event E --only <id> [known flags]`: words split on single
+    spaces, only safe characters, no shell operator, quote (except one pair around a `$VAR` value), backslash, glob, `--help`,
+    `--fixture`, `--trusted-root` naming the head, `--context fixture`, a repeated `--event` or `--only`, or an event the check
+    does not handle."""
+    if not isinstance(run, str):
+        return None
+    lines = [l for l in run.split("\n") if l.strip()]
+    if len(lines) != 1 or re.search(r"[^\x20-\x7e]", lines[0]) or "  " in lines[0].strip():
+        return None
+    words = lines[0].strip().split(" ")
+    i = 1 if words[0] == "env" else 0
+    while i < len(words):
+        m = _ASSIGN.match(words[i])
+        if not m:
+            break
+        if _ENV_BLOCKED.match(m.group(1)):
+            return None
+        i += 1
+    if words[i:i + 1] not in (["python3"], ["python"]):
+        return None
+    i += 1
+    while i < len(words) and words[i] in _PYTHON_FLAGS:
+        i += 1
+    if words[i:i + 3] != ["-m", "botvaerk_checks", "run"]:
+        return None
+    args = words[i + 3:]
+    opts = {}
+    j = 0
+    while j < len(args):
+        flag = args[j]
+        if flag not in _FLAGS or flag in opts or j + 1 >= len(args):
+            return None  # unknown flag (--help, --fixture, positionals, --only=x), repeated flag, or no value
+        literal_only = flag in ("--event", "--only", "--stage", "--context", "--format")
+        val = _value(args[j + 1], allow_var=not literal_only)
+        if val is None:
+            return None
+        opts[flag] = val
+        j += 2
+    event, only = opts.get("--event"), opts.get("--only")
+    if only != check_id or not event or opts.get("--context", "github") not in _CONTEXTS:
+        return None
+    if re.search(r"(^|/)head(/|$)|HEAD", opts.get("--trusted-root", "")):
+        return None  # the PR head is data, never the trusted side
+    if check is not None and event not in getattr(check, "events", ()):
+        return None
+    return event
 
 
-def _tolerates_failure(node):
-    """continue-on-error set to anything but a false literal: a failure of this step or job does not block."""
-    v = node.get("continue-on-error")
-    return v is not None and _bare(str(v)) not in ("false", "0", "no", "off")
-
-
-def _disabled(node):
-    return _falsy(node.get("if")) or _tolerates_failure(node)
+def _truthy_if(node):
+    """`if:` absent, or exactly `true`. An expression (`${{ ... }}`, `always()`, `a == b`) is not statically true."""
+    return "if" not in node or (isinstance(node["if"], str) and node["if"].strip() == "true")
 
 
 def _triggers(on):
     if isinstance(on, dict):
         return {str(k) for k in on}
-    if isinstance(on, list):
-        return {str(t) for t in on}
     return set(_id_tokens(on))
 
 
-def _trigger_ok(events, check, triggers):
-    if not triggers:
-        return False
-    if check is None or events is None:
-        return True
-    for e in events:
-        if e in getattr(check, "events", ()) or e == "?":
-            if e not in STRICT_TRIGGERS or STRICT_TRIGGERS[e] & triggers:
-                return True
-    return False
+def _trigger_ok(event, triggers):
+    return bool(STRICT_TRIGGERS.get(event, set()) & triggers) if event in STRICT_TRIGGERS else bool(triggers)
 
 
-def _job_wires(job, check_id, check, triggers):
-    if not isinstance(job, dict) or _disabled(job):
+def _has_shell(node):
+    """`defaults.run.shell` (or a `defaults` this reader cannot read) on a workflow or job: the shell is not the default one."""
+    d = node.get("defaults")
+    if d is None:
         return False
+    run = d.get("run") if isinstance(d, dict) else d
+    return not isinstance(d, dict) or (run is not None and (not isinstance(run, dict) or "shell" in run))
+
+
+def _reusable_event(job, check_id, check, repo):
+    """The event when the job `uses:` the toolkit-pr workflow of this repo's owner (pinned by 40-hex sha or toolkit-v* tag), or the
+    local copy when the repo is botvaerk itself, and `with.only` (if given) names the check. Else None."""
     uses, with_ = job.get("uses"), job.get("with")
-    if isinstance(uses, str) and re.search(r"/toolkit-[\w-]+\.ya?ml(@|$)", uses):
-        params = with_ if isinstance(with_, dict) else {}
-        named = [t for k in ("only", "checks") for t in _id_tokens(params.get(k))]
-        event = str(params.get("event") or "pr").strip("\"'")
-        events = getattr(check, "events", None)
-        selected = check_id in named if named else check is not None
-        return selected and (check is None or event in events) and _trigger_ok({event}, check, triggers)
+    if not isinstance(uses, str) or (with_ is not None and not isinstance(with_, dict)):
+        return None
+    owner, _, name = (repo or "").partition("/")
+    m = _REUSABLE.match(uses)
+    if not (m and owner and m.group(1).lower() == owner.lower()) and not (uses == _LOCAL_REUSABLE and name.lower() == "botvaerk"):
+        return None
+    params = with_ or {}
+    event = params.get("event", "pr")
+    if not isinstance(event, str) or "$" in event or (check is not None and event not in getattr(check, "events", ())):
+        return None
+    if "only" in params and check_id not in _id_tokens(params["only"]):
+        return None
+    return event
+
+
+def _job_event(job, check_id, check, repo, shell_off):
+    if not isinstance(job, dict) or not _truthy_if(job) or "continue-on-error" in job or shell_off or _has_shell(job):
+        return None
+    if "uses" in job:
+        return _reusable_event(job, check_id, check, repo)
     steps = job.get("steps")
     for step in steps if isinstance(steps, list) else []:
-        if isinstance(step, dict) and not _disabled(step) and isinstance(step.get("run"), str):
-            ev = _script_events(step["run"], check_id, check)
-            if ev is not None and _trigger_ok(ev, check, triggers):
-                return True
-    return False
+        if not isinstance(step, dict) or not _truthy_if(step) or "continue-on-error" in step or "shell" in step:
+            continue
+        timeout = step.get("timeout-minutes")
+        if timeout is not None and not (isinstance(timeout, str) and timeout.isdigit() and int(timeout) > 0):
+            continue
+        event = command_event(step.get("run"), check_id, check)
+        if event is not None:
+            return event
+    return None
 
 
-def wired_workflows(check_id, check, workflows):
-    """Workflow paths that really run the check. workflows: {path: text}. The text is parsed strictly (several documents, tab
-    indentation, duplicate keys: not wired). A path counts when, in `jobs.<job>.steps[].run` of a job and step that are not
-    disabled (`if` false, e.g. `false && x`) and not allowed to fail (`continue-on-error`), a line is `botvaerk_checks run
-    --event E` as its leading command (after `env VAR=x`, `cd x &&`), with `--only <id>` (the last one wins) or, without --only,
-    an event and stage the check handles; or the job `uses:` the reusable toolkit workflow for such an event; and the workflow
-    is triggered by something that can run that event (pull_request or workflow_call for `pr`; schedule or workflow_dispatch
-    for `weekly`). Echo, comments, heredocs, `||`, an earlier `exit`, `doctor`, names and env values never count."""
+def wired_workflows(check_id, check, workflows, repo=None):
+    """Workflow paths that really run the check. workflows: {path: text}; repo: "owner/name" of the project (None: unknown, so no
+    reusable-workflow form counts). A workflow is wired for a check only through one of two structured forms:
+    1. a job that `uses:` exactly `<owner of repo>/botvaerk/.github/workflows/toolkit-pr.yml@<40-hex sha or toolkit-v* tag>` (or the
+       local file when the repo is botvaerk itself), `with.event` an event the check handles (default pr), `with.only` if given naming it;
+    2. a step whose `run:` is the one line `python3 -m botvaerk_checks run --event E --only <id>` (see `command_event`).
+    Either way the job and step have no `if` (or exactly `true`), no `continue-on-error`, no `shell`/`defaults.run.shell`, and the
+    workflow has a trigger that runs the event (pull_request, pull_request_target, merge_group or workflow_call for `pr`;
+    schedule, workflow_dispatch or workflow_call for `weekly`). The text is read by `load_workflow`, which refuses what it cannot
+    judge. Everything else is not wired."""
     out = []
     check = check if hasattr(check, "events") else None  # no events known: any trigger will do
     for path, text in sorted(workflows.items()):
@@ -577,9 +543,12 @@ def wired_workflows(check_id, check, workflows):
             continue
         if not isinstance(tree, dict) or not isinstance(tree.get("jobs"), dict):
             continue
-        triggers = _triggers(tree.get("on"))
-        if any(_job_wires(job, check_id, check, triggers) for job in tree["jobs"].values()):
-            out.append(path)
+        triggers, shell_off = _triggers(tree.get("on")), _has_shell(tree)
+        for job in tree["jobs"].values():
+            event = _job_event(job, check_id, check, repo, shell_off)
+            if event is not None and _trigger_ok(event, triggers):
+                out.append(path)
+                break
     return out
 
 
