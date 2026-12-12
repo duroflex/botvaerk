@@ -430,10 +430,12 @@ def evaluate(api, pr, cfg):
     if LABEL not in labels:
         return "skip", [f"label {LABEL} is not set"]
 
-    if pr.get("_sweep_only") and not targets_base(pr["base"]["ref"], cfg):
-        # Swept in, not named by the event: a base outside target_branches belongs to another bot or to the owner (e.g. a
-        # `next` branch with its own bot). Leave it alone: no refusal, no comment, the label stays (#196).
-        return "skip", [f"base branch {code(pr['base']['ref'])} is not one of target_branches (swept in, left alone)"]
+    base_ref = pr["base"]["ref"]
+    if not targets_base(base_ref, cfg) and (pr.get("_sweep_only") or base_ref not in HARD_BLOCKED):
+        # A base outside target_branches belongs to another bot or to the owner (e.g. a `next` branch with its own bot).
+        # Leave it alone, whether swept in (#196) or named by the event: no refusal, no comment, the label stays. Only an
+        # event-named PR into main/release (or the default branch, checked in base_reasons) is still refused.
+        return "skip", [f"base branch {code(base_ref)} is not one of target_branches (left alone)"]
 
     runs = None
     if pr.get("_sweep_only") and cfg["required_checks"]:
