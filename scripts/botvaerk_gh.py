@@ -39,9 +39,11 @@ class Api:
         out, page = [], 1
         sep = "&" if "?" in path else "?"
         while True:
-            chunk = self._call("GET", f"{path}{sep}per_page=100&page={page}") or []
-            if key:
-                chunk = chunk[key]
+            chunk = self._call("GET", f"{path}{sep}per_page=100&page={page}")
+            if key and isinstance(chunk, dict):
+                chunk = chunk.get(key)
+            if not chunk or not isinstance(chunk, list):
+                return out  # empty body or no list: nothing more
             out += chunk
             if len(chunk) < 100:
                 return out
