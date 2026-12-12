@@ -86,9 +86,12 @@ class ReusableWake(unittest.TestCase):
         self.assertLess(run.index('"$PR" =~'), run.index("gh workflow run"))
         self.assertLess(run.index('"$BOT" =~'), run.index("gh workflow run"))
 
-    def test_dispatches_the_default_branch_with_pr_input(self):
+    def test_dispatches_the_default_branch_as_full_sweep_without_pr(self):
         run = run_blocks(self.text)[0]
-        self.assertIn('gh workflow run "$BOT" --ref "$DEFAULT_BRANCH" -f pr="$PR"', run)
+        self.assertIn('gh workflow run "$BOT" --ref "$DEFAULT_BRANCH"; then', run)
+        self.assertNotRegex(run, r"-[fF]\s")          # no input at all: one pending slot, so the wake must sweep everything
+        self.assertNotIn("pr=", run)
+        self.assertIn("::notice::woke merge bot after checks for PR #$PR", run)
         self.assertNotIn("github.ref", self.text.replace("# ", ""))
         self.assertNotIn("head_ref", self.text)
 
@@ -107,10 +110,20 @@ class CallerWakeJobs(unittest.TestCase):
             self.assertIn("workflow_dispatch:", text, name)
             job = job_block(text, "wake")
             self.assertIn(f"needs: [{needs}]", job, name)
-            self.assertIn("if: always() && github.event_name == 'workflow_dispatch' && inputs.pr != ''", job, name)
-            self.assertIn("uses: ./.github/workflows/wake-merge-bot.yml", job, name)
+            self.assertIn("if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.pr != '' }}", job, name)
+            self.assertIn(f"uses: ./.github/workflows/{REUSABLE}", job, name)
             self.assertIn("pr: ${{ inputs.pr }}", job, name)
             self.assertIn("bot_workflow: botvaerk-merge-bot.yml", job, name)
+
+    def test_wake_with_keys_equal_reusable_inputs(self):
+        declared = set(re.findall(r"(?m)^      ([a-z_]+):\n        description:", re.search(r"(?ms)^on:\n  workflow_call:\n    inputs:\n(.*?)^permissions:", read(REUSABLE)).group(1)))
+        self.assertEqual(declared, {"pr", "bot_workflow"})
+        for name in CALLERS:
+            job = job_block(read(name), "wake")
+            self.assertRegex(job, r"(?m)^    uses: \./\.github/workflows/%s$" % re.escape(REUSABLE), name)
+            m = re.search(r"^    with:\n((?:      .*\n)+)", job, re.M)
+            self.assertIsNotNone(m, name)
+            self.assertEqual(set(re.findall(r"^      ([A-Za-z_-]+):", m.group(1), re.M)), declared, name)
 
     def test_wake_job_has_exactly_actions_write(self):
         for name in CALLERS:

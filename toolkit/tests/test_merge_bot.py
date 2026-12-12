@@ -597,6 +597,14 @@ class Sweep(unittest.TestCase):
         self.assertTrue(any("labels=merge%3Aready" in g for g in api.gets))
         self.assertTrue(any(w[0] == "PUT" for w in api.writes))
 
+    def test_dispatch_without_pr_sweeps_every_labelled_pr(self):
+        # the wake dispatches the bot without `pr` (one pending slot per concurrency group): it must cover all labelled PRs
+        api = FakeApi()
+        api.labelled = [{"number": 7, "pull_request": {}}, {"number": 8, "pull_request": {}}, {"number": 9}]
+        res = bot.run(api, {"inputs": {}}, CFG, False)
+        self.assertEqual(len(res), 2)
+        self.assertTrue(any("labels=merge%3Aready" in g for g in api.gets))
+
     def test_sweep_skips_plain_issues_and_empty_is_skip(self):
         api = FakeApi()
         api.labelled = [{"number": 9}]

@@ -1,7 +1,10 @@
 # Reusable "wake the merge bot" (toolkit/docs/rc-flow.md, section "Waking the merge bot").
 # Checks of a bot-opened PR are started by workflow_dispatch runs (GITHUB_TOKEN). Those runs fire no workflow_run event,
 # so the merge bot is never woken when the last check ends, and GitHub drops scheduled runs. A dispatched check workflow
-# therefore ends with a `wake` job that calls this file, which dispatches the bot caller (workflow_dispatch, input `pr`).
+# therefore ends with a `wake` job that calls this file, which dispatches the bot caller (workflow_dispatch) WITHOUT `pr`:
+# a full sweep of every open `merge:ready` PR. The bot caller's concurrency group keeps ONE pending run, so a wake for PR C
+# would cancel a pending wake for PR B and strand B; a sweep covers B too (waits are silent, refusals remove the label).
+# `pr` is only validated and logged here.
 #
 # Trust rules:
 #   - the bot is dispatched on the repository DEFAULT branch, never on the head branch the check ran on (the head branch is
@@ -16,11 +19,11 @@ on:
   workflow_call:
     inputs:
       pr:
-        description: "Number of the PR to wake the bot for (digits only, at most 9)"
+        description: "Number of the PR whose check ended (digits only, at most 9); only for the log line, the bot sweeps all PRs"
         type: string
         required: true
       bot_workflow:
-        description: "File name of the merge bot caller on the default branch, with workflow_dispatch and input `pr` (for example botvaerk-merge-bot.yml)"
+        description: "File name of the merge bot caller on the default branch, with workflow_dispatch (for example botvaerk-merge-bot.yml)"
         type: string
         required: true
 
@@ -51,8 +54,8 @@ jobs:
           if [ -z "$DEFAULT_BRANCH" ]; then
             echo "::warning::wake skipped for PR #$PR: the default branch is unknown, so the merge bot was not woken"; exit 0
           fi
-          if gh workflow run "$BOT" --ref "$DEFAULT_BRANCH" -f pr="$PR"; then
-            echo "Woke $BOT on $DEFAULT_BRANCH for PR #$PR"
+          if gh workflow run "$BOT" --ref "$DEFAULT_BRANCH"; then
+            echo "::notice::woke merge bot after checks for PR #$PR"
           else
-            echo "::warning::could not dispatch $BOT on $DEFAULT_BRANCH for PR #$PR: the merge bot was not woken (the schedule sweep or a re-run of the check will wake it)"
+            echo "::warning::could not dispatch $BOT on $DEFAULT_BRANCH after checks for PR #$PR: the merge bot was not woken (the schedule sweep or a re-run of the check will wake it)"
           fi

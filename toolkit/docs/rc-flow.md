@@ -46,14 +46,14 @@ post-merge step. Consequences:
 
 ### The wake job: waking the merge bot after the last dispatched check
 
-The 30 minute sweep is a best-effort backstop (GitHub drops scheduled runs). The event-driven wake is `.github/workflows/wake-merge-bot.yml` (`on: workflow_call`, inputs `pr` and `bot_workflow`). It runs `gh workflow run "$BOT" --ref "$DEFAULT_BRANCH" -f pr="$PR"`, where the default branch is `github.event.repository.default_branch`. The bot is never dispatched on the head branch: the dispatched checks run the head branch's copy of their files, the bot must not. `pr` must be 1 to 9 digits and `bot_workflow` a plain `name.yml` / `name.yaml` (both through env, never interpolated into the script); a bad input or a failed dispatch prints a `::warning::` and the job still succeeds. The job has `actions: write` and nothing else, no checkout, no secrets.
+The 30 minute sweep is a best-effort backstop (GitHub drops scheduled runs). The event-driven wake is `.github/workflows/wake-merge-bot.yml` (`on: workflow_call`, inputs `pr` and `bot_workflow`). It runs `gh workflow run "$BOT" --ref "$DEFAULT_BRANCH"` **without** `pr`, so the bot does a full sweep of every open `merge:ready` PR (waits are silent, refusals remove the label first). Reason: the bot caller's concurrency group keeps only ONE pending run, so a wake for PR C would cancel a pending wake for PR B and strand B; a sweep covers B as well. `pr` is validated and only used for the log line (`::notice::woke merge bot after checks for PR #N`). The default branch is the default branch is `github.event.repository.default_branch`. The bot is never dispatched on the head branch: the dispatched checks run the head branch's copy of their files, the bot must not. `pr` must be 1 to 9 digits and `bot_workflow` a plain `name.yml` / `name.yaml` (both through env, never interpolated into the script); a bad input or a failed dispatch prints a `::warning::` and the job still succeeds. The job has `actions: write` and nothing else, no checkout, no secrets.
 
 A caller adds one last job to every workflow in its `check_workflows` that takes `pr`:
 
 ```yaml
   wake:
     needs: [<every other job of this workflow>]
-    if: always() && github.event_name == 'workflow_dispatch' && inputs.pr != ''
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.pr != '' }}
     permissions:
       actions: write
     uses: duroflex/botvaerk/.github/workflows/wake-merge-bot.yml@<merged main SHA>
@@ -62,7 +62,7 @@ A caller adds one last job to every workflow in its `check_workflows` that takes
       bot_workflow: merge-bot.yml      # your merge bot caller: needs workflow_dispatch with input `pr`
 ```
 
-- `always()` so the bot is also woken when a check failed (it then refuses and comments). `inputs.pr != ''` skips runs without a PR (the refresh dispatch, `push`, `schedule`, `pull_request`).
+- `!cancelled()` so the bot is also woken when a check failed (it then refuses and comments); a cancelled run is replaced by a newer run that wakes the bot itself. `inputs.pr != ''` skips runs without a PR (the refresh dispatch, `push`, `schedule`, `pull_request`).
 - **Pin rule:** pin the reusable workflow by a SHA that is **merged on `main`** of `duroflex/botvaerk` (never a branch name, a tag you can move, or a SHA that only exists on a PR branch). Botvaerk itself uses `uses: ./.github/workflows/wake-merge-bot.yml`.
 - **Not a required check.** Leave `wake` (its check name is `wake / wake`) out of the required checks and of `required_checks` of the merge bot. It can only warn, so it cannot block a merge.
 - The bot caller must accept a dispatch from the default branch (see `examples/merge-bot/`); Botvaerk's own caller does.
@@ -89,7 +89,7 @@ A caller adds one last job to every workflow in its `check_workflows` that takes
 | `rc-build.yml` | `plan`, `build`: `contents: read`; `publish`: `contents: write`, `pull-requests: write`, `actions: read` | pre-release and tag; rc -> main PR; read the part jobs' conclusions |
 | `merge-bot.yml` | `contents: write`, `pull-requests: write`, `issues: write`, `actions: write` | merge; label and comment on PRs; close the issues a merged PR names (`Closes #N`) and comment on them (the issues API: `issues: write`, `pull-requests: write` does not cover plain issues, a missing right is a 403 that the bot only logs as a warning); dispatch and read runs |
 | router (below) | `actions: write` | dispatch the rc workflow |
-| `wake-merge-bot.yml` | `actions: write`, nothing else | dispatch the merge bot caller (`workflow_dispatch`, input `pr`) on the default branch |
+| `wake-merge-bot.yml` | `actions: write`, nothing else | dispatch the merge bot caller (`workflow_dispatch`, no input, a full sweep) on the default branch |
 
 A reusable workflow cannot get more than its caller grants, so the **calling job** must list these rights.
 Repository setting needed: Settings -> Actions -> General -> "Allow GitHub Actions to create and approve pull requests".
