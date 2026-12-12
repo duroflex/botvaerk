@@ -45,7 +45,18 @@ def is_test_path(path, globs=None):
     parts = path.split("/")
     if globs is None:
         return any(d in TEST_DIRS for d in parts[:-1]) or any(fnmatch.fnmatchcase(parts[-1], g) for g in TEST_FILE_GLOBS)
-    return any(fnmatch.fnmatchcase(path, g) or fnmatch.fnmatchcase(parts[-1], g) for g in globs)
+    return any(_glob_matches(parts, g) for g in globs)
+
+
+def _glob_matches(parts, g):
+    """A glob without `/` matches the file name only (`test_*` never matches `test_data/prod.py`). A glob with a test/tests folder segment
+    matches the whole path (`*` may cross folders); any other glob with `/` matches folder by folder (same number of segments)."""
+    gp = g.strip().split("/")
+    if len(gp) == 1:
+        return fnmatch.fnmatchcase(parts[-1], g.strip())
+    if any(p in TEST_DIRS for p in gp):
+        return fnmatch.fnmatchcase("/".join(parts), g.strip())
+    return len(gp) == len(parts) and all(fnmatch.fnmatchcase(a, b) for a, b in zip(parts, gp))
 
 
 def _test_only_glob(g):

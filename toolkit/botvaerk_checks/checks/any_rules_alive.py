@@ -12,15 +12,18 @@ is a run of the enforcing workflow and ran on the last_run date; run_posted_at i
 whose body, a comment or text contains the evidence_run link, and it is the decision thread itself or a thread the decision
 links to. Wiring is read from the base workflows and counts only through
 two structured forms, everything else is not wired (fail closed): (1) a job that `uses:` exactly `<owner of this repository>/botvaerk/.github/workflows/toolkit-pr.yml@<40-hex
-sha or toolkit-v* tag>` (the local file when the repository is botvaerk itself), with `with.event` an event the check handles and `with.only`, if
-given, naming it; (2) a step whose `run:` is ONE line, exactly `python3 -m botvaerk_checks run --event <ev> --only <id>` plus known flags, optionally after
-`env`/`VAR=x`, with no shell operator, quote, backslash or glob, no `--help`, `--fixture` or head as trusted root. Job and step must have no `if` (or exactly
-`true`), no `continue-on-error`, no `shell` (also not in `defaults.run`), and the workflow a trigger that runs the event (pull_request or workflow_call
-for pr; schedule or workflow_dispatch for weekly). The YAML reader refuses several documents, tabs, duplicate keys, anchors, aliases, tags, flow-style steps,
-escapes in double quotes and scalars that continue on the next line. An ADR,
+sha>` (the local file when the repository is botvaerk itself; a toolkit-v* tag is mutable and not accepted), with `with.toolkit_ref` the same sha and `with.event` an event the check
+handles; `with` may hold nothing else (toolkit-pr.yml has no `only` input: it runs every check of the event); (2) a step whose `run:` is ONE line, exactly
+`python3 -P|-I -m botvaerk_checks run --event <ev> --only <id> --context github --trusted-root <R>` plus known flags (`--repo --pr --base --body-file --stage --data-root --format`),
+optionally after `env`/`VAR=x`, with no shell operator, backslash, glob or quote (except a `$VAR` value in double quotes; an unquoted `$VAR` is refused), no `--help` or `--fixture`.
+<R> is an absolute path or `"$RUNNER_TEMP"` (with plain sub-folders); `.`, a relative path, `$GITHUB_WORKSPACE`, the workspace itself, a `..` path and the head are refused.
+Job and step must have no `if` (or exactly `true`), no `continue-on-error`, no `shell` (also not in `defaults.run`), no `env:` (workflow, job or step) setting PATH,
+BASH_ENV, PYTHON*, LD_* or GH_HOST (nor inline), and the workflow a trigger that runs the event (pull_request, pull_request_target, merge_group or workflow_call
+for pr; schedule, workflow_dispatch or workflow_call for weekly). The YAML reader refuses several documents, tabs, duplicate keys, anchors, aliases, tags, flow-style steps,
+escapes in double quotes, quoted keys that are not one plain word (so `"\\x69f"` is not `if`) and scalars that continue on the next line. An ADR,
 and its text, is read from the trusted root only; an issue or ADR with an empty text does not contain the run link.
 NOT verified: that the run really exercised the rule (only that the enforcing workflow ran and passed), who wrote the
-comment, that the checks in the run were not weakened, what `python3` or PYTHONPATH resolve to on the runner, steps before the command, branch or path filters of the trigger, `needs`/`environment` gates, and what an `if`
+comment, that the checks in the run were not weakened, what `python3` or PYTHONPATH resolve to on the runner, steps before the command, branch or path filters and `types:` filters of the trigger (`pull_request: types: [closed]` still counts), an empty `strategy.matrix`, a workflow that is only `workflow_call` (nobody may call it), `needs`/`environment` gates, and what an `if`
 expression with a runtime value evaluates to. Offline (fixture, local, no token) none of that is looked up,
 only the link syntax: the output says UNVERIFIED and the status is WARN, never PASS, unless trusted params set
 allow_unverified: true. Without a trusted root and with a rules file in the head the check FAILs (head rules would judge

@@ -118,6 +118,7 @@ class SplitRoot(Root):
 
     def __init__(self, trusted, data):
         self.trusted, self.data = trusted, data
+        self.repo = getattr(trusted, "repo", None)
         self.config = trusted.config
         self.profile = data.profile
         self.project_check_dir = trusted.project_check_dir

@@ -109,6 +109,16 @@ class FakeRunnerTest(unittest.TestCase):
         r = Mutation(fake(0, 0)).run(ctx(["x/test_a.py"], params={"exclude_globs": ["test_*.py"]}))  # basename match
         self.assertEqual(r.evidence, "n/a: no changed code")
 
+    def test_test_glob_does_not_cross_folders(self):
+        for path, g in (("test_data/prod.py", "test_*"), ("src/test_x/real.py", "src/test_*"), ("a/test_b/c.py", "test_*.py")):
+            with self.subTest(path):
+                self.assertFalse(is_test_path(path, [g]))
+        self.assertTrue(is_test_path("x/test_a.py", ["test_*.py"]))
+        self.assertTrue(is_test_path("src/test_a.py", ["src/test_*"]))
+        self.assertTrue(is_test_path("gen/tests/a/b.py", ["gen/tests/*"]))
+        r = Mutation(fake(1, 1)).run(ctx(["test_data/prod.py"], params={"exclude_globs": ["test_*"]}))
+        self.assertIn("1 files", r.evidence)
+
     def test_code_kinds(self):
         runner = fake(1, 1)
         c = ctx(["a.py", "b.pyw", "bin/tool", "bin/sh", "bin/none", "bin/late", "docs/x.txt"],

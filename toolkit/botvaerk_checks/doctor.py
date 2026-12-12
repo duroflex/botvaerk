@@ -111,10 +111,10 @@ def check_role_liveness(root, known_ids, today=None):
     builtin = {c.id: c for c in runner.discover(project_dir=None)}
     ids = {i: builtin.get(i) for i in known_ids}
     workflows = {p: root.read_code(p) or "" for p in root.list_code(".github/workflows/") if p.endswith((".yml", ".yaml"))}
-    flagged = rl.by_role(rules, check_exists=lambda c: c in ids, check_wired=lambda c: rl.wired_workflows(c, ids.get(c), workflows),
+    flagged = rl.by_role(rules, check_exists=lambda c: c in ids, check_wired=lambda c: rl.wired_workflows(c, ids.get(c), workflows, getattr(root, "repo", None)),
                          workflow_problem=lambda p: rl.workflow_problem(p, root.read_code),
                          today=today or rl.utc_today(), default_max_age=default_age,
-                         adr_exists=lambda p: root.read_code(p) is not None or root.read(p) is not None)
+                         adr_exists=lambda p: root.read_code(p) is not None)  # the trusted side only
     findings = [f"[{role}] {sentence}" for role in sorted(flagged) for _, _, sentence in flagged[role]]
     result = _result("doctor.role-liveness", findings, "; ".join(roles.liveness(flagged)))
     if findings and not rl.blocking(flagged):

@@ -15,7 +15,7 @@ ISSUE = "https://github.com/o/r/issues/5"
 WF = ".github/workflows/ci.yml"
 ONLINE = {"1": {"conclusion": "success", "path": ".github/workflows/ci.yml", "run_started_at": "2026-12-01T10:00:00Z"}}
 ADR_URL = "https://github.com/o/r/blob/main/docs/adr/1.md"
-WF_TEXT = "on: pull_request\njobs:\n  x:\n    steps:\n      - run: python3 -m botvaerk_checks run --event pr --only build.pr-size\n"
+WF_TEXT = "on: pull_request\njobs:\n  x:\n    steps:\n      - run: python3 -P -m botvaerk_checks run --event pr --only build.pr-size --context github --trusted-root /tmp/base\n"
 
 
 def wf(cmd, on="pull_request"):
@@ -71,7 +71,7 @@ class AliveTest(unittest.TestCase):
 
     def test_project_check_found_in_trusted_registry(self):
         ctx = FixtureContext({"files": {rl.PATH: json.dumps({"rules": [rule(enforced_by={"check": "project.mine"})]}),
-                                        WF: wf("python3 -m botvaerk_checks run --event pr --only project.mine")},
+                                        WF: wf("python3 -P -m botvaerk_checks run --event pr --only project.mine --context github --trusted-root /tmp/base")},
                               "trusted_checks": {"project.mine": object()}, "config": ALLOW})
         self.assertEqual(RulesAlive(today=TODAY).run(ctx).status, Status.PASS)
 
@@ -592,6 +592,19 @@ class DoctorLivenessTest(unittest.TestCase):
         ok = doctor.check_role_liveness(self.root([rule(decision="docs/adr/1.md")], {"docs/adr/1.md": "x"}), {"build.pr-size"}, TODAY)
         self.assertEqual(ok.status, Status.PASS)
 
+    def test_adr_only_in_the_head_does_not_exist_and_split_root_has_the_repo(self):
+        trusted = MemoryRoot({WF: WF_TEXT, rl.PATH: json.dumps({"rules": [rule(decision="docs/adr/1.md")]})})
+        trusted.repo = "o/r"
+        root = SplitRoot(trusted, MemoryRoot({"docs/adr/1.md": "x"}))
+        self.assertEqual(root.repo, "o/r")
+        r = doctor.check_role_liveness(root, {"build.pr-size"}, TODAY)
+        self.assertIn("does not exist", r.findings[0])
+        reuse = f"on: pull_request\njobs:\n  t:\n    uses: {REUSE}\n    with:\n      toolkit_ref: {SHA}\n"
+        trusted = MemoryRoot({WF: reuse, rl.PATH: json.dumps({"rules": [rule()]})})
+        trusted.repo = "o/r"
+        r = doctor.check_role_liveness(SplitRoot(trusted, MemoryRoot({})), {"build.pr-size"}, TODAY)
+        self.assertNotIn("not-wired", r.evidence)  # the reusable form needs the repo's owner
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -762,7 +775,7 @@ class Weekly:
 
 
 CID = "build.pr-size"
-CMD = f"python3 -m botvaerk_checks run --event pr --only {CID}"
+CMD = f"python3 -P -m botvaerk_checks run --event pr --only {CID} --context github --trusted-root /tmp/base"
 SHA = "a" * 40
 REUSE = f"o/botvaerk/.github/workflows/toolkit-pr.yml@{SHA}"
 
@@ -789,25 +802,42 @@ class StructuredWiringTest(unittest.TestCase):
     """A rule is wired only through two structured forms; everything else is not wired (fail closed)."""
 
     def test_form_2_positive_controls(self):
-        for run_line in (CMD, f"env A=1 {CMD}", f"A=1 B=2 {CMD}", f"python3 -P -m botvaerk_checks run --event pr --only {CID}",
-                         f"{CMD} --context github --repo o/r --pr 5 --base main --head x --trusted-root t --data-root d",
-                         f'{CMD} --repo "$REPO" --pr "$PR_NUMBER" --trusted-root "$GITHUB_WORKSPACE/trusted-base"',
-                         f"python3 -m botvaerk_checks run --only {CID} --event pr", f"PYTHONPATH=x {CMD}", f"python -m botvaerk_checks run --event pr --only {CID}"):
+        base = f"python3 -P -m botvaerk_checks run --event pr --only {CID} --context github"
+        for run_line in (CMD, f"env A=1 {CMD}", f"A=1 B=2 {CMD}", f"python3 -I -m botvaerk_checks run --event pr --only {CID} --context github --trusted-root /tmp/base",
+                         f"{base} --repo o/r --pr 5 --base main --trusted-root /tmp/base --data-root d",
+                         f'{base} --repo "$REPO" --pr "$PR_NUMBER" --trusted-root "$RUNNER_TEMP/trusted-base"',
+                         f'{base} --trusted-root "$RUNNER_TEMP"',
+                         f"python3 -P -m botvaerk_checks run --only {CID} --event pr --context github --trusted-root /tmp/base",
+                         f"python -P -m botvaerk_checks run --event pr --only {CID} --context github --trusted-root /tmp/base"):
             with self.subTest(run_line=run_line):
                 self.assertEqual(wired(step_wf(f"run: {run_line}")), ["w.yml"])
         self.assertEqual(wired(step_wf("run: |", f"  {CMD}")), ["w.yml"])  # a block that is exactly the one line
         self.assertEqual(wired(step_wf("if: true", f"run: {CMD}")), ["w.yml"])
         self.assertEqual(wired(step_wf(f"run: {CMD}", "working-directory: x", "env:", "  A: b")), ["w.yml"])
-        weekly = "python3 -m botvaerk_checks run --event weekly --only any.x"
+        weekly = "python3 -P -m botvaerk_checks run --event weekly --only any.x --context github --trusted-root /tmp/base"
         self.assertEqual(wired(step_wf(f"run: {weekly}", on="schedule"), "any.x", Weekly()), ["w.yml"])
 
     def test_form_1_positive_controls(self):
-        for uses in (REUSE, f"o/botvaerk/.github/workflows/toolkit-pr.yml@toolkit-v1.2.3"):
-            with self.subTest(uses=uses):
-                self.assertEqual(wired(job_wf([f"uses: {uses}", "with:", f"  toolkit_ref: {SHA}"])), ["w.yml"])
-        self.assertEqual(wired(job_wf([f"uses: {REUSE}", "with:", "  event: pr"])), ["w.yml"])
-        self.assertEqual(wired(job_wf([f"uses: {REUSE}", "with:", f"  only: {CID}"])), ["w.yml"])
-        self.assertEqual(wired(job_wf(["uses: ./.github/workflows/toolkit-pr.yml"]), repo="duroflex/botvaerk"), ["w.yml"])
+        self.assertEqual(wired(job_wf([f"uses: {REUSE}", "with:", f"  toolkit_ref: {SHA}"])), ["w.yml"])
+        self.assertEqual(wired(job_wf([f"uses: {REUSE}", "with:", f"  toolkit_ref: {SHA}", "  event: pr"])), ["w.yml"])
+        self.assertEqual(wired(job_wf(["uses: ./.github/workflows/toolkit-pr.yml", "with:", f"  toolkit_ref: {SHA}"]), repo="duroflex/botvaerk"), ["w.yml"])
+
+    def test_form_1_needs_the_same_sha_and_known_inputs(self):
+        tag = "o/botvaerk/.github/workflows/toolkit-pr.yml@toolkit-v1.2.3"
+        other = "b" * 40
+        for name, lines in {
+            "mutable tag": [f"uses: {tag}", "with:", f"  toolkit_ref: {SHA}"], "tag as ref": [f"uses: {tag}", "with:", "  toolkit_ref: toolkit-v1.2.3"],
+            "no with": [f"uses: {REUSE}"], "no toolkit_ref": [f"uses: {REUSE}", "with:", "  event: pr"],
+            "other sha": [f"uses: {REUSE}", "with:", f"  toolkit_ref: {other}"], "short ref": [f"uses: {REUSE}", "with:", "  toolkit_ref: abc"],
+            "only (no such input)": [f"uses: {REUSE}", "with:", f"  toolkit_ref: {SHA}", f"  only: {CID}"],
+            "unknown input": [f"uses: {REUSE}", "with:", f"  toolkit_ref: {SHA}", "  x: y"],
+            "event expression": [f"uses: {REUSE}", "with:", f"  toolkit_ref: {SHA}", "  event: ${{ inputs.e }}"],
+            "event escaped key": [f"uses: {REUSE}", "with:", f"  toolkit_ref: {SHA}", '  "\\x65vent": weekly'],
+            "if escaped key": ['"\\x69f": false', f"uses: {REUSE}", "with:", f"  toolkit_ref: {SHA}"],
+            "local no ref": ["uses: ./.github/workflows/toolkit-pr.yml"],
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(wired(job_wf(lines), repo="duroflex/botvaerk" if name == "local no ref" else "o/r"), [])
 
     def test_form_1_negatives(self):
         no = {
@@ -825,16 +855,17 @@ class StructuredWiringTest(unittest.TestCase):
         }
         for name, uses in no.items():
             with self.subTest(name):
-                self.assertEqual(wired(job_wf([f"uses: {uses}"])), [])
-        for name, w in {"other event": ["with:", "  event: weekly"], "expression event": ["with:", "  event: ${{ inputs.e }}"],
-                        "only other": ["with:", "  only: build.other"], "continue-on-error": ["continue-on-error: false"],
-                        "if expression": ["if: github.event_name == 'pull_request'"], "if false": ["if: false"],
-                        "if ${{ true }}": ["if: ${{ true }}"], "defaults shell": ["defaults:", "  run:", "    shell: true {0}"]}.items():
+                self.assertEqual(wired(job_wf([f"uses: {uses}", "with:", f"  toolkit_ref: {SHA}"])), [])
+        ok = ["with:", f"  toolkit_ref: {SHA}"]
+        for name, w in {"other event": ["with:", f"  toolkit_ref: {SHA}", "  event: weekly"],
+                        "continue-on-error": ["continue-on-error: false", *ok],
+                        "if expression": ["if: github.event_name == 'pull_request'", *ok], "if false": ["if: false", *ok],
+                        "if ${{ true }}": ["if: ${{ true }}", *ok], "defaults shell": ["defaults:", "  run:", "    shell: true {0}", *ok]}.items():
             with self.subTest(name):
                 self.assertEqual(wired(job_wf([f"uses: {REUSE}", *w])), [])
-        self.assertEqual(wired(job_wf([f"uses: {REUSE}"]), repo=None), [])  # the project's owner is unknown
-        self.assertEqual(wired(job_wf([f"uses: {REUSE}"], on="push")), [])
-        self.assertEqual(wired(job_wf(["uses: ./.github/workflows/toolkit-pr.yml"], on="schedule"), repo="o/botvaerk"), [])
+        self.assertEqual(wired(job_wf([f"uses: {REUSE}", *ok]), repo=None), [])  # the project's owner is unknown
+        self.assertEqual(wired(job_wf([f"uses: {REUSE}", *ok], on="push")), [])
+        self.assertEqual(wired(job_wf(["uses: ./.github/workflows/toolkit-pr.yml", *ok], on="schedule"), repo="o/botvaerk"), [])
 
     def test_form_2_negatives(self):
         no = {
@@ -845,7 +876,7 @@ class StructuredWiringTest(unittest.TestCase):
             "command subst": f"{CMD} $(true)", "backtick": f"{CMD} `true`", "help": f"{CMD} --help", "h": f"{CMD} -h",
             "fixture": f"{CMD} --fixture ok.json", "fixture ctx": f"{CMD} --context fixture", "trusted head": f"{CMD} --trusted-root head",
             "trusted head var": f"{CMD} --trusted-root $HEAD_DIR", "trusted head path": f'{CMD} --trusted-root "$W/head"',
-            "var in only": f"python3 -m botvaerk_checks run --event pr --only $ID", "var in event": f"python3 -m botvaerk_checks run --event $E --only {CID}",
+            "var in only": f"python3 -P -m botvaerk_checks run --event pr --only $ID", "var in event": f"python3 -P -m botvaerk_checks run --event $E --only {CID}",
             "other id": f"python3 -m botvaerk_checks run --event pr --only build.other", "two ids": f"python3 -m botvaerk_checks run --event pr --only {CID},x",
             "only twice": f"{CMD} --only build.other", "only twice first": f"python3 -m botvaerk_checks run --event pr --only build.other --only {CID}",
             "event twice": f"{CMD} --event weekly", "no only": "python3 -m botvaerk_checks run --event pr",
@@ -860,12 +891,19 @@ class StructuredWiringTest(unittest.TestCase):
             "unclosed quote": f"{CMD} --repo 'x", "single quotes": f"{CMD} --repo 'x'", "backslash": f"{CMD} \\", "glob": f"{CMD} --repo *",
             "comment glued": f"{CMD} --repo x#y", "tilde": f"{CMD} --repo ~", "two spaces": f"python3  -m botvaerk_checks run --event pr --only {CID}",
             "value is a flag": f"{CMD} --repo --help", "no value": f"{CMD} --repo", "positional": f"{CMD} extra", "env var value": f"A=$B {CMD}",
+            "no -P": CMD.replace(" -P", ""), "-B only": CMD.replace(" -P", " -B"), "no context": CMD.replace(" --context github", ""),
+            "context local": CMD.replace("--context github", "--context local"), "no trusted root": CMD.replace(" --trusted-root /tmp/base", ""),
+            "--head flag": f"{CMD} --head x", "unquoted var": f"{CMD} --repo $R", "quoted literal": f'{CMD} --repo "o/r"',
+            "GH_HOST": f"GH_HOST=evil.example {CMD}", "PYTHONPATH": f"PYTHONPATH=x {CMD}",
         }
+        for tr in (".", "./base", "base", "$GITHUB_WORKSPACE", '"$GITHUB_WORKSPACE"', '"$GITHUB_WORKSPACE/base"', "/", "/a/../b", "/home/runner/work/r/r",
+                   "/home/runner/work/r/r/", "/github/workspace", "/x/Head", "$RUNNER_TEMP/..", '"$RUNNER_TEMP/../x"', "~/x", "${{ runner.temp }}"):
+            no[f"trusted-root {tr}"] = CMD.replace("/tmp/base", tr)
         for name, cmd in no.items():
             with self.subTest(name):
                 self.assertEqual(wired(step_wf(f"run: {cmd}")), [], cmd)
         self.assertEqual(wired(step_wf(f"run: {CMD}"), check=None, repo="o/r"), ["w.yml"])  # no events known: the id still has to match
-        self.assertEqual(wired(step_wf("run: python3 -m botvaerk_checks run --event pr --only any.x", on="pull_request"), "any.x", Weekly()), [])
+        self.assertEqual(wired(step_wf("run: python3 -P -m botvaerk_checks run --event pr --only any.x --context github --trusted-root /tmp/base", on="pull_request"), "any.x", Weekly()), [])
 
     def test_blocks_wire_only_the_one_command_line(self):
         for name, lines in {"exit before": ["true; exit 0", CMD], "exit line": ["exit 0", CMD], "return": ["return 0", CMD], "echo before": ["echo start", CMD],
@@ -936,6 +974,39 @@ class StructuredWiringTest(unittest.TestCase):
         self.assertEqual(wired(""), [])
         for text in (":::\n\t- - -\n", "{", "- a\n- b\n", "key\n  : x"):
             self.assertEqual(wired(text), [])
+
+    def test_quoted_keys_must_be_plain_words(self):
+        good = f"      - run: {CMD}\n"
+        for name, text in {
+            "step if hex": f'on: pull_request\njobs:\n  a:\n    steps:\n      - "\\x69f": false\n        run: {CMD}\n',
+            "step if unicode": f'on: pull_request\njobs:\n  a:\n    steps:\n      - "\\u0069f": "false"\n        run: {CMD}\n',
+            "job if hex": f'on: pull_request\njobs:\n  a:\n    "\\x69f": false\n    steps:\n{good}',
+            "continue-on-error hex": f'on: pull_request\njobs:\n  a:\n    steps:\n      - "contin\\x75e-on-error": true\n        run: {CMD}\n',
+            "shell hex": f'on: pull_request\njobs:\n  a:\n    steps:\n      - "sh\\x65ll": "true {{0}}"\n        run: {CMD}\n',
+            "defaults hex": f'on: pull_request\n"d\\x65faults":\n  run:\n    shell: "true {{0}}"\njobs:\n  a:\n    steps:\n{good}',
+            "single quoted space": f"on: pull_request\njobs:\n  a:\n    steps:\n      - 'a b': c\n        run: {CMD}\n",
+            "single quoted doubled": f"on: pull_request\njobs:\n  a:\n    steps:\n      - 'i''f': c\n        run: {CMD}\n",
+            "plain key with backslash": f"on: pull_request\njobs:\n  a:\n    steps:\n      - a\\x: c\n        run: {CMD}\n",
+            "reusable if hex": f'on: pull_request\njobs:\n  a:\n    "\\x69f": false\n    uses: {REUSE}\n    with:\n      toolkit_ref: {SHA}\n',
+            "reusable event hex": f'on: pull_request\njobs:\n  a:\n    uses: {REUSE}\n    with:\n      toolkit_ref: {SHA}\n      "\\x65vent": weekly\n',
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(wired(text), [])
+        with self.assertRaises(rl.WorkflowError):
+            rl.load_workflow('"\\x69f": false\n')
+        self.assertEqual(rl.load_workflow("'if': a\n\"run\": b\n"), {"if": "a", "run": "b"})  # plain quoted words still read
+        self.assertEqual(wired(f'on: pull_request\n"jobs":\n  a:\n    steps:\n      - "run": {CMD}\n'), ["w.yml"])
+
+    def test_env_maps_may_not_bend_the_runtime(self):
+        for name, text in {
+            "step BASH_ENV": step_wf("env:", "  BASH_ENV: /tmp/x", f"run: {CMD}"), "job PATH": job_wf(["env:", "  PATH: /tmp", "steps:", f"  - run: {CMD}"]),
+            "workflow PYTHONPATH": step_wf(f"run: {CMD}", extra="env:\n  PYTHONPATH: x\n"), "step LD_PRELOAD": step_wf("env:", "  LD_PRELOAD: x", f"run: {CMD}"),
+            "step GH_HOST": step_wf("env:", "  GH_HOST: evil.example", f"run: {CMD}"), "env expression": step_wf("env: ${{ fromJSON(x) }}", f"run: {CMD}"),
+            "lowercase path": step_wf("env:", "  path: /tmp", f"run: {CMD}"),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(wired(text), [])
+        self.assertEqual(wired(step_wf("env:", "  A: b", f"run: {CMD}")), ["w.yml"])
 
     def test_loader_reads_nested_structures(self):
         t = rl.load_workflow("a:\n  - x: 1\n    y:\n      - z\n  - w\nb:\n- q\nc: 'quoted # not comment' # comment\nd: |\n  l1\n\n  l2\n")
