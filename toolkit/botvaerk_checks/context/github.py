@@ -161,6 +161,7 @@ class GitHubContext(TrustDefaults):
 
     def compare_files(self, base, head):
         """Files changed on `head` since it last took `base` (compare base...head, paged), or None when it cannot be read."""
+        # compare returns `files` (max 300) on page 1 only; later pages come back empty, so _pages stops there
         try:
             files = self._pages(f"repos/{self.repo}/compare/{base}...{head}", key="files")
         except GhNotFound:

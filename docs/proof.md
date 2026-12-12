@@ -11,7 +11,7 @@ One limit, said up front: Botværk also runs a private product repository every 
 | First commit | 2026-11-30 | [commit history](https://github.com/duroflex/botvaerk/commits/main) |
 | Pull requests merged | 98, of which 94 into `main` | [merged PRs](https://github.com/duroflex/botvaerk/pulls?q=is%3Apr+is%3Amerged) |
 | GitHub Actions runs | 2,990 | [Actions](https://github.com/duroflex/botvaerk/actions) |
-| Checks in the engine | 48 | `python3 -m botvaerk_checks list` in `toolkit/` |
+| Checks in the engine | 47 | `python3 -m botvaerk_checks list` in `toolkit/` |
 | Engine and flow tests, on every PR | 1,304 | `python3 -m unittest discover -s toolkit/tests -t toolkit` |
 | Script tests, on every PR | 253 | `python3 -m unittest discover -s scripts` |
 | Git guard tests | 37, run locally (not in CI yet) | run `python3 -m unittest` in `plugins/botvaerk-guard/hooks` |
@@ -71,7 +71,7 @@ No rounding up. "Live here" means it runs in this repository and you can see the
 |---|---|---|
 | Six stages, 18 skills, `/botvaerk:setup` | Live | `plugins/botvaerk/` |
 | Git guard hook | Shipped; used in the private project | Blocks protected branches, plain `--force`, bad names, agent merges; its 37 tests are run locally, not in CI yet |
-| Check engine, 48 checks | Partly live here | [repo checks](https://github.com/duroflex/botvaerk/actions/workflows/repo-checks.yml) runs the engine's tests and one check, `build.base-allowed`, on every PR. The other 47 run in the private project, not here |
+| Check engine, 47 checks | Partly live here | [repo checks](https://github.com/duroflex/botvaerk/actions/workflows/repo-checks.yml) runs the engine's tests and one check, `build.base-allowed`, on every PR. The other 46 run in the private project, not here |
 | Branch policy, changelog fragments, secret scan | Live here | Several hundred green runs each in [Actions](https://github.com/duroflex/botvaerk/actions) |
 | Stage bot | Live here | [stage bot runs](https://github.com/duroflex/botvaerk/actions/workflows/stage-bot.yml) |
 | Independent QA report | Live here | PR 191, PR 194. The [merge gate](https://github.com/duroflex/botvaerk/actions/workflows/botvaerk-merge-gate.yml) enforces it for `claude/*` PRs into `next`. It compares the model named on the `Built by:` line with the one on the `QA by:` line; it cannot prove who wrote the report. The engine check `validate.qa-report` is shipped but not wired here |

@@ -44,8 +44,27 @@ class NextMergeableTest(unittest.TestCase):
     def test_rename_of_an_untouched_file_passes(self):
         self.assertEqual(run([f("b.py", "renamed", "a.py"), f("z.py", "removed")], [f("other.py")]).status, Status.PASS)
 
-    def test_added_file_is_not_a_conflict(self):
-        self.assertEqual(run([f("a.py", "added")], [f("a.py")]).status, Status.PASS)
+    def test_added_on_one_side_only_passes(self):
+        self.assertEqual(run([f("a.py", "added")], [f("other.py", "added")]).status, Status.PASS)
+
+    def test_added_on_both_sides_warns(self):
+        r = run([f("a.py", "added")], [f("a.py", "added")])
+        self.assertEqual(r.status, Status.WARN)
+        self.assertIn("add/add", r.findings[0])
+
+    def test_modify_of_a_file_next_deleted_fails(self):
+        r = run([f("a.py")], [f("a.py", "removed")])
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("a.py", r.findings[0])
+
+    def test_modify_of_a_file_next_renamed_away_fails(self):
+        self.assertEqual(run([f("a.py")], [f("b.py", "renamed", "a.py")]).status, Status.FAIL)
+
+    def test_compare_at_the_300_file_cap_warns(self):
+        r = run([f("z.py")], [f(f"d/{i}.py") for i in range(300)])
+        self.assertEqual(r.status, Status.WARN)
+        self.assertIn("300", r.findings[0])
+        self.assertEqual(run([f("z.py")], [f(f"d/{i}.py") for i in range(299)]).status, Status.PASS)
 
     def test_fail_wins_over_warn(self):
         r = run([f("a.py"), f("c.py", "removed")], [f("a.py"), f("c.py")])

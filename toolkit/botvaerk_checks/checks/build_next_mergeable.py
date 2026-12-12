@@ -4,12 +4,15 @@ GitHub's merges API (what the next flow's sync uses) does not follow renames: wh
 that `next` changed since it last took `main`, merging `main` into `next` answers 409 and blocks the whole queue.
 This check looks ahead, read-only, with two REST calls: the PR's files (with `previous_filename` for renames) and
 the files `next` changed since it last took main (compare `main...next`).
-  FAIL  the PR renames or deletes a path that `next` changed. Fix: land the change on `next` through a normal PR
-        first (or move next's change), or leave that file out of this PR.
-  WARN  the PR modifies a file that `next` also changed (possible content conflict, git usually merges it).
-Params: `integration_branch` (absent = the check SKIPs: no integration branch configured), `default_branch`
+  FAIL  the PR renames or deletes a path that `next` changed, or modifies a path that `next` renamed away or deleted
+        (the same 409). Fix: land the change on `next` through a normal PR first (or move next's change), or leave
+        that file out of this PR.
+  WARN  the PR modifies a file that `next` also changed (possible content conflict, git usually merges it); both
+        sides add the same path (add/add conflict); the compare hit GitHub's 300-file cap, so the check may be incomplete.
+Params: `integration_branch` (absent = PASS: no integration branch configured, nothing to check), `default_branch`
 (default "main"). Applies only to a PR whose base is the default branch and whose head is not the integration branch.
-Config is read from the trusted root only. Needs the GitHub context (the compare); it SKIPs without it.
+Config is read from the trusted root only. Needs the GitHub context (the compare); it SKIPs without it (or when the
+integration branch does not exist).
 """
 from ..api import Result, Status
 
@@ -51,24 +54,41 @@ class NextMergeable:
             return Result(self.id, Status.SKIP, (f"cannot read {default}...{integ} (no GitHub context or no branch '{integ}')",))
         mine = ctx.pr_file_changes
         touched = {p for f in theirs for p in _paths(f)}
-        broken = sorted({p for f in mine if f.get("status") in ("renamed", "removed")
-                         for p in ([f.get("previous_filename")] if f.get("status") == "renamed" else [f["filename"]])
-                         if p in touched})
+        gone = {p for f in theirs if f.get("status") in ("renamed", "removed") for p in _paths(f)}
+        broken = {p for f in mine if f.get("status") in ("renamed", "removed")
+                  for p in ([f.get("previous_filename")] if f.get("status") == "renamed" else [f["filename"]])
+                  if p in touched}
+        # the PR modifies a path that next renamed away or deleted: merging main into next answers 409 the same way
+        broken |= {f["filename"] for f in mine
+                   if f.get("status") not in ("renamed", "removed", "added") and f["filename"] in gone}
+        broken = sorted(broken)
         edited = sorted({f["filename"] for f in mine
-                         if f.get("status") not in ("renamed", "removed", "added") and f["filename"] in touched})
-        note = f", {integ} side may be incomplete (>= {COMPARE_CAP} files)" if len(theirs) >= COMPARE_CAP else ""
-        evidence = f"{len(mine)} PR files, {len(theirs)} files changed on {integ}, {len(broken)} renamed/deleted, {len(edited)} edited{note}"
+                         if f.get("status") not in ("renamed", "removed", "added") and f["filename"] in touched}
+                        - set(broken))
+        both_added = sorted({f["filename"] for f in mine if f.get("status") == "added" and f["filename"] in touched})
+        capped = len(theirs) >= COMPARE_CAP
+        note = f", {integ} side may be incomplete (>= {COMPARE_CAP} files)" if capped else ""
+        evidence = (f"{len(mine)} PR files, {len(theirs)} files changed on {integ}, {len(broken)} renamed/deleted, "
+                    f"{len(edited)} edited, {len(both_added)} added on both{note}")
         if broken:
             return Result(self.id, Status.FAIL,
                           (f"this PR renames or deletes {_short(broken)}, which '{integ}' changed since it last took "
                            f"'{default}'. GitHub's merges API does not follow renames, so the next sync of '{default}' "
                            f"into '{integ}' would answer 409 and block the whole queue. Fix: land the change on "
-                           f"'{integ}' first through a normal PR (or move '{integ}''s change), or leave that file out "
+                           f"'{integ}' first through a normal PR (or move the change on '{integ}'), or leave that file out "
                            f"of this PR.",), evidence)
+        warns = []
         if edited:
-            return Result(self.id, Status.WARN,
-                          (f"this PR modifies {_short(edited)}, which '{integ}' also changed: the next sync of "
-                           f"'{default}' into '{integ}' may conflict on content",), evidence)
+            warns.append(f"this PR modifies {_short(edited)}, which '{integ}' also changed: the next sync of "
+                         f"'{default}' into '{integ}' may conflict on content")
+        if both_added:
+            warns.append(f"this PR and '{integ}' both add {_short(both_added)}: the next sync of '{default}' into "
+                         f"'{integ}' will conflict (add/add)")
+        if capped:
+            warns.append(f"'{integ}' changed {COMPARE_CAP} or more files, GitHub's compare shows at most {COMPARE_CAP}, "
+                         f"so this check may have missed a rename or delete")
+        if warns:
+            return Result(self.id, Status.WARN, tuple(warns), evidence)
         return Result(self.id, Status.PASS, evidence=evidence)
 
 
