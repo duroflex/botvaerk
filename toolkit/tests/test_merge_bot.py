@@ -5,7 +5,8 @@ import json
 import os
 import re
 import unittest
-from contextlib import redirect_stderr
+import tempfile
+from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 import botvaerk_merge_bot as bot
@@ -323,6 +324,47 @@ class Scope(unittest.TestCase):
         anon[0].pop("actor"), anon[0].pop("triggering_actor")
         self.assertEqual(decide(FakeApi(runs=[anon]), cfg=on)[0], "wait")
 
+    def test_rerun_of_bot_dispatch_by_human_counts(self):
+        # voresborn #411: actor = the bot (original starter), triggering_actor = the human who clicked Re-run, attempt 2
+        on = dict(CFG, accept_dispatch_runs=True)
+        rerun = run_(1, prs=(), event="workflow_dispatch")
+        rerun[0]["triggering_actor"] = {"login": "duroflex"}
+        rerun[0]["run_attempt"] = 2
+        self.assertTrue(bot.started_by_bot(rerun[0]))
+        self.assertEqual(decide(FakeApi(runs=[rerun]), cfg=on)[0], "merge")
+
+    def test_first_attempt_needs_bot_triggering_actor_and_actor(self):
+        on = dict(CFG, accept_dispatch_runs=True)
+        for attempt in (1, None, 0, "2", True):   # first attempt, missing, or malformed counts as attempt 1
+            d = run_(1, prs=(), event="workflow_dispatch")
+            d[0]["triggering_actor"] = {"login": "mallory"}
+            if attempt is not None:
+                d[0]["run_attempt"] = attempt
+            self.assertFalse(bot.started_by_bot(d[0]), attempt)
+            self.assertEqual(decide(FakeApi(runs=[d]), cfg=on)[0], "wait", attempt)
+        h = run_(2, prs=(), event="workflow_dispatch", actor="mallory")   # human actor, attempt 1
+        h[0]["run_attempt"] = 1
+        self.assertFalse(bot.started_by_bot(h[0]))
+
+    def test_human_dispatch_rerun_is_never_ok_even_by_the_bot(self):
+        on = dict(CFG, accept_dispatch_runs=True)
+        for trigger in ("mallory", "github-actions[bot]"):
+            d = run_(1, prs=(), event="workflow_dispatch", actor="mallory")
+            d[0]["triggering_actor"] = {"login": trigger}
+            d[0]["run_attempt"] = 2
+            self.assertFalse(bot.started_by_bot(d[0]), trigger)
+            self.assertEqual(decide(FakeApi(runs=[d]), cfg=on)[0], "wait", trigger)
+        # a re-run without actor info is not trusted either
+        a = run_(2, prs=(), event="workflow_dispatch")
+        a[0].pop("actor")
+        a[0]["run_attempt"] = 3
+        self.assertFalse(bot.started_by_bot(a[0]))
+
+    def test_started_by_bot_documents_actor_semantics(self):
+        doc = bot.started_by_bot.__doc__
+        for word in ("actor", "triggering_actor", "run_attempt", "re-run"):
+            self.assertIn(word, doc)
+
     def test_dispatch_human_actor_with_bot_triggering_actor_ignored(self):
         d = run_(1, prs=(), event="workflow_dispatch")
         d[0]["actor"] = {"login": "mallory"}
@@ -495,7 +537,9 @@ class Events(unittest.TestCase):
         api = FakeApi()
         res = bot.run(api, {"workflow_run": {"head_sha": "abc"}}, CFG, False)
         self.assertEqual(res[0]["decision"], "merge")
-        res = bot.run(FakeApi(), {"workflow_run": {"head_sha": "other"}}, CFG, False)
+        other = FakeApi()
+        other.labelled = []   # nothing labelled either: no PR for this event at all
+        res = bot.run(other, {"workflow_run": {"head_sha": "other"}}, CFG, False)
         self.assertEqual(res[0]["decision"], "skip")
 
 
@@ -616,7 +660,7 @@ class Sweep(unittest.TestCase):
         api = FakeApi()
         res = bot.run(api, {"inputs": {"pr": "7"}}, CFG, True)
         self.assertEqual(res[0]["decision"], "merge")
-        self.assertFalse(any("/issues?" in g for g in api.gets))
+        self.assertEqual([r["pr"] for r in res], [7])   # the input PR is also the whole labelled set here
 
     def test_dispatch_input_pr_must_be_digits(self):
         for bad in ("7/../x", "+7", "7_0", "\u0667", "\u00b2", "1234567890", "-1", "7 8"):
@@ -1055,6 +1099,157 @@ class CancelledSuperseded(unittest.TestCase):
 
     def test_a_cancelled_newest_run_is_not_superseded(self):
         self.assertEqual(decide(FakeApi(runs=[run_(1), self.cancelled(2)]))[0], "refuse")
+
+
+class MultiApi(FakeApi):
+    """Several open merge:ready PRs, each with its own head sha and runs. specs: {number: (runs, files)}; all PRs target batch/x."""
+
+    def __init__(self, specs, labelled=None, unlabelled=()):
+        self.specs, self.unlabelled = specs, set(unlabelled)
+        runs = [r for rs, _ in specs.values() for r in rs]
+        super().__init__(runs=runs)
+        self.prs = {n: make_pr(number=n, head={"sha": f"sha{n}", "ref": f"feat{n}", "repo": {"full_name": REPO}},
+                               labels=[] if n in self.unlabelled else [{"name": "merge:ready"}]) for n in specs}
+        self.labelled = [{"number": n, "pull_request": {}} for n in (labelled if labelled is not None else specs)
+                         if n not in self.unlabelled]
+
+    def get(self, path):
+        m = re.fullmatch(rf"/repos/{REPO}/pulls/(\d+)", path)
+        if m:
+            self.gets.append(path)
+            return self.prs[int(m.group(1))]
+        return super().get(path)
+
+    def paged(self, path, key=None):
+        m = re.search(r"head_sha=sha(\d+)$", path)
+        if m:
+            self.gets.append(path)
+            return [r for r, _ in self.specs[int(m.group(1))][0]]
+        m = re.fullmatch(rf"/repos/{REPO}/pulls/(\d+)/files", path)
+        if m:
+            self.gets.append(path)
+            return self.specs[int(m.group(1))][1]
+        if "pulls?state=open" in path:
+            self.gets.append(path)
+            return list(self.prs.values())
+        return super().paged(path, key)
+
+
+def green(n, **kw):
+    """(runs, files) for PR n: one green `build` run in scope (ids unique per PR)."""
+    return ([run_(n, prs=(n,), branch=f"feat{n}", **kw)], [{"filename": "src/a.py"}])
+
+
+class EveryRunSweeps(unittest.TestCase):
+    """All bot runs share one concurrency group (one running + ONE pending run; a newer run replaces the pending one),
+    so a narrow run must cover every labelled PR or a green PR waits for the next wake."""
+
+    def go(self, event, specs=None, **kw):
+        api = MultiApi(specs or {7: green(7), 8: green(8), 9: green(9)}, **kw)
+        return api, bot.run(api, event, CFG, False)
+
+    def merged(self, res):
+        return sorted(r["pr"] for r in res if r["decision"] == "merge")
+
+    def test_each_event_kind_evaluates_every_labelled_pr(self):
+        events = {"workflow_run": {"workflow_run": {"head_sha": "sha7"}}, "labeled": {"pull_request": {"number": 7}},
+                  "schedule": {"schedule": "x"}, "dispatch": {"inputs": {}}, "dispatch_pr": {"inputs": {"pr": "7"}}}
+        for name, event in events.items():
+            api, res = self.go(event)
+            self.assertEqual([r["pr"] for r in res], [7, 8, 9], name)
+            self.assertEqual(self.merged(res), [7, 8, 9], name)
+
+    def test_narrow_workflow_run_does_not_strand_a_green_pr(self):
+        # the lost wake: the surviving run is for PR 9's checks, PR 8 was green and labelled the whole time
+        api, res = self.go({"workflow_run": {"head_sha": "sha9"}})
+        self.assertIn(8, [r["pr"] for r in res])
+        self.assertEqual([r["pr"] for r in res][0], 9)   # the event's own PR comes first
+
+    def test_event_pr_and_sweep_are_deduplicated(self):
+        api, res = self.go({"pull_request": {"number": 8}})
+        self.assertEqual(sorted(r["pr"] for r in res), [7, 8, 9])
+        with_api = MultiApi({7: green(7), 8: green(8), 9: green(9)})
+        bot.find_prs(with_api, {"pull_request": {"number": 8}})
+        self.assertEqual(with_api.gets.count(f"/repos/{REPO}/pulls/8"), 1)   # read once for event and sweep together
+        self.assertEqual(sum(1 for w in api.writes if w[0] == "PUT" and w[1].endswith("/pulls/8/merge")), 1)
+
+    def test_event_pr_without_label_is_skipped_and_sweep_still_runs(self):
+        api, res = self.go({"workflow_run": {"head_sha": "sha7"}}, unlabelled=(7,))
+        self.assertEqual([(r["pr"], r["decision"]) for r in res], [(7, "skip"), (8, "merge"), (9, "merge")])
+
+    def test_one_failing_pr_does_not_stop_the_others(self):
+        specs = {7: green(7), 8: green(8), 9: green(9)}
+        api = MultiApi(specs)
+        real = api.get
+        def get(path):
+            if path == f"/repos/{REPO}/pulls/8":
+                raise RuntimeError("boom")
+            return real(path)
+        api.get = get
+        res = bot.run(api, {"workflow_run": {"head_sha": "sha7"}}, CFG, False)
+        self.assertEqual({r["pr"]: r["decision"] for r in res}, {7: "merge", 8: "error", 9: "merge"})
+        self.assertTrue([r for r in res if r["pr"] == 8][0]["sweep_only"])
+
+    def test_waiting_swept_pr_stays_silent_and_failing_one_is_refused_label_first(self):
+        specs = {7: green(7), 8: ([run_(8, prs=(8,), branch="feat8", status="in_progress")], [{"filename": "a"}]),
+                 9: green(9, conclusion="failure")}
+        api, res = self.go({"workflow_run": {"head_sha": "sha7"}}, specs)
+        self.assertEqual({r["pr"]: r["decision"] for r in res}, {7: "merge", 8: "wait", 9: "refuse"})
+        self.assertFalse([w for w in api.writes if "/issues/8/" in w[1] or "/pulls/8/" in w[1]])
+        w9 = [w[0] for w in api.writes if "/issues/9/" in w[1]]
+        self.assertEqual(w9, ["DELETE", "POST"])   # label removed before the comment
+
+    def test_cap_keeps_event_pr_and_warns_visibly(self):
+        specs = {n: green(n) for n in range(1, 8)}
+        api = MultiApi(specs)
+        err = io.StringIO()
+        with redirect_stderr(err):
+            prs = bot.find_prs(api, {"workflow_run": {"head_sha": "sha7"}}, max_prs=4)
+        self.assertEqual([p["number"] for p in prs], [7, 1, 2, 3])
+        self.assertIn("::warning::", err.getvalue())
+        self.assertIn("#4", err.getvalue())
+        self.assertNotIn("/pulls/5", " ".join(api.gets))   # cut PRs are not even read: the API cost is bounded
+        self.assertEqual(bot.MAX_PRS, 25)
+
+    def test_under_the_cap_no_warning(self):
+        err = io.StringIO()
+        with redirect_stderr(err):
+            bot.find_prs(MultiApi({7: green(7), 8: green(8)}), {"inputs": {}})
+        self.assertEqual(err.getvalue(), "")
+
+    def test_listing_failure_is_a_warning_for_an_event_run_but_fatal_for_a_pure_sweep(self):
+        api = MultiApi({7: green(7)})
+        real = api.paged
+        def paged(path, key=None):
+            if "/issues?" in path:
+                raise bot.ApiError(500, "x")
+            return real(path, key)
+        api.paged = paged
+        err = io.StringIO()
+        with redirect_stderr(err):
+            self.assertEqual([p["number"] for p in bot.find_prs(api, {"pull_request": {"number": 7}})], [7])
+        self.assertIn("could not list", err.getvalue())
+        with self.assertRaises(bot.ApiError):
+            bot.find_prs(api, {"schedule": "x"})
+
+    def test_event_run_fails_for_its_own_pr_but_not_for_a_swept_in_one(self):
+        def go(broken):
+            api = MultiApi({7: green(7), 8: green(8)})
+            real = api.get
+            def get(path):
+                if path == f"/repos/{REPO}/pulls/{broken}":
+                    raise RuntimeError("boom")
+                return real(path)
+            api.get = get
+            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+                json.dump({"workflow_run": {"head_sha": "sha7"}}, f)
+            env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO}
+            with mock.patch.dict(os.environ, env), mock.patch.object(bot, "Api", lambda *a, **k: api), \
+                    redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                return bot.main(["--event-path", f.name, "--required-checks", "build", "--target-branches", "batch/*",
+                                 "--dry-run"])
+        self.assertEqual(go(8), 0)   # PR 8 only swept in
+        self.assertEqual(go(7), 1)   # the event's own PR
 
 
 class WorkflowPermissions(unittest.TestCase):
