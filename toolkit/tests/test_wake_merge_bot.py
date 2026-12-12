@@ -6,8 +6,7 @@ import unittest
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".github", "workflows")
 REUSABLE = "wake-merge-bot.yml"
-CALLERS = {  # file -> the job(s) the wake waits for
-    "botvaerk-merge-gate.yml": "gate",
+CALLERS = {  # file -> the job the wake-next waits for
     "changelog-fragments.yml": "fragments",
     "secret-scan.yml": "gitleaks",
     "repo-checks.yml": "checks",
@@ -115,56 +114,51 @@ class ReusableWake(unittest.TestCase):
 
 
 class CallerWakeJobs(unittest.TestCase):
-    def test_every_dispatched_check_has_a_wake_job(self):
+    """The `wake-next` job of each check workflow (#219): the bot dispatches the checks on next with no inputs."""
+
+    def test_every_dispatched_check_has_a_wake_next_job(self):
         for name, needs in CALLERS.items():
             text = read(name)
             self.assertIn("workflow_dispatch:", text, name)
-            job = job_block(text, "wake")
+            job = job_block(text, "wake-next")
             self.assertIn(f"needs: [{needs}]", job, name)
-            self.assertIn("if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.pr != '' }}", job, name)
+            self.assertIn("vars.NEXT_FLOW == 'on'", job, name)
             self.assertIn(f"uses: ./.github/workflows/{REUSABLE}", job, name)
-            self.assertIn("pr: ${{ inputs.pr }}", job, name)
-            self.assertIn("bot_workflow: botvaerk-merge-bot.yml", job, name)
+            self.assertIn("pr: '0'", job, name)
+            self.assertIn("bot_workflow: botvaerk-next-bot.yml", job, name)
 
-    def test_wake_with_keys_equal_reusable_inputs(self):
+    def test_wake_next_keys_equal_reusable_inputs(self):
         declared = set(re.findall(r"(?m)^      ([a-z_]+):\n        description:", re.search(r"(?ms)^on:\n  workflow_call:\n    inputs:\n(.*?)^permissions:", read(REUSABLE)).group(1)))
         self.assertEqual(declared, {"pr", "bot_workflow", "runs_on"})
-        required = declared - {"runs_on"}   # runs_on is optional (default ubuntu-latest): the four botvaerk callers pass none
-        for name in CALLERS:   # the four botvaerk callers pass no runs_on; a caller may add it (optional input)
-            job = job_block(read(name), "wake")
+        required = declared - {"runs_on"}   # runs_on is optional (default ubuntu-latest)
+        for name in CALLERS:
+            job = job_block(read(name), "wake-next")
             self.assertRegex(job, r"(?m)^    uses: \./\.github/workflows/%s$" % re.escape(REUSABLE), name)
             m = re.search(r"^    with:\n((?:      .*\n)+)", job, re.M)
             self.assertIsNotNone(m, name)
             self.assertEqual(set(re.findall(r"^      ([A-Za-z_-]+):", m.group(1), re.M)), required, name)
 
-    def test_wake_job_has_exactly_actions_write(self):
+    def test_wake_next_job_has_exactly_actions_write(self):
         for name in CALLERS:
-            job = job_block(read(name), "wake")
+            job = job_block(read(name), "wake-next")
             m = re.search(r"^    permissions:\n((?:      .*\n)+)", job, re.M)
             self.assertIsNotNone(m, name)
             self.assertEqual(dict(re.findall(r"^      ([a-z-]+):\s*(\w+)", m.group(1), re.M)), {"actions": "write"}, name)
 
-    def test_wake_is_last_job_and_not_a_required_check_name(self):
+    def test_wake_next_is_last_job_and_not_a_required_check_name(self):
         for name in CALLERS:
             text = read(name)
             jobs = re.findall(r"(?m)^  ([a-z-]+):$", text.split("\njobs:\n", 1)[1])
-            self.assertEqual([j for j in jobs if j != "wake-next"][-1], "wake", name)   # wake-next (#219) may follow
-            self.assertNotRegex(job_block(text, "wake"), r"(?m)^    name:")
+            self.assertEqual(jobs[-1], "wake-next", name)
+            self.assertNotRegex(job_block(text, "wake-next"), r"(?m)^    name:")
 
     def test_top_level_permissions_stay_empty(self):
         for name in CALLERS:
             self.assertRegex(read(name), r"(?m)^permissions: \{\}$", name)
 
-    def test_wake_target_exists_and_is_dispatchable_without_pr(self):
-        bot = read("botvaerk-merge-bot.yml")
-        self.assertRegex(bot, r"(?m)^  workflow_dispatch:\n    inputs:\n      pr:")
-        self.assertIn("github.ref == format('refs/heads/{0}', github.event.repository.default_branch)", bot)
-        # the wake sends no `pr`, so the input must stay optional
-        m = re.search(r"(?m)^  workflow_dispatch:\n    inputs:\n      pr:\n((?:        .*\n)+)", bot)
-        self.assertIsNotNone(m)
-        block = m.group(1)
-        self.assertRegex(block, r'(?m)^        default: ""\s*$')
-        self.assertNotRegex(block, r"(?m)^        required:\s*true")
+    def test_wake_target_exists_and_is_dispatchable(self):
+        bot = read("botvaerk-next-bot.yml")
+        self.assertRegex(bot, r"(?m)^  workflow_dispatch:")
 
 
 if __name__ == "__main__":

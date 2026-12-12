@@ -1467,8 +1467,7 @@ class WorkflowPermissions(unittest.TestCase):
     """close_linked_issues writes to the issues API (comment + PATCH state), which needs `issues: write` on the job and
     on every caller (their top level is `permissions: {}`). A missing right is a 403 the bot only logs as a warning."""
     ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
-    FILES = (".github/workflows/merge-bot.yml", ".github/workflows/botvaerk-merge-bot.yml",
-             "examples/merge-bot/merge-bot-caller.yml")
+    FILES = (".github/workflows/merge-bot.yml", "examples/merge-bot/merge-bot-caller.yml")
 
     def job_permissions(self, rel):
         with open(os.path.join(self.ROOT, rel), encoding="utf-8") as f:

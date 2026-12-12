@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tiny GitHub REST helper for the RC flow scripts. Standard library only, uses the `gh` CLI.
+"""Tiny GitHub REST helper for the merge gate script. Standard library only, uses the `gh` CLI.
 
 The scripts take an `api` object (request/get/paged) so unit tests inject a fake and never touch the network.
 Auth is whatever `gh` has: in Actions that is GH_TOKEN = the per-run GITHUB_TOKEN. GraphQL is never used.

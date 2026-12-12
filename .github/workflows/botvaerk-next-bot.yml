@@ -1,14 +1,13 @@
 # Botvaerk's own next bot caller (toolkit/docs/next-flow.md, #219), modelled on examples/merge-bot/next-bot-caller.yml.
-# It runs beside the batch/rc flow (botvaerk-merge-bot.yml): the bases differ (next vs batch/*, rc/*). Until the repo variable
-# NEXT_FLOW is 'on' every job below is skipped (no failed runs, no runner held).
+# Until the repo variable NEXT_FLOW is 'on' every job below is skipped (no failed runs, no runner held).
 # The repo calls its own reusable workflow by relative path and takes the script from `main` (toolkit_ref), so there is no pin
-# to keep in step (same convention as botvaerk-merge-bot.yml).
+# to keep in step (same convention as botvaerk-merge-gate.yml).
 # workflow_run and push always run the copy of this file on the default branch, so a PR cannot change the bot that judges it.
 # No pull_request or pull_request_target. The merge:ready label arrives through merge-request.yml.
 # Required checks are the real job names of this repo's workflows:
 #   pr_checks (green on the PR head)       repo checks, changelog fragments  repo-checks.yml, changelog-fragments.yml
 #                                          gitleaks                          secret-scan.yml
-#                                          gate / merge-gate                 botvaerk-merge-gate.yml (job `gate`) calling rc-merge-gate.yml
+#                                          gate / merge-gate                 botvaerk-merge-gate.yml (job `gate`) calling merge-gate.yml
 #   tested_checks (green on next-test/<n>) repo checks and gitleaks (changelog fragments is PR-level: a dispatch has no pr); each workflow has workflow_dispatch
 # Their wake-next jobs wake this file when the checks on next end (workflow_dispatch). The schedule below is the safety net:
 # checks the bot dispatches with GITHUB_TOKEN fire no workflow_run for this caller, so the watch polls next every 10 minutes.

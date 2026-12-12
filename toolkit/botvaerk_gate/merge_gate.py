@@ -1,21 +1,19 @@
 #!/usr/bin/env python3
 """Merge gate: the merge-time rules the check engine does not cover. Standard library only.
 
-Run by the reusable workflow rc-merge-gate.yml from the PINNED toolkit, with the config of the PR's BASE commit, never
+Run by the reusable workflow merge-gate.yml from the PINNED toolkit, with the config of the PR's BASE commit, never
 the PR head, so a PR cannot change the rules that judge it. The workflow first runs the engine's own
 `build.base-allowed` check (rules from the base checkout); this script adds:
 
-  1. batch/<issue>-* -> rc/*: the outcome issue's sub-issues are re-read through the REST API and ALL must be closed
-     (same rule as cut_rc: zero sub-issues, an unreadable issue or any API error = not ready, fail closed).
-  2. claude/* -> batch/* and claude/* -> next (base exactly `next`) (only with --require-qa): independent QA. A comment on the PR must start with `### QA report`
+  claude/* -> next (base exactly `next`, only with --require-qa): independent QA. A comment on the PR must start with `### QA report`
      and carry `QA by: <thread> | <model>` and exactly one `Verdict: PASS` line; the QA model must differ from the model
      on the `Built by: <thread> | <model>` line (PR body or a comment). Only the LATEST report counts; only comments whose author_association is OWNER, MEMBER or
      COLLABORATOR count, for reports and for `Built by:` comments alike (the PR body is the PR author's). The template
      placeholder `PASS | FAIL` does not pass. Limit: when every agent posts as the same GitHub login this proves a
      report exists and names another model, not who wrote it.
 
-Usage: python3 -m botvaerk_rc.merge_gate --pr N [--repo OWNER/NAME] [--require-qa | --no-require-qa]
-       python3 -m botvaerk_rc.merge_gate --export-trusted-root DIR [--config PATH] [--drop-key KEY ...]
+Usage: python3 -m botvaerk_gate.merge_gate --pr N [--repo OWNER/NAME] [--require-qa | --no-require-qa]
+       python3 -m botvaerk_gate.merge_gate --export-trusted-root DIR [--config PATH] [--drop-key KEY ...]
          (writes DIR/.botvaerk/config.json for the check engine, without the keys the engine's loader does not know)
 Env: GH_TOKEN, GH_REPO (used by gh).
 Exit 0 = every applicable gate passes, 1 = a gate failed (or anything could not be read).
@@ -27,7 +25,6 @@ import os
 import re
 import sys
 
-from .cut_rc import batch_ready, parse_issue
 from .gh_rest import ApiError, GhApi
 
 QA_HEAD = "### qa report"
@@ -117,17 +114,10 @@ def check_qa(pr_body, comments):
     return errs
 
 
-def evaluate(head, base, api, pr_body, comments, require_qa=True):
+def evaluate(head, base, pr_body, comments, require_qa=True):
     """[(gate, [problems])]. Only gates that apply to this head/base pair are listed."""
     gates = []
-    if fnmatch.fnmatchcase(head, "batch/*") and fnmatch.fnmatchcase(base, "rc/*"):
-        issue = parse_issue(head)
-        if issue is None:
-            gates.append(("sub-issues", [f"'{head}' is not batch/<issue>-<topic>, so its outcome issue is unknown"]))
-        else:
-            ready, why = batch_ready(api, issue)
-            gates.append(("sub-issues", [] if ready else [why]))
-    if require_qa and fnmatch.fnmatchcase(head, "claude/*") and (fnmatch.fnmatchcase(base, "batch/*") or base == "next"):
+    if require_qa and fnmatch.fnmatchcase(head, "claude/*") and base == "next":
         gates.append(("independent-qa", check_qa(pr_body, comments)))
     return gates
 
@@ -152,7 +142,7 @@ def run(api, pr_number, out=print, require_qa=True):
     except (ApiError, KeyError, TypeError) as e:
         out(f"FAILED: could not read PR #{pr_number} ({e}); failing closed")
         return 1
-    gates = evaluate(head, base, api, body, comments, require_qa)
+    gates = evaluate(head, base, body, comments, require_qa)
     lines = [f"PR #{pr_number}: {head} -> {base}"] + render(gates)
     out("\n".join(lines))
     return 1 if any(errs for _, errs in gates) else 0
@@ -163,7 +153,7 @@ def main(argv=None, api=None):
     p.add_argument("--pr", type=int)
     p.add_argument("--repo", default="")
     p.add_argument("--require-qa", action=argparse.BooleanOptionalAction, default=True,
-                   help="independent QA report for claude/* -> batch/* and claude/* -> next (default on)")
+                   help="independent QA report for claude/* -> next (default on)")
     p.add_argument("--export-trusted-root", metavar="DIR")
     p.add_argument("--config", default=".botvaerk/config.json", help="with --export-trusted-root")
     p.add_argument("--drop-key", action="append", default=[], help="with --export-trusted-root; repeatable")
@@ -177,7 +167,7 @@ def main(argv=None, api=None):
             export_trusted_root(a.config, a.export_trusted_root, a.drop_key)
         except (OSError, ValueError) as e:
             print(f"FAILED: cannot export the trusted config ({e}); failing closed. The rules are read from the "
-                  "BASE commit: .botvaerk/config.json must exist there (bootstrap: see toolkit/docs/rc-flow.md)",
+                  "BASE commit: .botvaerk/config.json must exist there",
                   file=sys.stderr)
             return 1
         print(f"wrote {a.export_trusted_root}/.botvaerk/config.json")

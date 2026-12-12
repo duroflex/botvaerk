@@ -1,5 +1,5 @@
-"""Fake GitHub REST API for offline unit tests of botvaerk_rc. Routes: (METHOD, path-prefix) -> value | callable | ApiError."""
-from botvaerk_rc.gh_rest import ApiError  # noqa: F401  (re-exported for the tests)
+"""Fake GitHub REST API for offline unit tests of botvaerk_gate. Routes: (METHOD, path-prefix) -> value | callable | ApiError."""
+from botvaerk_gate.gh_rest import ApiError  # noqa: F401  (re-exported for the tests)
 
 
 class FakeApi:

@@ -58,15 +58,13 @@ No rounding up. "Live here" means it runs in this repository and you can see the
 | Check engine, 47 checks | Partly live here | [repo checks](https://github.com/duroflex/botvaerk/actions/workflows/repo-checks.yml) runs the engine's tests and one check, `build.base-allowed`, on every PR. The other 46 run in the private project, not here |
 | Branch policy, changelog fragments, secret scan | Live here | Several hundred green runs each in [Actions](https://github.com/duroflex/botvaerk/actions) |
 | Stage bot | Live here | [stage bot runs](https://github.com/duroflex/botvaerk/actions/workflows/stage-bot.yml) |
-| Merge bot with batch branches | Live here | [merge bot runs](https://github.com/duroflex/botvaerk/actions/workflows/botvaerk-merge-bot.yml), PR 150 |
-| Independent QA report | Live here | PR 191, PR 194. The [merge gate](https://github.com/duroflex/botvaerk/actions/workflows/botvaerk-merge-gate.yml) enforces it for `claude/*` PRs into batch branches. It compares the model named on the `Built by:` line with the one on the `QA by:` line; it cannot prove who wrote the report. The engine check `validate.qa-report` is shipped but not wired here |
+| Independent QA report | Live here | PR 191, PR 194. The [merge gate](https://github.com/duroflex/botvaerk/actions/workflows/botvaerk-merge-gate.yml) enforces it for `claude/*` PRs into `next`. It compares the model named on the `Built by:` line with the one on the `QA by:` line; it cannot prove who wrote the report. The engine check `validate.qa-report` is shipped but not wired here |
 | Role tags | Live as a convention | In the skills and the self-check. No engine check enforces it; the `factory` skill records that as considered and not done |
-| Release candidate flow (`rc/*`) | Shipped, no public run yet | Code and tests in `toolkit/botvaerk_rc/`. In this repository the cut workflow has never run, and the build workflow ran once, on a branch, and failed |
-| Next flow (one integration branch, tested merges, auto-revert) | Shipped, no public run yet | Code and tests in `toolkit/botvaerk_next/`; this repository uses the batch flow |
+| Next flow (one integration branch, tested merges, auto-revert) | Shipped, no public run yet | Code and tests in `toolkit/botvaerk_next/`; this repository runs it on itself behind the `NEXT_FLOW` switch |
 | `any.rules-alive` | Shipped in toolkit 0.3.0, not yet wired here | One rule declared; wiring the check into this repository's own CI is open |
 | `build.mutation` | Shipped in toolkit 0.3.0, off by default | It judges a mutation report; the tool that writes the report is the project's own |
 | Weekly flow report, monthly cleanup, housekeeping | Shipped, no public run yet | Monthly cleanup and housekeeping are reusable workflows and the flow report is a workflow file to copy; none has run in this repository |
-| Learning ledger and daily retro | Roadmap | Merged to a batch branch ([PR 194](https://github.com/duroflex/botvaerk/pull/194)); not on `main` yet |
+| Learning ledger and daily retro | Roadmap | Merged to an integration branch ([PR 194](https://github.com/duroflex/botvaerk/pull/194)); not on `main` yet |
 
 ## Known limits
 

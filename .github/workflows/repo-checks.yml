@@ -1,7 +1,7 @@
 # Deterministic repo checks (scripts in scripts/, tests included). No third-party action besides checkout.
 name: repo checks
 
-# run-name names the PR on a dispatch with `pr` (the dispatch helper of the RC flow matches runs by `#<N>`).
+# run-name names the PR on a dispatch with `pr` (the next bot's dispatch helper matches runs by `#<N>`).
 run-name: "repo checks${{ (inputs.pr || github.event.pull_request.number) && format(' #{0}', inputs.pr || github.event.pull_request.number) || '' }}"
 
 on:
@@ -10,7 +10,7 @@ on:
   push:
     branches: [main]
   # Two uses: refresh-open-prs runs it on a PR branch after the base moved (a token push starts no pull_request run),
-  # without `pr`; the RC flow (cut rc, sync batches) dispatches it for a bot-opened PR with `pr`.
+  # without `pr`; the next bot dispatches it for a bot-opened PR with `pr`.
   workflow_dispatch:
     inputs:
       pr:
@@ -78,7 +78,7 @@ jobs:
           path: trusted-base
           persist-credentials: false
       # The PR description is judged by the engine checks build.pr-closes and build.pr-evidence (--only takes one id).
-      # Dispatch: only claude/* heads are judged (batch/*, rc/* and main heads are opened by the bot with generated
+      # Dispatch: only claude/* heads are judged (main heads are opened by the bot with generated
       # descriptions, which these checks do not skip).
       - name: PR description closes the branch's issue
         if: github.event_name == 'pull_request' || (steps.pr.outcome == 'success' && startsWith(steps.pr.outputs.head_ref, 'claude/'))
@@ -113,18 +113,6 @@ jobs:
         run: python3 scripts/check_plugin_dir.py plugins/botvaerk
       - name: Plugin version matches CHANGELOG
         run: python3 scripts/check_versions.py
-
-  # Wakes the merge bot after a dispatch with `pr` (a GITHUB_TOKEN dispatch fires no workflow_run event). Not a required
-  # check, and it never fails: see wake-merge-bot.yml.
-  wake:
-    needs: [checks]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.pr != '' }}
-    permissions:
-      actions: write
-    uses: ./.github/workflows/wake-merge-bot.yml
-    with:
-      pr: ${{ inputs.pr }}
-      bot_workflow: botvaerk-merge-bot.yml
 
   # Wakes the next bot when the checks the bot dispatched on next or next-test/* end (no inputs, so `pr: '0'`; see
   # examples/merge-bot/next-wake-job.yml). Skipped unless NEXT_FLOW is 'on'. Not a required check, never fails.

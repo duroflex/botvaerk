@@ -1,7 +1,7 @@
 # Changelog fragment rules (scripts/check_fragments.py). Its own workflow file so parallel PRs never share it.
 name: changelog fragments
 
-# run-name names the PR: the dispatch helper of the RC flow matches runs by `#<N>` (bot-opened PRs get no pull_request run).
+# run-name names the PR: the next bot's dispatch helper matches runs by `#<N>` (bot-opened PRs get no pull_request run).
 run-name: "changelog fragments${{ (inputs.pr || github.event.pull_request.number) && format(' #{0}', inputs.pr || github.event.pull_request.number) || '' }}"
 
 on:
@@ -83,18 +83,6 @@ jobs:
           CHANGED_FILES=$(git diff --name-only "$BASE_SHA...HEAD")
           export CHANGED_FILES
           python3 trusted-base/scripts/check_fragments.py
-
-  # Wakes the merge bot after a dispatch with `pr` (a GITHUB_TOKEN dispatch fires no workflow_run event). Not a required
-  # check, and it never fails: see wake-merge-bot.yml.
-  wake:
-    needs: [fragments]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.pr != '' }}
-    permissions:
-      actions: write
-    uses: ./.github/workflows/wake-merge-bot.yml
-    with:
-      pr: ${{ inputs.pr }}
-      bot_workflow: botvaerk-merge-bot.yml
 
   # Wakes the next bot when the checks the bot dispatched on next or next-test/* end (no inputs, so `pr: '0'`; see
   # examples/merge-bot/next-wake-job.yml). Skipped unless NEXT_FLOW is 'on'. Not a required check, never fails.
