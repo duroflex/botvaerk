@@ -165,18 +165,20 @@ def freeze(api, cfg, strict=False):
     A head checked or frozen for more than `timeout_minutes` is reported in the issue `next is red: <sha>`; checks still
     queued or running after `freeze_timeout_minutes` no longer freeze (and are reported), so a lost run cannot hold base."""
     head = head_sha(api, cfg["base"])
-    st = commit_state(api, head, cfg["base"], cfg["tested_checks"])
+    st = commit_state(api, head, cfg["base"], cfg["tested_checks"], cfg["check_workflows"])
     if st["state"] == plan.GREEN:
         return None
     if st["state"] == plan.WAIT:
         if not (st["seen"] or strict) or plan.is_revert_commit(api.get(f"/repos/{api.repo}/commits/{head}")):
             return None
-        age = age_minutes(cfg, st["pending_since"])
+        age = age_minutes(cfg, st["pending_since"] or (st["since"] if st["unchecked"] else None))
         if age is not None and age > cfg["freeze_timeout_minutes"]:
             alert(api, cfg, head, [f"checks on {bot.code(cfg['base'])} have been queued or running for {int(age)} minutes "
                                    f"(limit {cfg['freeze_timeout_minutes']}): the freeze no longer applies; look at the runs"])
             return None
         frozen = {"reason": f"{cfg['base']} is still being checked, waiting for the checks", "unblock": False}
+        if st["unchecked"]:
+            frozen["reason"] = f"{cfg['base']} has no bot verdict yet, waiting for the watch to start the checks"
     else:
         action = plan.watch_decision(st["state"], st["attempt"], st["failed"], known_flakes(api, cfg))
         if action == "flake":
@@ -199,13 +201,18 @@ def freeze(api, cfg, strict=False):
 
 def run(api, cfg, dry_run):
     head = head_sha(api, cfg["base"])
-    st = commit_state(api, head, cfg["base"], cfg["tested_checks"])
+    st = commit_state(api, head, cfg["base"], cfg["tested_checks"], cfg["check_workflows"])
     flakes = known_flakes(api, cfg) if st["state"] == plan.RED else set()
     action = plan.watch_decision(st["state"], st["attempt"], st["failed"], flakes)
+    if action == "wait" and st["unchecked"] and st["seen"]:
+        action = "dispatch"   # no bot verdict on this head (a person merged or dispatched): the watch starts the checks itself
     row = {"branch": cfg["base"], "head": head, "decision": action, "reasons": st["reasons"] if action != "ok" else []}
+    if action == "dispatch" and not dry_run:   # only the missing workflows: the others have a bot run (queued, running or done)
+        dispatch(api, {**cfg, "check_workflows": st["unchecked"]}, cfg["base"])
+        return row
     if dry_run or action in ("ok", "wait", "flake"):
         return row
-    if action == "rerun":
+    if action == "rerun":   # commit_state never says rerun without a failed run to re-run (no loop)
         for run_id in st["failed_runs"]:
             api.request("POST", f"/repos/{api.repo}/actions/runs/{run_id}/rerun-failed-jobs")
         return row

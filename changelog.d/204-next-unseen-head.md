@@ -1,0 +1,1 @@
+- next flow: a head with no bot run of the check workflows (a person merged or dispatched them) is "no bot verdict", not red: the watch dispatches the missing check workflows once, queue and sync wait for them (with the `freeze_timeout_minutes` escape), and a red with nothing to re-run reverts or reports instead of looping on `rerun`.

@@ -58,7 +58,7 @@ class FakeGh:
         rid = self.sha("run")
         self.runs.setdefault(sha, []).append(({"id": rid, "workflow_id": 1, "run_number": self.n, "status": "completed",
             "conclusion": "success" if checks_ok else "failure", "event": "workflow_dispatch", "head_branch": branch,
-            "pull_requests": [], "head_repository": {"full_name": REPO}, "run_attempt": attempt,
+            "pull_requests": [], "head_repository": {"full_name": REPO}, "run_attempt": attempt, "path": ".github/workflows/checks.yml",
             "actor": {"login": bot.BOT_LOGIN}, "triggering_actor": {"login": bot.BOT_LOGIN}, "created_at": created or f"t{self.n}"},
             {"name": "checks", "status": "completed", "conclusion": "success" if checks_ok else "failure"}))
 
@@ -857,6 +857,102 @@ class FreezeTest(unittest.TestCase):
         gh = self.frozen()
         self.assertEqual([r["decision"] for r in tested_merge.run(gh, cfg(), True)], ["wait"])
         self.assertFalse(gh.writes())
+
+
+class UnseenHeadTest(unittest.TestCase):
+    """A person merged into next and dispatched the check workflows: the bot has other runs on the head (all green), but none
+    of the workflows that carry `checks`. That is no verdict, not red; the watch starts the checks once."""
+
+    def person_merged(self, prs=(3,), created="2026-01-01T11:50:00Z"):
+        gh = WatchTest().red_next()
+        gh.runs["m1"] = []
+        gh.add_run("m1", "next", True, created=created)   # a light check the bot dispatched: another workflow, another job
+        run, job = gh.runs["m1"][0]
+        run.update(workflow_id=2, path=".github/workflows/other.yml")
+        job["name"] = "light"
+        gh.add_run("m1", "next", False)   # pr-checks the person dispatched: ignored, whatever it concluded
+        gh.runs["m1"][1][0].update(actor={"login": "someone"}, triggering_actor={"login": "someone"})
+        gh.prs = FakeGh(prs=prs).prs
+        return gh
+
+    def watch(self, gh):
+        with redirect_stdout(StringIO()):
+            return watch.run(gh, cfg(), False)
+
+    def dispatches(self, gh):
+        return [c for c in gh.writes("POST") if c[1].endswith("/workflows/checks.yml/dispatches")]
+
+    def test_the_state_is_no_verdict_not_red(self):
+        st = common.commit_state(self.person_merged(), "m1", "next", ["checks"], ["checks.yml"])
+        self.assertEqual((st["state"], st["unchecked"], st["seen"]), (plan.WAIT, ["checks.yml"], True))
+        self.assertIn("watch starts the checks", st["reasons"][0])
+        old = common.commit_state(self.person_merged(), "m1", "next", ["checks"])   # without the workflows: unchanged
+        self.assertEqual((old["state"], old["unchecked"]), (plan.RED, []))
+
+    def test_the_watch_dispatches_the_checks_on_base_once(self):
+        gh = self.person_merged()
+        self.assertEqual(self.watch(gh)["decision"], "dispatch")
+        self.assertEqual([c[2] for c in self.dispatches(gh)], [{"ref": "next"}])
+        self.assertEqual(len(gh.writes()), 1)
+        self.assertEqual(self.watch(gh)["decision"], "ok")   # the bot run finished green: verdict
+        self.assertEqual(len(self.dispatches(gh)), 1)
+
+    def test_no_second_dispatch_while_the_bot_run_is_queued_or_running(self):
+        gh = self.person_merged()
+        self.watch(gh)
+        run, job = gh.runs["m1"][-1]
+        run.update(status="in_progress", conclusion=None)
+        job.update(status="in_progress", conclusion=None)
+        for _ in range(2):
+            self.assertEqual(self.watch(gh)["decision"], "wait")
+        self.assertEqual(len(self.dispatches(gh)), 1)
+
+    def test_dry_run_dispatches_nothing(self):
+        gh = self.person_merged()
+        with redirect_stdout(StringIO()):
+            self.assertEqual(watch.run(gh, cfg(), True)["decision"], "dispatch")
+        self.assertFalse(gh.writes())
+
+    def test_the_queue_waits_for_the_verdict_then_lands(self):
+        gh = self.person_merged()
+        rows = run_queue(gh)
+        self.assertEqual([(r["decision"], r["reasons"]) for r in rows],
+                         [("wait", ["next has no bot verdict yet, waiting for the watch to start the checks"])])
+        self.assertFalse([c for c in gh.writes() if "/merges" in c[1] or "/git/" in c[1] or "/pulls/" in c[1]])
+        self.watch(gh)
+        run, job = gh.runs["m1"][-1]   # the dispatched checks are running
+        run.update(status="in_progress", conclusion=None)
+        job.update(status="in_progress", conclusion=None)
+        self.assertEqual([r["reasons"] for r in run_queue(gh)], [["next is still being checked, waiting for the checks"]])
+        run.update(status="completed", conclusion="success")
+        job.update(status="completed", conclusion="success")
+        self.assertEqual([r["pr"] for r in run_queue(gh) if r["decision"] == "merged"], [3])
+
+    def test_the_freeze_escape_still_applies(self):
+        gh = self.person_merged(created="2026-01-01T09:00:00Z")   # 180 minutes old, limit 90
+        rows = run_queue(gh)
+        self.assertEqual([r["pr"] for r in rows if r["decision"] == "merged"], [3])
+        self.assertIn("freeze no longer applies", gh.issues[0]["body"])
+
+    def test_a_completed_bot_run_without_the_job_is_a_real_red_and_never_loops(self):
+        gh = self.person_merged()
+        self.watch(gh)   # dispatched; now the bot's run finished, but without a job called `checks`
+        gh.runs["m1"][-1][1]["name"] = "typo"
+        row = self.watch(gh)
+        self.assertEqual(row["decision"], "revert")   # nothing to re-run counts as re-run: revert, never "rerun" again
+        self.assertEqual(row["pr"], 41)
+        self.assertEqual(len(self.dispatches(gh)), 2)   # the first one, and the one on the revert commit
+        gh.commits["m1"]["commit"]["message"] = "Fix by hand"   # a head it cannot revert: reported, not retried
+        gh.branches["next"] = "m1"
+        self.assertEqual(self.watch(gh)["decision"], "report")
+
+    def test_a_red_without_a_failed_run_is_never_a_rerun(self):
+        gh = WatchTest().red_next()
+        gh.runs["m1"][0][1]["name"] = "typo"   # the bot's run succeeded but has no `checks` job
+        gh.runs["m1"][0][0]["conclusion"] = "success"
+        st = common.commit_state(gh, "m1", "next", ["checks"], ["checks.yml"])
+        self.assertEqual((st["state"], st["failed_runs"], st["attempt"]), (plan.RED, [], 2))
+        self.assertEqual(self.watch(gh)["decision"], "revert")
 
 
 class StateTest(unittest.TestCase):

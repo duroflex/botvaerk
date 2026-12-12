@@ -65,7 +65,15 @@ nothing half-way, because landing is one ref update.
 Run it when the checks on `base` finish (`workflow_run` with `head_branch == 'next'`):
 
 - green: nothing. Still running: nothing.
-- red for the first time: re-run the failed jobs once.
+- red for the first time: re-run the failed jobs once. A red with no failed run (every bot run succeeded, a required job
+  is missing from a workflow the bot did run) has nothing to re-run: it counts as re-run already, so the watch reverts or
+  reports at once and never loops on "rerun".
+- **No bot verdict.** A merge or dispatch by a person gives the bot no verdict; the watch starts the checks itself. When
+  the required jobs are missing because the bot has dispatched none of the `check_workflows` that carry them on the head,
+  the head is not red but unchecked: the watch dispatches exactly those workflows on `base` (row `dispatch`) and the head
+  counts as "still being checked". It does so once: while a bot run of such a workflow exists (queued, running or
+  finished) it does not dispatch again; a finished bot run without the job is a real red. The watch job needs
+  `check_workflows` (as for the revert).
 - red after the re-run and every failed job is in the **known-flake file** (`flake_file`, read from the default branch,
   one exact job name per line, `#` comments): no revert, the run reports it.
 - red after the re-run otherwise: revert. The bot only reverts when the head of `base` is a `Merge pull request #N`
@@ -102,10 +110,11 @@ bot-dispatched `tested_checks` on the head of `base` (as the watch does) and lan
 |---|---|
 | green, or nothing dispatched on it yet | normal |
 | checks running or pending | wait (a head that is the bot's revert commit is normal: the revert is the repair) |
+| the bot has run something on it but none of the check workflows (a person merged or dispatched them) | wait: row `next has no bot verdict yet, waiting for the watch to start the checks`; the watch dispatches them once |
 | red, the watch will act (first red: re-run; after it: a revert it can make) | wait: row `next is red, waiting for the watch`, exit 0 |
 | red, only known-flake jobs failed | normal (the watch never reverts those) |
 | red and **not revertible** (the watch reported), or its revert write failed for this head | wait, except PRs with the label `unblock_label` (default `next:unblock`) |
-| checks queued or running for more than `freeze_timeout_minutes` (default 90) | normal, and reported in the issue (a lost run cannot hold `base` forever) |
+| checks queued or running (or no bot verdict) for more than `freeze_timeout_minutes` (default 90) | normal, and reported in the issue (a lost run cannot hold `base` forever) |
 
 `next:unblock` is for the PR that repairs `base` and nothing else: the owner puts it on that PR (the PR still has to
 pass `merge:ready` and every gate; the label only lifts the freeze). Without it a red `base` that the watch cannot
