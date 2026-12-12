@@ -5,7 +5,7 @@ Environment: GITHUB_REPOSITORY, GITHUB_TOKEN, BRANCHES (names separated by newli
 stale branches), MERGED (true: also delete branches whose PR was merged), DRY_RUN (anything but "false" deletes nothing and prints "would delete"), GITHUB_STEP_SUMMARY (optional).
 
 NEVER, whatever the input: main, release, test, next, the default branch, the head or base of an open PR, a tip commit
-newer than 24 h, a name that is not a plain branch name. rc/* and dependabot/* only when listed in BRANCHES.
+newer than 24 h, a name that is not a plain branch name. rc/*, batch/* and dependabot/* only when listed in BRANCHES (a merged PR into an rc does not prove the rc landed).
 Stale = the latest same-repo PR with that head is closed and unmerged.
 Merged = the latest same-repo PR with that head is merged AND the branch tip is still that PR's head commit, so commits
 pushed after the merge are never lost. Only the git ref of a branch is ever deleted.
@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from botvaerk_gh import Api  # noqa: E402
 
 NEVER_EXACT = ("main", "release", "test", "next")
-NEVER_UNLESS_LISTED = ("rc/", "dependabot/")
+NEVER_UNLESS_LISTED = ("rc/", "dependabot/", "batch/")
 FRESH = timedelta(hours=24)
 SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
 NO_RULE = "not listed and not stale"
@@ -50,7 +50,7 @@ class Cleanup:
         if name in NEVER_EXACT or name == self.default:
             return None, "protected branch name"
         if name.startswith(NEVER_UNLESS_LISTED) and not listed:
-            return None, "rc/* and dependabot/* are only deleted when listed"
+            return None, "rc/*, batch/* and dependabot/* are only deleted when listed"
         q = urllib.parse.quote(name, safe="/")
         head = urllib.parse.quote(f"{self.owner}:{name}", safe="/")
         if self.api.get(f"pulls?state=open&head={head}") or self.api.get(f"pulls?state=open&base={q}"):
@@ -80,6 +80,14 @@ class Cleanup:
             return None, TOO_NEW
         return reason, None
 
+    def is_gone(self, name):
+        """True only when a fresh GET of the branch answers 404."""
+        try:
+            self.api.get(f"branches/{urllib.parse.quote(name, safe='/')}")
+        except urllib.error.HTTPError as e:
+            return e.code == 404
+        return False
+
     def delete(self, name):
         self.api.delete(f"git/refs/heads/{urllib.parse.quote(name, safe='/')}")
 
@@ -91,12 +99,13 @@ def run(api, listed, stale, merged, dry_run, out=sys.stdout):
     names = list(dict.fromkeys(listed + ([b["name"] for b in api.paginate("branches")] if every else [])))
     done, skipped, errors = [], 0, 0
     for name in sorted(names):
+        reason = why = None
         try:
             reason, why = cleanup.check(name, name in listed)
             if reason and not dry_run:
                 cleanup.delete(name)
         except urllib.error.HTTPError as e:
-            if e.code == 422 and reason:  # the ref vanished between the check and the delete
+            if e.code == 422 and reason and cleanup.is_gone(name):  # the ref vanished between the check and the delete
                 reason, why = None, GONE
             else:
                 errors += 1

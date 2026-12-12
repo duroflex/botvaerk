@@ -55,7 +55,7 @@ Every branch is re-checked live right before its ref is deleted. A branch that f
 - Never a branch whose tip commit is newer than 24 hours.
 - With `merged`, never a branch that has commits after the merged PR's head commit, so nothing pushed after the merge is lost.
 - Plain names only: no wildcards, spaces or `..`.
-- `rc/*` and `dependabot/*` only when listed in `branches` (and still not in an open PR). `stale` and `merged` never pick them.
+- `rc/*`, `batch/*` and `dependabot/*` only when listed in `branches` (and still not in an open PR). `stale` and `merged` never pick them: a merged PR into an rc does not prove the rc landed.
 - Only the git ref is deleted; nothing else in the repo changes.
 
 The names and a summary line go to the job log and the job summary.

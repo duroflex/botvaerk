@@ -83,7 +83,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(self.check("x", open_bases=["x"])[1], "head or base of an open PR")
 
     def test_rc_and_dependabot_only_when_listed_and_not_in_open_pr(self):
-        for name in ("rc/1.0", "dependabot/pip/x"):
+        for name in ("rc/1.0", "batch/x", "dependabot/pip/x"):
             self.assertEqual(self.check(name, listed=False, stale=True, prs={name: [closed()]})[0], None)
             self.assertEqual(self.check(name)[0], "listed")
             self.assertEqual(self.check(name, open_heads=[name])[1], "head or base of an open PR")
@@ -136,11 +136,37 @@ class Run(unittest.TestCase):
         self.assertIn("deleted a  # PR #7 was merged", out)
         self.assertIn("skipped b: branch has commits after the PR was merged", out)
 
-    def test_ref_already_gone_on_delete_is_a_skip_not_an_error(self):
-        api = FakeApi({"a": OLD, "b": OLD}, fail_delete={"a": 422})
-        (done, skipped, errors), out = run(api, ["a", "b"])
-        self.assertEqual((done, skipped, errors), (["b"], 1, 0))
+    def test_batch_with_merged_pr_is_skipped_in_merged_mode_and_deleted_when_listed(self):
+        api = FakeApi({"batch/x": OLD, "trunk": OLD}, prs={"batch/x": [closed(3, "2026-01-01T00:00:00Z")]})
+        (done, _, _), _ = run(api, merged=True)
+        self.assertEqual((done, api.deleted), ([], []))
+        (done, _, errors), out = run(api, ["batch/x"], merged=True)
+        self.assertEqual((done, errors, api.deleted), (["batch/x"], 0, ["batch/x"]))
+
+    def test_reason_does_not_leak_to_the_next_branch_when_check_raises(self):
+        class Boom(FakeApi):
+            def get(self, path):
+                if path.startswith("pulls?state=open&head=o%3Aa"):
+                    raise http_error(500)
+                return super().get(path)
+        api = Boom({"a": OLD, "b": OLD})
+        (done, _, errors), out = run(api, ["a", "b"], dry_run=True)
+        self.assertEqual((done, errors), (["b"], 1))
+        self.assertNotIn("a  #", out)
+
+    def test_422_on_delete_is_gone_only_when_the_branch_is_404_afterwards(self):
+        class Vanishes(FakeApi):
+            def delete(self, path):
+                self.branches.pop(path.split("heads/", 1)[1])
+                raise http_error(422)
+        api = Vanishes({"a": OLD, "b": OLD})
+        (done, skipped, errors), out = run(api, ["a"])
+        self.assertEqual((done, skipped, errors), ([], 1, 0))
         self.assertIn("skipped a: branch is already gone", out)
+        api = FakeApi({"a": OLD, "b": OLD}, fail_delete={"a": 422})  # branch still there: a real error
+        (done, skipped, errors), out = run(api, ["a", "b"])
+        self.assertEqual((done, skipped, errors), (["b"], 0, 1))
+        self.assertIn("error a:", out)
 
     def test_dry_run_deletes_nothing(self):
         api = FakeApi({"a": OLD})
