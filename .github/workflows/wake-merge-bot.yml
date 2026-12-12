@@ -26,13 +26,18 @@ on:
         description: "File name of the merge bot caller on the default branch, with workflow_dispatch (for example botvaerk-merge-bot.yml)"
         type: string
         required: true
+      runs_on:
+        description: "Runner label for the job, e.g. a self-hosted runner scale set name. Default: GitHub-hosted ubuntu-latest."
+        type: string
+        required: false
+        default: ubuntu-latest
 
 permissions: {}
 
 jobs:
   wake:
     name: wake
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runs_on }}   # only here, never in a run: line
     timeout-minutes: 2
     permissions:
       actions: write   # dispatch the merge bot caller; nothing else

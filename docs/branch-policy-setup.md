@@ -17,7 +17,7 @@ jobs:
     uses: duroflex/botvaerk/.github/workflows/branch-policy.yml@<commit sha>
     # optional: with: { prefix: "claude/", types: "feat,fix,chore,docs,eval,sec", require_issue_types: "feat,fix", runs_on: "ubuntu-latest" }
 ```
-`runs_on` is the runner label for the job (default `ubuntu-latest`, GitHub-hosted); set it to run on your own runner. The same optional `runs_on` input exists on `merge-bot.yml`, `toolkit-doctor.yml` and `refresh-open-prs.yml`.
+`runs_on` is the runner label for the job (default `ubuntu-latest`, GitHub-hosted); set it to run on your own runner. The same optional `runs_on` input exists on `merge-bot.yml`, `wake-merge-bot.yml`, `toolkit-doctor.yml` and `refresh-open-prs.yml`.
 The status check is named "branch policy" (the job name; some setups show it as "branch-policy / branch policy"; copy the exact name from a PR before you set the ruleset). Dependabot branches pass. The logic is in `.github/scripts/branch_policy.sh`; run its tests with `bash .github/scripts/test_branch_policy.sh`.
 
 ## Guard config keys (`.botvaerk/config.json`)

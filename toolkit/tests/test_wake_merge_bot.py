@@ -79,6 +79,17 @@ class ReusableWake(unittest.TestCase):
                      "BOT: ${{ inputs.bot_workflow }}", "DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}"):
             self.assertIn(line, self.text)
 
+    def test_runs_on_input_defaults_to_ubuntu_latest_and_feeds_runs_on(self):
+        m = re.search(r"(?m)^      runs_on:\n((?:        .*\n)+)", self.text)
+        self.assertIsNotNone(m)
+        self.assertRegex(m.group(1), r"(?m)^        type: string$")
+        self.assertRegex(m.group(1), r"(?m)^        required: false$")
+        self.assertRegex(m.group(1), r"(?m)^        default: ubuntu-latest$")
+        self.assertRegex(job_block(self.text, "wake"), r"(?m)^    runs-on: \$\{\{ inputs\.runs_on \}\}")
+        self.assertNotIn("runs-on: ubuntu-latest", self.text)
+        self.assertEqual(self.text.count("inputs.runs_on"), 1)   # only in `runs-on:`, never in env or a run: line
+        self.assertNotIn("runs_on", run_blocks(self.text)[0])
+
     def test_validation_regexes(self):
         run = run_blocks(self.text)[0]
         self.assertIn(r'[[ "$PR" =~ ^[0-9]{1,9}$ ]]', run)
@@ -117,13 +128,14 @@ class CallerWakeJobs(unittest.TestCase):
 
     def test_wake_with_keys_equal_reusable_inputs(self):
         declared = set(re.findall(r"(?m)^      ([a-z_]+):\n        description:", re.search(r"(?ms)^on:\n  workflow_call:\n    inputs:\n(.*?)^permissions:", read(REUSABLE)).group(1)))
-        self.assertEqual(declared, {"pr", "bot_workflow"})
-        for name in CALLERS:
+        self.assertEqual(declared, {"pr", "bot_workflow", "runs_on"})
+        required = declared - {"runs_on"}   # runs_on is optional (default ubuntu-latest): the four botvaerk callers pass none
+        for name in CALLERS:   # the four botvaerk callers pass no runs_on; a caller may add it (optional input)
             job = job_block(read(name), "wake")
             self.assertRegex(job, r"(?m)^    uses: \./\.github/workflows/%s$" % re.escape(REUSABLE), name)
             m = re.search(r"^    with:\n((?:      .*\n)+)", job, re.M)
             self.assertIsNotNone(m, name)
-            self.assertEqual(set(re.findall(r"^      ([A-Za-z_-]+):", m.group(1), re.M)), declared, name)
+            self.assertEqual(set(re.findall(r"^      ([A-Za-z_-]+):", m.group(1), re.M)), required, name)
 
     def test_wake_job_has_exactly_actions_write(self):
         for name in CALLERS:

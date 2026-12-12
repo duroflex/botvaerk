@@ -1,0 +1,1 @@
+- The reusable workflow `wake-merge-bot.yml` takes an optional `runs_on` input (default `ubuntu-latest`, GitHub-hosted) that sets the job's `runs-on`, so a caller on a self-hosted pool can run the wake there. Callers that pass nothing are unchanged; permissions stay `actions: write` only. How: `toolkit/docs/rc-flow.md`.
