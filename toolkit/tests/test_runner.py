@@ -124,6 +124,16 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(rc, 2, extra)
             self.assertTrue(err.startswith("error: "), err)
 
+    def test_only_takes_a_comma_list(self):
+        f = fixture_file(self.d, pr("claude/feat-1-x", "Closes #1"))
+        rc, md = cli(*self.run_args("--event", "local", "--only", "build.branch-name,build.pr-closes", "--fixture", f))
+        self.assertEqual(rc, 0)
+        self.assertIn("| build.branch-name |", md)
+        self.assertIn("| build.pr-closes |", md)
+        self.assertNotIn("| build.pr-title |", md)
+        rc, md = cli(*self.run_args("--event", "local", "--only", "build.pr-closes", "--fixture", f))
+        self.assertNotIn("| build.branch-name |", md)
+
     def test_unknown_event_rejected(self):
         f = fixture_file(self.d, {})
         rc, _, err = cli3(*self.run_args("--event", "bogus", "--fixture", f))
