@@ -13,6 +13,3 @@ Every message to the owner (chat, threads, gate comments, PR and issue comments)
 | qa | 🔍 QA | `qa`, `testing` |
 | flow | 🌊 Flow | `flow`, `branching` |
 | (spans roles) | 🤝 Coordinator | status and summaries |
-
-## Considered and not done
-- **An engine check that gate comments carry the tag:** gate comments are written via agents and the tag is an advisory voice convention enforced by the `self-check` checklists. Revisit if tags are missed.
