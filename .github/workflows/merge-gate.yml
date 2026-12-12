@@ -2,6 +2,9 @@
 # It enforces at merge time:
 #   1. the engine's `build.base-allowed` (claude/* -> next -> main), with the rules read from the BASE branch
 #      (--trusted-root = config of a checkout of the PR's base commit; a PR cannot loosen its own rules). Fail closed.
+#      Then `build.next-mergeable` (same trusted config): a PR to the default branch must not rename or delete a file that
+#      the integration branch changed (the sync's merges API 409). It does nothing unless the config sets the param
+#      `integration_branch`.
 #   2. claude/* -> next (input require_qa, default on): an independent QA report comment.
 # Trust: the caller triggers it on `pull_request` (never pull_request_target); this job only reads, takes the config
 # from the BASE commit and the scripts from the toolkit ref the caller pins. Callers pin this file and toolkit_ref
@@ -95,6 +98,15 @@ jobs:
           python3 -m botvaerk_gate.merge_gate --export-trusted-root "$RUNNER_TEMP/trusted" \
             --config base/.botvaerk/config.json "${args[@]}"
           python3 -m botvaerk_checks run --event pr --only build.base-allowed \
+            --context github --repo "$REPO" --pr "$PR" --trusted-root "$RUNNER_TEMP/trusted"
+
+      - name: build.next-mergeable (config from the base branch; a no-op without the integration_branch param)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PYTHONPATH: .botvaerk-toolkit/toolkit
+        run: |
+          python3 -m botvaerk_checks run --event pr --only build.next-mergeable \
             --context github --repo "$REPO" --pr "$PR" --trusted-root "$RUNNER_TEMP/trusted"
 
       - name: Independent QA (claude -> next)

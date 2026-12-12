@@ -15,6 +15,8 @@ class FixtureContext:
         self.tree = sorted(d.get("tree", []))
         self.diff_stat = d.get("diff_stat", {})
         self.open_pr_files = d.get("open_pr_files", {})  # {"<number>": [paths]} of the other open PRs
+        self.pr_file_changes = d.get("pr_file_changes", [])  # [{filename, status, previous_filename?}]
+        self._compare = d.get("compare_files", {})  # {"base...head": [{filename, status, previous_filename?}]}
         self.check_runs = d.get("check_runs", [])
         self.workflow_runs = d.get("workflow_runs", [])
         self.label_events = d.get("label_events", [])  # [{label, actor, action}]
@@ -38,6 +40,9 @@ class FixtureContext:
         if not isinstance(data, dict):
             raise ValueError(f"fixture {path} must be a JSON object, got {type(data).__name__}")
         return cls(data)
+
+    def compare_files(self, base, head):
+        return self._compare.get(f"{base}...{head}")
 
     def read(self, path):
         return self._files.get(path)

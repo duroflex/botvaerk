@@ -154,6 +154,20 @@ class GitHubContext(TrustDefaults):
         return out
 
     @functools.cached_property
+    def pr_file_changes(self):
+        """The PR's files as GitHub lists them: {filename, status, previous_filename?} (status added/modified/removed/renamed...)."""
+        return [{k: f[k] for k in ("filename", "status", "previous_filename") if f.get(k)}
+                for f in self._pages(f"repos/{self.repo}/pulls/{self.number}/files")]
+
+    def compare_files(self, base, head):
+        """Files changed on `head` since it last took `base` (compare base...head, paged), or None when it cannot be read."""
+        try:
+            files = self._pages(f"repos/{self.repo}/compare/{base}...{head}", key="files")
+        except GhNotFound:
+            return None
+        return [{k: f[k] for k in ("filename", "status", "previous_filename") if f.get(k)} for f in files]
+
+    @functools.cached_property
     def tree(self):
         """Tracked files at the PR head (git tree API); empty if the tree is unavailable or truncated."""
         try:

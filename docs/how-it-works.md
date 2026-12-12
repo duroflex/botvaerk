@@ -65,7 +65,7 @@ flowchart LR
     E[Event<br/>pr, stage-move, release, weekly] --> RN[Runner]
     C[Context<br/>GitHub, local or fixture] --> RN
     T[Trusted root<br/>base commit: config, waivers, project checks] --> RN
-    RN --> CH[47 checks<br/>one file, one rule, one owner]
+    RN --> CH[48 checks<br/>one file, one rule, one owner]
     CH --> RP[Report<br/>table in the PR summary, exit code]
 ```
 

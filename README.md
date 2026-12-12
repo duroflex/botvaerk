@@ -65,10 +65,10 @@ Botværk is built with Botværk, in this repository, in public. Twelve days in (
 |---|---|---|
 | Pull requests merged | 98, of which 94 into `main` | [merged PRs](https://github.com/duroflex/botvaerk/pulls?q=is%3Apr+is%3Amerged) |
 | GitHub Actions runs | 2,990 | [Actions](https://github.com/duroflex/botvaerk/actions) |
-| Checks in the engine | 47, one file and one owner role each | `toolkit/botvaerk_checks/checks/` |
+| Checks in the engine | 48, one file and one owner role each | `toolkit/botvaerk_checks/checks/` |
 | Tests | 1,304 for the engine and 253 for the scripts, run on every PR | [repo checks](https://github.com/duroflex/botvaerk/actions/workflows/repo-checks.yml) |
 | Git guard tests | 37, run locally (not in CI yet) | [docs/contributing.md](docs/contributing.md) |
-| Engine checks this repository's own CI runs | 1 of 47 (`build.base-allowed`); the rest run in a private project | [docs/proof.md](docs/proof.md) |
+| Engine checks this repository's own CI runs | 1 of 48 (`build.base-allowed`); the rest run in a private project | [docs/proof.md](docs/proof.md) |
 | Third-party dependencies in the toolkit | 0 | `toolkit/README.md` |
 
 Three real moments worth a click:
@@ -85,7 +85,7 @@ The full list, with what is live and what is not yet, is in [docs/proof.md](docs
 |---|---|
 | `botvaerk` plugin | 18 skills (one per role or job) and `/botvaerk:setup`, which interviews you and writes the project profile |
 | `botvaerk-guard` plugin | A hook that blocks commits and pushes to protected branches, plain `--force`, bad branch names and merges by agents |
-| Check engine (`toolkit/`) | 47 deterministic, read-only checks for every stage, plus `doctor`, which checks a project against its own declaration |
+| Check engine (`toolkit/`) | 48 deterministic, read-only checks for every stage, plus `doctor`, which checks a project against its own declaration |
 | Stage bot | Moves issues between stages and reopens an issue that closes without a passing gate |
 | Merge bot and release flows | Lands small agent PRs (`claude/*`) on an integration branch only when checks and independent QA are green, so you review one release PR instead of forty small ones |
 | Reusable workflows | Branch policy, the check engine on PRs, `doctor`, housekeeping, branch cleanup and monthly cleanup. The stage bot and the weekly flow report ship as workflow files to copy |

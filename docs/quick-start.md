@@ -16,7 +16,7 @@ python3 -m botvaerk_checks list
 python3 -m botvaerk_checks explain build.pr-evidence
 ```
 
-The first command judges a made-up pull request and fails it on seven counts. `list` shows all 47 checks with their stage and owner role. `explain` says what one check wants.
+The first command judges a made-up pull request and fails it on seven counts. `list` shows all 48 checks with their stage and owner role. `explain` says what one check wants.
 
 ## 1. Install the plugin
 

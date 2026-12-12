@@ -43,8 +43,11 @@ class Context(Protocol):
     diff_stat: dict
     check_runs: list
     open_pr_files: dict  # {number: [paths]} of the other open PRs (GitHub context only; empty elsewhere)
+    pr_file_changes: list  # [{filename, status, previous_filename?}] of the PR (GitHub context; empty elsewhere)
     workflow_runs: list  # raw Actions run dicts of the head sha: id, workflow_id, path, name, check_suite_id, run_attempt, status, conclusion
     profile: object  # config.Profile
     config: object  # config.Config
+
+    def compare_files(self, base: str, head: str) -> Optional[list]: ...  # files changed on head since base; None = unknown
 
     def read(self, path: str) -> Optional[str]: ...
