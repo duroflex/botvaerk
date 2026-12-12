@@ -55,7 +55,8 @@ Keep `next` in `protected_branches` so the guard hook stops pushes to it. A `cla
 Before step 1 every queue run first runs the sync (below). The queue stops without landing anything when that sync
 conflicts or cannot read the branches (exit 1).
 
-Timeouts: `timeout_minutes` (default 45) limits the wait of one group; the job's `timeout-minutes` (180) must stay at
+Timeouts: `freeze_timeout_minutes` (default 90) is the age after which queued or running checks of `base` no longer
+freeze it; `timeout_minutes` (default 45) limits the wait of one group; the job's `timeout-minutes` (180) must stay at
 least three times that. A run cut by the job timeout leaves only a temp branch (removed by the next run) and lands
 nothing half-way, because landing is one ref update.
 
@@ -71,10 +72,77 @@ Run it when the checks on `base` finish (`workflow_run` with `head_branch == 'ne
   commit with two parents. It creates a normal commit with the tree before the merge and moves `base` to it with a
   non-forced ref update (it fails if `base` moved). If the head is the last merge of a group (`Next-group:` trailer)
   the whole group is reverted by one commit (tree before its first merge), so no culprit stays; the merges of the
-  group must all be on top, else it is reported. Anything else on top is reported (exit 1), never guessed. The bot then
-  dispatches `check_workflows` (give them to the watch job too) on the new head.
+  group must all be on top, else it is reported. If the head is a chain of sync merges (`Merge main into next`, parents:
+  the previous head and a commit of main) on top of such a merge, the bot still reverts, with a normal commit on the
+  **current head**: its tree is the head tree with every file the merge(s) changed put back to the version before them
+  (git data API: `base_tree` = head tree, non-forced ref update). It does that only if the head versions of those files
+  still equal the merge's; if a sync merge changed one of them again it reports (exit 1) and changes nothing.
+  It also reports instead of writing when the merge changed a submodule entry or turned a file into a directory (or
+  back) at one path, because GitHub may refuse such a tree (entries keep their type: `commit` for a submodule).
+  Anything else on top is reported, never guessed. The bot then
+  dispatches `check_workflows` (give them to the watch job too) on the new head. The revert commit names the PR merge
+  that is reverted (`This reverts the merge of pull request abc1234 (#41)`), not the sync merges on top of it.
+- **A report is an issue.** When the watch reports (red `base` it cannot revert, or a revert whose write failed) it opens
+  ONE issue `next is red: <head sha, 7 characters>` (label `next-red`) or comments on the open one, and exits 0 while
+  that issue is open: the issue is the signal. The bot never closes it; a person does once `base` is green. If the issue
+  cannot be written the run exits 1.
+- **A failed revert write must not deadlock `base`.** If the revert is plannable but a write fails (HTTP error other than
+  "base moved"), the watch reports loudly (issue with a hidden marker for this head, no PR comments or labels) and from
+  the next run on the head counts as red-and-not-revertible: the freeze lifts for a PR with the label `unblock_label`.
+  The watch still retries the revert on its next run. Closing the issue removes the marker.
 - The PRs cannot be reopened (GitHub does not reopen merged PRs). Each gets a comment with the failure and the label
   `revert_label` (default `next:reverted`) so the owning agent is woken, and re-lands with a fix and `merge:ready`.
+
+## Freeze while red
+
+A revert target must not be buried and a second PR must not land on a red `base`, so `queue` and `sync` first read the
+bot-dispatched `tested_checks` on the head of `base` (as the watch does) and land and sync nothing unless:
+
+| Head of `base` | Queue and sync |
+|---|---|
+| green, or nothing dispatched on it yet | normal |
+| checks running or pending | wait (a head that is the bot's revert commit is normal: the revert is the repair) |
+| red, the watch will act (first red: re-run; after it: a revert it can make) | wait: row `next is red, waiting for the watch`, exit 0 |
+| red, only known-flake jobs failed | normal (the watch never reverts those) |
+| red and **not revertible** (the watch reported), or its revert write failed for this head | wait, except PRs with the label `unblock_label` (default `next:unblock`) |
+| checks queued or running for more than `freeze_timeout_minutes` (default 90) | normal, and reported in the issue (a lost run cannot hold `base` forever) |
+
+`next:unblock` is for the PR that repairs `base` and nothing else: the owner puts it on that PR (the PR still has to
+pass `merge:ready` and every gate; the label only lifts the freeze). Without it a red `base` that the watch cannot
+revert stays closed until a person fixes it by hand. Inside one queue run the head is read again after every landing,
+and a head the bot has dispatched nothing on yet counts as running, so one landing never stacks on an unverified one.
+A frozen run is not a failure: it exits 0 with a `wait` row, and the next run (after the checks finish) tries again.
+A head that has been frozen for more than `timeout_minutes` (the queue's own timeout, default 45) is reported in the
+issue `next is red: <sha>` as well, so a person looks at it.
+
+## Waking the bot (required)
+
+The queue skips `workflow_run` events whose branch is `next` or `next-test/*` (loop protection: its own tests and
+landings must not start it again), and the checks it dispatches fire no `workflow_run` for the caller. So **after a
+landing the queue stops until something wakes it**: when the checks on `next` finish, a `wake` job at the end of each
+check workflow dispatches the caller on the default branch (`workflow_dispatch`), for example the reusable
+`wake-merge-bot.yml` with `bot_workflow: next-bot.yml`. The example caller runs **queue and watch** on that dispatch
+(`examples/merge-bot/next-bot-caller.yml`: both jobs accept `workflow_dispatch`), so the watch sees the finished checks
+of `next` and the queue lands the next PR. Without a wake, queued PRs wait for the next gate or label event.
+
+**The `wake-merge-bot.yml` call must be shaped for `next`.** The bot dispatches the checks on `next` (and `next-test/*`)
+with no inputs, but the reusable requires `pr` as 1 to 9 digits (otherwise it only warns and wakes nothing), and the
+rc-flow `wake` template runs only when `inputs.pr != ''`. So use a second job that runs for exactly that dispatch and passes
+`pr: '0'`. Copy-paste (also in `examples/merge-bot/next-wake-job.yml`, which a test checks; voresborn runs it as `wake-next`):
+
+```yaml
+  wake-next:
+    needs: [checks]   # the jobs whose end means "the checks on next are done"
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (github.ref_name == 'next' || startsWith(github.ref_name, 'next-test/')) }}
+    permissions:
+      actions: write   # dispatch next-bot.yml; nothing else
+    uses: duroflex/botvaerk/.github/workflows/wake-merge-bot.yml@<pinned-sha-or-tag>
+    with:
+      pr: '0'   # no PR here; the reusable requires 1 to 9 digits and only logs it
+      bot_workflow: next-bot.yml
+```
+
+It is not a required check and never fails the run. The bot is dispatched on the default branch, never on `next`.
 
 ## Sync (`action: sync`)
 
@@ -83,6 +151,7 @@ of `next`'s commits. After that merge (caller trigger: push to `main`) the bot m
 API, one normal merge commit, never forced.
 
 - `next` already contains `main` (compare status identical or behind): nothing is done.
+- Frozen head (see above): nothing is done, the run reports `wait` (exit 0).
 - Conflict: the bot stops, changes nothing, exits 1 and opens an issue ("next: syncing main into next needs a person")
   or comments on the one still open. A person merges `main` into `next` by hand.
 - Pause: `queue` and `sync` share one concurrency group in `next-bot.yml`, so the queue does not run while a sync runs.

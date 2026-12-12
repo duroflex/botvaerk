@@ -89,5 +89,93 @@ class NextBotWorkflowTest(unittest.TestCase):
         self.assertGreaterEqual(job, 3 * default)   # a run that is cut leaves only a temp branch; nothing lands half
 
 
+def caller_if(job):
+    caller = read("examples", "merge-bot", "next-bot-caller.yml")
+    return re.search(r"(?m)^  %s:\n(?:    #.*\n)*    if: (.*)$" % job, caller)[1]
+
+
+def evaluates(expr, event, head_branch=""):
+    """Evaluate the small subset of the Actions expression language the callers use (test-only)."""
+    py = re.sub(r"startsWith\(([^,]+),\s*'([^']*)'\)", r"str(\1).startswith('\2')", expr)
+    py = py.replace("github.event.workflow_run.head_branch", "HB").replace("github.event_name", "EV")
+    py = re.sub(r"!(?!=)", " not ", py.replace("&&", " and ").replace("||", " or "))
+    return eval(py, {}, {"EV": event, "HB": head_branch})   # noqa: S307  (our own example file)
+
+
+class NextCallerWakeTest(unittest.TestCase):
+    """After a landing the queue stops until woken: the wake is a workflow_dispatch of the caller, which runs both jobs."""
+
+    def test_a_dispatch_runs_the_queue_and_the_watch_but_not_the_sync(self):
+        self.assertTrue(evaluates(caller_if("queue"), "workflow_dispatch"))
+        self.assertTrue(evaluates(caller_if("watch"), "workflow_dispatch"))
+        self.assertFalse(evaluates(caller_if("sync"), "workflow_dispatch"))
+
+    def test_loop_protection_stays_workflow_run_events_of_next_do_not_start_the_queue(self):
+        self.assertFalse(evaluates(caller_if("queue"), "workflow_run", "next"))
+        self.assertFalse(evaluates(caller_if("queue"), "workflow_run", "next-test/3"))
+        self.assertTrue(evaluates(caller_if("queue"), "workflow_run", "claude/feat-1-x"))
+        self.assertTrue(evaluates(caller_if("watch"), "workflow_run", "next"))
+        self.assertFalse(evaluates(caller_if("watch"), "workflow_run", "next-test/3"))
+        self.assertFalse(evaluates(caller_if("queue"), "push"))
+        self.assertTrue(evaluates(caller_if("sync"), "push"))
+
+    def test_the_caller_and_the_docs_say_how_to_wake_it(self):
+        caller = read("examples", "merge-bot", "next-bot-caller.yml")
+        docs = read("toolkit", "docs", "next-flow.md")
+        for text in (caller, docs):
+            for needle in ("wake-merge-bot.yml", "bot_workflow", "workflow_dispatch"):
+                self.assertIn(needle, text)
+        self.assertIn("after a\nlanding the queue stops until something wakes it", docs)
+        self.assertNotIn("woken again after", docs)
+
+    def test_the_freeze_limit_is_an_input_of_the_workflow(self):
+        text = read(".github", "workflows", "next-bot.yml")
+        self.assertIn("freeze_timeout_minutes:", text)
+        self.assertIn("INPUT_FREEZE_TIMEOUT_MINUTES: ${{ inputs.freeze_timeout_minutes }}", text)
+        self.assertEqual(common.load_cfg({"INPUT_BASE": "next"})["freeze_timeout_minutes"], 90)
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class NextWakeJobSnippetTest(unittest.TestCase):
+    """The copy-paste wake job (examples/merge-bot/next-wake-job.yml) must really wake the bot for `next`."""
+
+    text = read("examples", "merge-bot", "next-wake-job.yml")
+    reusable = read(".github", "workflows", "wake-merge-bot.yml")
+
+    def cond(self):
+        return re.search(r"(?m)^    if: \$\{\{ (.*) \}\}$", self.text)[1]
+
+    def test_the_condition_holds_for_a_dispatch_on_next_only(self):
+        expr = self.cond()
+        def ev(event, ref):
+            py = re.sub(r"startsWith\(([^,]+),\s*'([^']*)'\)", r"str(\1).startswith('\2')", expr)
+            py = py.replace("github.event_name", "EV").replace("github.ref_name", "REF").replace("!cancelled()", "True")
+            py = re.sub(r"!(?!=)", " not ", py.replace("&&", " and ").replace("||", " or "))
+            return eval(py, {}, {"EV": event, "REF": ref})   # noqa: S307  (our own example file)
+        self.assertTrue(ev("workflow_dispatch", "next"))
+        self.assertTrue(ev("workflow_dispatch", "next-test/5"))
+        self.assertFalse(ev("pull_request", "next"))
+        self.assertFalse(ev("pull_request", "claude/feat-1-x"))
+        self.assertFalse(ev("workflow_dispatch", "main"))
+        self.assertFalse(ev("workflow_dispatch", "nextgen"))
+        self.assertNotIn("inputs.pr", expr)   # the bot dispatches without inputs
+
+    def test_pr_passes_the_reusables_digit_rule_and_the_rest_matches(self):
+        rule = re.search(r'\[\[ "\$PR" =~ \^(\[0-9\]\{1,9\})\$ \]\]', self.reusable)
+        self.assertTrue(rule, "the reusable's pr validation changed: update the snippet")
+        pr = re.search(r"(?m)^      pr: '([^']*)'", self.text)[1]
+        self.assertRegex(pr, r"^[0-9]{1,9}$")
+        self.assertRegex(self.text, r"(?m)^      bot_workflow: next-bot\.yml$")
+        bot_rule = re.search(r'\[\[ "\$BOT" =~ \^(.+)\$ \]\]', self.reusable)[1]
+        self.assertRegex("next-bot.yml", "^" + bot_rule + "$")
+        self.assertRegex(self.text, r"(?m)^      actions: write")
+        self.assertEqual(len(re.findall(r"(?m)^      \w+: (?:read|write)", self.text)), 1)   # actions: write only
+        self.assertIn("wake-merge-bot.yml@", self.text)
+
+    def test_the_docs_carry_the_same_job(self):
+        docs = read("toolkit", "docs", "next-flow.md")
+        for line in (self.cond(), "pr: '0'", "bot_workflow: next-bot.yml", "actions: write"):
+            self.assertIn(line, docs)

@@ -58,6 +58,11 @@ on:
         type: string
         required: false
         default: "30"
+      freeze_timeout_minutes:
+        description: "queue, sync: checks on base still queued or running after this many minutes no longer freeze it (and are reported in the issue `next is red: <sha>`)."
+        type: string
+        required: false
+        default: "90"
       protected_paths:
         description: Optional extra path prefixes the bot never merges (added to workflows, actions, CODEOWNERS, .botvaerk/, toolkit/).
         type: string
@@ -73,6 +78,11 @@ on:
         type: string
         required: false
         default: "next:reverted"
+      unblock_label:
+        description: "queue: while base is red and the watch cannot revert it, only PRs with this label land (the PR that repairs base)."
+        type: string
+        required: false
+        default: "next:unblock"
       runs_on:
         description: "Runner label, e.g. a self-hosted runner scale set name. Default: GitHub-hosted ubuntu-latest."
         type: string
@@ -118,7 +128,9 @@ jobs:
           INPUT_GROUP_SIZE: ${{ inputs.group_size }}
           INPUT_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
           INPUT_POLL_SECONDS: ${{ inputs.poll_seconds }}
+          INPUT_FREEZE_TIMEOUT_MINUTES: ${{ inputs.freeze_timeout_minutes }}
           INPUT_PROTECTED_PATHS: ${{ inputs.protected_paths }}
           INPUT_FLAKE_FILE: ${{ inputs.flake_file }}
           INPUT_REVERT_LABEL: ${{ inputs.revert_label }}
+          INPUT_UNBLOCK_LABEL: ${{ inputs.unblock_label }}
         run: python3 -m botvaerk_next "$ACTION"

@@ -2,6 +2,7 @@
 import base64
 import re
 import unittest
+from datetime import datetime, timezone
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 
@@ -17,7 +18,11 @@ def cfg(**env):
     c = common.load_cfg({**ENV, **{"INPUT_" + k.upper(): str(v) for k, v in env.items()}})
     now = [0]
     c["clock"], c["sleep"] = (lambda: now[0]), (lambda s: now.__setitem__(0, now[0] + s))
+    c["now"] = lambda: datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)   # run timestamps below are relative to it
     return c
+
+
+BOT_USER = {"login": "github-actions[bot]", "type": "Bot"}
 
 
 class FakeGh:
@@ -33,7 +38,7 @@ class FakeGh:
         self.flakes, self.attempt, self.commits, self.compare = "", 1, {}, {"status": "identical"}
         self.sync_conflict, self.issues = False, []
         self.origin, self.tipbase, self.messages, self.auto_merged = {}, {}, [], True
-        self.pending, self.always_422 = {}, False
+        self.pending, self.always_422, self.trees, self.fail = {}, False, {}, {}   # fail: write path -> HTTP status
 
     def writes(self, method=None):
         return [c for c in self.calls if c[0] != "GET" and (method is None or c[0] == method)]
@@ -49,17 +54,19 @@ class FakeGh:
     def get(self, path):
         return self.request("GET", path)
 
-    def add_run(self, sha, branch, checks_ok, attempt=1):
+    def add_run(self, sha, branch, checks_ok, attempt=1, created=None):
         rid = self.sha("run")
         self.runs.setdefault(sha, []).append(({"id": rid, "workflow_id": 1, "run_number": self.n, "status": "completed",
             "conclusion": "success" if checks_ok else "failure", "event": "workflow_dispatch", "head_branch": branch,
             "pull_requests": [], "head_repository": {"full_name": REPO}, "run_attempt": attempt,
-            "actor": {"login": bot.BOT_LOGIN}, "triggering_actor": {"login": bot.BOT_LOGIN}, "created_at": f"t{self.n}"},
+            "actor": {"login": bot.BOT_LOGIN}, "triggering_actor": {"login": bot.BOT_LOGIN}, "created_at": created or f"t{self.n}"},
             {"name": "checks", "status": "completed", "conclusion": "success" if checks_ok else "failure"}))
 
     def request(self, method, path, body=None):
         self.calls.append((method, path, body))
         p = path.split("?")[0].replace(f"/repos/{REPO}", "")
+        if method != "GET" and p in self.fail:
+            raise bot.ApiError(self.fail[p], "refused")
         if (method, p) == ("GET", ""):
             return {"default_branch": "main"}
         if method == "GET" and p == "/pulls":
@@ -104,8 +111,16 @@ class FakeGh:
         if (method, p) == ("GET", "/issues"):
             return list(self.issues)
         if (method, p) == ("POST", "/issues"):
-            self.issues.append({"number": 77, "title": body["title"]})
+            self.issues.append({"number": 77, "title": body["title"], "body": body.get("body"), "user": BOT_USER,
+                                "labels": body.get("labels")})
             return {"number": 77}
+        if m := re.fullmatch(r"/issues/(\d+)/comments", p):
+            issue = next((i for i in self.issues if i["number"] == int(m[1])), None)
+            if method == "GET":
+                return [b if isinstance(b, dict) else {"body": b, "user": BOT_USER} for b in (issue or {}).get("comments", [])]
+            if issue is not None:
+                issue.setdefault("comments", []).append(body["body"])
+            return {}
         if (method, p) == ("POST", "/merges"):
             n = int(body["head"][1:])
             if n in self.conflict:
@@ -138,7 +153,13 @@ class FakeGh:
                 raise bot.ApiError(404, "missing")
             return {"content": base64.b64encode(self.flakes.encode()).decode()}
         if m := re.fullmatch(r"/commits/(\w+)", p):
-            return self.commits[m[1]]
+            return dict(self.commits[m[1]], sha=m[1]) if m[1] in self.commits else {"commit": {"message": "x", "tree": {"sha": "t-" + m[1]}}, "parents": []}
+        if method == "GET" and (m := re.fullmatch(r"/git/trees/([\w-]+)", p)):
+            ents = {f: (v if isinstance(v, tuple) else ("100644", v)) for f, v in self.trees[m[1]].items()}
+            return {"tree": [{"path": f, "mode": md, "type": "commit" if md == "160000" else "blob", "sha": v}
+                             for f, (md, v) in ents.items()]}
+        if (method, p) == ("POST", "/git/trees"):
+            return {"sha": "newtree"}
         if method == "POST" and p == "/git/commits":
             return {"sha": "revert1"}
         if method == "PATCH" and p.startswith("/git/refs/heads/"):
@@ -157,6 +178,13 @@ class FakeGh:
         if p.startswith("/compare/"):
             return self.compare
         raise bot.ApiError(404, f"no fake route for {method} {path}")
+
+
+def only_issue(test, gh):
+    """A report changes nothing but opens the one issue `next is red: <sha>` (and exit 0 is the signal)."""
+    test.assertEqual([c[:2] for c in gh.writes()], [("POST", "/repos/o/r/issues")])
+    test.assertTrue(gh.issues[0]["title"].startswith("next is red: "))
+    test.assertEqual(gh.issues[0]["labels"], ["next-red"])
 
 
 def run_queue(gh, **env):
@@ -431,7 +459,7 @@ class WatchTest(unittest.TestCase):
         gh.commits["m1"]["commit"]["message"] = "Merge pull request #43 from o/b" + trailer
         gh.commits["p1"] = {"commit": {"message": "Fix by hand"}, "parents": [{"sha": "q"}, {"sha": "x"}]}
         self.assertEqual(self.watch(gh)["decision"], "report")
-        self.assertFalse(gh.writes())
+        only_issue(self, gh)
 
     def test_known_flakes_are_never_reverted(self):
         gh = self.red_next(attempt=2, flakes="checks  # slow\n")
@@ -443,7 +471,7 @@ class WatchTest(unittest.TestCase):
         gh.commits["m1"]["commit"]["message"] = "Fix by hand"
         row = self.watch(gh)
         self.assertEqual(row["decision"], "report")
-        self.assertFalse(gh.writes())
+        only_issue(self, gh)
 
     def test_green_does_nothing(self):
         gh = self.red_next()
@@ -505,6 +533,332 @@ class SyncMainTest(unittest.TestCase):
         self.assertFalse(gh.writes())
 
 
+def sync_msg(parents):
+    return {"commit": {"message": "Merge main into next"}, "parents": [{"sha": p} for p in parents]}
+
+
+class SyncOnTopTest(unittest.TestCase):
+    """The red head is one or more `Merge main into next` commits on top of the PR merge(s): revert through them."""
+
+    def red_next(self, syncs=1, head_files=None, group=False):
+        gh = WatchTest().red_next(attempt=2)
+        names = ["s%d" % i for i in range(syncs, 0, -1)]   # s2 is the head of two, s1 sits on the PR merge
+        gh.branches["next"] = names[0]
+        for i, n in enumerate(names):
+            gh.add_run(n, "next", False, 2) if i == 0 else None
+            gh.commits[n] = sync_msg([(names + ["m1"])[i + 1], "mainc"])
+            gh.commits[n]["commit"]["tree"] = {"sha": "tree-h"}
+        gh.runs["m1"] = []
+        trailer = "\n\nNext-group: 41,42" if group else ""
+        gh.commits["m1"] = {"commit": {"message": "Merge pull request #%d from o/b" % (42 if group else 41) + trailer,
+                                       "tree": {"sha": "tree-m"}}, "parents": [{"sha": "m0" if group else "p1"}, {"sha": "x"}]}
+        if group:
+            gh.commits["m0"] = {"commit": {"message": "Merge pull request #41 from o/b" + trailer, "tree": {"sha": "tree-m0"}},
+                                "parents": [{"sha": "p1"}, {"sha": "x"}]}
+        gh.commits["p1"]["commit"]["tree"] = {"sha": "tree-p"}
+        merged = {"a": "A1", "c": "C1", "z": "Z"}   # the PR(s) changed a, added c; z comes along unchanged
+        gh.trees = {"tree-p": {"a": "A0", "z": "Z"}, "tree-m": merged, "tree-m0": {"a": "A1", "z": "Z"},
+                    "tree-h": head_files or {**merged, "d": "D"}}   # main added d
+        return gh
+
+    def revert(self, gh):
+        with redirect_stdout(StringIO()):
+            return watch.run(gh, cfg(), False)
+
+    def check_reverted(self, gh, row, prs, head):
+        self.assertEqual((row["decision"], row["prs"]), ("revert", prs))
+        tree = next(c[2] for c in gh.calls if c[0] == "POST" and c[1].endswith("/git/trees"))
+        self.assertEqual(tree["base_tree"], "tree-h")
+        self.assertEqual(sorted(tree["tree"], key=lambda e: e["path"]), [
+            {"path": "a", "mode": "100644", "type": "blob", "sha": "A0"},
+            {"path": "c", "mode": "100644", "type": "blob", "sha": None}])
+        commit = next(c[2] for c in gh.calls if c[0] == "POST" and c[1].endswith("/git/commits"))
+        self.assertEqual((commit["tree"], commit["parents"]), ("newtree", [head]))
+        self.assertIn("Revert " + ", ".join("#%d" % n for n in prs), commit["message"])
+        merges = ", ".join("%s (#%d)" % (sha, n) for sha, n in zip(["m0", "m1"][-len(prs):], prs))
+        self.assertIn("This reverts the merge of pull request " + merges, commit["message"])   # not the sync sha
+        self.assertNotIn("reverts " + head, commit["message"])
+        self.assertEqual(next(c[2] for c in gh.calls if c[0] == "PATCH"), {"sha": "revert1", "force": False})
+        self.assertEqual(len([c for c in gh.writes("POST") if c[1].endswith("/comments")]), len(prs))
+        self.assertEqual(len([c for c in gh.writes("POST") if c[1].endswith("/labels")]), len(prs))
+        self.assertIn("/actions/workflows/checks.yml/dispatches", [c[1].removeprefix("/repos/o/r") for c in gh.writes("POST")])
+
+    def test_a_sync_merge_on_top_of_the_pr_merge_is_looked_through(self):
+        gh = self.red_next()
+        self.check_reverted(gh, self.revert(gh), [41], "s1")
+
+    def test_two_sync_merges_on_top(self):
+        gh = self.red_next(syncs=2)
+        self.check_reverted(gh, self.revert(gh), [41], "s2")
+
+    def test_a_group_with_a_sync_on_top_is_reverted_as_a_whole(self):
+        gh = self.red_next(group=True)
+        self.check_reverted(gh, self.revert(gh), [41, 42], "s1")
+
+    def test_a_file_the_sync_touched_is_reported_never_guessed(self):
+        gh = self.red_next(head_files={"a": "A2", "c": "C1", "z": "Z"})
+        row = self.revert(gh)
+        self.assertEqual(row["decision"], "report")
+        self.assertIn("a", row["reasons"][0])
+        only_issue(self, gh)
+
+    def test_a_deleted_file_counts_as_touched(self):
+        gh = self.red_next(head_files={"a": "A1", "z": "Z"})
+        self.assertEqual(self.revert(gh)["decision"], "report")
+        only_issue(self, gh)
+
+    def test_a_merge_that_is_not_main_is_no_sync(self):
+        gh = self.red_next()
+        gh.compare = {"status": "diverged"}
+        self.assertEqual(self.revert(gh)["decision"], "report")
+        only_issue(self, gh)
+
+    def test_a_sync_on_top_of_something_that_is_no_pr_merge_is_reported(self):
+        gh = self.red_next()
+        gh.commits["m1"]["commit"]["message"] = "Fix by hand"
+        self.assertEqual(self.revert(gh)["decision"], "report")
+        only_issue(self, gh)
+
+
+    def test_a_submodule_entry_of_the_merge_is_reported_never_written(self):
+        gh = self.red_next()
+        gh.trees["tree-m"]["a"] = gh.trees["tree-h"]["a"] = ("160000", "S1")
+        row = self.revert(gh)
+        self.assertEqual(row["decision"], "report")
+        self.assertIn("submodule", row["reasons"][0])
+        only_issue(self, gh)
+
+    def test_a_file_that_became_a_directory_is_reported_never_written(self):
+        gh = self.red_next(head_files={"a": "A1", "c": "C1", "c/x": "X", "z": "Z"})
+        gh.trees["tree-m"]["c/x"] = "X"
+        row = self.revert(gh)
+        self.assertEqual(row["decision"], "report")
+        self.assertIn("directory", row["reasons"][0])
+        only_issue(self, gh)
+
+
+class RevertWriteFailureTest(unittest.TestCase):
+    """A plannable revert whose write fails every time must not freeze next forever."""
+
+    def failing(self, prs=(3, 5), path="/git/commits"):
+        gh = WatchTest().red_next(attempt=2)
+        gh.prs = FakeGh(prs=prs).prs
+        gh.fail = {path: 500}
+        return gh
+
+    def watch(self, gh):
+        out = StringIO()
+        with redirect_stdout(out), redirect_stderr(StringIO()):
+            row = watch.run(gh, cfg(), False)
+            code = watch.main(gh, cfg(), False)
+        return row, code
+
+    def test_a_failed_write_is_reported_in_an_issue_without_touching_the_prs(self):
+        gh = self.failing()
+        row, code = self.watch(gh)
+        self.assertEqual((row["decision"], row["issue"], code), ("report", 77, 0))
+        self.assertIn("writing the revert of #41 failed", row["reasons"][0])
+        self.assertEqual(len(gh.issues), 1)   # the second run (main) found the first issue and wrote nothing new
+        self.assertEqual(gh.issues[0]["title"], "next is red: m1")
+        self.assertIn("<!-- next-revert-failed: m1 -->", gh.issues[0]["body"])
+        self.assertFalse([c for c in gh.writes() if "/issues/41/" in c[1] or c[0] == "PATCH"])
+
+    def test_the_next_runs_let_only_the_unblock_pr_land(self):
+        gh = self.failing(prs=(3, 5))
+        self.watch(gh)
+        text = "next is red and the watch failed to revert it (see the issue next is red: m1); only a PR with the label next:unblock (the repair) lands"
+        rows = run_queue(gh)
+        self.assertEqual([(r["decision"], r["reasons"]) for r in rows], [("wait", [text])])
+        gh.prs[5]["labels"].append({"name": "next:unblock"})
+        rows = run_queue(gh)
+        self.assertEqual([(r.get("pr"), r["decision"]) for r in rows], [(None, "wait"), (5, "merged"), (3, "merged")])
+
+    def test_a_closed_issue_removes_the_marker_and_the_freeze_returns(self):
+        gh = self.failing(prs=(3,))
+        self.watch(gh)
+        gh.issues.clear()
+        self.assertEqual([r["decision"] for r in run_queue(gh)], ["wait"])
+        self.assertIn("waiting for the watch", run_queue(gh)[0]["reasons"][0])
+
+    def test_a_ref_update_that_lost_a_race_is_not_a_failure(self):
+        gh = self.failing(path="")
+        request = gh.request
+
+        def moved(method, path, body=None):
+            if method == "PATCH":
+                gh.branches["next"] = "other"
+                raise bot.ApiError(422, "not a fast forward")
+            return request(method, path, body)
+        gh.request = moved
+        row, code = self.watch(gh)
+        self.assertEqual((row["decision"], code, gh.issues), ("wait", 0, []))
+
+    def test_a_report_comments_on_the_open_issue_once(self):
+        gh = WatchTest().red_next(attempt=2)
+        gh.commits["m1"]["commit"]["message"] = "Fix by hand"
+        gh.issues = [{"number": 9, "title": "next is red: m1", "body": "old", "user": BOT_USER, "labels": [{"name": "next-red"}]}]
+        for _ in range(2):
+            with redirect_stdout(StringIO()):
+                self.assertEqual(watch.main(gh, cfg(), False), 0)
+        self.assertEqual(len(gh.issues), 1)
+        self.assertEqual(len(gh.issues[0]["comments"]), 1)
+
+
+class StuckTest(unittest.TestCase):
+    """A head checked or frozen for too long is reported; lost runs stop freezing after freeze_timeout_minutes."""
+
+    def head(self, minutes, running=True, attempt=2):
+        gh = FreezeTest().frozen(attempt=attempt, prs=(3,))
+        gh.runs["m1"] = []
+        gh.add_run("m1", "next", not running and True, attempt, created="2026-01-01T%02d:%02d:00Z" % divmod(720 - minutes, 60))
+        if running:
+            run, job = gh.runs["m1"][0]
+            run.update(status="in_progress", conclusion=None)
+            job.update(status="in_progress", conclusion=None)
+        return gh
+
+    def test_fresh_running_checks_freeze_without_a_report(self):
+        gh = self.head(10)
+        self.assertEqual([r["decision"] for r in run_queue(gh)], ["wait"])
+        self.assertEqual(gh.issues, [])
+
+    def test_checks_running_longer_than_the_run_timeout_still_freeze_but_are_reported(self):
+        gh = self.head(50)
+        self.assertEqual([r["decision"] for r in run_queue(gh)], ["wait"])
+        self.assertEqual(len(gh.issues), 1)
+        self.assertIn("frozen for 50 minutes (limit 45)", gh.issues[0]["body"])
+
+    def test_checks_running_longer_than_the_freeze_limit_no_longer_freeze(self):
+        gh = self.head(100)
+        self.assertEqual([r.get("pr") for r in run_queue(gh) if r["decision"] == "merged"], [3])
+        self.assertIn("100 minutes (limit 90): the freeze no longer applies", gh.issues[0]["body"])
+
+    def test_the_limit_is_configurable(self):
+        gh = self.head(100)
+        rows = run_queue(gh, freeze_timeout_minutes=120)
+        self.assertEqual([r["decision"] for r in rows], ["wait"])
+
+    def test_a_red_head_waiting_for_the_watch_too_long_is_reported(self):
+        gh = self.head(60, running=False)
+        gh.runs["m1"][0][0]["conclusion"], gh.runs["m1"][0][1]["conclusion"] = "failure", "failure"
+        self.assertEqual([r["decision"] for r in run_queue(gh)], ["wait"])
+        self.assertEqual(len(gh.issues), 1)
+        self.assertIn("next is red, waiting for the watch", gh.issues[0]["body"])
+
+    def test_dry_run_reports_nothing(self):
+        gh = self.head(100)
+        gh.dry_run = True
+        tested_merge.run(gh, cfg(), True)
+        self.assertEqual(gh.issues, [])
+        self.assertFalse(gh.writes())
+
+
+class FreezeTest(unittest.TestCase):
+    """The queue and the sync land nothing while base is red or still being checked."""
+
+    def frozen(self, attempt=2, flakes="", prs=(3,), label=None, revertible=True):
+        gh = WatchTest().red_next(attempt=attempt, flakes=flakes)
+        gh.prs = FakeGh(prs=prs).prs
+        for n in prs:
+            gh.prs[n]["labels"] += [{"name": label}] if label else []
+        if not revertible:
+            gh.commits["m1"]["commit"]["message"] = "Fix by hand"
+        return gh
+
+    def rows(self, gh):
+        return run_queue(gh)
+
+    def assert_waits(self, gh, text):
+        rows = self.rows(gh)
+        self.assertEqual([(r["decision"], r["reasons"]) for r in rows], [("wait", [text])])
+        self.assertFalse([c for c in gh.writes() if "/merges" in c[1] or "/git/" in c[1] or "/pulls/" in c[1]])
+        with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            self.assertEqual(tested_merge.main(gh, cfg(), False), 0)
+
+    def test_a_red_head_with_a_pending_revert_lands_nothing(self):
+        self.assert_waits(self.frozen(), "next is red, waiting for the watch")
+
+    def test_a_red_head_the_watch_will_rerun_lands_nothing(self):
+        self.assert_waits(self.frozen(attempt=1), "next is red, waiting for the watch")
+
+    def test_a_red_head_under_sync_merges_that_can_be_reverted_waits_too(self):
+        gh = SyncOnTopTest().red_next()
+        gh.prs = FakeGh(prs=(3,)).prs
+        self.assert_waits(gh, "next is red, waiting for the watch")
+
+    def test_running_checks_of_the_head_lands_nothing(self):
+        gh = self.frozen()
+        gh.runs["m1"] = []
+        gh.add_run("m1", "next", True)
+        run, job = gh.runs["m1"][0]
+        run.update(status="in_progress", conclusion=None)
+        job.update(status="in_progress", conclusion=None)
+        self.assert_waits(gh, "next is still being checked, waiting for the checks")
+
+    def test_a_revert_commit_that_is_being_verified_is_normal(self):
+        gh = self.frozen()
+        gh.runs["m1"] = []
+        gh.add_run("m1", "next", True)
+        run, job = gh.runs["m1"][0]
+        run.update(status="in_progress", conclusion=None)
+        job.update(status="in_progress", conclusion=None)
+        gh.commits["m1"] = {"commit": {"message": "Revert #41\n\nThis reverts x"}, "parents": [{"sha": "p1"}]}
+        self.assertEqual([r["pr"] for r in self.rows(gh) if r["decision"] == "merged"], [3])
+
+    def test_a_green_head_lands_normally(self):
+        gh = self.frozen()
+        gh.runs["m1"] = []
+        gh.add_run("m1", "next", True)
+        self.assertEqual([r["pr"] for r in self.rows(gh) if r["decision"] == "merged"], [3])
+
+    def test_a_head_nothing_was_dispatched_on_is_not_frozen(self):
+        gh = FakeGh(prs=(3,))
+        self.assertEqual([r["pr"] for r in self.rows(gh) if r["decision"] == "merged"], [3])
+
+    def test_a_known_flake_does_not_freeze(self):
+        gh = self.frozen(flakes="checks\n")
+        self.assertEqual([r["pr"] for r in self.rows(gh) if r["decision"] == "merged"], [3])
+
+    def test_red_and_not_revertible_lets_only_the_unblock_pr_land(self):
+        text = "next is red and the watch cannot revert it; only a PR with the label next:unblock (the repair) lands"
+        self.assert_waits(self.frozen(revertible=False), text)
+        gh = self.frozen(revertible=False, prs=(3, 5))
+        gh.prs[5]["labels"].append({"name": "next:unblock"})
+        rows = self.rows(gh)
+        self.assertEqual([(r.get("pr"), r["decision"]) for r in rows], [(None, "wait"), (5, "merged"), (3, "merged")])
+
+    def test_the_unblock_label_does_not_help_while_the_watch_can_still_revert(self):
+        self.assert_waits(self.frozen(label="next:unblock"), "next is red, waiting for the watch")
+
+    def test_the_queue_stops_after_a_landing_until_its_checks_are_green(self):
+        gh = FakeGh(prs=(3, 5))
+        add_run = gh.add_run
+        gh.add_run = lambda sha, branch, ok, attempt=1: add_run(sha, branch, ok, attempt) if branch != "next" else None
+        rows = run_queue(gh)   # the checks on next are dispatched but not visible yet after the landing
+        self.assertEqual([(r.get("pr"), r["decision"]) for r in rows], [(3, "merged"), (None, "wait")])
+
+    def test_the_sync_does_not_move_a_red_head(self):
+        gh = self.frozen()
+        gh.compare = {"status": "diverged"}
+        with redirect_stdout(StringIO()):
+            row = sync_main.run(gh, cfg(), False)
+        self.assertEqual(row["decision"], "wait")
+        self.assertFalse(gh.writes())
+        with redirect_stdout(StringIO()):
+            self.assertEqual(sync_main.main(gh, cfg(), False), 0)
+
+    def test_the_queue_does_not_sync_while_frozen(self):
+        gh = self.frozen()
+        gh.compare = {"status": "diverged"}
+        self.rows(gh)
+        self.assertFalse(gh.writes())
+
+    def test_dry_run_reads_only(self):
+        gh = self.frozen()
+        self.assertEqual([r["decision"] for r in tested_merge.run(gh, cfg(), True)], ["wait"])
+        self.assertFalse(gh.writes())
+
+
 class StateTest(unittest.TestCase):
     def test_running_checks_wait_and_a_failure_counts_only_when_nothing_runs(self):
         gh = FakeGh(prs=())
@@ -527,3 +881,48 @@ class StateTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IssueTrustTest(unittest.TestCase):
+    """The human signal is only trusted when the bot wrote it: label next-red AND author github-actions[bot]."""
+
+    def api(self, issue):
+        gh = WatchTest().red_next(attempt=2)
+        gh.issues = [issue]
+        return gh
+
+    def issue(self, **kw):
+        base = {"number": 9, "title": "next is red: m1", "body": "old", "user": BOT_USER, "labels": [{"name": "next-red"}]}
+        base.update(kw)
+        return base
+
+    def test_find_needs_label_and_bot_author_not_the_title_alone(self):
+        from botvaerk_next import report
+        self.assertEqual(report.find(self.api(self.issue()), "m1")["number"], 9)
+        for bad in (self.issue(labels=[]), self.issue(user={"login": "mallory", "type": "User"}), self.issue(user=None),
+                    self.issue(pull_request={})):
+            self.assertIsNone(report.find(self.api(bad), "m1"))
+
+    def test_the_failed_marker_is_only_trusted_in_bot_comments(self):
+        from botvaerk_next import report
+        marker = report.failed_marker("m1")
+        forged = {"body": marker, "user": {"login": "mallory", "type": "User"}}
+        self.assertFalse(report.revert_failed(self.api(self.issue(comments=[forged])), "m1"))
+        self.assertTrue(report.revert_failed(self.api(self.issue(comments=[forged, marker])), "m1"))
+        self.assertTrue(report.revert_failed(self.api(self.issue(body=marker)), "m1"))
+
+    def test_a_human_made_look_alike_issue_is_not_the_signal_a_new_one_is_opened(self):
+        gh = self.api(self.issue(user={"login": "mallory", "type": "User"}))
+        gh.commits["m1"]["commit"]["message"] = "Fix by hand"
+        with redirect_stdout(StringIO()):
+            watch.main(gh, cfg(), False)
+        self.assertEqual(len(gh.issues), 2)
+
+    def test_the_same_error_text_is_not_commented_twice_but_a_new_one_is(self):
+        from botvaerk_next import report
+        gh = self.api(self.issue())
+        for lines in (["writing failed: 500"], ["writing failed: 500"], ["writing failed: 502"], ["writing failed: 502"]):
+            report.report(gh, cfg(), "m1", lines, write_failed=True)
+        self.assertEqual(len(gh.issues[0]["comments"]), 2)
+        report.report(gh, cfg(), "m1", ["writing failed: 500"], write_failed=True)
+        self.assertEqual(len(gh.issues[0]["comments"]), 3)

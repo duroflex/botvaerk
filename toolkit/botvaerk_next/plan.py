@@ -66,6 +66,48 @@ def revert_target(commit):
     return int(m.group(1)), ""
 
 
+def is_sync_merge(commit, default, base):
+    """The merge commit `sync_main` makes: its own message and two parents (previous base head, a commit of main)."""
+    msg = (commit.get("commit") or {}).get("message") or ""
+    return msg.split("\n", 1)[0] == f"Merge {default} into {base}" and len(commit.get("parents") or []) == 2
+
+
+def is_revert_commit(commit):
+    """The commit the watch makes (`Revert #N, #M`): one parent."""
+    msg = (commit.get("commit") or {}).get("message") or ""
+    return msg.startswith("Revert #") and len(commit.get("parents") or []) == 1
+
+
+def untouched_since(before, merged, now):
+    """(restore, touched) for three {path: (mode, sha)} maps of a PR merge's first parent, the merge and the current
+    head. restore: paths the merge changed. touched: those of them whose head version is no longer the merge's."""
+    restore = sorted(p for p in before.keys() | merged.keys() if before.get(p) != merged.get(p))
+    return restore, [p for p in restore if now.get(p) != merged.get(p)]
+
+
+SUBMODULE = "160000"
+
+
+def entry_type(mode):
+    """Tree entry type for a file mode: a submodule is a `commit` entry, everything else (also symlinks) a blob."""
+    return "commit" if mode == SUBMODULE else "blob"
+
+
+def unsafe_restore(before, merged, now):
+    """Why putting back the files a merge changed cannot be written safely, or "". The git data API may refuse a tree
+    that changes a submodule entry, or that turns a file into a directory (or back) at one path."""
+    restore = [p for p in before.keys() | merged.keys() if before.get(p) != merged.get(p)]
+    paths = before.keys() | merged.keys() | now.keys()
+    subs = sorted(p for p in restore if SUBMODULE in {v[0] for v in (before.get(p), merged.get(p), now.get(p)) if v})
+    if subs:
+        return "the merge changed a submodule entry (" + ", ".join(subs[:5]) + ")"
+    clash = sorted(p for p in restore if any(q.startswith(p + "/") for q in paths)
+                   or any(p.startswith(q + "/") for q in paths))
+    if clash:
+        return "the merge turned a file into a directory or back (" + ", ".join(clash[:5]) + ")"
+    return ""
+
+
 GROUP_TRAILER = re.compile(r"^Next-group: ([\d,]+)$", re.M)
 
 

@@ -15,6 +15,7 @@ import botvaerk_merge_bot as bot
 from . import plan
 from . import sync_main
 from .common import commit_state, dispatch, head_sha
+from .watch import freeze
 
 MOVED = "moved"   # the base branch moved while the group was tested: nothing is landed, the next run starts over
 
@@ -163,12 +164,26 @@ def process(api, cfg, group, rows):
     return any(process(api, cfg, half, rows) for half in halves)
 
 
+def admit(cfg, frozen, ready, rows):
+    """The PRs that may land now: all of them, or while base is frozen none, except (when base is red and cannot be
+    reverted) the PRs with the unblock label. A `wait` row says why the others stay."""
+    if not frozen:
+        return ready
+    keep = [p for p in ready if frozen["unblock"] and cfg["unblock_label"] in {lb["name"] for lb in p.get("labels") or []}]
+    if len(keep) < len(ready) or not ready:
+        rows.append({"decision": "wait", "reasons": [frozen["reason"]]})
+    return keep
+
+
 def run(api, cfg, dry_run):
-    """One pass over the queue. Returns result rows (one per PR decided)."""
-    synced = sync_main.run(api, cfg, dry_run)   # first: a waiting sync run can be replaced by a newer queue run
-    if synced["decision"] in ("report", "conflict"):
-        return [synced]   # base cannot take main: land nothing on top of it
+    """One pass over the queue. Returns result rows (one per PR decided, or one `wait` row while base is frozen)."""
+    frozen = freeze(api, cfg)   # red or still being checked: land nothing, sync nothing (see watch.freeze)
+    if not frozen:   # first: a waiting sync run can be replaced by a newer queue run
+        synced = sync_main.run(api, cfg, dry_run, check_freeze=False)
+        if synced["decision"] in ("report", "conflict"):
+            return [synced]   # base cannot take main: land nothing on top of it
     ready, rows = queue(api, cfg, dry_run)
+    ready = admit(cfg, frozen, ready, rows)
     if dry_run:
         return rows + [{"pr": p["number"], "decision": "merge", "reasons": [], "dry_run": True} for p in ready]
     for ref in api.paged(f"/repos/{api.repo}/git/matching-refs/heads/{cfg['test_prefix']}"):   # left by a crashed run
@@ -178,6 +193,8 @@ def run(api, cfg, dry_run):
         if process(api, cfg, plan.take_group(ready, cfg["group_size"]), rows) or len(rows) == before:
             break   # the base moved, or nothing was decided: the next run starts over
         ready, _ = queue(api, cfg, dry_run)
+        if ready:   # the landing is checked before the next one
+            ready = admit(cfg, freeze(api, cfg, strict=True), ready, rows)
     return rows
 
 

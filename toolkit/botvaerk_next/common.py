@@ -2,6 +2,7 @@
 import os
 import re
 import time
+from datetime import datetime, timezone
 
 import botvaerk_merge_bot as bot
 
@@ -22,10 +23,12 @@ def load_cfg(env=None):
         "protected_paths": bot.split_list(env.get("INPUT_PROTECTED_PATHS")),
         "flake_file": env.get("INPUT_FLAKE_FILE", "").strip(),
         "revert_label": env.get("INPUT_REVERT_LABEL", "next:reverted").strip(),
+        "unblock_label": env.get("INPUT_UNBLOCK_LABEL", "next:unblock").strip(),
         "test_prefix": "next-test/",
-        "sleep": time.sleep, "clock": time.monotonic,
+        "sleep": time.sleep, "clock": time.monotonic, "now": lambda: datetime.now(timezone.utc),
     }
-    for key, default in (("group_size", 1), ("timeout_minutes", 45), ("poll_seconds", 30)):
+    for key, default in (("group_size", 1), ("timeout_minutes", 45), ("poll_seconds", 30),
+                         ("freeze_timeout_minutes", 90)):
         raw = env.get("INPUT_" + key.upper(), "").strip()
         try:
             cfg[key] = int(raw) if raw else default
@@ -41,12 +44,25 @@ def load_cfg(env=None):
     return cfg
 
 
+def age_minutes(cfg, stamp):
+    """Minutes since an ISO timestamp of the API, or None if it cannot be read."""
+    try:
+        t = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return None
+    return ((cfg["now"]() - (t if t.tzinfo else t.replace(tzinfo=timezone.utc))).total_seconds()) / 60
+
+
+def started(run):
+    return run.get("run_started_at") or run.get("created_at") or ""
+
+
 def commit_state(api, sha, branch, required):
     """State of the required job names on one commit, read from the workflow_dispatch runs the bot itself dispatched on `branch`
     (a dispatch by a person or a local script is ignored, see botvaerk_merge_bot.in_scope).
 
-    Returns {"state": green|wait|red, "failed": [job names], "attempt": highest run attempt, "failed_runs": [run ids],
-    "reasons": [...]}. A failure only counts once nothing is still running."""
+    Returns {"state": green|wait|red, "failed": [job names], "seen": any run of the bot on this commit, "attempt": highest run attempt, "failed_runs": [run ids],
+    "since": oldest start of those runs, "pending_since": oldest start of those still queued or running, "reasons": [...]}. A failure only counts once nothing is still running."""
     runs = [r for r in api.paged(f"/repos/{api.repo}/actions/runs?head_sha={sha}", "workflow_runs")
             if r.get("event") == "workflow_dispatch"]   # never a pull_request run (e.g. of a next -> main PR)
     in_scope = [r for r in runs if bot.in_scope(r, api.repo, None, branch, True)]
@@ -62,7 +78,9 @@ def commit_state(api, sha, branch, required):
                      and j.get("conclusion") != "success"})
     state = plan.WAIT if waits or replaced else plan.RED if failures else plan.GREEN
     return {"state": state, "failed": failed, "reasons": failures or waits,
-            "attempt": max((r.get("run_attempt") or 1 for r in latest), default=1),
+            "seen": bool(in_scope), "attempt": max((r.get("run_attempt") or 1 for r in latest), default=1),
+            "since": min((started(r) for r in latest), default=None),
+            "pending_since": min((started(r) for r in latest if r.get("status") != "completed"), default=None),
             "failed_runs": [r["id"] for r in latest if r.get("conclusion") not in (None, "success")]}
 
 

@@ -4,22 +4,27 @@
 # workflow_run runs the copy of this file on the default branch, so a PR cannot edit the bot that judges it. Never use
 # pull_request or pull_request_target here. The label arrives through merge-request.yml (see merge-bot-caller.yml).
 # Every workflow named in check_workflows needs `on: workflow_dispatch`; tested_checks are job names in them.
+# WAKE: the checks the bot dispatches fire no workflow_run event for this caller (and the queue skips workflow_run events of
+# `next` on purpose, so its own landings cannot loop). After a landing the queue therefore stops until it is woken: end each
+# check workflow with a `wake` job that dispatches THIS file (workflow_dispatch on the default branch), e.g. the reusable
+# wake-merge-bot.yml with `bot_workflow: next-bot.yml`, when the checks on `next` finish. A dispatch runs queue AND watch.
 name: next bot
 
 on:
   workflow_run:
     workflows: ["merge gate", "merge request", "pr checks", "security"]   # the gate, the label wake-up and your check workflows
     types: [completed]
-  workflow_dispatch:
+  workflow_dispatch:   # the wake: runs the queue and the watch
   push:
     branches: [main]   # the owner merged next -> main: sync main back into next
 
 permissions: {}
 
 jobs:
-  # A gate or label event wakes the queue. Runs on next-test/* are the queue's own tests: they must not wake it again.
+  # A gate or label event or a dispatch (the wake) runs the queue. workflow_run events on next and next-test/* are
+  # skipped: the queue's own tests and landings must not wake it again (that is the loop protection).
   queue:
-    if: github.event_name != 'push' && github.event.workflow_run.head_branch != 'next' && !startsWith(github.event.workflow_run.head_branch, 'next-test/')
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch != 'next' && !startsWith(github.event.workflow_run.head_branch, 'next-test/'))
     permissions: {contents: write, pull-requests: write, issues: write, actions: write}
     uses: duroflex/botvaerk/.github/workflows/next-bot.yml@<pinned-sha-or-tag>
     with:
@@ -34,9 +39,10 @@ jobs:
         pr-checks.yml
         security.yml
       group_size: "1"
-  # The checks the queue dispatched on next finished: green = nothing happens, red = re-run once, then revert the merge.
+  # The checks on next finished (workflow_run, or the wake dispatch): green = nothing happens, red = re-run once, then
+  # revert the merge. A red next the bot cannot revert opens the issue `next is red: <sha>` (exit 0 while it is open).
   watch:
-    if: github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'next'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'next')
     permissions: {contents: write, pull-requests: write, issues: write, actions: write}
     uses: duroflex/botvaerk/.github/workflows/next-bot.yml@<pinned-sha-or-tag>
     with:
