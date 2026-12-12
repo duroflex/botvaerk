@@ -143,10 +143,16 @@ class CallerWakeJobs(unittest.TestCase):
         for name in CALLERS:
             self.assertRegex(read(name), r"(?m)^permissions: \{\}$", name)
 
-    def test_wake_target_exists_and_is_dispatchable_with_pr(self):
+    def test_wake_target_exists_and_is_dispatchable_without_pr(self):
         bot = read("botvaerk-merge-bot.yml")
         self.assertRegex(bot, r"(?m)^  workflow_dispatch:\n    inputs:\n      pr:")
         self.assertIn("github.ref == format('refs/heads/{0}', github.event.repository.default_branch)", bot)
+        # the wake sends no `pr`, so the input must stay optional
+        m = re.search(r"(?m)^  workflow_dispatch:\n    inputs:\n      pr:\n((?:        .*\n)+)", bot)
+        self.assertIsNotNone(m)
+        block = m.group(1)
+        self.assertRegex(block, r'(?m)^        default: ""\s*$')
+        self.assertNotRegex(block, r"(?m)^        required:\s*true")
 
 
 if __name__ == "__main__":
