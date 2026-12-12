@@ -73,7 +73,12 @@ class DispatchableChecksTest(unittest.TestCase):
             self.assertEqual(text.count("actions/checkout@"), text.count("persist-credentials: false"), wf)
             self.assertNotIn("pull_request_target", text, wf)
             self.assertIn("\npermissions: {}\n", text, wf)
-            self.assertNotIn("write", re.sub(r"#.*", "", text.split("permissions: {}", 1)[1]).replace("persist-credentials", ""), wf)
+            # the only write right is `actions: write` of the final `wake` job (#175), which has no steps and no checkout
+            body = re.sub(r"#.*", "", text.split("permissions: {}", 1)[1]).replace("persist-credentials", "")
+            self.assertEqual(body.count("write"), body.count("      actions: write"), wf)
+            self.assertEqual(body.count("      actions: write"), 1 if "\n  wake:\n" in body else 0, wf)
+            if "\n  wake:\n" in body:
+                self.assertNotIn("write", body.split("\n  wake:\n", 1)[0], wf)
 
     def test_rules_and_scripts_come_from_the_base_sha_on_dispatch(self):
         rc = read("repo-checks.yml")

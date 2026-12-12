@@ -160,7 +160,7 @@ class CallerTest(unittest.TestCase):
                                  ("botvaerk-cut-rc.yml", "rc-cut.yml"), ("botvaerk-sync-batches.yml", "rc-sync-batches.yml"),
                                  ("botvaerk-merge-bot.yml", "merge-bot.yml")):
             declared = set(re.findall(r"^      (\w+):\n        description:", read(reusable), re.M))
-            given = set(re.findall(r"^      (\w+):", read(caller).split("\n    with:\n", 1)[1], re.M))
+            given = set(re.findall(r"^      (\w+):", read(caller).split("\n    with:\n", 1)[1].split("\n  wake:\n", 1)[0], re.M))
             self.assertTrue(given, caller)
             self.assertLessEqual(given, declared, f"{caller} passes undeclared input(s): {given - declared}")
             required = set(re.findall(r"^      (\w+):\n        description:.*\n        type: \w+\n        required: true", read(reusable), re.M))

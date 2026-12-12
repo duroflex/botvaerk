@@ -1,0 +1,61 @@
+# Reusable "wake the merge bot" (toolkit/docs/rc-flow.md, section "Waking the merge bot").
+# Checks of a bot-opened PR are started by workflow_dispatch runs (GITHUB_TOKEN). Those runs fire no workflow_run event,
+# so the merge bot is never woken when the last check ends, and GitHub drops scheduled runs. A dispatched check workflow
+# therefore ends with a `wake` job that calls this file, which dispatches the bot caller (workflow_dispatch) WITHOUT `pr`:
+# a full sweep of every open `merge:ready` PR. The bot caller's concurrency group keeps ONE pending run, so a wake for PR C
+# would cancel a pending wake for PR B and strand B; a sweep covers B too (waits are silent, refusals remove the label).
+# `pr` is only validated and logged here.
+#
+# Trust rules:
+#   - the bot is dispatched on the repository DEFAULT branch, never on the head branch the check ran on (the head branch is
+#     PR content; the bot caller only counts a dispatch from the default branch anyway),
+#   - the only right is `actions: write`; no checkout, no secrets, nothing from the PR is interpolated into the script
+#     (inputs and the default branch come through env, validated first),
+#   - a bad input or a failed dispatch is a visible `::warning::`, never a failure: the caller's check conclusion must not
+#     depend on the wake. Do NOT make the `wake` job a required check.
+name: wake merge bot
+
+on:
+  workflow_call:
+    inputs:
+      pr:
+        description: "Number of the PR whose check ended (digits only, at most 9); only for the log line, the bot sweeps all PRs"
+        type: string
+        required: true
+      bot_workflow:
+        description: "File name of the merge bot caller on the default branch, with workflow_dispatch (for example botvaerk-merge-bot.yml)"
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  wake:
+    name: wake
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write   # dispatch the merge bot caller; nothing else
+    steps:
+      - name: Dispatch the merge bot on the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ inputs.pr }}
+          BOT: ${{ inputs.bot_workflow }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if ! [[ "$PR" =~ ^[0-9]{1,9}$ ]]; then
+            echo "::warning::wake skipped: input pr is not 1 to 9 digits, so the merge bot was not woken"; exit 0
+          fi
+          if ! [[ "$BOT" =~ ^[A-Za-z0-9._-]+\.ya?ml$ ]]; then
+            echo "::warning::wake skipped for PR #$PR: bot_workflow is not a plain workflow file name, so the merge bot was not woken"; exit 0
+          fi
+          if [ -z "$DEFAULT_BRANCH" ]; then
+            echo "::warning::wake skipped for PR #$PR: the default branch is unknown, so the merge bot was not woken"; exit 0
+          fi
+          if gh workflow run "$BOT" --ref "$DEFAULT_BRANCH"; then
+            echo "::notice::woke merge bot after checks for PR #$PR"
+          else
+            echo "::warning::could not dispatch $BOT on $DEFAULT_BRANCH after checks for PR #$PR: the merge bot was not woken (the schedule sweep or a re-run of the check will wake it)"
+          fi
