@@ -10,6 +10,7 @@ import re
 import subprocess
 
 from ..config import Config, Profile
+from .trust import TrustDefaults
 
 PER_PAGE = 100
 BRANCH_ISSUE = re.compile(r"^claude/[A-Za-z]+-(\d+)(?:-|$)")
@@ -35,7 +36,7 @@ def gh_json(path):
     return json.loads(p.stdout) if p.stdout.strip() else None
 
 
-class GitHubContext:
+class GitHubContext(TrustDefaults):
     def __init__(self, repo, pr_number, gh=None):
         if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo or ""):
             raise ValueError("--repo must be OWNER/NAME")
@@ -62,6 +63,27 @@ class GitHubContext:
     @functools.cached_property
     def _head_sha(self):
         return self._pr_raw["head"]["sha"]
+
+    @property
+    def head_sha(self):
+        return self._head_sha
+
+    can_verify_runs = True
+
+    def run_info(self, owner, repo, run_id):
+        """The Actions run dict (id, name, path, conclusion, created_at, ...) or None when it does not exist."""
+        try:
+            return self._gh(f"repos/{owner}/{repo}/actions/runs/{run_id}")
+        except GhNotFound:
+            return None
+
+    def thread_texts(self, repo, number):
+        """Body and every comment of issue or PR `number` of `repo` (one list of texts), or None when it does not exist."""
+        try:
+            r = self._gh(f"repos/{repo}/issues/{number}")
+        except GhNotFound:
+            return None
+        return [(r or {}).get("body") or ""] + [c.get("body") or "" for c in self._pages(f"repos/{repo}/issues/{number}/comments")]
 
     @functools.cached_property
     def pr(self):

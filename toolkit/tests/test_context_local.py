@@ -106,6 +106,19 @@ class LocalContextTest(unittest.TestCase):
             self.assertEqual(os.listdir(root), [])
         self.assertFalse(os.path.exists(root))
 
+    def test_trusted_root_holds_base_workflows_not_head_ones(self):
+        d = tempfile.mkdtemp()
+        git(d, "init", "-q", "-b", "main")
+        write(d, ".github/workflows/ci.yml", "base: 1\n")
+        git(d, "add", "."); git(d, "commit", "-qm", "base")
+        git(d, "checkout", "-qb", "claude/feat-3-y")
+        write(d, ".github/workflows/ci.yml", "head: 1\n")
+        write(d, ".github/workflows/new.yml", "new\n")
+        git(d, "add", "."); git(d, "commit", "-qm", "head")
+        with local.trusted_root_from_merge_base("main", cwd=d) as root:
+            self.assertEqual(sorted(os.listdir(os.path.join(root, ".github/workflows"))), ["ci.yml"])
+            self.assertEqual(open(os.path.join(root, ".github/workflows/ci.yml")).read(), "base: 1\n")
+
 
 if __name__ == "__main__":
     unittest.main()
