@@ -50,10 +50,10 @@ This page reached `main` through the flow it describes, on 2026-12-12:
 1. The docs PR passed independent QA and the merge bot merged it into a batch branch ([PR 202](https://github.com/duroflex/botvaerk/pull/202)).
 2. The [first cut](https://github.com/duroflex/botvaerk/actions/runs/48992393593) refused the batch: its sub-issue was open, because the stage bot had reopened it for closing without a passing gate.
 3. With the gate posted by the QA role, the [second cut](https://github.com/duroflex/botvaerk/actions/runs/48992683056) opened [PR 206](https://github.com/duroflex/botvaerk/pull/206) into `rc/2026-12-12`, and the merge bot merged it.
-4. The [rc build](https://github.com/duroflex/botvaerk/actions/runs/48992781970) ran the parts on the rc commit and published the [pre-release](https://github.com/duroflex/botvaerk/releases/tag/rc-2026-12-12).
+4. The [rc build](https://github.com/duroflex/botvaerk/actions/runs/48992781970) ran the plugin checks and repo tests on the rc commit and published the [pre-release](https://github.com/duroflex/botvaerk/releases/tag/rc-2026-12-12).
 5. The owner merged the one release PR, [PR 207](https://github.com/duroflex/botvaerk/pull/207).
 
-It is one run. One run is a start, not a track record.
+It is one run, and it was not clean. On the release PR one check, `repo checks`, was [red](https://github.com/duroflex/botvaerk/actions/runs/48992855880): the PR description the rc flow writes has no "How it was verified" section, which that check requires. It did not block the merge, because only `branch policy` is required on `main`. The bug is filed as [issue 215](https://github.com/duroflex/botvaerk/issues/215). One run is a start, not a track record.
 
 ### A rule with a receipt
 
@@ -73,7 +73,7 @@ No rounding up. "Live here" means it runs in this repository and you can see the
 | Merge bot with batch branches | Live here | [merge bot runs](https://github.com/duroflex/botvaerk/actions/workflows/botvaerk-merge-bot.yml), PR 150 |
 | Independent QA report | Live here | PR 191, PR 194. The [merge gate](https://github.com/duroflex/botvaerk/actions/workflows/botvaerk-merge-gate.yml) enforces it for `claude/*` PRs into batch branches. It compares the model named on the `Built by:` line with the one on the `QA by:` line; it cannot prove who wrote the report. The engine check `validate.qa-report` is shipped but not wired here |
 | Role tags | Live as a convention | In the skills and the self-check. No engine check enforces it; the `factory` skill records that as considered and not done |
-| Release candidate flow (`rc/*`) | Live here, one full run so far | [Cut](https://github.com/duroflex/botvaerk/actions/runs/48992683056), [build](https://github.com/duroflex/botvaerk/actions/runs/48992781970), [pre-release](https://github.com/duroflex/botvaerk/releases/tag/rc-2026-12-12), [PR 207](https://github.com/duroflex/botvaerk/pull/207). An earlier build run, on a branch, failed |
+| Release candidate flow (`rc/*`) | Live here, one full run so far | [Cut](https://github.com/duroflex/botvaerk/actions/runs/48992683056), [build](https://github.com/duroflex/botvaerk/actions/runs/48992781970), [pre-release](https://github.com/duroflex/botvaerk/releases/tag/rc-2026-12-12), [PR 207](https://github.com/duroflex/botvaerk/pull/207). One check on that release PR was red ([issue 215](https://github.com/duroflex/botvaerk/issues/215)). An earlier build run, on a branch, failed |
 | Next flow (one integration branch, tested merges, auto-revert) | Shipped, no public run yet | Code and tests in `toolkit/botvaerk_next/`; this repository uses the batch flow |
 | `any.rules-alive` | Shipped in toolkit 0.3.0, not yet wired here | One rule declared; wiring the check into this repository's own CI is open |
 | `build.mutation` | Shipped in toolkit 0.3.0, off by default | It judges a mutation report; the tool that writes the report is the project's own |
