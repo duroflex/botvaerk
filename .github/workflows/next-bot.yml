@@ -4,7 +4,8 @@
 #          advance base to the tested tip only if green
 #   watch  base is red after a merge: re-run once, then revert the last merge commit (normal commit, never forced)
 #   sync   base -> main was squash-merged by the owner: merge main into base with one normal merge commit (never forced;
-#          nothing if base has main already; on a conflict change nothing and open/comment an issue)
+#          nothing if base has main already; on a conflict change nothing and open/comment an issue;
+#          if the merges API says 409 because it does not follow renames, a local git merge is tried before it counts as a conflict)
 # Callers trigger it on workflow_run (completed) or workflow_dispatch and NEVER on pull_request / pull_request_target:
 # workflow_run runs the copy of the caller on the default branch, so a PR cannot change the bot that judges it.
 # The script comes from botvaerk at `toolkit_ref`, never from the caller's checkout. The check workflows named in
@@ -115,6 +116,11 @@ jobs:
           repository: duroflex/botvaerk
           ref: ${{ inputs.toolkit_ref }}
           path: .botvaerk-toolkit
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:   # the calling repository: only `sync` merges in it with git (merges API 409 fallback); the token is given to fetch and push only
+          path: .botvaerk-repo
+          fetch-depth: 0
           persist-credentials: false
       - name: Run
         env:

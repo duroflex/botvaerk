@@ -162,7 +162,13 @@ API, one normal merge commit, never forced.
 
 - `next` already contains `main` (compare status identical or behind): nothing is done.
 - Frozen head (see above): nothing is done, the run reports `wait` (exit 0).
-- Conflict: the bot stops, changes nothing, exits 1 and opens an issue ("next: syncing main into next needs a person")
+- Merges API answers 409: that API does not follow renames, so a file `main` renamed and `next` changed looks like a
+  conflict although `git merge` is clean. The bot then merges in a checkout of the calling repo (`next-bot.yml` checks
+  it out without stored credentials; fetch and push get the token by environment only): `git merge --no-ff` of `main`
+  on top of `next` as `github-actions[bot]`, then a plain `git push` (never forced) and the checks are dispatched as
+  after an API merge. If the push is rejected because `next` moved, the run reports `moved` (exit 0, no issue) and the
+  next run compares again.
+- Real conflict (the merges API says 409 and the local `git merge` fails too): the bot stops, changes nothing, exits 1 and opens an issue ("next: syncing main into next needs a person")
   or comments on the one still open. A person merges `main` into `next` by hand.
 - Pause: `queue` and `sync` share one concurrency group in `next-bot.yml`, so the queue does not run while a sync runs.
   GitHub keeps one pending run per group and a newer pending run replaces it, so a waiting sync can be lost to a
