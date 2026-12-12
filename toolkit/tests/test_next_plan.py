@@ -107,6 +107,19 @@ class SyncAndRevertCommitTest(unittest.TestCase):
         self.assertEqual(plan.untouched_since(before, merged, {"a": 5, "c": 3, "z": 0}), (["a", "b", "c"], ["a"]))
         self.assertEqual(plan.untouched_since(before, merged, {**merged, "b": 2}), (["a", "b", "c"], ["b"]))
 
+    def test_tree_entries_keep_the_type_of_a_submodule(self):
+        self.assertEqual((plan.entry_type("160000"), plan.entry_type("100644"), plan.entry_type("120000")),
+                         ("commit", "blob", "blob"))
+
+    def test_a_restore_that_github_may_refuse_is_named(self):
+        ok = ("100644", "x")
+        self.assertEqual(plan.unsafe_restore({"a": ok}, {"a": ("100644", "y")}, {"a": ("100644", "y")}), "")
+        self.assertIn("submodule", plan.unsafe_restore({"s": ("160000", "1")}, {"s": ("160000", "2")}, {"s": ("160000", "2")}))
+        self.assertIn("submodule", plan.unsafe_restore({}, {"s": ("160000", "2")}, {"s": ("160000", "2")}))
+        self.assertIn("directory", plan.unsafe_restore({"p": ok}, {"p/q": ok}, {"p/q": ok}))   # file -> directory
+        self.assertIn("directory", plan.unsafe_restore({"p/q": ok}, {"p": ok}, {"p": ok}))    # directory -> file
+        self.assertEqual(plan.unsafe_restore({}, {"d/f": ok}, {"d/f": ok, "d/g": ok}), "")
+
 
 if __name__ == "__main__":
     unittest.main()

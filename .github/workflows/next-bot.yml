@@ -58,6 +58,11 @@ on:
         type: string
         required: false
         default: "30"
+      freeze_timeout_minutes:
+        description: "queue, sync: checks on base still queued or running after this many minutes no longer freeze it (and are reported in the issue `next is red: <sha>`)."
+        type: string
+        required: false
+        default: "90"
       protected_paths:
         description: Optional extra path prefixes the bot never merges (added to workflows, actions, CODEOWNERS, .botvaerk/, toolkit/).
         type: string
@@ -123,6 +128,7 @@ jobs:
           INPUT_GROUP_SIZE: ${{ inputs.group_size }}
           INPUT_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
           INPUT_POLL_SECONDS: ${{ inputs.poll_seconds }}
+          INPUT_FREEZE_TIMEOUT_MINUTES: ${{ inputs.freeze_timeout_minutes }}
           INPUT_PROTECTED_PATHS: ${{ inputs.protected_paths }}
           INPUT_FLAKE_FILE: ${{ inputs.flake_file }}
           INPUT_REVERT_LABEL: ${{ inputs.revert_label }}
