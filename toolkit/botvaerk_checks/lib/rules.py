@@ -112,6 +112,15 @@ def check_default_max_age(value):
     return value
 
 
+def check_report_only(value):
+    """The params report_only. Returns a bool (default False), or raises RulesError for anything that is not a real bool."""
+    if value is None:
+        return False
+    if not isinstance(value, bool):
+        raise RulesError(f"params report_only must be true or false, got {value!r}")
+    return value
+
+
 def _text(value):
     return value if isinstance(value, str) and value.strip() else ""
 
@@ -220,6 +229,11 @@ def by_role(rules, **kw):
 def blocking(flagged):
     """True when any flagged item is more than a warning."""
     return any(f not in WARN_FLAGS for items in flagged.values() for _, f, _ in items)
+
+
+def blocking_count(flagged):
+    """How many flagged items are more than a warning (the ones that make the check FAIL)."""
+    return sum(f not in WARN_FLAGS for items in flagged.values() for _, f, _ in items)
 
 
 POSTED_THREAD = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(?:issues|pull)/([0-9]+)(?:#issuecomment-[0-9]+)?/?$")

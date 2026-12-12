@@ -23,6 +23,8 @@ Waiver: <reason>, approved by the owner on <date>   (WAIVED only)
 ## Decisions are checked like any other item
 When the stage made or changed a rule, the gate checklist includes: `[x] decision alive: <rule id> enforced by <check or workflow> (exists), wired into <workflow or CronJob>, ran for real once (evidence: <run link>), run link posted at <issue, ADR or PR link>`. A decision without all four is `[ ]` and the verdict is FAIL. The `any.rules-alive` check reads `.botvaerk/rules.json` from the base commit (a PR cannot edit its own rules), checks the decision link or ADR, the enforcer, the wiring and, when it can ask GitHub, that the run link is a real, green run of this repository's enforcing workflow and that it was posted in the decision thread (or one the decision links to); offline it says UNVERIFIED and WARNs. It flags the gaps. A rule with no recorded decision is a warning, never a pass.
 
+A project that runs `any.rules-alive` with `report_only: true` is in a temporary state: the gate comment names the owner and the removal date recorded in `report_only_reason` (`.botvaerk/config.json`). Past that date it is `FAIL`; no owner or no date is `FAIL`.
+
 ## Owner gates
 Where the profile names an owner gate, quote the owner's yes as evidence (a link to their comment or decision). For New → Ready, the checker also confirms the Problem & Premise Brief stands alone: a fresh agent could write the spec from the issue without asking.
 
