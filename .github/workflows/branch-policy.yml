@@ -1,11 +1,18 @@
 # Reusable branch policy check. Callers pin this file by commit SHA:
 #   uses: duroflex/botvaerk/.github/workflows/branch-policy.yml@<commit sha>
 # Rules: plugins/botvaerk/skills/branching/SKILL.md
+# A reusable workflow cannot read its own repo's files, so the job checks out duroflex/botvaerk at toolkit_ref and
+# runs the engine checks build.branch-name and build.pr-closes (the one copy of the rules). Docs: docs/branch-policy-setup.md
 name: branch policy
 
 on:
   workflow_call:
     inputs:
+      toolkit_ref:
+        description: "Commit SHA (or ref) of duroflex/botvaerk that provides the check engine. Pin it to the same commit as this workflow."
+        type: string
+        required: false
+        default: main
       prefix:
         description: Branch prefix
         type: string
@@ -41,110 +48,62 @@ jobs:
     runs-on: ${{ inputs.runs_on || 'ubuntu-latest' }}
     permissions:
       contents: read
+      pull-requests: read   # private caller repos need it to read the PR through the API
+    timeout-minutes: 10
     steps:
-      # Dispatch only: read the PR through the REST API, then feed the same env the pull_request event fills.
-      # contents: read is enough, the repository is public (a reusable workflow cannot ask for more than its caller grants).
-      - name: Read the pull request (dispatch)
+      - name: Validate inputs
+        env:
+          TOOLKIT_REF: ${{ inputs.toolkit_ref || 'main' }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+        run: |
+          printf '%s' "$TOOLKIT_REF" | grep -Eq '^[0-9A-Za-z._/-]{1,100}$' || { echo "::error::toolkit_ref has characters a commit SHA or ref name does not"; exit 1; }
+          [[ "$PR" =~ ^[0-9]{1,9}$ ]] || { echo "::error::pr must be digits only"; exit 1; }
+
+      # Next flow heads (next -> main, main -> next sync) are named by the bot, never claude/*; which base each may
+      # target is judged by build.base-allowed. Exempt only when the head lives in this repository: a fork's own
+      # main or next is still judged. The PR is read through the REST API, which also serves the dispatch trigger
+      # (a PR the release bot opens with GITHUB_TOKEN starts no pull_request run, #225).
+      # Needs contents: read and pull-requests: read (a private caller repo cannot read the PR otherwise); a reusable
+      # workflow cannot ask for more than its caller grants, so the caller must grant both.
+      - name: Read the pull request
         id: pr
-        if: ${{ github.event_name == 'workflow_dispatch' }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR: ${{ inputs.pr }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
         run: |
-          [[ "$PR" =~ ^[0-9]{1,9}$ ]] || { echo "::error::pr must be digits only"; exit 1; }
-          json="$(gh api "repos/$REPO/pulls/$PR" --jq '{head_ref: .head.ref, body: (.body // ""), same_repo: (.head.repo.full_name == "'"$REPO"'")}')"
-          delim="EOF_$(openssl rand -hex 8)"
-          {
-            echo "head_ref=$(jq -r .head_ref <<<"$json")"
-            echo "same_repo=$(jq -r .same_repo <<<"$json")"
-            echo "body<<$delim"
-            jq -r .body <<<"$json"
-            echo "$delim"
-          } >> "$GITHUB_OUTPUT"
-      # The logic is inlined, because a reusable workflow cannot read files from its own repo.
-      # Source of truth: .github/scripts/branch_policy.sh (tested); test_branch_policy.sh fails if
-      # this copy drifts from it. No third-party action, no network.
+          read -r head same < <(gh api "repos/$REPO/pulls/$PR" --jq '[.head.ref, (.head.repo.full_name == "'"$REPO"'")] | @tsv')
+          if [ "$same" = "true" ] && { [ "$head" = main ] || [ "$head" = next ]; }; then
+            echo "next flow branch $head: not judged here"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout the check engine
+        if: steps.pr.outputs.skip != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ inputs.toolkit_ref || 'main' }}
+          path: toolkit-src
+          persist-credentials: false
+
+      # The engine takes its parameters from a trusted .botvaerk/config.json, so build one from the inputs
+      # (env vars only, never interpolated into the script). Neither the PR nor the caller's checkout is used.
       - name: Check branch name and PR description
+        if: steps.pr.outputs.skip != 'true'
         env:
-          HEAD_REF: ${{ github.head_ref || steps.pr.outputs.head_ref }}
-          PR_BODY: ${{ github.event.pull_request.body || steps.pr.outputs.body }}
+          PYTHONPATH: ${{ github.workspace }}/toolkit-src/toolkit
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
           PREFIX: ${{ inputs.prefix || 'claude/' }}
           TYPES: ${{ inputs.types || 'feat,fix,chore,docs,eval,sec' }}
           REQUIRE_ISSUE_TYPES: ${{ inputs.require_issue_types || 'feat,fix' }}
-          SAME_REPO: ${{ github.event_name == 'workflow_dispatch' && steps.pr.outputs.same_repo || github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
-          #!/usr/bin/env bash
-          # Branch policy check. See the `branching` skill (plugins/botvaerk/skills/branching/SKILL.md).
-          # Input comes from environment variables only:
-          #   HEAD_REF            head branch of the pull request
-          #   PR_BODY             pull request description (may be empty)
-          #   PREFIX              default "claude/"
-          #   TYPES               comma list, default "feat,fix,chore,docs,eval,sec"
-          #   REQUIRE_ISSUE_TYPES comma list, default "feat,fix"
-          #   SAME_REPO           "true" when the PR head repository is this repository (next flow heads are exempt only then)
-          # Exit 0 = pass, 1 = fail (with ::error:: lines).
-          set -u
-
-          PREFIX="${PREFIX:-claude/}"
-          TYPES="${TYPES:-feat,fix,chore,docs,eval,sec}"
-          REQUIRE_ISSUE_TYPES="${REQUIRE_ISSUE_TYPES-feat,fix}"
-          HEAD_REF="${HEAD_REF:-}"
-          PR_BODY="${PR_BODY:-}"
-          DOC="see the branching skill: https://github.com/duroflex/botvaerk/blob/main/plugins/botvaerk/skills/branching/SKILL.md"
-
-          fail() { echo "::error title=branch policy::$1 ($DOC)"; exit 1; }
-
-          # Dependabot keeps its own names.
-          case "$HEAD_REF" in dependabot/*) echo "ok: dependabot branch"; exit 0 ;; esac
-
-          # Next flow heads (next -> main, main -> next sync) are named by the bot, never claude/*. Which base each
-          # may target is judged by build.base-allowed (allowed_bases), not here.
-          # Only when the head lives in this repository (SAME_REPO=true): a fork's own main or next is still judged.
-          if [ "${SAME_REPO:-}" = "true" ]; then
-            case "$HEAD_REF" in main|next) echo "ok: next flow branch"; exit 0 ;; esac
-          fi
-
-          case "$HEAD_REF" in
-            "$PREFIX"*) ;;
-            *) fail "Branch '$HEAD_REF' must start with '$PREFIX' (or be a dependabot branch). Expected ${PREFIX}<type>-<issue>-<topic> or ${PREFIX}<type>-<topic>" ;;
-          esac
-
-          rest="${HEAD_REF#"$PREFIX"}"
-          type="${rest%%-*}"
-          if [ "$type" = "$rest" ]; then
-            fail "Branch '$HEAD_REF' has no topic. Expected ${PREFIX}<type>-<issue>-<topic> or ${PREFIX}<type>-<topic>"
-          fi
-          after="${rest#*-}"
-
-          in_list() { case ",$2," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
-
-          in_list "$type" "$TYPES" || fail "Type '$type' is not allowed. Allowed types: $TYPES"
-
-          issue=""
-          topic="$after"
-          if [[ "$after" =~ ^([0-9]+)-(.+)$ ]]; then
-            issue="${BASH_REMATCH[1]}"
-            topic="${BASH_REMATCH[2]}"
-          fi
-
-          [[ "$topic" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || fail "Topic '$topic' must be lowercase letters, digits and single dashes (a-z, 0-9, -)"
-
-          if [ -z "$issue" ] && in_list "$type" "$REQUIRE_ISSUE_TYPES"; then
-            fail "Type '$type' needs an issue number: ${PREFIX}${type}-<issue>-<topic>, e.g. ${PREFIX}${type}-57-${topic}"
-          fi
-
-          # Issue numbers the body closes: Closes|Fixes|Resolves #N (any case, also close/fix/resolve and -d/-es/-ed).
-          lower="$(printf '%s' "$PR_BODY" | tr '[:upper:]' '[:lower:]')"
-          closed="$(printf '%s' "$lower" | grep -oE '(close[sd]?|fix(es|ed)?|resolve[sd]?):? +#[0-9]+' | grep -oE '[0-9]+$' | sort -u)"
-
-          if [ -n "$issue" ]; then
-            printf '%s\n' "$closed" | grep -qx "$issue" || fail "Branch names issue #$issue, so the PR description must contain 'Closes #$issue'"
-            other="$(printf '%s\n' "$closed" | grep -vx "$issue" | grep -v '^$' | head -1)"
-            [ -z "$other" ] || fail "PR closes #$other but the branch names #$issue. One PR closes one issue: fix the branch or the description"
-          else
-            m="$(printf '%s\n' "$closed" | grep -v '^$' | head -1)"
-            [ -z "$m" ] || fail "PR closes #$m but the branch names no issue. Rename the branch to ${PREFIX}${type}-${m}-${topic}"
-          fi
-
-          echo "ok: $HEAD_REF"
+          trusted="$RUNNER_TEMP/trusted"
+          mkdir -p "$trusted/.botvaerk"
+          python3 -c 'import json,os;print(json.dumps({"params":{"build.branch-name":{"prefix":os.environ["PREFIX"],"types":os.environ["TYPES"],"require_issue_types":os.environ["REQUIRE_ISSUE_TYPES"]}}}))' > "$trusted/.botvaerk/config.json"
+          cd toolkit-src/toolkit
+          # one id per run: a toolkit_ref older than the comma list in --only would select nothing
+          python3 -m botvaerk_checks run --event pr --context github --repo "$REPO" --pr "$PR" --trusted-root "$trusted" --only build.branch-name
+          python3 -m botvaerk_checks run --event pr --context github --repo "$REPO" --pr "$PR" --trusted-root "$trusted" --only build.pr-closes
