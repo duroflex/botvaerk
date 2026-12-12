@@ -9,16 +9,20 @@ import argparse
 import datetime
 import json
 import os
+import re
 import statistics
 import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from flow_report import FENCE, VERDICT  # noqa: E402
+from flow_report import FENCE  # noqa: E402
 
 REWORK_COMMITS = 3
 RED = ("failure", "timed_out")
 MAX_PAGES = 10
+# "Verdict: FAIL" (stage gates) or "Overall: FAIL" (QA report template), optionally bold, optionally followed by a note
+FAIL_VERDICT = re.compile(r"^[*_ ]*(?:Verdict|Overall):?[*_ ]*FAIL[*_ ]*(?:[(—-].*)?$", re.M)
+CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)[: ]+#(\d+)", re.I)
 
 
 def gh_api(path):
@@ -41,6 +45,16 @@ def parse_time(s):
     return datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
 
 
+def is_rework_commit(c, opened):
+    """A commit made after the PR opened that is not a merge from main."""
+    is_merge = len(c.get("parents", [])) > 1 or c["commit"].get("message", "").startswith("Merge ")
+    return not is_merge and parse_time(c["commit"]["committer"]["date"]) > opened
+
+
+def has_fail_verdict(comments):
+    return any(FAIL_VERDICT.search(FENCE.sub("", c.get("body") or "")) for c in comments)
+
+
 def collect(repo, since, until, gh=gh_api):
     """since and until are dates; the window is [since 00:00, until 00:00) UTC."""
     start = datetime.datetime.combine(since, datetime.time(), datetime.timezone.utc)
@@ -52,11 +66,10 @@ def collect(repo, since, until, gh=gh_api):
     for p in merged:
         n, opened = p["number"], parse_time(p["created_at"])
         commits = pages(gh, f"repos/{repo}/pulls/{n}/commits")
-        if sum(parse_time(c["commit"]["committer"]["date"]) > opened for c in commits) >= REWORK_COMMITS:
+        if sum(is_rework_commit(c, opened) for c in commits) >= REWORK_COMMITS:
             rework.append(n)
-        comments = pages(gh, f"repos/{repo}/issues/{n}/comments")
-        fails = [c for c in comments if (m := VERDICT.search(FENCE.sub("", c.get("body") or ""))) and m.group(1) == "FAIL"]
-        if fails:
+        linked = {int(i) for i in CLOSES.findall(p.get("body") or "")}
+        if any(has_fail_verdict(pages(gh, f"repos/{repo}/issues/{i}/comments")) for i in [n, *sorted(linked - {n})]):
             qa_fail.append(n)
     main_commits = pages(gh, f"repos/{repo}/commits?sha=main&since={start:%Y-%m-%dT%H:%M:%SZ}&until={end:%Y-%m-%dT%H:%M:%SZ}")
     red = sum(r.get("conclusion") in RED
