@@ -27,8 +27,10 @@ comment, that the checks in the run were not weakened, what `python3` or PYTHONP
 expression with a runtime value evaluates to. Offline (fixture, local, no token) none of that is looked up,
 only the link syntax: the output says UNVERIFIED and the status is WARN, never PASS, unless trusted params set
 allow_unverified: true. Without a trusted root and with a rules file in the head the check FAILs (head rules would judge
-themselves). Params: default_max_age_days (1..365, default 30), required (true: a missing rules file fails), allow_unverified.
-Findings are listed per role.
+themselves). Params: default_max_age_days (1..365, default 30), required (true: a missing rules file fails), allow_unverified,
+report_only (bool, default false; true: flags that would FAIL come back as WARN, with a leading "REPORT ONLY: n flag(s) would FAIL"
+line; a missing or empty file, a parse error, a missing trusted root and a non-bool value still FAIL; a temporary state, see
+toolkit/README.md). All params come from the trusted config, so a PR cannot set report_only. Findings are listed per role.
 """
 
 from .. import roles, runner
@@ -76,6 +78,10 @@ class RulesAlive:
 
     def run(self, ctx):
         params = ctx.config.params(self.id)
+        try:
+            report_only = rl.check_report_only(params.get("report_only"))
+        except rl.RulesError as e:
+            return Result(self.id, Status.FAIL, (str(e),), rl.PATH)
         text = _trusted_read(ctx, rl.PATH)
         if text is None and not getattr(ctx, "has_trusted_root", False) and ctx.read(rl.PATH) is not None:
             return Result(self.id, Status.FAIL, (f"{rl.PATH} exists in the PR head but there is no trusted root (base checkout), so the rules "
@@ -115,6 +121,9 @@ class RulesAlive:
         findings = tuple(f"[{role}] {sentence}" for role in sorted(flagged) for _, _, sentence in flagged[role])
         evidence += ("; " + "; ".join(roles.liveness(flagged))) if flagged else ""
         if flagged:
+            if report_only and rl.blocking(flagged):
+                lead = f"REPORT ONLY: {rl.blocking_count(flagged)} flag(s) would FAIL"
+                return Result(self.id, Status.WARN, (lead,) + findings, evidence)
             return Result(self.id, Status.FAIL if rl.blocking(flagged) else Status.WARN, findings, evidence)
         if unverified and params.get("allow_unverified") is not True:
             return Result(self.id, Status.WARN, (f"UNVERIFIED: {mode.split(': ', 1)[1]}; the rules look alive on paper only. Run with a GitHub token "
