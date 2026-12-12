@@ -12,6 +12,7 @@ import botvaerk_merge_bot as bot
 
 from . import plan
 from .common import dispatch, head_sha
+from .watch import freeze
 
 ISSUE_TITLE = "next: syncing main into {base} needs a person (merge conflict)"
 
@@ -29,7 +30,9 @@ def report_conflict(api, cfg, default, main_sha, detail):
     return api.request("POST", f"/repos/{api.repo}/issues", {"title": title, "body": body}).get("number")
 
 
-def run(api, cfg, dry_run):
+def run(api, cfg, dry_run, check_freeze=True):
+    if check_freeze and (frozen := freeze(api, cfg)):   # never move a head that is red or not yet verified
+        return {"branch": cfg["base"], "decision": "wait", "reasons": [frozen["reason"]]}
     default = api.get(f"/repos/{api.repo}")["default_branch"]
     main_sha = head_sha(api, default)
     cmp = api.get(f"/repos/{api.repo}/compare/{cfg['base']}...{main_sha}")

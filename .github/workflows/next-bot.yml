@@ -73,6 +73,11 @@ on:
         type: string
         required: false
         default: "next:reverted"
+      unblock_label:
+        description: "queue: while base is red and the watch cannot revert it, only PRs with this label land (the PR that repairs base)."
+        type: string
+        required: false
+        default: "next:unblock"
       runs_on:
         description: "Runner label, e.g. a self-hosted runner scale set name. Default: GitHub-hosted ubuntu-latest."
         type: string
@@ -121,4 +126,5 @@ jobs:
           INPUT_PROTECTED_PATHS: ${{ inputs.protected_paths }}
           INPUT_FLAKE_FILE: ${{ inputs.flake_file }}
           INPUT_REVERT_LABEL: ${{ inputs.revert_label }}
+          INPUT_UNBLOCK_LABEL: ${{ inputs.unblock_label }}
         run: python3 -m botvaerk_next "$ACTION"

@@ -71,10 +71,34 @@ Run it when the checks on `base` finish (`workflow_run` with `head_branch == 'ne
   commit with two parents. It creates a normal commit with the tree before the merge and moves `base` to it with a
   non-forced ref update (it fails if `base` moved). If the head is the last merge of a group (`Next-group:` trailer)
   the whole group is reverted by one commit (tree before its first merge), so no culprit stays; the merges of the
-  group must all be on top, else it is reported. Anything else on top is reported (exit 1), never guessed. The bot then
+  group must all be on top, else it is reported. If the head is a chain of sync merges (`Merge main into next`, parents:
+  the previous head and a commit of main) on top of such a merge, the bot still reverts, with a normal commit on the
+  **current head**: its tree is the head tree with every file the merge(s) changed put back to the version before them
+  (git data API: `base_tree` = head tree, non-forced ref update). It does that only if the head versions of those files
+  still equal the merge's; if a sync merge changed one of them again it reports (exit 1) and changes nothing.
+  Anything else on top is reported (exit 1), never guessed. The bot then
   dispatches `check_workflows` (give them to the watch job too) on the new head.
 - The PRs cannot be reopened (GitHub does not reopen merged PRs). Each gets a comment with the failure and the label
   `revert_label` (default `next:reverted`) so the owning agent is woken, and re-lands with a fix and `merge:ready`.
+
+## Freeze while red
+
+A revert target must not be buried and a second PR must not land on a red `base`, so `queue` and `sync` first read the
+bot-dispatched `tested_checks` on the head of `base` (as the watch does) and land and sync nothing unless:
+
+| Head of `base` | Queue and sync |
+|---|---|
+| green, or nothing dispatched on it yet | normal |
+| checks running or pending | wait (a head that is the bot's revert commit is normal: the revert is the repair) |
+| red, the watch will act (first red: re-run; after it: a revert it can make) | wait: row `next is red, waiting for the watch`, exit 0 |
+| red, only known-flake jobs failed | normal (the watch never reverts those) |
+| red and **not revertible** (the watch reported) | wait, except PRs with the label `unblock_label` (default `next:unblock`) |
+
+`next:unblock` is for the PR that repairs `base` and nothing else: the owner puts it on that PR (the PR still has to
+pass `merge:ready` and every gate; the label only lifts the freeze). Without it a red `base` that the watch cannot
+revert stays closed until a person fixes it by hand. Inside one queue run the head is read again after every landing,
+and a head the bot has dispatched nothing on yet counts as running, so one landing never stacks on an unverified one.
+A frozen run is not a failure: it exits 0 with a `wait` row, and the next run (after the checks finish) tries again.
 
 ## Sync (`action: sync`)
 
@@ -83,6 +107,7 @@ of `next`'s commits. After that merge (caller trigger: push to `main`) the bot m
 API, one normal merge commit, never forced.
 
 - `next` already contains `main` (compare status identical or behind): nothing is done.
+- Frozen head (see above): nothing is done, the run reports `wait` (exit 0).
 - Conflict: the bot stops, changes nothing, exits 1 and opens an issue ("next: syncing main into next needs a person")
   or comments on the one still open. A person merges `main` into `next` by hand.
 - Pause: `queue` and `sync` share one concurrency group in `next-bot.yml`, so the queue does not run while a sync runs.

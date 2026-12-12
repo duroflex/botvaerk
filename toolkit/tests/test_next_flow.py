@@ -33,7 +33,7 @@ class FakeGh:
         self.flakes, self.attempt, self.commits, self.compare = "", 1, {}, {"status": "identical"}
         self.sync_conflict, self.issues = False, []
         self.origin, self.tipbase, self.messages, self.auto_merged = {}, {}, [], True
-        self.pending, self.always_422 = {}, False
+        self.pending, self.always_422, self.trees = {}, False, {}
 
     def writes(self, method=None):
         return [c for c in self.calls if c[0] != "GET" and (method is None or c[0] == method)]
@@ -138,7 +138,11 @@ class FakeGh:
                 raise bot.ApiError(404, "missing")
             return {"content": base64.b64encode(self.flakes.encode()).decode()}
         if m := re.fullmatch(r"/commits/(\w+)", p):
-            return self.commits[m[1]]
+            return self.commits.get(m[1]) or {"commit": {"message": "x", "tree": {"sha": "t-" + m[1]}}, "parents": []}
+        if method == "GET" and (m := re.fullmatch(r"/git/trees/([\w-]+)", p)):
+            return {"tree": [{"path": f, "mode": "100644", "type": "blob", "sha": v} for f, v in self.trees[m[1]].items()]}
+        if (method, p) == ("POST", "/git/trees"):
+            return {"sha": "newtree"}
         if method == "POST" and p == "/git/commits":
             return {"sha": "revert1"}
         if method == "PATCH" and p.startswith("/git/refs/heads/"):
@@ -502,6 +506,196 @@ class SyncMainTest(unittest.TestCase):
     def test_unknown_status_is_reported(self):
         gh, row = self.sync(None)
         self.assertEqual(row["decision"], "report")
+        self.assertFalse(gh.writes())
+
+
+def sync_msg(parents):
+    return {"commit": {"message": "Merge main into next"}, "parents": [{"sha": p} for p in parents]}
+
+
+class SyncOnTopTest(unittest.TestCase):
+    """The red head is one or more `Merge main into next` commits on top of the PR merge(s): revert through them."""
+
+    def red_next(self, syncs=1, head_files=None, group=False):
+        gh = WatchTest().red_next(attempt=2)
+        names = ["s%d" % i for i in range(syncs, 0, -1)]   # s2 is the head of two, s1 sits on the PR merge
+        gh.branches["next"] = names[0]
+        for i, n in enumerate(names):
+            gh.add_run(n, "next", False, 2) if i == 0 else None
+            gh.commits[n] = sync_msg([(names + ["m1"])[i + 1], "mainc"])
+            gh.commits[n]["commit"]["tree"] = {"sha": "tree-h"}
+        gh.runs["m1"] = []
+        trailer = "\n\nNext-group: 41,42" if group else ""
+        gh.commits["m1"] = {"commit": {"message": "Merge pull request #%d from o/b" % (42 if group else 41) + trailer,
+                                       "tree": {"sha": "tree-m"}}, "parents": [{"sha": "m0" if group else "p1"}, {"sha": "x"}]}
+        if group:
+            gh.commits["m0"] = {"commit": {"message": "Merge pull request #41 from o/b" + trailer, "tree": {"sha": "tree-m0"}},
+                                "parents": [{"sha": "p1"}, {"sha": "x"}]}
+        gh.commits["p1"]["commit"]["tree"] = {"sha": "tree-p"}
+        merged = {"a": "A1", "c": "C1", "z": "Z"}   # the PR(s) changed a, added c; z comes along unchanged
+        gh.trees = {"tree-p": {"a": "A0", "z": "Z"}, "tree-m": merged, "tree-m0": {"a": "A1", "z": "Z"},
+                    "tree-h": head_files or {**merged, "d": "D"}}   # main added d
+        return gh
+
+    def revert(self, gh):
+        with redirect_stdout(StringIO()):
+            return watch.run(gh, cfg(), False)
+
+    def check_reverted(self, gh, row, prs, head):
+        self.assertEqual((row["decision"], row["prs"]), ("revert", prs))
+        tree = next(c[2] for c in gh.calls if c[0] == "POST" and c[1].endswith("/git/trees"))
+        self.assertEqual(tree["base_tree"], "tree-h")
+        self.assertEqual(sorted(tree["tree"], key=lambda e: e["path"]), [
+            {"path": "a", "mode": "100644", "type": "blob", "sha": "A0"},
+            {"path": "c", "mode": "100644", "type": "blob", "sha": None}])
+        commit = next(c[2] for c in gh.calls if c[0] == "POST" and c[1].endswith("/git/commits"))
+        self.assertEqual((commit["tree"], commit["parents"]), ("newtree", [head]))
+        self.assertIn("Revert " + ", ".join("#%d" % n for n in prs), commit["message"])
+        self.assertEqual(next(c[2] for c in gh.calls if c[0] == "PATCH"), {"sha": "revert1", "force": False})
+        self.assertEqual(len([c for c in gh.writes("POST") if c[1].endswith("/comments")]), len(prs))
+        self.assertEqual(len([c for c in gh.writes("POST") if c[1].endswith("/labels")]), len(prs))
+        self.assertIn("/actions/workflows/checks.yml/dispatches", [c[1].removeprefix("/repos/o/r") for c in gh.writes("POST")])
+
+    def test_a_sync_merge_on_top_of_the_pr_merge_is_looked_through(self):
+        gh = self.red_next()
+        self.check_reverted(gh, self.revert(gh), [41], "s1")
+
+    def test_two_sync_merges_on_top(self):
+        gh = self.red_next(syncs=2)
+        self.check_reverted(gh, self.revert(gh), [41], "s2")
+
+    def test_a_group_with_a_sync_on_top_is_reverted_as_a_whole(self):
+        gh = self.red_next(group=True)
+        self.check_reverted(gh, self.revert(gh), [41, 42], "s1")
+
+    def test_a_file_the_sync_touched_is_reported_never_guessed(self):
+        gh = self.red_next(head_files={"a": "A2", "c": "C1", "z": "Z"})
+        row = self.revert(gh)
+        self.assertEqual(row["decision"], "report")
+        self.assertIn("a", row["reasons"][0])
+        self.assertFalse(gh.writes())
+
+    def test_a_deleted_file_counts_as_touched(self):
+        gh = self.red_next(head_files={"a": "A1", "z": "Z"})
+        self.assertEqual(self.revert(gh)["decision"], "report")
+        self.assertFalse(gh.writes())
+
+    def test_a_merge_that_is_not_main_is_no_sync(self):
+        gh = self.red_next()
+        gh.compare = {"status": "diverged"}
+        self.assertEqual(self.revert(gh)["decision"], "report")
+        self.assertFalse(gh.writes())
+
+    def test_a_sync_on_top_of_something_that_is_no_pr_merge_is_reported(self):
+        gh = self.red_next()
+        gh.commits["m1"]["commit"]["message"] = "Fix by hand"
+        self.assertEqual(self.revert(gh)["decision"], "report")
+        self.assertFalse(gh.writes())
+
+
+class FreezeTest(unittest.TestCase):
+    """The queue and the sync land nothing while base is red or still being checked."""
+
+    def frozen(self, attempt=2, flakes="", prs=(3,), label=None, revertible=True):
+        gh = WatchTest().red_next(attempt=attempt, flakes=flakes)
+        gh.prs = FakeGh(prs=prs).prs
+        for n in prs:
+            gh.prs[n]["labels"] += [{"name": label}] if label else []
+        if not revertible:
+            gh.commits["m1"]["commit"]["message"] = "Fix by hand"
+        return gh
+
+    def rows(self, gh):
+        return run_queue(gh)
+
+    def assert_waits(self, gh, text):
+        rows = self.rows(gh)
+        self.assertEqual([(r["decision"], r["reasons"]) for r in rows], [("wait", [text])])
+        self.assertFalse([c for c in gh.writes() if "/merges" in c[1] or "/git/" in c[1] or "/pulls/" in c[1]])
+        with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            self.assertEqual(tested_merge.main(gh, cfg(), False), 0)
+
+    def test_a_red_head_with_a_pending_revert_lands_nothing(self):
+        self.assert_waits(self.frozen(), "next is red, waiting for the watch")
+
+    def test_a_red_head_the_watch_will_rerun_lands_nothing(self):
+        self.assert_waits(self.frozen(attempt=1), "next is red, waiting for the watch")
+
+    def test_a_red_head_under_sync_merges_that_can_be_reverted_waits_too(self):
+        gh = SyncOnTopTest().red_next()
+        gh.prs = FakeGh(prs=(3,)).prs
+        self.assert_waits(gh, "next is red, waiting for the watch")
+
+    def test_running_checks_of_the_head_lands_nothing(self):
+        gh = self.frozen()
+        gh.runs["m1"] = []
+        gh.add_run("m1", "next", True)
+        run, job = gh.runs["m1"][0]
+        run.update(status="in_progress", conclusion=None)
+        job.update(status="in_progress", conclusion=None)
+        self.assert_waits(gh, "next is still being checked, waiting for the checks")
+
+    def test_a_revert_commit_that_is_being_verified_is_normal(self):
+        gh = self.frozen()
+        gh.runs["m1"] = []
+        gh.add_run("m1", "next", True)
+        run, job = gh.runs["m1"][0]
+        run.update(status="in_progress", conclusion=None)
+        job.update(status="in_progress", conclusion=None)
+        gh.commits["m1"] = {"commit": {"message": "Revert #41\n\nThis reverts x"}, "parents": [{"sha": "p1"}]}
+        self.assertEqual([r["pr"] for r in self.rows(gh) if r["decision"] == "merged"], [3])
+
+    def test_a_green_head_lands_normally(self):
+        gh = self.frozen()
+        gh.runs["m1"] = []
+        gh.add_run("m1", "next", True)
+        self.assertEqual([r["pr"] for r in self.rows(gh) if r["decision"] == "merged"], [3])
+
+    def test_a_head_nothing_was_dispatched_on_is_not_frozen(self):
+        gh = FakeGh(prs=(3,))
+        self.assertEqual([r["pr"] for r in self.rows(gh) if r["decision"] == "merged"], [3])
+
+    def test_a_known_flake_does_not_freeze(self):
+        gh = self.frozen(flakes="checks\n")
+        self.assertEqual([r["pr"] for r in self.rows(gh) if r["decision"] == "merged"], [3])
+
+    def test_red_and_not_revertible_lets_only_the_unblock_pr_land(self):
+        text = "next is red and the watch cannot revert it; only a PR with the label next:unblock (the repair) lands"
+        self.assert_waits(self.frozen(revertible=False), text)
+        gh = self.frozen(revertible=False, prs=(3, 5))
+        gh.prs[5]["labels"].append({"name": "next:unblock"})
+        rows = self.rows(gh)
+        self.assertEqual([(r.get("pr"), r["decision"]) for r in rows], [(None, "wait"), (5, "merged"), (3, "merged")])
+
+    def test_the_unblock_label_does_not_help_while_the_watch_can_still_revert(self):
+        self.assert_waits(self.frozen(label="next:unblock"), "next is red, waiting for the watch")
+
+    def test_the_queue_stops_after_a_landing_until_its_checks_are_green(self):
+        gh = FakeGh(prs=(3, 5))
+        add_run = gh.add_run
+        gh.add_run = lambda sha, branch, ok, attempt=1: add_run(sha, branch, ok, attempt) if branch != "next" else None
+        rows = run_queue(gh)   # the checks on next are dispatched but not visible yet after the landing
+        self.assertEqual([(r.get("pr"), r["decision"]) for r in rows], [(3, "merged"), (None, "wait")])
+
+    def test_the_sync_does_not_move_a_red_head(self):
+        gh = self.frozen()
+        gh.compare = {"status": "diverged"}
+        with redirect_stdout(StringIO()):
+            row = sync_main.run(gh, cfg(), False)
+        self.assertEqual(row["decision"], "wait")
+        self.assertFalse(gh.writes())
+        with redirect_stdout(StringIO()):
+            self.assertEqual(sync_main.main(gh, cfg(), False), 0)
+
+    def test_the_queue_does_not_sync_while_frozen(self):
+        gh = self.frozen()
+        gh.compare = {"status": "diverged"}
+        self.rows(gh)
+        self.assertFalse(gh.writes())
+
+    def test_dry_run_reads_only(self):
+        gh = self.frozen()
+        self.assertEqual([r["decision"] for r in tested_merge.run(gh, cfg(), True)], ["wait"])
         self.assertFalse(gh.writes())
 
 

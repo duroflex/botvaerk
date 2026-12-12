@@ -86,5 +86,27 @@ class GroupTest(unittest.TestCase):
         self.assertEqual(plan.group_numbers({}), [])
 
 
+class SyncAndRevertCommitTest(unittest.TestCase):
+    def commit(self, message, parents):
+        return {"commit": {"message": message}, "parents": [{"sha": p} for p in parents]}
+
+    def test_a_sync_merge_has_the_syncs_message_and_two_parents(self):
+        self.assertTrue(plan.is_sync_merge(self.commit("Merge main into next", "ab"), "main", "next"))
+        self.assertFalse(plan.is_sync_merge(self.commit("Merge main into next", "a"), "main", "next"))
+        self.assertFalse(plan.is_sync_merge(self.commit("Merge dev into next", "ab"), "main", "next"))
+        self.assertFalse(plan.is_sync_merge(self.commit("Merge pull request #3 from o/b", "ab"), "main", "next"))
+
+    def test_a_revert_commit_is_the_watchs_with_one_parent(self):
+        self.assertTrue(plan.is_revert_commit(self.commit("Revert #4, #5\n\nThis reverts x", "a")))
+        self.assertFalse(plan.is_revert_commit(self.commit("Revert #4", "ab")))
+        self.assertFalse(plan.is_revert_commit(self.commit("Fix", "a")))
+
+    def test_files_changed_by_the_merge_and_changed_again_since(self):
+        before, merged = {"a": 1, "b": 2, "z": 0}, {"a": 9, "c": 3, "z": 0}   # a changed, b deleted, c added
+        self.assertEqual(plan.untouched_since(before, merged, {**merged, "d": 4}), (["a", "b", "c"], []))
+        self.assertEqual(plan.untouched_since(before, merged, {"a": 5, "c": 3, "z": 0}), (["a", "b", "c"], ["a"]))
+        self.assertEqual(plan.untouched_since(before, merged, {**merged, "b": 2}), (["a", "b", "c"], ["b"]))
+
+
 if __name__ == "__main__":
     unittest.main()

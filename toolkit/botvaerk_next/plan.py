@@ -66,6 +66,25 @@ def revert_target(commit):
     return int(m.group(1)), ""
 
 
+def is_sync_merge(commit, default, base):
+    """The merge commit `sync_main` makes: its own message and two parents (previous base head, a commit of main)."""
+    msg = (commit.get("commit") or {}).get("message") or ""
+    return msg.split("\n", 1)[0] == f"Merge {default} into {base}" and len(commit.get("parents") or []) == 2
+
+
+def is_revert_commit(commit):
+    """The commit the watch makes (`Revert #N, #M`): one parent."""
+    msg = (commit.get("commit") or {}).get("message") or ""
+    return msg.startswith("Revert #") and len(commit.get("parents") or []) == 1
+
+
+def untouched_since(before, merged, now):
+    """(restore, touched) for three {path: (mode, sha)} maps of a PR merge's first parent, the merge and the current
+    head. restore: paths the merge changed. touched: those of them whose head version is no longer the merge's."""
+    restore = sorted(p for p in before.keys() | merged.keys() if before.get(p) != merged.get(p))
+    return restore, [p for p in restore if now.get(p) != merged.get(p)]
+
+
 GROUP_TRAILER = re.compile(r"^Next-group: ([\d,]+)$", re.M)
 
 
