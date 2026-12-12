@@ -1,7 +1,7 @@
 """No failed or unfinished check run on the head commit (latest run per workflow and name).
 
 Param ignore (default []): check run names dropped entirely before evaluation (e.g. a job of this very run).
-The exact own stage-gates and toolkit checks are always ignored. No check runs at all passes (parity with stage_gates.py; the gate must never skip).
+The exact own stage-gates and toolkit checks are always ignored. No check runs at all passes (the gate must never skip).
 """
 from ..api import Result, Status
 from ..lib import gates

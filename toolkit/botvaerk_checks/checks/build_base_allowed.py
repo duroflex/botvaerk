@@ -99,14 +99,6 @@ def evaluate(check_id, ctx, params, default_branch):
                   f"head {head}, base {base}, rule none")
 
 
-def run_as(check_id, ctx):
-    """Shared by build.base-allowed and its alias: same params, legacy default_branch from build.base-is-main."""
-    params = ctx.config.params("build.base-allowed")
-    legacy = ctx.config.params("build.base-is-main")
-    main = params.get("default_branch", legacy.get("default_branch", "main"))
-    return evaluate(check_id, ctx, params, main)
-
-
 class BaseAllowed:
     id = "build.base-allowed"
     stage = "build"
@@ -115,7 +107,8 @@ class BaseAllowed:
     requires = frozenset({"pr", "changed_files"})
 
     def run(self, ctx):
-        return run_as(self.id, ctx)
+        params = ctx.config.params("build.base-allowed")
+        return evaluate(self.id, ctx, params, params.get("default_branch", "main"))
 
 
 CHECKS = [BaseAllowed()]

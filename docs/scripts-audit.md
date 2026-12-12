@@ -5,8 +5,8 @@ Rule (owner): a step with a deterministic expected result is a script or a block
 | Step | Skill | Deterministic? | Becomes | Reason |
 |---|---|---|---|---|
 | Branch name `claude/<type>-<issue>-<topic>`, allowed type | branching, reviewer, self-check | yes | already hook (`git_guard.py`) and CI (`.github/scripts/branch_policy.sh`) | exists; prose now says "run/see the check" |
-| `Closes #N` matches the branch issue, one issue per PR | branching, reviewer, self-check | yes | CI script (`branch_policy.sh`) plus `scripts/check_pr_body.py` | exists in CI; the new script runs it locally on `PR_BODY` |
-| PR body has a "How it was verified" block with real output | self-check, reviewer | partly: presence yes, truth no | script `scripts/check_pr_body.py` (presence); reviewer still judges the content | presence is a pattern match; whether the output is real needs judgement |
+| `Closes #N` matches the branch issue, one issue per PR | branching, reviewer, self-check | yes | CI script (`branch_policy.sh`) plus engine check `build.pr-closes` | exists in CI; the engine check also runs locally |
+| PR body has a "How it was verified" block with real output | self-check, reviewer | partly: presence yes, truth no | engine check `build.pr-evidence` (presence); reviewer still judges the content | presence is a pattern match; whether the output is real needs judgement |
 | Type or label of the PR/issue (`stage:` label) | factory, flow | yes for "label exists", no for "right label" | stays prose | needs the verdict; label existence is a one-line `gh` lookup, low value |
 | Mergeable (no conflicts with `main`, no overlap with open PRs) | branching, self-check | yes | engine checks `build.ready-means-ready` (conflict, QA) and `build.no-file-overlap` (WARN), plus the `refresh-open-prs` guard that drafts the PR | decided 2026-12-10 (#134); GitHub's own flag is the source |
 | PR size under about 400 changed lines | branching, reviewer | yes | stays prose, candidate later | needs a "generated files" judgement; not worth a script yet |
@@ -23,7 +23,6 @@ Rule (owner): a step with a deterministic expected result is a script or a block
 
 ## What was built
 - `scripts/check_plugin_dir.py`: forbidden content in a plugin folder.
-- `scripts/check_pr_body.py`: `Closes #N` against the branch, and the verification block.
 - `scripts/check_versions.py`: `plugin.json` against `CHANGELOG.md`.
 - `scripts/check_fragments.py` and `scripts/assemble_changelog.py` (#49): changelog fragments in `changelog.d/`, see `changelog.d/README.md`.
 - `scripts/test_scripts.py`: tests for all of them. Run `python3 -m unittest discover -s scripts`.

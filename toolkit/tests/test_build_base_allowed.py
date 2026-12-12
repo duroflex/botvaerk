@@ -37,8 +37,8 @@ class BaseAllowedTest(unittest.TestCase):
         self.assertEqual(run("claude/feat-1-x", "batch/1", None).status, Status.FAIL)
         self.assertEqual(run("claude/feat-1-x", "claude/feat-2-p", None).status, Status.FAIL)
 
-    def test_default_legacy_param(self):
-        c = {"params": {"build.base-is-main": {"default_branch": "trunk"}}}
+    def test_default_branch_param(self):
+        c = {"params": {"build.base-allowed": {"default_branch": "trunk"}}}
         self.assertEqual(run("claude/feat-1-x", "trunk", c).status, Status.PASS)
         self.assertEqual(run("claude/feat-1-x", "main", c).status, Status.FAIL)
 
@@ -109,8 +109,8 @@ class TrustedConfigTest(unittest.TestCase):
         self.assertEqual({r["check_id"]: r["status"] for r in json.loads(out)}["build.base-allowed"], "FAIL")
 
 
-class AliasAndLocalTest(unittest.TestCase):
-    def test_alias_follows_allowed_bases_in_full_run(self):
+class FullRunAndLocalTest(unittest.TestCase):
+    def test_follows_allowed_bases_in_full_run(self):
         d = tempfile.mkdtemp()
         trusted, head = os.path.join(d, "trusted"), os.path.join(d, "head")
         write(os.path.join(trusted, ".botvaerk/config.json"), json.dumps(CFG))
@@ -122,17 +122,9 @@ class AliasAndLocalTest(unittest.TestCase):
                             "--trusted-root", trusted, "--data-root", head)
         res = {r["check_id"]: r["status"] for r in json.loads(out)}
         self.assertEqual(res["build.base-allowed"], "PASS", out)
-        self.assertEqual(res["build.base-is-main"], "PASS", out)
         # the fixture has no linked issue, so the issue-based stage gates legitimately fail; everything else must not
         no_issue = {"ready.test-plan", "validate.qa-report"}
         self.assertNotIn("FAIL", [s for k, s in res.items() if k.startswith("build.base-")], out)  # other checks have own fixtures
-
-    def test_alias_legacy_default_branch(self):
-        from botvaerk_checks.checks.build_base_is_main import BaseIsMain
-        data = pr("claude/feat-1-x")
-        data["pr"].update(base_ref="trunk")
-        data["config"] = {"params": {"build.base-is-main": {"default_branch": "trunk"}}}
-        self.assertEqual(BaseIsMain().run(FixtureContext(data)).status, Status.PASS)
 
     def test_origin_prefix_stripped_for_local(self):
         self.assertEqual(run("claude/feat-1-x", "origin/main", None).status, Status.PASS)

@@ -58,7 +58,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       # Trust order: the steps that judge the PR (description, base branch) run first and only with code of the BASE sha
-      # (checkout `trusted-base`, python -I, working directory outside the head checkout). Only they get a token. The
+      # (checkout `trusted-base`, engine run from trusted-base/toolkit). Only they get a token. The
       # steps below that run code of the PR head get no token and run after them.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,27 +77,25 @@ jobs:
           ref: ${{ steps.pr.outputs.base }}
           path: trusted-base
           persist-credentials: false
-      - name: "PR description (Closes #N, verification evidence)"
-        if: github.event_name == 'pull_request'
-        working-directory: trusted-base
+      # The PR description is judged by the engine checks build.pr-closes and build.pr-evidence (--only takes one id).
+      # Dispatch: only claude/* heads are judged (batch/*, rc/* and main heads are opened by the bot with generated
+      # descriptions, which these checks do not skip).
+      - name: PR description closes the branch's issue
+        if: github.event_name == 'pull_request' || (steps.pr.outcome == 'success' && startsWith(steps.pr.outputs.head_ref, 'claude/'))
+        working-directory: trusted-base/toolkit
         env:
-          HEAD_REF: ${{ github.head_ref }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: python3 -I scripts/check_pr_body.py
-      # dispatch: only claude/* heads are judged (batch/*, rc/* and main heads are opened by the bot with generated
-      # descriptions). The script is the one of the BASE sha; the body comes from the API.
-      - name: PR description (dispatch)
-        if: steps.pr.outcome == 'success' && startsWith(steps.pr.outputs.head_ref, 'claude/')
-        working-directory: trusted-base
-        env:
-          HEAD_REF: ${{ steps.pr.outputs.head_ref }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR: ${{ inputs.pr }}
-        run: |
-          PR_BODY=$(gh api "repos/$REPO/pulls/$PR" --jq '.body // ""')
-          export PR_BODY
-          python3 -I scripts/check_pr_body.py
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+        run: python3 -m botvaerk_checks run --event pr --context github --repo "$REPO" --pr "$PR_NUMBER" --trusted-root "$GITHUB_WORKSPACE/trusted-base" --only build.pr-closes
+      - name: PR description has verification evidence
+        if: github.event_name == 'pull_request' || (steps.pr.outcome == 'success' && startsWith(steps.pr.outputs.head_ref, 'claude/'))
+        working-directory: trusted-base/toolkit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+        run: python3 -m botvaerk_checks run --event pr --context github --repo "$REPO" --pr "$PR_NUMBER" --trusted-root "$GITHUB_WORKSPACE/trusted-base" --only build.pr-evidence
       - name: Base branch allowed (no stacked PRs)
         if: github.event_name == 'pull_request' || steps.pr.outcome == 'success'
         working-directory: trusted-base/toolkit

@@ -1,0 +1,1 @@
+- Remove the old duplicate PR scripts `scripts/stage_gates.py` and `scripts/check_pr_body.py` and the alias check `build.base-is-main` (use `build.base-allowed`); `repo-checks.yml` now judges the PR description with the engine checks `build.pr-closes` and `build.pr-evidence`, and `scripts/test_report.py` uses `botvaerk_checks/lib/gates.py` (#216).

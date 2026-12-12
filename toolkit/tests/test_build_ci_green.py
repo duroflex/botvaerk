@@ -116,7 +116,7 @@ class CiGreenSimpleTest(unittest.TestCase):
         self.assertIn("slow", r.findings[0])
 
     def test_no_runs_passes_not_skip(self):
-        # parity with stage_gates.py: the ci gate never skips
+        # the ci gate never skips
         self.assertEqual(run([]).status, Status.PASS)
 
 

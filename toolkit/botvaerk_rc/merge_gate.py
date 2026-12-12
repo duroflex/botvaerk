@@ -56,7 +56,7 @@ def export_trusted_root(config_path, dest, drop_keys=()):
 
 
 def norm_name(s):
-    """Lowercase, drop a leading 'claude', keep letters and digits only (same idea as botvaerk's stage_gates)."""
+    """Lowercase, drop a leading 'claude', keep letters and digits only."""
     return re.sub(r"[^a-z0-9]", "", re.sub(r"^claude[\W_]*", "", (s or "").strip().lower()))
 
 
