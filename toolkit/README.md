@@ -96,6 +96,10 @@ Only the owner can waive, in two ways. A WAIVED result always shows the reason.
 
 ## Doctor and the manifest
 
+**Rules alive (`any.rules-alive`).** A project declares the rules it agreed on in `.botvaerk/rules.json` (schema `schema/rules.v1.json`): `id`, `role`, `decision` (link where it was decided), `enforced_by` (`{"check": id}` or `{"workflow": path}`), `evidence_run` (link to a real run), `run_posted_at` (link where that run link was posted), `last_run` (YYYY-MM-DD), `max_age_days` (default param `default_max_age_days`, 30). The check fails a rule with no enforcement, a check or workflow that does not exist, no real run recorded, a last run older than `max_age_days`, or a decided rule whose run link is not posted at its decision. Findings are grouped per role, and `doctor` adds a `doctor.role-liveness` row (SKIP without the file) that lists every role as alive or with its flagged rules.
+
+**Mutation (`build.mutation`).** Judges the mutation score of the changed Python lines only: PASS "n/a: no changed code" when the PR changes no non-test Python (`exclude_globs`), FAIL below `threshold` (default 80), FAIL when the tool result is missing. The default runner reads `report_path` (default `mutation-report.json`, `{"scope": "changed-lines", "mutants": N, "killed": K}`); the runner is injectable in `Mutation(runner=...)`.
+
 `doctor` checks a project against its own declaration. No list of project parts lives in the toolkit, so projects of any shape can use it.
 
     python3 -m botvaerk_checks doctor [--root DIR | --trusted-root DIR --data-root DIR] [--event pr|local|dispatch] [--manifest PATH] [--repo OWNER/NAME] [--format md|json]

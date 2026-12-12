@@ -20,6 +20,9 @@ Waiver: <reason>, approved by the owner on <date>   (WAIVED only)
 - **FAIL:** an item is not met. The issue goes back to the stage that owns the fix, with the reason. Stop the line: do not start new work in that stage until it is handled.
 - **WAIVED:** an item is knowingly skipped. Only the owner can waive. The reason and the date go in the comment. A waiver for security, compliance or personal data needs a follow-up issue with a date.
 
+## Decisions are checked like any other item
+When the stage made or changed a rule, the gate checklist includes: `[x] decision alive: <rule id> enforced by <check or workflow> (exists), wired into <workflow or CronJob>, ran for real once (evidence: <run link>), run link posted at <issue, ADR or PR link>`. A decision without all four is `[ ]` and the verdict is FAIL. The `any.rules-alive` check reads `.botvaerk/rules.json` and flags the gaps.
+
 ## Owner gates
 Where the profile names an owner gate, quote the owner's yes as evidence (a link to their comment or decision). For New → Ready, the checker also confirms the Problem & Premise Brief stands alone: a fresh agent could write the spec from the issue without asking.
 

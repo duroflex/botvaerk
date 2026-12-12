@@ -1,13 +1,15 @@
 """doctor: check a project against its own manifest. No fixed list of project parts lives here."""
 import argparse
 import dataclasses
+import datetime
 import os
 import sys
 
 from . import inventory as inv
 from . import manifest as mf
 from . import parts as parts_pkg
-from . import report, runner
+from . import report, roles, runner
+from .lib import rules as rl
 from .parts import check_module
 from .api import Result, Status
 from .config import ConfigError
@@ -95,6 +97,23 @@ def check_inventory(m, root, known_ids, path):
     return _result("doctor.inventory", findings, f"{len(steps)} steps ({planned} planned, not required), stages in use: {', '.join(sorted(used))}")
 
 
+def check_role_liveness(root, known_ids, today=None):
+    """Per-role liveness: lists the declared rules (.botvaerk/rules.json) that are not alive, grouped by role."""
+    text = root.read(rl.PATH)
+    if text is None:
+        return _result("doctor.role-liveness", [f"no {rl.PATH}; rule liveness not checked"], skip=True)
+    try:
+        rules = rl.parse(text)
+    except rl.RulesError as e:
+        return _result("doctor.role-liveness", [str(e)])
+    ids = set(known_ids)
+    flagged = rl.by_role(rules, check_exists=lambda c: c in ids, workflow_exists=root.exists,
+                         today=today or datetime.date.today(),
+                         default_max_age=root.config.params("any.rules-alive").get("default_max_age_days", rl.DEFAULT_MAX_AGE_DAYS))
+    findings = [f"[{role}] {sentence}" for role in sorted(flagged) for _, _, sentence in flagged[role]]
+    return _result("doctor.role-liveness", findings, "; ".join(roles.liveness(flagged)))
+
+
 def _unique(results):
     """Report ids must be unique; a repeat gets '#2', '#3', ... appended."""
     seen, out = {}, []
@@ -104,7 +123,7 @@ def _unique(results):
     return out
 
 
-def diagnose(root, manifest_text, known_ids=(), inventory=None, mode="all"):
+def diagnose(root, manifest_text, known_ids=(), inventory=None, mode="all", today=None):
     """Return the list of Results. Raises ManifestError for an unreadable or invalid manifest.
     mode: "all"; "skip-token" (parts needing the token report SKIP, nothing reads the repo API);
     "token-only" (only those parts run, so no project code is executed)."""
@@ -126,6 +145,7 @@ def diagnose(root, manifest_text, known_ids=(), inventory=None, mode="all"):
         if p["kind"] == check_module.KIND and isinstance(p.get("path"), str):
             ids.update(check_module.check_ids(p["path"], root))
     results.append(check_inventory(m, root, ids, inventory))
+    results.append(check_role_liveness(root, ids, today))
     return _unique(results)
 
 
