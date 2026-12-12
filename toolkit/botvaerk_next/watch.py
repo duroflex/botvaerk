@@ -161,8 +161,11 @@ def freeze(api, cfg, strict=False):
     red, the watch will act        frozen      (re-run, or a revert it can make)
     red, not revertible            frozen, but a PR with the unblock label (the PR that repairs base) may land
     red, the revert write failed   same as not revertible (the watch reported it in an issue)
+    red, no failed run             same as not revertible: a required job is missing from the bot runs (skipped, renamed,
+                                   typo in tested_checks); the watch reports it and neither re-runs nor reverts
     `strict` also freezes a head the bot has dispatched nothing on yet (e.g. right after its own landing).
-    A head checked or frozen for more than `timeout_minutes` is reported in the issue `next is red: <sha>`; checks still
+    No bot verdict: the timer starts at the oldest bot run of a check workflow; while there is none (the watch has not
+    started the checks) the freeze never times out. A head checked or frozen for more than `timeout_minutes` is reported in the issue `next is red: <sha>`; checks still
     queued or running after `freeze_timeout_minutes` no longer freeze (and are reported), so a lost run cannot hold base."""
     head = head_sha(api, cfg["base"])
     st = commit_state(api, head, cfg["base"], cfg["tested_checks"], cfg["check_workflows"])
@@ -171,14 +174,22 @@ def freeze(api, cfg, strict=False):
     if st["state"] == plan.WAIT:
         if not (st["seen"] or strict) or plan.is_revert_commit(api.get(f"/repos/{api.repo}/commits/{head}")):
             return None
-        age = age_minutes(cfg, st["pending_since"] or (st["since"] if st["unchecked"] else None))
+        not_started = bool(st["unchecked"]) and st["checks_since"] is None   # the watch has not dispatched the checks yet
+        age = age_minutes(cfg, st["checks_since"] if st["unchecked"] else st["pending_since"])
         if age is not None and age > cfg["freeze_timeout_minutes"]:
             alert(api, cfg, head, [f"checks on {bot.code(cfg['base'])} have been queued or running for {int(age)} minutes "
                                    f"(limit {cfg['freeze_timeout_minutes']}): the freeze no longer applies; look at the runs"])
             return None
+        if not_started:   # never lifts the freeze, but a person should hear of it (generic alert: "the watch has not started...")
+            age = age_minutes(cfg, st["since"])
         frozen = {"reason": f"{cfg['base']} is still being checked, waiting for the checks", "unblock": False}
         if st["unchecked"]:
             frozen["reason"] = f"{cfg['base']} has no bot verdict yet, waiting for the watch to start the checks"
+    elif st["missing"]:
+        age = age_minutes(cfg, st["since"])
+        frozen = {"reason": f"{cfg['base']} is red because a required job is missing from the bot runs (see the issue "
+                            f"{report.title(head)}); only a PR with the label {cfg['unblock_label']} (the repair) lands",
+                  "unblock": True}
     else:
         action = plan.watch_decision(st["state"], st["attempt"], st["failed"], known_flakes(api, cfg))
         if action == "flake":
@@ -203,7 +214,7 @@ def run(api, cfg, dry_run):
     head = head_sha(api, cfg["base"])
     st = commit_state(api, head, cfg["base"], cfg["tested_checks"], cfg["check_workflows"])
     flakes = known_flakes(api, cfg) if st["state"] == plan.RED else set()
-    action = plan.watch_decision(st["state"], st["attempt"], st["failed"], flakes)
+    action = "report" if st["missing"] else plan.watch_decision(st["state"], st["attempt"], st["failed"], flakes)
     if action == "wait" and st["unchecked"] and st["seen"]:
         action = "dispatch"   # no bot verdict on this head (a person merged or dispatched): the watch starts the checks itself
     row = {"branch": cfg["base"], "head": head, "decision": action, "reasons": st["reasons"] if action != "ok" else []}
@@ -211,6 +222,9 @@ def run(api, cfg, dry_run):
         dispatch(api, {**cfg, "check_workflows": st["unchecked"]}, cfg["base"])
         return row
     if dry_run or action in ("ok", "wait", "flake"):
+        return row
+    if st["missing"]:   # nothing failed, so nothing to re-run or revert: a person fixes the config (or the job) and closes the issue
+        row["issue"] = alert(api, cfg, head, row["reasons"])
         return row
     if action == "rerun":   # commit_state never says rerun without a failed run to re-run (no loop)
         for run_id in st["failed_runs"]:

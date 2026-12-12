@@ -112,9 +112,11 @@ bot-dispatched `tested_checks` on the head of `base` (as the watch does) and lan
 | checks running or pending | wait (a head that is the bot's revert commit is normal: the revert is the repair) |
 | the bot has run something on it but none of the check workflows (a person merged or dispatched them) | wait: row `next has no bot verdict yet, waiting for the watch to start the checks`; the watch dispatches them once |
 | red, the watch will act (first red: re-run; after it: a revert it can make) | wait: row `next is red, waiting for the watch`, exit 0 |
+| red, but no run failed (a required job is missing from the finished bot runs: skipped, renamed, typo in `tested_checks`, no `check_workflows`) | wait, except PRs with the label `unblock_label`; the watch only reports it (issue `next is red`, reason "required job(s) X missing from finished bot runs: check tested_checks/job names"), never re-runs or reverts |
 | red, only known-flake jobs failed | normal (the watch never reverts those) |
 | red and **not revertible** (the watch reported), or its revert write failed for this head | wait, except PRs with the label `unblock_label` (default `next:unblock`) |
-| checks queued or running (or no bot verdict) for more than `freeze_timeout_minutes` (default 90) | normal, and reported in the issue (a lost run cannot hold `base` forever) |
+| checks queued or running for more than `freeze_timeout_minutes` (default 90), counted from the oldest bot run of the check workflows | normal, and reported in the issue (a lost run cannot hold `base` forever) |
+| no bot verdict and the watch has not dispatched the check workflows yet | wait, never times out on that basis (unrelated bot runs do not start the timer); the issue says the watch has not started the checks yet |
 
 `next:unblock` is for the PR that repairs `base` and nothing else: the owner puts it on that PR (the PR still has to
 pass `merge:ready` and every gate; the label only lifts the freeze). Without it a red `base` that the watch cannot

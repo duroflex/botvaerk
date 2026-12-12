@@ -929,30 +929,79 @@ class UnseenHeadTest(unittest.TestCase):
         self.assertEqual([r["pr"] for r in run_queue(gh) if r["decision"] == "merged"], [3])
 
     def test_the_freeze_escape_still_applies(self):
-        gh = self.person_merged(created="2026-01-01T09:00:00Z")   # 180 minutes old, limit 90
+        gh = self.person_merged()
+        self.watch(gh)   # dispatched, but the check run is queued for 180 minutes (limit 90)
+        run, job = gh.runs["m1"][-1]
+        run.update(status="queued", conclusion=None, created_at="2026-01-01T09:00:00Z")
+        job.update(status="queued", conclusion=None)
         rows = run_queue(gh)
         self.assertEqual([r["pr"] for r in rows if r["decision"] == "merged"], [3])
         self.assertIn("freeze no longer applies", gh.issues[0]["body"])
 
-    def test_a_completed_bot_run_without_the_job_is_a_real_red_and_never_loops(self):
+    def typo_head(self):
         gh = self.person_merged()
         self.watch(gh)   # dispatched; now the bot's run finished, but without a job called `checks`
         gh.runs["m1"][-1][1]["name"] = "typo"
-        row = self.watch(gh)
-        self.assertEqual(row["decision"], "revert")   # nothing to re-run counts as re-run: revert, never "rerun" again
-        self.assertEqual(row["pr"], 41)
-        self.assertEqual(len(self.dispatches(gh)), 2)   # the first one, and the one on the revert commit
-        gh.commits["m1"]["commit"]["message"] = "Fix by hand"   # a head it cannot revert: reported, not retried
-        gh.branches["next"] = "m1"
-        self.assertEqual(self.watch(gh)["decision"], "report")
+        return gh
 
-    def test_a_red_without_a_failed_run_is_never_a_rerun(self):
+    def test_a_completed_bot_run_without_the_job_is_reported_never_reverted_or_rerun(self):
+        gh = self.typo_head()
+        for _ in range(2):
+            row = self.watch(gh)
+            self.assertEqual(row["decision"], "report")
+            self.assertIn("required job(s) `checks` missing from finished bot runs: check tested_checks/job names", row["reasons"][0])
+        self.assertEqual(len(self.dispatches(gh)), 1)   # no second dispatch
+        self.assertFalse([c for c in gh.writes() if "/git/" in c[1] or "rerun" in c[1]])   # no revert, no re-run
+        self.assertEqual(len(gh.issues), 1)
+        self.assertIn("missing from finished bot runs", gh.issues[0]["body"])
+
+    def test_a_missing_job_freezes_like_not_revertible_so_the_unblock_pr_lands(self):
+        gh = self.typo_head()
+        gh.prs = FakeGh(prs=(3, 5)).prs
+        gh.prs[5]["labels"].append({"name": "next:unblock"})
+        rows = run_queue(gh)
+        self.assertEqual([(r.get("pr"), r["decision"]) for r in rows], [(None, "wait"), (5, "merged"), (3, "merged")])
+        self.assertIn("a required job is missing", rows[0]["reasons"][0])
+
+    def test_a_red_without_a_failed_run_is_never_a_rerun_or_a_revert(self):
         gh = WatchTest().red_next()
         gh.runs["m1"][0][1]["name"] = "typo"   # the bot's run succeeded but has no `checks` job
         gh.runs["m1"][0][0]["conclusion"] = "success"
         st = common.commit_state(gh, "m1", "next", ["checks"], ["checks.yml"])
-        self.assertEqual((st["state"], st["failed_runs"], st["attempt"]), (plan.RED, [], 2))
-        self.assertEqual(self.watch(gh)["decision"], "revert")
+        self.assertEqual((st["state"], st["failed_runs"], st["missing"]), (plan.RED, [], True))
+        row = self.watch(gh)
+        self.assertEqual(row["decision"], "report")
+        self.assertFalse([c for c in gh.writes() if "/git/" in c[1] or "rerun" in c[1]])
+        self.assertEqual(len(gh.issues), 1)
+
+    def test_a_dry_run_reports_nothing_for_a_missing_job(self):
+        gh = self.typo_head()
+        n = len(gh.writes())
+        with redirect_stdout(StringIO()):
+            self.assertEqual(watch.run(gh, cfg(), True)["decision"], "report")
+        self.assertEqual((len(gh.writes()), gh.issues), (n, []))
+
+    def test_the_timer_starts_at_the_check_workflow_run_not_at_unrelated_runs(self):
+        gh = self.person_merged(created="2026-01-01T09:00:00Z")   # an old light check, 180 minutes, limit 90
+        rows = run_queue(gh)   # no check run yet: the freeze holds, the watch has not started the checks
+        self.assertEqual([r["decision"] for r in rows], ["wait"])
+        self.assertEqual(rows[0]["reasons"], ["next has no bot verdict yet, waiting for the watch to start the checks"])
+        self.assertFalse([c for c in gh.writes() if "/merges" in c[1]])
+        self.assertNotIn("queued or running", "".join(i["body"] for i in gh.issues))   # accurate text: not started yet
+        self.assertIn("waiting for the watch to start the checks", gh.issues[0]["body"])
+        gh.issues.clear()
+        self.watch(gh)   # the checks are dispatched and queued just now
+        run, job = gh.runs["m1"][-1]
+        run.update(status="queued", conclusion=None, created_at="2026-01-01T11:55:00Z")
+        job.update(status="queued", conclusion=None)
+        rows = run_queue(gh)
+        self.assertEqual([r["decision"] for r in rows], ["wait"])
+        self.assertEqual(rows[0]["reasons"], ["next is still being checked, waiting for the checks"])
+        self.assertEqual(gh.issues, [])
+        run.update(created_at="2026-01-01T09:00:00Z")   # queued for 180 minutes: now it times out, with the real reason
+        rows = run_queue(gh)
+        self.assertEqual([r.get("pr") for r in rows if r["decision"] == "merged"], [3])
+        self.assertIn("queued or running for 180 minutes", gh.issues[0]["body"])
 
 
 class StateTest(unittest.TestCase):

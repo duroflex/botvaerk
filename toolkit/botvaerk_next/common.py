@@ -73,8 +73,10 @@ def commit_state(api, sha, branch, required, check_workflows=()):
     No bot verdict: when `check_workflows` is given and a required job is missing because the bot has dispatched none of
     the workflows that carry it on this commit (a person merged or dispatched them: not the bot's run), that is not red but
     "wait", and `unchecked` names those workflows (the watch dispatches them). A bot run of such a workflow that finished
-    without the job stays a real red. A red with no failed run has nothing to re-run, so it counts as already re-run
-    (attempt 2): the watch then reverts or reports, it never waits for a re-run that cannot happen."""
+    without the job stays a real red. A red with no failed run (a skipped or renamed
+    required job, a typo in tested_checks, a caller without check_workflows) has nothing to re-run and proves no PR broke
+    anything: `missing` is True, the watch only reports it (never re-runs, never reverts) and `reasons` says why.
+    "checks_since" is the oldest start of a bot run of a check workflow (None while there is none)."""
     runs = [r for r in api.paged(f"/repos/{api.repo}/actions/runs?head_sha={sha}", "workflow_runs")
             if r.get("event") == "workflow_dispatch"]   # never a pull_request run (e.g. of a next -> main PR)
     in_scope = [r for r in runs if bot.in_scope(r, api.repo, None, branch, True)]
@@ -100,9 +102,13 @@ def commit_state(api, sha, branch, required, check_workflows=()):
     else:
         unchecked = []
     attempt = max((r.get("run_attempt") or 1 for r in latest), default=1)
-    if state == plan.RED and not failed_runs:
-        attempt = max(attempt, 2)
-    return {"state": state, "failed": failed, "reasons": reasons, "unchecked": unchecked,
+    missing = state == plan.RED and not failed_runs
+    if missing:
+        names = ", ".join(bot.code(n) for n in sorted(n for n in required if n not in reported)) or "a required job"
+        reasons = [f"required job(s) {names} missing from finished bot runs: check tested_checks/job names "
+                   "(and that the check workflows are in check_workflows); no run failed, so the watch does not revert or re-run"]
+    return {"state": state, "failed": failed, "reasons": reasons, "unchecked": unchecked, "missing": missing,
+            "checks_since": min((started(r) for r in in_scope if workflow_file(r) in check_workflows), default=None),
             "seen": bool(in_scope), "attempt": attempt,
             "since": min((started(r) for r in latest), default=None),
             "pending_since": min((started(r) for r in latest if r.get("status") != "completed"), default=None),
