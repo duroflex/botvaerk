@@ -94,9 +94,9 @@ class Cleanup:
         self.api.delete(f"git/refs/heads/{urllib.parse.quote(name, safe='/')}")
 
 
-def run(api, listed, stale, merged, dry_run, out=sys.stdout, only="", min_age=FRESH):
+def run(api, listed, stale, merged, dry_run, out=sys.stdout, only="", min_age=FRESH, now=None):
     """Print one line per branch and a summary; return (done names, skipped count, error count)."""
-    cleanup = Cleanup(api, stale, merged, min_age=min_age)
+    cleanup = Cleanup(api, stale, merged, now=now, min_age=min_age)
     every = stale or merged
     names = [only] if only else list(dict.fromkeys(listed + ([b["name"] for b in api.paginate("branches")] if every else [])))
     done, skipped, errors = [], 0, 0
