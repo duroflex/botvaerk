@@ -4,7 +4,7 @@ Param `allowed_bases`: ordered list of {"head": glob, "bases": [globs], "author"
 first rule whose head glob matches (and whose author, if given, is the PR author) decides: the base must
 match one of its bases. No matching rule = FAIL.
 A rule may add `base_paths`: {base glob: [path globs]}. When the PR base matches such a base glob, the PR must
-change at least one file matching one of its path globs, else FAIL ("target a batch/* branch" hint comes from
+change at least one file matching one of its path globs, else FAIL ("target next" hint comes from
 the rule's `else_hint`, optional). This is how `claude/*` -> `main` is allowed only for protected-path PRs. Without the param every head may target only the default
 branch (legacy param `default_branch`, default "main"). Hard rule, not configurable: a `claude/*` head is
 never allowed onto a `claude/*` base (no stacked PRs). Config is read from the trusted root only. A leading `origin/` on the base
@@ -84,7 +84,7 @@ def evaluate(check_id, ctx, params, default_branch):
             if need is not None:
                 files = [f for f in ctx.changed_files or [] if any(fnmatchcase(f, g) for g in need)]
                 if not files:
-                    hint = rule.get("else_hint") or "target a batch/* branch"
+                    hint = rule.get("else_hint") or "target next"
                     return Result(check_id, Status.FAIL,
                                   (f"'{head}' may target '{base}' only when the PR changes a protected path "
                                    f"({', '.join(need)}); this one does not: {hint}",),

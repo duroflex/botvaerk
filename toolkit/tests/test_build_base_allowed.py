@@ -158,7 +158,7 @@ class ProtectedPathsToMainTest(unittest.TestCase):
     def test_no_protected_change_to_main_fails(self):
         r = run_files("claude/feat-1-x", "main", ["src/a.py", "docs/x.md"])
         self.assertEqual(r.status, Status.FAIL)
-        self.assertIn("target a batch/* branch", r.findings[0])
+        self.assertIn("target next", r.findings[0])
 
     def test_no_files_to_main_fails(self):
         self.assertEqual(run_files("claude/feat-1-x", "main", []).status, Status.FAIL)
