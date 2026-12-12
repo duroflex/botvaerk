@@ -60,10 +60,10 @@ A caller adds one last job to every workflow in its `check_workflows` that takes
     with:
       pr: ${{ inputs.pr }}
       bot_workflow: merge-bot.yml      # your merge bot caller: workflow_dispatch; an input pr must be optional (the wake sends none)
-      # runs_on: my-runner-pool        # optional, default ubuntu-latest (GitHub-hosted)
+      # runs_on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}   # optional, default ubuntu-latest (GitHub-hosted)
 ```
 
-- **Self-hosted pools:** a caller that runs on its own runners (for example because its GitHub-hosted minutes are used up) passes `runs_on: <runner label or scale set name>`. The value is used only in the job's `runs-on:`, never in a `run:` line. Callers that pass nothing keep `ubuntu-latest`.
+- **Self-hosted pools:** a caller that runs on its own runners (for example because its GitHub-hosted minutes are used up) passes `runs_on: <runner label or scale set name>`. The value is used only in the job's `runs-on:`, never in a `run:` line. Callers that pass nothing keep `ubuntu-latest`. If the value comes from a variable, use the fallback form `${{ vars.X || 'label' }}`. An empty string does not fall back to the default and the job will not start.
 
 - `!cancelled()` so the bot is also woken when a check failed (it then refuses and comments); a cancelled run is replaced by a newer run that wakes the bot itself. `inputs.pr != ''` skips runs without a PR (the refresh dispatch, `push`, `schedule`, `pull_request`).
 - **Pin rule:** pin the reusable workflow by a SHA that is **merged on `main`** of `duroflex/botvaerk` (never a branch name, a tag you can move, or a SHA that only exists on a PR branch). Botvaerk itself uses `uses: ./.github/workflows/wake-merge-bot.yml`.

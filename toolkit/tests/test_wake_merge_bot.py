@@ -130,7 +130,7 @@ class CallerWakeJobs(unittest.TestCase):
         declared = set(re.findall(r"(?m)^      ([a-z_]+):\n        description:", re.search(r"(?ms)^on:\n  workflow_call:\n    inputs:\n(.*?)^permissions:", read(REUSABLE)).group(1)))
         self.assertEqual(declared, {"pr", "bot_workflow", "runs_on"})
         required = declared - {"runs_on"}   # runs_on is optional (default ubuntu-latest): the four botvaerk callers pass none
-        for name in CALLERS:
+        for name in CALLERS:   # the four botvaerk callers pass no runs_on; a caller may add it (optional input)
             job = job_block(read(name), "wake")
             self.assertRegex(job, r"(?m)^    uses: \./\.github/workflows/%s$" % re.escape(REUSABLE), name)
             m = re.search(r"^    with:\n((?:      .*\n)+)", job, re.M)
