@@ -1,7 +1,7 @@
 ---
 id: pinned-cli-versions
-role: devsecops
-area: runner
+role: devsecops, qa
+area: runner, ci
 files: .github/workflows
 failure_type: version-drift
 status: proposed

@@ -1,9 +1,9 @@
 ---
 id: stale-pr-status
 role: any
-area: relay
+area: relay, flow
 files: scripts/pr_state.py
-failure_type: stale-state
+failure_type: stale-state, relay-claim
 status: proposed
 usefulness: 0
 date: 2026-12-12

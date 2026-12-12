@@ -1,7 +1,7 @@
 ---
 id: self-hosted-runner-pattern
-role: devsecops
-area: runner
+role: devsecops, qa
+area: runner, ci
 files: .github/workflows
 failure_type: runner-queue
 status: proposed

@@ -1,7 +1,7 @@
 ---
 id: batch-sync-fan-out
-role: devsecops
-area: ci
+role: devsecops, qa
+area: ci, flow
 files: .github/workflows
 failure_type: fan-out
 status: proposed

@@ -24,10 +24,10 @@ Expected effect: which scorecard metric should move.
 | Field | Values |
 |---|---|
 | `id` | Same as the file name without `.md` |
-| `role` | The role that loads it, or `any` |
-| `area` | Topic tag used to fetch by relevance (for example `ci`, `relay`, `runner`), or `any` |
-| `files` | Comma-separated paths the lesson is about |
-| `failure_type` | Short tag for the kind of failure |
+| `role` | The roles that load it: one value or a comma list (`devsecops, qa`), or `any` |
+| `area` | Topic tags used to fetch by relevance (for example `ci`, `relay`, `runner`): one value or a comma list, or `any` |
+| `files` | Comma-separated paths the lesson is about; a directory path matches files below it |
+| `failure_type` | Short tag, or a comma list, for the kind of failure |
 | `status` | `proposed`, `probation`, `kept`, `reverted`, `retired` |
 | `usefulness` | Votes: +1 when the problem did not recur, -1 when it did |
 | `date` | Last update, `YYYY-MM-DD` |
@@ -36,6 +36,6 @@ Expected effect: which scorecard metric should move.
 
 ## Loading
 
-`python3 scripts/learning_ledger.py select --role R --area A [--budget-words 2000]` prints the lessons to load before a task, best first. Rank is `(usefulness + 1) x recency`, where recency halves every 90 days. Loading stops at the soft word budget. `reverted` and `retired` lessons are never loaded. There is no cap on what is stored.
+`python3 scripts/learning_ledger.py select --role R --area A [--files F1,F2] [--failure-type T] [--budget-words 2000]` prints the lessons to load before a task, best first. Each filter takes a comma list. A lesson is loaded when any given filter shares a tag with it, or its tag is `any`. Order: most matching tags first, then score `max(0, usefulness + 1) x recency` (recency halves every 90 days), then the newest. Loading stops at the soft word budget. `reverted` and `retired` lessons are never loaded. There is no cap on what is stored.
 
 `python3 scripts/learning_ledger.py promote` lists lessons seen 3 or more times that have no `promoted` field yet.

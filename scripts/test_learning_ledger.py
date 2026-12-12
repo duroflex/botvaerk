@@ -45,10 +45,32 @@ class Select(unittest.TestCase):
         voted = lesson("voted", usefulness="2")                         # 3
         self.assertEqual(self.pick([old_useful, fresh_plain, voted]), ["voted", "fresh", "old"])
 
-    def test_filters_role_area_and_archived(self):
-        lessons = [lesson("ok"), lesson("any", role="any", area="any"), lesson("other-role", role="dev"),
-                   lesson("other-area", area="docs"), lesson("gone", status="retired"), lesson("rev", status="reverted")]
+    def test_filters_tags_and_archived(self):
+        lessons = [lesson("ok"), lesson("any", role="any", area="any"), lesson("other", role="dev", area="docs"),
+                   lesson("gone", status="retired"), lesson("rev", status="reverted")]
         self.assertEqual(sorted(self.pick(lessons)), ["any", "ok"])
+
+    def test_comma_list_tags_match_any_given_filter(self):
+        lessons = [lesson("roles", role="dev, qa", area="docs"), lesson("areas", role="dev", area="ci,docs"),
+                   lesson("none", role="dev", area="docs")]
+        self.assertEqual(sorted(self.pick(lessons)), ["areas", "roles"])
+
+    def test_files_and_failure_type_filters(self):
+        lessons = [lesson("f", role="dev", area="docs", files="scripts/a.py, .github/workflows"),
+                   lesson("t", role="dev", area="docs", failure_type="stale-state, wip"),
+                   lesson("none", role="dev", area="docs")]
+        got = ids(ll.select(lessons, "qa", "ci", files="scripts/a.py,.github/workflows/x.yml",
+                            failure_type="wip", today=TODAY))
+        self.assertEqual(sorted(got), ["f", "t"])
+
+    def test_more_matching_tags_rank_higher(self):
+        lessons = [lesson("one-hit", area="docs", usefulness="5"), lesson("two-hits", usefulness="0")]
+        self.assertEqual(self.pick(lessons), ["two-hits", "one-hit"])
+
+    def test_negative_usefulness_is_clamped_and_ties_go_to_newest(self):
+        lessons = [lesson("old", usefulness="-5", date="2026-01-01"), lesson("new", usefulness="-2", date="2026-12-01"),
+                   lesson("good", usefulness="0", date="2026-01-01")]
+        self.assertEqual(self.pick(lessons), ["good", "new", "old"])
 
     def test_soft_budget_stops_after_overshoot(self):
         lessons = [lesson("a", 60, usefulness="2"), lesson("b", 60, usefulness="1"), lesson("c", 60)]
