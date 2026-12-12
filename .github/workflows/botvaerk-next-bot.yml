@@ -10,6 +10,7 @@
 #                                          gitleaks                          secret-scan.yml
 #                                          gate / merge-gate                 botvaerk-merge-gate.yml (job `gate`) calling rc-merge-gate.yml
 #   tested_checks (green on next-test/<n>) repo checks and gitleaks (changelog fragments is PR-level: a dispatch has no pr); each workflow has workflow_dispatch
+# The release PR (next -> main) opens by itself: after every queue/watch run the release-pr job dispatches botvaerk-release-pr.yml (#225).
 # Their wake-next jobs wake this file when the checks on next end (workflow_dispatch). The schedule below is the safety net:
 # checks the bot dispatches with GITHUB_TOKEN fire no workflow_run for this caller, so the watch polls next every 10 minutes.
 name: botvaerk next bot
@@ -88,3 +89,17 @@ jobs:
       check_workflows: |
         repo-checks.yml
         secret-scan.yml
+  # After every wake: open or refresh the one release PR next -> main (botvaerk-release-pr.yml, dispatched on main).
+  release-pr:
+    needs: [queue, watch]
+    if: ${{ !cancelled() && needs.watch.result != 'failure' && vars.NEXT_FLOW == 'on' && (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write   # dispatch botvaerk-release-pr.yml; nothing else
+    steps:
+      - name: Dispatch botvaerk-release-pr.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh api -X POST "repos/$GH_REPO/actions/workflows/botvaerk-release-pr.yml/dispatches" -f ref=main
