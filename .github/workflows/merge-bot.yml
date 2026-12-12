@@ -11,7 +11,7 @@ on:
   workflow_call:
     inputs:
       target_branches:
-        description: Comma or newline separated base-branch globs, e.g. next or batch/*. main, release and the default branch are never merged.
+        description: Comma or newline separated base-branch globs, e.g. batch/*. main, release and the default branch are never merged.
         type: string
         required: true
       required_checks:

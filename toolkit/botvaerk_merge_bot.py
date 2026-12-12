@@ -6,7 +6,7 @@ it is only compared or printed, never evaluated and never handed to a shell.
 
 Environment: GITHUB_TOKEN, GITHUB_REPOSITORY (owner/name), GITHUB_EVENT_PATH.
 Options (or env INPUT_TARGET_BRANCHES, INPUT_REQUIRED_CHECKS, INPUT_PROTECTED_PATHS, INPUT_POST_MERGE_WORKFLOW, INPUT_MERGE_METHODS):
-  --target-branches   comma or newline separated globs, e.g. "next"
+  --target-branches   comma or newline separated globs, e.g. "batch/*"
   --required-checks   comma or newline separated exact job names (Actions runs API; no checks scope needed)
   --protected-paths   optional comma or newline separated path prefixes that make a PR unmergeable by the bot,
                       added to the built-in list (e.g. scripts/check_fragments.py). A pure main -> batch sync PR
@@ -16,7 +16,7 @@ Options (or env INPUT_TARGET_BRANCHES, INPUT_REQUIRED_CHECKS, INPUT_PROTECTED_PA
   --merge-methods     optional JSON list of {"base": "<glob>", "head": "<glob>", "method": "squash|merge"}; the first
                       rule whose globs match the PR's base and head ref wins, no match (or empty) means squash.
                       Only squash and merge exist (never rebase). Invalid input exits 2 before any API call.
-                      Example: [{"base": "next", "head": "main", "method": "merge"}]
+                      Example: [{"base": "batch/*", "head": "main", "method": "merge"}]
   --event-path        default $GITHUB_EVENT_PATH
   --dry-run           print the decision as JSON, send no writes (GETs only)
 Output: one JSON object per PR: {"pr", "decision", "reasons": [...]}.
