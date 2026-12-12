@@ -2,7 +2,6 @@
 import base64
 import re
 import unittest
-import unittest.mock
 from datetime import datetime, timezone
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
@@ -20,7 +19,6 @@ def cfg(**env):
     now = [0]
     c["clock"], c["sleep"] = (lambda: now[0]), (lambda s: now.__setitem__(0, now[0] + s))
     c["now"] = lambda: datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)   # run timestamps below are relative to it
-    c["local_merge"] = lambda *a: "conflict"   # no git in the fake flow: the local merge fails too unless a test says otherwise
     return c
 
 
@@ -533,110 +531,6 @@ class SyncMainTest(unittest.TestCase):
         gh, row = self.sync(None)
         self.assertEqual(row["decision"], "report")
         self.assertFalse(gh.writes())
-
-
-class SyncRenameFallbackTest(unittest.TestCase):
-    """The merges API answers 409 for a rename it does not follow; a local git merge decides (faked here)."""
-
-    def sync(self, outcome):
-        gh, calls = FakeGh(prs=()), []
-        gh.compare, gh.sync_conflict = {"status": "diverged"}, True   # the API says 409
-        c = cfg()
-        c["local_merge"] = lambda api, base, default, sha: calls.append((base, default, sha)) or outcome
-        with redirect_stdout(StringIO()):
-            return gh, sync_main.run(gh, c, False), calls
-
-    def test_a_clean_local_merge_is_pushed_and_dispatched_without_an_issue(self):
-        gh, row, calls = self.sync("merged")
-        self.assertEqual((row["decision"], calls), ("merge", [("next", "main", "main0")]))
-        self.assertEqual([c[:2] for c in gh.writes()], [("POST", "/repos/o/r/merges"),
-                                                        ("POST", "/repos/o/r/actions/workflows/checks.yml/dispatches")])
-        self.assertFalse(gh.issues)
-
-    def test_a_real_conflict_opens_the_issue_as_before(self):
-        gh, row, _ = self.sync("conflict")
-        self.assertEqual((row["decision"], row["issue"]), ("conflict", 77))
-        self.assertIn("409", gh.issues[0]["body"])
-        self.assertEqual([c[:2] for c in gh.writes()], [("POST", "/repos/o/r/merges"), ("POST", "/repos/o/r/issues")])
-
-    def test_a_rejected_push_is_moved_not_a_conflict(self):
-        gh, row, _ = self.sync("moved")
-        self.assertEqual(row["decision"], "moved")
-        self.assertFalse(gh.issues)
-        self.assertEqual([c[:2] for c in gh.writes()], [("POST", "/repos/o/r/merges")])
-        with redirect_stdout(StringIO()):
-            self.assertEqual(sync_main.main(gh, {**cfg(), "local_merge": lambda *a: "moved"}, False), 0)
-
-    def test_the_queue_lands_nothing_when_the_sync_moved(self):
-        gh = FakeGh(prs=(3,))
-        gh.compare, gh.sync_conflict = {"status": "diverged"}, True
-        c = cfg()
-        c["local_merge"] = lambda *a: "moved"
-        with redirect_stdout(StringIO()):
-            rows = tested_merge.run(gh, c, False)
-        self.assertEqual([r["decision"] for r in rows], ["moved"])
-        self.assertFalse([c for c in gh.writes() if "/git/refs" in c[1] or "/pulls/" in c[1]])
-
-
-class LocalMergeGitTest(unittest.TestCase):
-    """The real git calls against a local bare origin: a rename on main plus an edit on next merges cleanly."""
-
-    def setUp(self):
-        import os, subprocess, tempfile
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        t = self.tmp.name
-        self.git = lambda d, *a: subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@t", *a],
-                                                check=True, capture_output=True, text=True).stdout.strip()
-        git = self.git
-        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", t + "/origin.git"], check=True)
-        self.w = t + "/w"
-        subprocess.run(["git", "clone", "-q", t + "/origin.git", self.w], check=True, capture_output=True)
-        body = "".join(f"line {i}\n" for i in range(30))
-        open(self.w + "/a.txt", "w").write(body)
-        git(self.w, "add", "."), git(self.w, "commit", "-qm", "init"), git(self.w, "push", "-q", "origin", "HEAD:main")
-        git(self.w, "checkout", "-qb", "next")
-        open(self.w + "/a.txt", "w").write(body.replace("line 5\n", "changed\n"))
-        git(self.w, "commit", "-qam", "edit"), git(self.w, "push", "-q", "origin", "next")
-        git(self.w, "checkout", "-q", "main"), git(self.w, "mv", "a.txt", "b.txt"), git(self.w, "commit", "-qm", "rename")
-        git(self.w, "push", "-q", "origin", "main")
-        self.main_sha = git(self.w, "rev-parse", "HEAD")
-        subprocess.run(["git", "clone", "-q", t + "/origin.git", t + "/checkout"], check=True, capture_output=True)
-        env = {"BOTVAERK_REPO_DIR": t + "/checkout", "GITHUB_TOKEN": "x"}
-        patcher = unittest.mock.patch.dict(os.environ, env)
-        patcher.start(), self.addCleanup(patcher.stop)
-
-    def test_a_rename_on_main_and_an_edit_on_next_merge_and_are_pushed_plain(self):
-        self.assertEqual(sync_main.local_merge(None, "next", "main", self.main_sha), "merged")
-        c = self.tmp.name + "/origin.git"
-        self.assertEqual(self.git(c, "log", "-1", "--format=%an|%P", "next").split("|")[0], "github-actions[bot]")
-        self.assertEqual(self.git(c, "log", "-1", "--format=%s", "next"), "Merge main into next")
-        self.assertEqual(len(self.git(c, "log", "-1", "--format=%P", "next").split()), 2)
-        self.assertIn("changed", self.git(c, "show", "next:b.txt"))
-
-    def test_a_real_conflict_is_reported_and_nothing_is_pushed(self):
-        git, w = self.git, self.w
-        before = git(w, "rev-parse", "origin/next")
-        git(w, "checkout", "-q", "main"), open(w + "/b.txt", "w").write("main\n")
-        git(w, "commit", "-qam", "x"), git(w, "push", "-q", "origin", "main")
-        git(w, "checkout", "-q", "next"), open(w + "/a.txt", "w").write("next\n")
-        git(w, "commit", "-qam", "y"), git(w, "push", "-q", "origin", "next")
-        sha = git(w, "rev-parse", "main")
-        self.assertEqual(sync_main.local_merge(None, "next", "main", sha), "conflict")
-        self.assertNotEqual(git(self.tmp.name + "/origin.git", "rev-parse", "next"), before)   # only my own push above
-
-    def test_a_base_that_moved_before_the_push_is_moved(self):
-        import types
-        orig = sync_main.subprocess.run
-        w, git = self.w, self.git
-
-        def run(cmd, *a, **k):
-            if "push" in cmd:   # someone else pushes to next between our merge and our push
-                git(w, "checkout", "-q", "next"), git(w, "commit", "-q", "--allow-empty", "-m", "other")
-                git(w, "push", "-q", "origin", "next")
-            return orig(cmd, *a, **k)
-        with unittest.mock.patch.object(sync_main, "subprocess", types.SimpleNamespace(run=run)):
-            self.assertEqual(sync_main.local_merge(None, "next", "main", self.main_sha), "moved")
 
 
 def sync_msg(parents):

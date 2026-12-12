@@ -5,10 +5,7 @@
 changes nothing and opens (or comments on) an issue, so a person resolves it by hand. The queue shares the workflow
 concurrency group with this action, so it is paused while the sync runs.
 """
-import base64
 import json
-import os
-import subprocess
 import sys
 
 import botvaerk_merge_bot as bot
@@ -17,8 +14,6 @@ from . import plan
 from .common import dispatch, head_sha
 from .watch import freeze
 
-REPO_DIR = ".botvaerk-repo"   # checkout of the calling repository (next-bot.yml), without stored credentials
-BOT = ("-c", "user.name=github-actions[bot]", "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com")
 ISSUE_TITLE = "next: syncing main into {base} needs a person (merge conflict)"
 
 
@@ -35,37 +30,6 @@ def report_conflict(api, cfg, default, main_sha, detail):
     return api.request("POST", f"/repos/{api.repo}/issues", {"title": title, "body": body}).get("number")
 
 
-def local_merge(api, base, default, main_sha):
-    """Rename-aware fallback for a 409 of the merges API (it does not follow renames): merge main into base with
-    git in the checkout. Returns "merged" (pushed), "conflict" (git could not merge) or "moved" (the push was
-    rejected because base moved; retry later). The token is given to fetch and push only, by environment variables
-    (never on the command line, never stored in the checkout). Plain push, never forced."""
-    d = os.environ.get("BOTVAERK_REPO_DIR", REPO_DIR)
-    auth = base64.b64encode(f"x-access-token:{os.environ['GITHUB_TOKEN']}".encode()).decode()
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_COUNT": "1",
-           "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader", "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {auth}"}
-    plain = {k: v for k, v in env.items() if not k.startswith("GIT_CONFIG_")}
-
-    def git(*args, token=False, check=True):
-        r = subprocess.run(["git", "-C", d, "-c", "core.hooksPath=/dev/null", *BOT, *args], env=env if token else plain,
-                           capture_output=True, text=True)
-        if check and r.returncode:
-            raise RuntimeError(f"git {args[0]} failed: {bot.code(r.stderr.strip()[:300])}")
-        return r
-
-    git("fetch", "--no-tags", "origin", f"+refs/heads/{base}:refs/remotes/origin/{base}", main_sha, token=True)
-    git("checkout", "--detach", f"refs/remotes/origin/{base}")
-    if git("merge", "--no-ff", "-m", f"Merge {default} into {base}", main_sha, check=False).returncode:
-        git("merge", "--abort", check=False)
-        return "conflict"
-    push = git("push", "origin", f"HEAD:refs/heads/{base}", token=True, check=False)
-    if not push.returncode:
-        return "merged"
-    if any(m in push.stderr for m in ("[rejected]", "fetch first", "non-fast-forward")):
-        return "moved"
-    raise RuntimeError(f"git push failed: {bot.code(push.stderr.strip()[:300])}")
-
-
 def run(api, cfg, dry_run, check_freeze=True):
     if check_freeze and (frozen := freeze(api, cfg)):   # never move a head that is red or not yet verified
         return {"branch": cfg["base"], "decision": "wait", "reasons": [frozen["reason"]]}
@@ -80,19 +44,12 @@ def run(api, cfg, dry_run, check_freeze=True):
         try:
             api.request("POST", f"/repos/{api.repo}/merges", {
                 "base": cfg["base"], "head": main_sha, "commit_message": f"Merge {default} into {cfg['base']}"})
-            outcome = "merged"
         except bot.ApiError as e:
             if e.status != 409:
                 raise
-            api_error = str(e)   # the merges API does not follow renames: ask git before calling it a conflict
-            outcome = cfg.get("local_merge", local_merge)(api, cfg["base"], default, main_sha)
-        if outcome == "conflict":
             row["decision"] = "conflict"
             row["reasons"] = [f"{default} conflicts with {cfg['base']}; nothing was changed"]
-            row["issue"] = report_conflict(api, cfg, default, main_sha, api_error)
-        elif outcome == "moved":   # someone moved base meanwhile: not a conflict, the next run compares again
-            row["decision"] = "moved"
-            row["reasons"] = [f"{cfg['base']} moved while {default} was merged into it; nothing was changed, retry later"]
+            row["issue"] = report_conflict(api, cfg, default, main_sha, str(e))
         else:   # a merge made with the Actions token starts no run: check the new head like every other head
             try:
                 dispatch(api, cfg, cfg["base"])

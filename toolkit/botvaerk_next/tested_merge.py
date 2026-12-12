@@ -180,8 +180,8 @@ def run(api, cfg, dry_run):
     frozen = freeze(api, cfg)   # red or still being checked: land nothing, sync nothing (see watch.freeze)
     if not frozen:   # first: a waiting sync run can be replaced by a newer queue run
         synced = sync_main.run(api, cfg, dry_run, check_freeze=False)
-        if synced["decision"] in ("report", "conflict", "moved"):
-            return [synced]   # base cannot take main (or moved meanwhile): land nothing on top of it
+        if synced["decision"] in ("report", "conflict"):
+            return [synced]   # base cannot take main: land nothing on top of it
     ready, rows = queue(api, cfg, dry_run)
     ready = admit(cfg, frozen, ready, rows)
     if dry_run:
