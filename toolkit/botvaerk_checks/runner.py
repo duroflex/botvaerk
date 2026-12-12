@@ -160,8 +160,10 @@ def run_check(check, ctx):
 
 
 def select(all_checks, event=None, stage=None, only=None):
+    """`only` is one check id or a comma list of ids."""
+    ids = {i.strip() for i in only.split(",")} if only else None
     return [c for c in all_checks
-            if (not event or event in c.events) and (not stage or c.stage == stage) and (not only or c.id == only)]
+            if (not event or event in c.events) and (not stage or c.stage == stage) and (not ids or c.id in ids)]
 
 
 def _doc_para(obj):
@@ -176,7 +178,7 @@ def main(argv=None):
     r = sub.add_parser("run")
     r.add_argument("--event", required=True, choices=EVENTS)
     r.add_argument("--stage")
-    r.add_argument("--only")
+    r.add_argument("--only", help="check id, or several separated by commas")
     r.add_argument("--format", choices=["md", "json"], default="md")
     r.add_argument("--context", default="fixture", choices=["fixture", "github", "local"])
     r.add_argument("--fixture")
