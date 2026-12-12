@@ -105,7 +105,7 @@ class Refusals(unittest.TestCase):
     def test_base_not_matching_targets(self):
         pr = make_pr(base={"ref": "feature/x", "repo": {"full_name": REPO}})
         d, r = decide(FakeApi(pr=pr))
-        self.assertEqual(d, "refuse")
+        self.assertEqual(d, "skip")   # belongs to another bot: left alone, no comment, label kept
         self.assertIn("target_branches", r[0])
 
     def test_hard_block_main_release_default_even_with_star(self):
@@ -1288,13 +1288,19 @@ class SweptInOtherBase(unittest.TestCase):
         self.assertEqual({r["pr"]: r["decision"] for r in res}, {7: "merge", 8: "skip"})
         self.assertFalse([w for w in api.writes if "/issues/8/" in w[1]])
 
-    def test_event_pr_on_a_non_target_base_is_still_refused(self):
+    def test_event_pr_on_a_non_target_base_is_skipped_label_kept_no_comment(self):
+        # PR 223 into `next`: the batch bot must not strip merge:ready, the next bot needs it.
         api = MultiApi({7: green(7)})
         api.prs[7]["base"] = {"ref": "next", "repo": {"full_name": REPO}}
+        res = bot.run(api, {"workflow_run": {"head_sha": "sha7"}}, dict(CFG, target_branches=["batch/*", "rc/*"]), False)
+        self.assertEqual(res[0]["decision"], "skip")
+        self.assertFalse([w for w in api.writes if "/issues/7/" in w[1]])
+
+    def test_event_pr_on_main_is_still_refused(self):
+        api = MultiApi({7: green(7)})
+        api.prs[7]["base"] = {"ref": "main", "repo": {"full_name": REPO}}
         res = bot.run(api, {"workflow_run": {"head_sha": "sha7"}}, CFG, False)
         self.assertEqual(res[0]["decision"], "refuse")
-        self.assertIn("target_branches", res[0]["reasons"][0])
-        self.assertEqual([w[0] for w in api.writes if "/issues/7/" in w[1]], ["DELETE", "POST"])
 
     def test_swept_in_pr_on_a_target_base_is_still_judged(self):
         api, res = self.go({"workflow_run": {"head_sha": "sha7"}}, base="batch/y")
@@ -1628,8 +1634,8 @@ class PureSync(unittest.TestCase):
         self.assertIn("never merged", r[0])
 
     def test_abuse_base_not_in_targets(self):
-        self.assert_refused(self.api(base="feature/x"))
         d, r = decide(self.api(base="feature/x"))
+        self.assertEqual(d, "skip")   # never merged, and left alone for the bot that owns that base
         self.assertTrue(any("target_branches" in x for x in r))
 
     def test_abuse_custom_default_branch_name(self):
