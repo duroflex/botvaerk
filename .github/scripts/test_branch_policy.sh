@@ -29,6 +29,9 @@ t 1 "feature/x" ""
 t 0 "main" "" SAME_REPO=true
 t 0 "batch/118-rc-flow" "" SAME_REPO=true
 t 0 "rc/2026-12-10" "" SAME_REPO=true
+t 0 "next" "" SAME_REPO=true
+t 1 "next" "" SAME_REPO=false
+t 1 "next" ""
 t 1 "main" "" SAME_REPO=false
 t 1 "main" ""
 t 1 "batch/118-rc-flow" "" SAME_REPO=false

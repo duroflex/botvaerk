@@ -194,6 +194,6 @@ self-hosted runner timing. See the PR description.
 
 ## Botværk uses it too
 
-Botværk runs this flow on itself beside its batch flow (`.github/workflows/botvaerk-next-bot.yml`, `botvaerk-release-pr.yml`,
+Botværk runs this flow on itself beside its batch flow (`.github/workflows/botvaerk-next-bot.yml`,
 the `wake-next` jobs of `repo-checks.yml`, `changelog-fragments.yml` and `secret-scan.yml`). It calls `./.github/workflows/next-bot.yml`
-by relative path with `toolkit_ref: main`, so there is no pin. Every job is skipped until the repo variable `NEXT_FLOW` is `on`.
+by relative path with `toolkit_ref: main`, so there is no pin. Every job is skipped until the repo variable `NEXT_FLOW` is `on`. There is no bot-opened release PR (a PR opened with `GITHUB_TOKEN` gets no `pull_request` runs, so the required `branch policy` check could never pass): the owner opens the next → main PR when he wants a release.

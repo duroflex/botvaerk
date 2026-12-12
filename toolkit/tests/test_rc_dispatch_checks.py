@@ -146,7 +146,7 @@ class BranchPolicyTest(unittest.TestCase):
         wf = read("branch-policy.yml")
         for text in (sh, wf):
             self.assertIn('if [ "${SAME_REPO:-}" = "true" ]; then', text)
-            self.assertIn('case "$HEAD_REF" in batch/*|rc/*|main) echo "ok: RC flow branch"; exit 0 ;; esac', text)
+            self.assertIn('case "$HEAD_REF" in batch/*|rc/*|main|next) echo "ok: RC flow branch"; exit 0 ;; esac', text)
         # a fork's own main/batch/* is still judged: the flag comes from the event, through env
         self.assertIn("SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}", wf)
         # the exemption comes before the claude/ prefix rule, which stays
