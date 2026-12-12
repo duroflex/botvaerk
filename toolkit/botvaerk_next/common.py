@@ -57,12 +57,26 @@ def started(run):
     return run.get("run_started_at") or run.get("created_at") or ""
 
 
-def commit_state(api, sha, branch, required):
+def workflow_file(run):
+    """Bare file name of the workflow of a run (`.github/workflows/checks.yml` -> `checks.yml`)."""
+    return (run.get("path") or "").split("@")[0].rsplit("/", 1)[-1]
+
+
+def commit_state(api, sha, branch, required, check_workflows=()):
     """State of the required job names on one commit, read from the workflow_dispatch runs the bot itself dispatched on `branch`
     (a dispatch by a person or a local script is ignored, see botvaerk_merge_bot.in_scope).
 
     Returns {"state": green|wait|red, "failed": [job names], "seen": any run of the bot on this commit, "attempt": highest run attempt, "failed_runs": [run ids],
-    "since": oldest start of those runs, "pending_since": oldest start of those still queued or running, "reasons": [...]}. A failure only counts once nothing is still running."""
+    "since": oldest start of those runs, "pending_since": oldest start of those still queued or running, "reasons": [...],
+    "unchecked": [check workflow files], see below}. A failure only counts once nothing is still running.
+
+    No bot verdict: when `check_workflows` is given and a required job is missing because the bot has dispatched none of
+    the workflows that carry it on this commit (a person merged or dispatched them: not the bot's run), that is not red but
+    "wait", and `unchecked` names those workflows (the watch dispatches them). A bot run of such a workflow that finished
+    without the job stays a real red. A red with no failed run (a skipped or renamed
+    required job, a typo in tested_checks, a caller without check_workflows) has nothing to re-run and proves no PR broke
+    anything: `missing` is True, the watch only reports it (never re-runs, never reverts) and `reasons` says why.
+    "checks_since" is the oldest start of a bot run of a check workflow (None while there is none)."""
     runs = [r for r in api.paged(f"/repos/{api.repo}/actions/runs?head_sha={sha}", "workflow_runs")
             if r.get("event") == "workflow_dispatch"]   # never a pull_request run (e.g. of a next -> main PR)
     in_scope = [r for r in runs if bot.in_scope(r, api.repo, None, branch, True)]
@@ -77,11 +91,28 @@ def commit_state(api, sha, branch, required):
     failed = sorted({j["name"] for j in jobs if j.get("name") in required and j.get("status") == "completed"
                      and j.get("conclusion") != "success"})
     state = plan.WAIT if waits or replaced else plan.RED if failures else plan.GREEN
-    return {"state": state, "failed": failed, "reasons": failures or waits,
-            "seen": bool(in_scope), "attempt": max((r.get("run_attempt") or 1 for r in latest), default=1),
+    failed_runs = [r["id"] for r in latest if r.get("conclusion") not in (None, "success")]
+    reasons = failures or waits
+    reported = {j.get("name") for j in jobs}
+    ran = {workflow_file(r) for r in in_scope}
+    unchecked = [w for w in check_workflows if w not in ran]
+    if unchecked and not failed and any(n not in reported for n in required):
+        state, reasons = plan.WAIT, [f"no bot run of {bot.code(', '.join(unchecked))} on this commit yet (a person's merge or "
+                                     "dispatch gives the bot no verdict): the watch starts the checks"]
+    else:
+        unchecked = []
+    attempt = max((r.get("run_attempt") or 1 for r in latest), default=1)
+    missing = state == plan.RED and not failed_runs
+    if missing:
+        names = ", ".join(bot.code(n) for n in sorted(n for n in required if n not in reported)) or "a required job"
+        reasons = [f"required job(s) {names} missing from finished bot runs: check tested_checks/job names "
+                   "(and that the check workflows are in check_workflows); no run failed, so the watch does not revert or re-run"]
+    return {"state": state, "failed": failed, "reasons": reasons, "unchecked": unchecked, "missing": missing,
+            "checks_since": min((started(r) for r in in_scope if workflow_file(r) in check_workflows), default=None),
+            "seen": bool(in_scope), "attempt": attempt,
             "since": min((started(r) for r in latest), default=None),
             "pending_since": min((started(r) for r in latest if r.get("status") != "completed"), default=None),
-            "failed_runs": [r["id"] for r in latest if r.get("conclusion") not in (None, "success")]}
+            "failed_runs": failed_runs}
 
 
 def dispatch(api, cfg, ref):
