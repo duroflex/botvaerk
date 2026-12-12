@@ -19,7 +19,7 @@ class ApiError(Exception):
 
 
 class GhApi:
-    def __init__(self, repo=None, run=subprocess.run, timeout=self.timeout):
+    def __init__(self, repo=None, run=subprocess.run, timeout=120):
         self.repo = repo or os.environ.get("GH_REPO") or os.environ.get("GITHUB_REPOSITORY", "")
         self._run = run
         self.timeout = timeout   # seconds per call
