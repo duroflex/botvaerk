@@ -293,7 +293,7 @@ If `rc-<date>` is already **published and immutable** (the rc branch was built a
 ## Limits
 
 - GITHUB_TOKEN merges and PRs trigger no workflows, so the bot dispatches (see above). The dispatched file must exist on the head branch: a batch cut before the flow landed must first get `main` merged in (`sync_batches` does this on the next rc).
-- Every agent usually posts as one GitHub login, so the QA gate proves a `### QA report` comment exists and names another model than `Built by:`, not who wrote it. It is a stopgap for `scripts/stage_gates.py`; switch it off with `require_qa: false` when you have a better gate.
+- Every agent usually posts as one GitHub login, so the QA gate proves a `### QA report` comment exists and names another model than `Built by:`, not who wrote it. It is a stopgap for the engine check `validate.qa-report`; switch it off with `require_qa: false` when you have a better gate.
 - The `rc -> main` PR is opened with the Actions token, so no `pull_request` checks run on it; the pre-release report is its evidence.
 - Jobs of a reusable workflow are named `<caller job id> / <called job name>` in the check list; the merge bot matches that exact string.
 - The flow assumes the default branch is `main` and the names `batch/<issue>-<topic>` and `rc/<yyyy-mm-dd>`.

@@ -65,38 +65,6 @@ class PluginDir(unittest.TestCase):
         self.assertEqual(run("check_plugin_dir.py", os.path.join(root, "plugins", "botvaerk"))[0], 0)
 
 
-EVIDENCE = "\n## How it was verified\n```\n12 passed\n```\n"
-
-
-class PrBody(unittest.TestCase):
-    def rc(self, ref, body):
-        return run("check_pr_body.py", env={"HEAD_REF": ref, "PR_BODY": body})[0]
-
-    def test_ok(self):
-        self.assertEqual(self.rc("claude/feat-42-x", "Closes #42" + EVIDENCE), 0)
-
-    def test_no_closes(self):
-        self.assertEqual(self.rc("claude/feat-42-x", "text" + EVIDENCE), 1)
-
-    def test_wrong_closes(self):
-        self.assertEqual(self.rc("claude/feat-42-x", "Closes #43" + EVIDENCE), 1)
-
-    def test_two_closes(self):
-        self.assertEqual(self.rc("claude/feat-42-x", "Closes #42, closes #43" + EVIDENCE), 1)
-
-    def test_no_evidence(self):
-        self.assertEqual(self.rc("claude/feat-42-x", "Closes #42"), 1)
-
-    def test_empty_evidence_section(self):
-        self.assertEqual(self.rc("claude/feat-42-x", "Closes #42\n## How it was verified\n```\n```\n## Other\nx"), 1)
-
-    def test_no_issue_branch(self):
-        self.assertEqual(self.rc("claude/chore-deps", "x" + EVIDENCE), 0)
-
-    def test_dependabot(self):
-        self.assertEqual(self.rc("dependabot/pip/x", ""), 0)
-
-
 class Versions(unittest.TestCase):
     def rc(self, version, changelog):
         with tempfile.TemporaryDirectory() as d:

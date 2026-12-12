@@ -32,15 +32,81 @@ Fixture may also hold 'gaps' (list of strings).
 """
 import argparse
 import json
+import os
 import re
+import subprocess
 import sys
 
-import stage_gates as sg
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))
+from botvaerk_checks.checks.build_pr_closes import CLOSE  # noqa: E402
+from botvaerk_checks.checks.build_pr_evidence import evidence_ok  # noqa: E402
+from botvaerk_checks.lib import gates  # noqa: E402
 
-LEVELS = sg.LEVELS
+LEVELS = gates.LEVELS
+WAIVE_LABEL = "gate:waived"
 SQUASH = re.compile(r"\(#(\d+)\)\s*$")
 MERGE = re.compile(r"^Merge pull request #(\d+)\b")
 MAP_HEAD = re.compile(r"^\s{0,3}#{1,6}\s+Test jobs in CI map\s*$", re.I | re.M)
+
+
+def gh_api(path):
+    r = subprocess.run(["gh", "api", path], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit(f"gh api {path} failed: {r.stderr.strip()}")
+    return json.loads(r.stdout)
+
+
+def gh_list(path, key=None):
+    out, page = [], 1
+    while True:
+        data = gh_api(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")
+        items = data.get(key, []) if key else data
+        out += items
+        if len(items) < 100:
+            return out
+        page += 1
+
+
+def linked_issue_number(pr):
+    nums = sorted(set(CLOSE.findall((pr or {}).get("body") or "")), key=int)
+    return int(nums[0]) if nums else None
+
+
+def fetch_pr_context(repo, pr_number, pr=None):
+    pr = pr or gh_api(f"repos/{repo}/pulls/{pr_number}")
+    ctx = {"repo_owner": repo.split("/")[0], "pr": pr}
+    num = linked_issue_number(pr)
+    ctx["issue"] = gh_api(f"repos/{repo}/issues/{num}") if num is not None else None
+    ctx["comments"] = gh_list(f"repos/{repo}/issues/{num}/comments") if num is not None else []
+    ctx["pr_comments"] = gh_list(f"repos/{repo}/issues/{pr['number']}/comments")
+    ctx["events"] = gh_list(f"repos/{repo}/issues/{pr['number']}/events")
+    if num is not None:
+        ctx["events"] += gh_list(f"repos/{repo}/issues/{num}/events")
+    return ctx
+
+
+def label_names(obj):
+    return {(l.get("name") if isinstance(l, dict) else l or "").lower() for l in (obj or {}).get("labels", [])}
+
+
+def waiver(ctx):
+    """Dict: present, by, valid (set by the repo owner), reason."""
+    pr, issue = ctx.get("pr") or {}, ctx.get("issue") or {}
+    if WAIVE_LABEL not in label_names(pr) | label_names(issue):
+        return {"present": False}
+    events = [e for e in ctx.get("events", []) if e.get("event") == "labeled"
+              and ((e.get("label") or {}).get("name") or "").lower() == WAIVE_LABEL]
+    events.sort(key=lambda e: e.get("created_at") or "")
+    by = ((events[-1].get("actor") or {}).get("login") if events else None)
+    owner = (ctx.get("repo_owner") or "").lower()
+    valid = bool(by) and by.lower() == owner
+    comments = [c for c in ctx.get("pr_comments", []) + ctx.get("comments", [])
+                if by and (c.get("user") or {}).get("login", "").lower() == by.lower()]
+    comments.sort(key=lambda c: c.get("created_at") or "")
+    reason = (comments[-1].get("body") or "").strip() if comments else ""
+    if not reason:
+        reason = f"no comment; label added by event on {events[-1].get('created_at')}" if events else "no label event found"
+    return {"present": True, "by": by or "unknown", "valid": valid, "reason": reason, "owner": ctx.get("repo_owner")}
 
 
 def load_map(path):
@@ -143,7 +209,7 @@ def parse_run_ids(values):
 def run_ids_for_sha(repo, sha, lister):
     """Run ids for the sha, only the latest run of each workflow (an older run of the same workflow_id is superseded)."""
     runs = lister(f"repos/{repo}/actions/runs?head_sha={sha}", "workflow_runs")
-    keep = {r["id"] for r in sg.latest_runs_per_workflow(runs)}
+    keep = {r["id"] for r in gates.latest_runs_per_workflow(runs)}
     return [r["id"] for r in runs if r["id"] in keep]
 
 
@@ -197,15 +263,15 @@ def level_table(mapping, runs):
 
 def pr_row(item):
     pr, issue, comments = item["pr"], item.get("issue"), item.get("comments", [])
-    num = sg.linked_issue_number(pr)
-    plan_ok = issue is not None and not sg.check_test_plan(issue, comments)
-    ev_ok = not sg.check_evidence(pr)
-    qa = sg.qa_summary(issue, comments) if issue is not None else {"verdict": "MISSING", "independent": None, "errs": []}
+    num = linked_issue_number(pr)
+    plan_ok = issue is not None and not gates.check_test_plan(issue, comments)
+    ev_ok = evidence_ok((pr or {}).get("body") or "")
+    qa = gates.qa_summary(issue, comments) if issue is not None else {"verdict": "MISSING", "independent": None, "errs": []}
     verdict = qa["verdict"]
     if verdict == "PASS" and qa["errs"]:
         verdict = "FAIL"  # 'Overall: PASS' but a verdict, evidence or independence rule is broken
     indep = "n/a" if qa["independent"] is None else ("yes" if qa["independent"] else "no")
-    w = sg.waiver(item)
+    w = waiver(item)
     return {"pr": pr.get("number"), "issue": num, "plan": plan_ok, "evidence": ev_ok, "verdict": verdict,
             "independent": indep, "waived": w if w.get("present") and w.get("valid") else None,
             "title": pr.get("title") or ""}
@@ -292,18 +358,18 @@ def no_check_runs_gap(runs, head):
 
 
 def from_github(repo, ref_from, ref_to, run_ids=(), mapping=None, runs_for_sha=False):
-    cmp_ = sg.gh_api(f"repos/{repo}/compare/{ref_from}...{ref_to}")
-    head = sg.gh_api(f"repos/{repo}/commits/{ref_to}")["sha"]
+    cmp_ = gh_api(f"repos/{repo}/compare/{ref_from}...{ref_to}")
+    head = gh_api(f"repos/{repo}/commits/{ref_to}")["sha"]
     ids = list(run_ids)
     if runs_for_sha:
-        ids += [i for i in run_ids_for_sha(repo, head, sg.gh_list) if i not in ids]
+        ids += [i for i in run_ids_for_sha(repo, head, gh_list) if i not in ids]
     if ids:
-        runs = jobs_for_runs(repo, ids, sg.gh_list)
+        runs = jobs_for_runs(repo, ids, gh_list)
     else:
-        runs = sg.gh_list(f"repos/{repo}/commits/{head}/check-runs", "check_runs")
+        runs = gh_list(f"repos/{repo}/commits/{head}/check-runs", "check_runs")
     if mapping:
-        enrich_annotations(repo, runs, mapping, sg.gh_api)
-    prs, gaps = collect_prs(repo, cmp_.get("commits", []), sg.gh_api, sg.fetch_pr_context)
+        enrich_annotations(repo, runs, mapping, gh_api)
+    prs, gaps = collect_prs(repo, cmp_.get("commits", []), gh_api, fetch_pr_context)
     if runs_for_sha and not ids:
         gaps = [f"no workflow runs found for {head}"] + gaps
     if not ids:

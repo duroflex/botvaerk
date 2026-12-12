@@ -83,7 +83,8 @@ class DispatchableChecksTest(unittest.TestCase):
     def test_rules_and_scripts_come_from_the_base_sha_on_dispatch(self):
         rc = read("repo-checks.yml")
         self.assertIn("ref: ${{ steps.pr.outputs.base }}\n          path: trusted-base", rc)
-        self.assertIn("python3 -I scripts/check_pr_body.py", rc)
+        self.assertIn("--only build.pr-closes", rc)
+        self.assertIn("--only build.pr-evidence", rc)
         self.assertIn('--trusted-root "$GITHUB_WORKSPACE/trusted-base"', rc)
         self.assertIn("startsWith(steps.pr.outputs.head_ref, 'claude/')", rc)
         cf = read("changelog-fragments.yml")
@@ -95,7 +96,7 @@ class DispatchableChecksTest(unittest.TestCase):
         # repo checks judges the description and the base with the base sha's code, before any head code runs and
         # only these steps get a token
         self.assertEqual(rc.count("working-directory: trusted-base"), 3)
-        order = [rc.index(x) for x in ("name: \"PR description (Closes", "name: Base branch allowed", "name: Script tests")]
+        order = [rc.index(x) for x in ("name: PR description closes", "name: Base branch allowed", "name: Script tests")]
         self.assertEqual(order, sorted(order))
         head_part = rc.split("name: Script tests", 1)[1]
         self.assertNotIn("GH_TOKEN", head_part)
