@@ -1,4 +1,4 @@
-# Unit tests of botvaerk_rc.merge_gate (sub-issue gate for batch -> rc, independent QA for claude -> batch).
+# Unit tests of botvaerk_gate.merge_gate (independent QA for claude -> next).
 # No network: the GitHub API is faked.
 import contextlib
 import io
@@ -7,9 +7,9 @@ import os
 import tempfile
 import unittest
 
-from botvaerk_rc import merge_gate as mg
+from botvaerk_gate import merge_gate as mg
 
-from .fake_gh import ApiError, FakeApi
+from .fake_gh import FakeApi
 
 
 def comment(body, n=1, at="2026-12-10T10:00:00Z", assoc="OWNER"):
@@ -85,51 +85,20 @@ class QaTest(unittest.TestCase):
         self.assertTrue(mg.check_qa("", [comment(report(extra="Built by: x | Gemini\n"))]))
 
 
-def subs(*states):
-    return [{"number": 100 + i, "state": s} for i, s in enumerate(states)]
-
-
 class GatesTest(unittest.TestCase):
-    def api(self, sub=None):
-        a = FakeApi()
-        if sub is not None:
-            a.on("GET", "repos/{repo}/issues/7/sub_issues", sub)
-        return a
-
-    def test_batch_to_rc_needs_all_sub_issues_closed(self):
-        g = mg.evaluate("batch/7-x", "rc/2026-12-10", self.api(subs("closed", "closed")), "", [])
-        self.assertEqual(g, [("sub-issues", [])])
-        g = mg.evaluate("batch/7-x", "rc/2026-12-10", self.api(subs("closed", "open")), "", [])
-        self.assertTrue(g[0][1])
-
-    def test_zero_sub_issues_and_api_error_fail_closed(self):
-        self.assertTrue(mg.evaluate("batch/7-x", "rc/2026-12-10", self.api([]), "", [])[0][1])
-        self.assertTrue(mg.evaluate("batch/7-x", "rc/2026-12-10", self.api(ApiError(502, "x")), "", [])[0][1])
-        self.assertTrue(mg.evaluate("batch/7-x", "rc/2026-12-10", self.api(), "", [])[0][1])   # no route = 404
-
-    def test_unparsable_batch_name_fails(self):
-        self.assertTrue(mg.evaluate("batch/notanissue", "rc/2026-12-10", self.api(), "", [])[0][1])
-
-    def test_claude_to_batch_needs_qa(self):
-        g = mg.evaluate("claude/feat-1-x", "batch/7-x", self.api(), BUILT, [])
-        self.assertEqual(g[0][0], "independent-qa")
-        self.assertTrue(g[0][1])
-        g = mg.evaluate("claude/feat-1-x", "batch/7-x", self.api(), BUILT, [comment(report())])
-        self.assertEqual(g, [("independent-qa", [])])
-
     def test_claude_to_next_needs_qa(self):
-        g = mg.evaluate("claude/feat-1-x", "next", self.api(), BUILT, [])
+        g = mg.evaluate("claude/feat-1-x", "next", BUILT, [])
         self.assertEqual(g[0][0], "independent-qa")
         self.assertTrue(g[0][1])
-        g = mg.evaluate("claude/feat-1-x", "next", self.api(), BUILT, [comment(report())])
+        g = mg.evaluate("claude/feat-1-x", "next", BUILT, [comment(report())])
         self.assertEqual(g, [("independent-qa", [])])
-        self.assertEqual(mg.evaluate("claude/feat-1-x", "next-test/1", self.api(), BUILT, []), [])
+        self.assertEqual(mg.evaluate("claude/feat-1-x", "next-test/1", BUILT, []), [])
 
     def test_other_pairs_have_no_extra_gate(self):
-        for h, b in (("rc/2026-12-10", "main"), ("dependabot/pip/x", "main"), ("main", "batch/7-x"),
-                     ("batch/7-x", "main"), ("claude/x", "main")):
+        for h, b in (("next", "main"), ("dependabot/pip/x", "main"), ("main", "next"), ("claude/x", "main"),
+                     ("claude/x", "batch/7-x")):
             with self.subTest(h=h, b=b):
-                self.assertEqual(mg.evaluate(h, b, self.api(), "", []), [])
+                self.assertEqual(mg.evaluate(h, b, "", []), [])
 
 
 class RunTest(unittest.TestCase):
@@ -141,9 +110,9 @@ class RunTest(unittest.TestCase):
 
     def test_exit_codes(self):
         out = []
-        self.assertEqual(mg.run(self.pr_api("claude/feat-1-x", "batch/7-x", [comment(report())]), 5, out.append), 0)
-        self.assertEqual(mg.run(self.pr_api("claude/feat-1-x", "batch/7-x", []), 5, out.append), 1)
-        self.assertEqual(mg.run(self.pr_api("rc/2026-12-10", "main"), 5, out.append), 0)
+        self.assertEqual(mg.run(self.pr_api("claude/feat-1-x", "next", [comment(report())]), 5, out.append), 0)
+        self.assertEqual(mg.run(self.pr_api("claude/feat-1-x", "next", []), 5, out.append), 1)
+        self.assertEqual(mg.run(self.pr_api("next", "main"), 5, out.append), 0)
         self.assertIn("[FAIL] independent-qa", out[1])
 
     def test_unreadable_pr_fails_closed(self):
@@ -153,17 +122,12 @@ class RunTest(unittest.TestCase):
 
 
 class SwitchesTest(unittest.TestCase):
-    api = GatesTest.api
-
-    def test_qa_gate_can_be_switched_off_but_sub_issues_stay(self):
-        g = mg.evaluate("claude/feat-1-x", "batch/7-x", self.api(), BUILT, [], require_qa=False)
-        self.assertEqual(g, [])
-        g = mg.evaluate("batch/7-x", "rc/2026-12-10", self.api(subs("open")), "", [], require_qa=False)
-        self.assertTrue(g[0][1])
+    def test_qa_gate_can_be_switched_off(self):
+        self.assertEqual(mg.evaluate("claude/feat-1-x", "next", BUILT, [], require_qa=False), [])
 
     def test_unsafe_head_does_not_match_globs(self):
-        for h, b in (("xclaude/a", "batch/7-x"), ("claude/a", "xbatch/7-x"), ("xbatch/7-x", "rc/2026-12-10")):
-            self.assertEqual(mg.evaluate(h, b, self.api(), BUILT, []), [], (h, b))
+        for h, b in (("xclaude/a", "next"), ("claude/a", "xnext")):
+            self.assertEqual(mg.evaluate(h, b, BUILT, []), [], (h, b))
 
 
 class ExportTrustedRootTest(unittest.TestCase):
@@ -218,15 +182,14 @@ class ExportTrustedRootTest(unittest.TestCase):
         from botvaerk_checks.api import Status
         from botvaerk_checks.checks.build_base_allowed import BaseAllowed
         from botvaerk_checks.context.fixture import FixtureContext
-        rules = [{"head": "claude/*", "bases": ["batch/*"]}, {"head": "batch/*", "bases": ["rc/*"]},
-                 {"head": "rc/*", "bases": ["main"]}]
+        rules = [{"head": "claude/*", "bases": ["next"]}, {"head": "next", "bases": ["main"]}]
         cfg = dict(self.CFG, params={"build.base-allowed": {"allowed_bases": rules}})
         with tempfile.TemporaryDirectory() as d:
             mg.export_trusted_root(self.write(d, cfg), d, ["release_sources"])
             with open(os.path.join(d, ".botvaerk", "config.json")) as f:
                 conf = json.load(f)
-            for head, base, want in (("claude/feat-1-x", "batch/1-x", Status.PASS), ("claude/feat-1-x", "main", Status.FAIL),
-                                     ("batch/1-x", "main", Status.FAIL), ("rc/2026-12-10", "main", Status.PASS)):
+            for head, base, want in (("claude/feat-1-x", "next", Status.PASS), ("claude/feat-1-x", "main", Status.FAIL),
+                                     ("next", "main", Status.PASS)):
                 ctx = FixtureContext({"pr": {"head_ref": head, "base_ref": base, "user": "u", "body": ""}, "config": conf})
                 self.assertEqual(BaseAllowed().run(ctx).status, want, (head, base))
 
@@ -234,7 +197,7 @@ class ExportTrustedRootTest(unittest.TestCase):
 class MainTest(unittest.TestCase):
     def test_main_runs_the_gate_and_honours_no_require_qa(self):
         a = FakeApi()
-        a.on("GET", "repos/{repo}/pulls/5", {"head": {"ref": "claude/feat-1-x"}, "base": {"ref": "batch/7-x"}, "body": ""})
+        a.on("GET", "repos/{repo}/pulls/5", {"head": {"ref": "claude/feat-1-x"}, "base": {"ref": "next"}, "body": ""})
         a.on("GET", "repos/{repo}/issues/5/comments", [])
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(mg.main(["--pr", "5"], api=a), 1)

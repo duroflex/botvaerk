@@ -570,7 +570,7 @@ def merge(api, pr, cfg):
     return True, warnings
 
 
-MAX_PRS = 25         # PRs a schedule / dispatch run evaluates; the REST budget is 1000 requests/hour/repo (rc-flow.md)
+MAX_PRS = 25         # PRs a schedule / dispatch run evaluates; the REST budget is 1000 requests/hour/repo (next-flow.md)
 EVENT_MAX_PRS = 10   # PRs an event run (workflow_run, labeled) evaluates: these are the frequent wakes
 
 

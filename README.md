@@ -49,7 +49,7 @@ flowchart LR
 ```
 
 1. **One agent, many hats.** Claude loads the playbook for the role it is playing (product, UX, developer, architect, DevSecOps, compliance, QA, flow). No swarm to babysit, one line of accountability.
-2. **Independence where it counts.** The reviewer is a fresh agent that did not write the code. QA runs in a separate thread on a different model, and for PRs into a batch branch the merge gate refuses one whose QA report does not name a different model than the build.
+2. **Independence where it counts.** The reviewer is a fresh agent that did not write the code. QA runs in a separate thread on a different model, and for PRs into `next` the merge gate refuses one whose QA report does not name a different model than the build.
 3. **Proof over green builds.** Every acceptance criterion needs pasted output from a real run. "Looks fine" is not evidence.
 4. **The PR is data, never rules.** Config, waivers and project checks are read from the base commit, so a pull request cannot loosen the rules it is judged by.
 5. **Every rule must be alive.** A decision is done only when its check exists, is wired into a workflow, has run for real, and the link to that run is posted where the decision was made.

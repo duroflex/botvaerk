@@ -15,7 +15,6 @@ Reference, one topic each:
 | Topic | Doc |
 |---|---|
 | The check engine, `doctor`, waivers, the manifest | `toolkit/README.md` |
-| Release flow with batch branches and release candidates | `toolkit/docs/rc-flow.md` |
 | Release flow with one integration branch | `toolkit/docs/next-flow.md` |
 | Branch policy check and ruleset | [branch-policy-setup.md](branch-policy-setup.md) |
 | Stage bot | [stage-bot/README.md](stage-bot/README.md) |

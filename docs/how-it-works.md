@@ -95,7 +95,7 @@ A project lists its agreed rules in `.botvaerk/rules.json`. The `any.rules-alive
 
 ## Independent QA
 
-The model that wrote the code is the worst judge of it. In Validate, QA runs in a separate agent or thread, on a different model where the project has more than one. The QA report carries `Built by:` and `QA by:` lines and a verdict per acceptance criterion with observed output. The merge gate and the `validate.qa-report` check read the report and compare the names on those two lines, and in the batch flow the merge bot will not land a `claude/*` PR on a batch branch without a passing report (on by default). This proves that the report names a different model, not who wrote it.
+The model that wrote the code is the worst judge of it. In Validate, QA runs in a separate agent or thread, on a different model where the project has more than one. The QA report carries `Built by:` and `QA by:` lines and a verdict per acceptance criterion with observed output. The merge gate and the `validate.qa-report` check read the report and compare the names on those two lines, and the next bot will not land a `claude/*` PR on `next` without a passing report (on by default). This proves that the report names a different model, not who wrote it.
 
 ## From many small PRs to one release PR
 
@@ -106,7 +106,7 @@ flowchart LR
     P1[claude/fix-12-...] --> MB{Merge bot<br/>checks green<br/>QA PASS<br/>label merge:ready}
     P2[claude/feat-14-...] --> MB
     P3[claude/chore-15-...] --> MB
-    MB --> I[Integration branch<br/>batch/* or next]
+    MB --> I[Integration branch<br/>next]
     I -->|one release PR| O[Owner reviews and merges to main]
 ```
 
@@ -114,7 +114,7 @@ flowchart LR
 - PRs that touch workflows, `.botvaerk/` or `toolkit/` are refused by the bot and go straight to the owner.
 - In the next flow each group is tested on a temporary branch first, and the integration branch moves only to the exact commit the checks ran on. If the integration branch still goes red, the bot reverts the merge and labels the PR.
 
-Two flows ship: batch and release candidate (`toolkit/docs/rc-flow.md`) and next (`toolkit/docs/next-flow.md`).
+The flow is `next` (`toolkit/docs/next-flow.md`).
 
 ## Models by task
 

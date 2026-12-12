@@ -103,7 +103,6 @@ When several agents open small PRs, reviewing each one becomes your bottleneck. 
 
 | Flow | Shape | Doc |
 |---|---|---|
-| Batch and release candidate | `claude/*` to `batch/*` to `rc/<date>` to `main` | `toolkit/docs/rc-flow.md` |
 | Next | `claude/*` to `next` to `main`, each merge tested first, a red `next` reverted | `toolkit/docs/next-flow.md` |
 
 Caller workflows to copy are in `examples/merge-bot/`. Templates for per-PR sandboxes on Kubernetes (PR generator, project fence, guard-rails chart, alerts) are in `examples/sandbox/`.

@@ -47,7 +47,7 @@ Each deletion is one log line: `deleted run <id> (<why>)`, `deleted logs of run 
 
 ## Design note: parked runs of bot PRs
 
-A parked run on an open bot PR is deleted at once, whatever its age. That removes the "Approve and run" button for it. This is intended: the sync PRs get their checks dispatched by cut-rc / sync-batches instead of by approving the parked run.
+A parked run on an open bot PR is deleted at once, whatever its age. That removes the "Approve and run" button for it. This is intended: the sync PRs get their checks dispatched by the next bot instead of by approving the parked run.
 
 ## Limits
 
