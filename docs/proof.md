@@ -20,9 +20,9 @@ One limit, said up front: Botværk also runs a private product repository every 
 
 ## Real runs
 
-### Independent QA failed a change five times before it passed
+### Independent QA failed a change five times before it passed, by its own report
 
-[PR 191](https://github.com/duroflex/botvaerk/pull/191) added the "every rule must be alive" checks. It was built by one model and tested by another, in a separate thread. Rounds one to five returned FAIL. Every finding was fixed, and the sixth round passed. The [QA report](https://github.com/duroflex/botvaerk/pull/191#issuecomment-7650522119) names both models and lists what is still open.
+[PR 191](https://github.com/duroflex/botvaerk/pull/191) added the "every rule must be alive" checks. It was built by one model and tested by another, in a separate thread. The final [QA report](https://github.com/duroflex/botvaerk/pull/191#issuecomment-7650522119) records that rounds one to five returned FAIL, that every finding was fixed and that the sixth round passed. It names both models and lists what is still open. The five earlier rounds are not on GitHub themselves; the report is the record of them.
 
 The same pattern on [PR 194](https://github.com/duroflex/botvaerk/pull/194): a [first QA report](https://github.com/duroflex/botvaerk/pull/194#issuecomment-7650021816) that fails criteria, then a [second one](https://github.com/duroflex/botvaerk/pull/194#issuecomment-7650097691) on the fixed head, which passes.
 
@@ -65,7 +65,7 @@ No rounding up. "Live here" means it runs in this repository and you can see the
 | Next flow (one integration branch, tested merges, auto-revert) | Shipped, no public run yet | Code and tests in `toolkit/botvaerk_next/`; this repository uses the batch flow |
 | `any.rules-alive` | Shipped in toolkit 0.3.0, not yet wired here | One rule declared; wiring the check into this repository's own CI is open |
 | `build.mutation` | Shipped in toolkit 0.3.0, off by default | It judges a mutation report; the tool that writes the report is the project's own |
-| Weekly flow report, monthly cleanup, housekeeping | Shipped, no public run yet | Reusable workflows; no run in this repository |
+| Weekly flow report, monthly cleanup, housekeeping | Shipped, no public run yet | Monthly cleanup and housekeeping are reusable workflows and the flow report is a workflow file to copy; none has run in this repository |
 | Learning ledger and daily retro | Roadmap | Merged to a batch branch ([PR 194](https://github.com/duroflex/botvaerk/pull/194)); not on `main` yet |
 
 ## Known limits

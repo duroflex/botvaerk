@@ -5,7 +5,7 @@
 
 **Your agents write code faster than you can review it. Botværk makes them prove it first.**
 
-Botværk is a software factory for Claude Code: a plugin with a playbook per role, plus a Python check toolkit (standard library only) that runs in GitHub Actions. Every piece of work is a GitHub issue that moves through six stages, with a playbook per role, a gate between stages and a script behind every rule. You make the few decisions that are expensive to undo. Everything else runs without you, and leaves evidence.
+Botværk is a software factory for Claude Code: a plugin with a playbook per role, plus a Python check toolkit (standard library only) that runs in GitHub Actions. Every piece of work is a GitHub issue that moves through six stages, with a playbook per role, a gate between stages and a script behind every rule a script can check. You make the few decisions that are expensive to undo. Everything else runs without you, and leaves evidence.
 
 It is built on one lesson, learned the hard way:
 
@@ -73,9 +73,9 @@ Botværk is built with Botværk, in this repository, in public. Twelve days in (
 
 Three real moments worth a click:
 
-- **QA said FAIL five times.** The "every rule must be alive" change was built by one model and tested by another. Five independent rounds failed it, every finding was fixed, and the sixth passed. [The QA report on PR 191](https://github.com/duroflex/botvaerk/pull/191#issuecomment-7650522119).
+- **QA said FAIL five times.** The "every rule must be alive" change was built by one model and tested by another. The final QA report records five failed rounds, every finding fixed, and a pass on the sixth. [The QA report on PR 191](https://github.com/duroflex/botvaerk/pull/191#issuecomment-7650522119).
 - **The stage bot reopened an issue** that was closed without a passing gate. [Its comment on issue 190](https://github.com/duroflex/botvaerk/issues/190#issuecomment-7650581992).
-- **The merge bot refused a PR, then merged it.** It refused while the checks were red and the PR was a draft, and merged after the checks went green and independent QA passed. [PR 150](https://github.com/duroflex/botvaerk/pull/150).
+- **The merge bot refused a test PR, then merged it.** It refused while the checks were red and the PR was a draft, and merged after the checks went green and independent QA passed. [PR 150](https://github.com/duroflex/botvaerk/pull/150).
 
 The full list, with what is live and what is not yet, is in [docs/proof.md](docs/proof.md).
 
@@ -88,7 +88,7 @@ The full list, with what is live and what is not yet, is in [docs/proof.md](docs
 | Check engine (`toolkit/`) | 47 deterministic, read-only checks for every stage, plus `doctor`, which checks a project against its own declaration |
 | Stage bot | Moves issues between stages and reopens an issue that closes without a passing gate |
 | Merge bot and release flows | Lands small agent PRs (`claude/*`) on an integration branch only when checks and independent QA are green, so you review one release PR instead of forty small ones |
-| Reusable workflows | Branch policy, secret scan, changelog fragments, flow report, housekeeping and branch cleanup |
+| Reusable workflows | Branch policy, the check engine on PRs, `doctor`, housekeeping, branch cleanup and monthly cleanup. The stage bot and the weekly flow report ship as workflow files to copy |
 
 ## Quick start
 
