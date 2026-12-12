@@ -258,14 +258,19 @@ def mentions_ref(text, ref):
     return bool(re.search(pat, text or "", re.I))
 
 
-# ---- reading workflow files: a small YAML subset (comments dropped, nested maps and lists, block scalars)
+# ---- reading workflow files: a small, strict YAML subset (comments dropped, nested maps and lists, block scalars).
+# Anything it is unsure of is rejected (WorkflowError) so the workflow counts as not wired: fail closed.
+
+class WorkflowError(ValueError):
+    """The workflow text uses something this reader will not guess at (several documents, tabs, duplicate keys)."""
+
 
 def _strip_comment(line):
     quote = None
     for i, ch in enumerate(line):
         if quote:
             quote = None if ch == quote else quote
-        elif ch in "'\"":
+        elif ch in "'\"" and (i == 0 or line[i - 1] in " \t:-,[{"):
             quote = ch
         elif ch == "#" and (i == 0 or line[i - 1].isspace()):
             return line[:i].rstrip()
@@ -276,8 +281,23 @@ _KEY = re.compile(r"""^("[^"]*"|'[^']*'|[^\s:'"\-#{\[][^:]*?|-[^\s:][^:]*?)\s*:(
 
 
 def load_workflow(text):
-    """Parse workflow text into nested dicts, lists and strings. Anything it cannot read is skipped, never guessed."""
-    raw = [_strip_comment(l.expandtabs()) for l in re.sub(r"\\[ \t]*\n[ \t]*", " ", text).splitlines()]
+    """Parse workflow text into nested dicts, lists and strings. Raises WorkflowError for several documents, tab indentation
+    or a duplicate key; anything else it cannot read is skipped, never guessed."""
+    joined = re.sub(r"\\[ \t]*\n[ \t]*", " ", text)
+    raw = []
+    started = False
+    for l in joined.splitlines():
+        if re.match(r"[ \t]*\t", l) and l.strip():
+            raise WorkflowError("tab indentation")
+        s = _strip_comment(l)
+        if re.fullmatch(r"(---|\.\.\.)(\s.*)?", s):
+            if started or s.startswith("..."):
+                raise WorkflowError("more than one YAML document")
+            started = True
+            s = ""
+        elif s.strip():
+            started = True
+        raw.append(s)
     pos = 0
 
     def indent(l):
@@ -320,12 +340,14 @@ def load_workflow(text):
             if not m:
                 continue
             key, val = m.group(1).strip("'\""), (m.group(2) or "").strip()
+            if key in out:
+                raise WorkflowError(f"duplicate key {key!r}")
             if val[:1] in ("|", ">"):
                 body = []
                 while pos < len(raw) and (not raw[pos].strip() or indent(raw[pos]) > ind):
                     body.append(raw[pos].strip())
                     pos += 1
-                out[key] = "\n".join(body)
+                out[key] = (" " if val[0] == ">" else "\n").join(b for b in body if b or val[0] == "|")
             elif val == "":
                 if more() and indent(raw[pos]) == ind and raw[pos].lstrip().startswith("- "):
                     out[key] = seq(ind)
@@ -343,74 +365,220 @@ def _id_tokens(value):
     return [t for t in re.split(r"[\s,\[\]{}\"']+", value) if t] if isinstance(value, str) else []
 
 
-def _command_tokens(line):
+# ---- reading one `run:` script: the toolkit must be the command that runs, not text, not skipped, not allowed to fail
+
+_PUNCT = set("();<>|&")
+_PRELUDE = {"cd", "export", "set", "pushd", "popd", "unset"}
+_COMPOUND = {"if", "while", "until", "for", "case", "select", "function", "then", "do", "else", "elif", "{", "}", "fi", "done", "esac"}
+_PYTHON = re.compile(r"(?:.*/)?python[0-9.]*$")
+
+
+def _tokens(line):
+    """Shell words of one line, operators as separate tokens; None when the quoting does not close (fail closed)."""
+    lex = shlex.shlex(line, posix=True, punctuation_chars=True)
+    lex.whitespace_split = True
+    lex.commenters = "#"
     try:
-        return shlex.split(line)
+        return list(lex)
     except ValueError:
-        return line.split()
+        return None
 
 
-def _option(tokens, name):
-    """Value of `--name v` or `--name=v` in tokens, or None."""
-    for i, t in enumerate(tokens):
-        if t == name and i + 1 < len(tokens):
-            return tokens[i + 1]
-        if t.startswith(name + "="):
-            return t[len(name) + 1:]
+def _is_punct(tok):
+    return bool(tok) and all(c in _PUNCT for c in tok)
+
+
+def _last_option(args, name):
+    """Value of the last `--name v` / `--name=v` (argparse keeps the last one); '' when given without a value; None when absent."""
+    found = None
+    for i, t in enumerate(args):
+        if t == name:
+            found = args[i + 1] if i + 1 < len(args) else ""
+        elif t.startswith(name + "="):
+            found = t[len(name) + 1:]
+    return found
+
+
+def _runner_args(words):
+    """Arguments after `python -m botvaerk_checks` / `botvaerk_checks` when `words` start that way (after VAR=x or env), else None."""
+    i = 0
+    if words[:1] == ["env"]:
+        i = 1
+    while i < len(words) and re.match(r"[A-Za-z_][A-Za-z0-9_]*=", words[i]):
+        i += 1
+    if i >= len(words):
+        return None
+    exe = words[i]
+    if _PYTHON.match(exe):
+        i += 1
+        while i < len(words) and re.fullmatch(r"-[A-Za-z]+", words[i]) and words[i] != "-m":
+            i += 1
+        if words[i:i + 2] == ["-m", "botvaerk_checks"]:
+            return words[i + 2:]
+        return None
+    return words[i + 1:] if exe == "botvaerk_checks" or exe.endswith("/botvaerk_checks") else None
+
+
+def _line_wires(words, check_id, check):
+    """Events the command on this line runs the check for (a frozenset, or None when it is not the check), or False."""
+    args = _runner_args(words)
+    if args is None:
+        return None
+    rest, i = [], 0
+    while i < len(args):  # global options (--project-checks X) come before the subcommand
+        if args[i] == "--project-checks":
+            i += 2
+        elif args[i].startswith("--project-checks="):
+            i += 1
+        else:
+            break
+    if i >= len(args) or args[i] != "run":
+        return None  # doctor, list, explain ... never run the checks
+    rest = args[i + 1:]
+    event, stage, only = (_last_option(rest, n) for n in ("--event", "--stage", "--only"))
+    if not event:
+        return None  # argparse requires --event
+    events = getattr(check, "events", None)
+    if only is not None:
+        if only != check_id:
+            return None
+    elif check is None or (stage is not None and "$" not in stage and stage != getattr(check, "stage", None)) or (stage == ""):
+        return None
+    if "$" in event:
+        return frozenset(events) if events is not None else frozenset({"?"})
+    if check is not None and event not in events:
+        return None
+    return frozenset({event})
+
+
+def _script_events(script, check_id, check):
+    """Events for which `script` runs the check as the leading command of a line (after `env VAR=x`, `cd x &&`...), else None."""
+    term = None
+    for line in script.splitlines():
+        if term is not None:
+            term = None if line.strip() == term else term
+            continue
+        if not line.strip():
+            continue
+        toks = _tokens(line)
+        if toks is None:
+            return None  # quoting does not close: what follows may be inside a string
+        for j, t in enumerate(toks):
+            if t in ("<<", "<<-") and j + 1 < len(toks):
+                term = toks[j + 1].lstrip("-")
+        if toks and (toks[0] in _COMPOUND or toks[0] in ("exit", "return") or "()" in toks[0]):
+            return None  # control flow or an early exit: later lines may never run
+        if any(t in ("||", "&", "(", ")") for t in toks):
+            continue  # may be skipped or allowed to fail (`true || x`, `x || true`), or run in a subshell
+        segs, cur = [], []
+        for t in toks:
+            if t in ("&&", ";"):
+                segs.append(cur)
+                cur = []
+            elif _is_punct(t):
+                break  # pipe or redirect: the rest is not arguments of the command
+            else:
+                cur.append(t)
+        segs.append(cur)
+        for k, seg in enumerate(segs):
+            if k < len(segs) - 1:
+                if not seg or (seg[0] not in _PRELUDE and not re.match(r"[A-Za-z_][A-Za-z0-9_]*=", seg[0])):
+                    break
+                continue
+            ev = _line_wires(seg, check_id, check) if seg else None
+            if ev is not None:
+                return ev
     return None
 
 
-def _command_wires(line, check_id, check):
-    tokens = _command_tokens(line)
-    if not any(t == "botvaerk_checks" or t.endswith("/botvaerk_checks") for t in tokens):
-        return False
-    only, checks = _option(tokens, "--only"), _option(tokens, "--checks")
-    if check_id in _id_tokens(only) or check_id in _id_tokens(checks):
-        return True
-    if only is not None or checks is not None or "run" not in tokens:
-        return False  # names other checks, or is not a run
-    events, stage = getattr(check, "events", ()), getattr(check, "stage", None)
-    event, st = _option(tokens, "--event"), _option(tokens, "--stage")
-    return bool(event and event in events and (not st or st == stage))
+# ---- jobs, steps, triggers
+
+STRICT_TRIGGERS = {"pr": {"pull_request", "pull_request_target", "merge_group", "workflow_call"},
+                   "weekly": {"schedule", "workflow_dispatch", "workflow_call"}}
+_FALSE_WORDS = {"false", "0", "no", "off", "null", "", "!true", "!1"}
+
+
+def _bare(expr):
+    return re.sub(r"[\s${}()]", "", expr).strip("'\"").lower()
 
 
 def _falsy(value):
-    return isinstance(value, str) and re.sub(r"[\s${}]", "", value).lower() in ("false", "0")
-
-
-def _node_wires(node, check_id, check):
-    if isinstance(node, list):
-        return any(_node_wires(n, check_id, check) for n in node)
-    if not isinstance(node, dict) or _falsy(node.get("if")):
+    """True when an `if:` can only be false: a false literal, or an `&&` chain holding one (`false && true`)."""
+    if not isinstance(value, str):
         return False
-    run, uses, with_ = node.get("run"), node.get("uses"), node.get("with")
-    if isinstance(run, str) and any(_command_wires(l, check_id, check) for l in run.splitlines()):
+    inner = re.sub(r"^\s*\$\{\{|\}\}\s*$", "", value.strip())
+    return all(any(_bare(op) in _FALSE_WORDS for op in alt.split("&&")) for alt in inner.split("||"))
+
+
+def _tolerates_failure(node):
+    """continue-on-error set to anything but a false literal: a failure of this step or job does not block."""
+    v = node.get("continue-on-error")
+    return v is not None and _bare(str(v)) not in ("false", "0", "no", "off")
+
+
+def _disabled(node):
+    return _falsy(node.get("if")) or _tolerates_failure(node)
+
+
+def _triggers(on):
+    if isinstance(on, dict):
+        return {str(k) for k in on}
+    if isinstance(on, list):
+        return {str(t) for t in on}
+    return set(_id_tokens(on))
+
+
+def _trigger_ok(events, check, triggers):
+    if not triggers:
+        return False
+    if check is None or events is None:
         return True
+    for e in events:
+        if e in getattr(check, "events", ()) or e == "?":
+            if e not in STRICT_TRIGGERS or STRICT_TRIGGERS[e] & triggers:
+                return True
+    return False
+
+
+def _job_wires(job, check_id, check, triggers):
+    if not isinstance(job, dict) or _disabled(job):
+        return False
+    uses, with_ = job.get("uses"), job.get("with")
     if isinstance(uses, str) and re.search(r"/toolkit-[\w-]+\.ya?ml(@|$)", uses):
         params = with_ if isinstance(with_, dict) else {}
         named = [t for k in ("only", "checks") for t in _id_tokens(params.get(k))]
-        if check_id in named:
-            return True
-        if not named and check is not None:
-            event = str(params.get("event") or "pr").strip("\"'")
-            if event in getattr(check, "events", ()):
+        event = str(params.get("event") or "pr").strip("\"'")
+        events = getattr(check, "events", None)
+        selected = check_id in named if named else check is not None
+        return selected and (check is None or event in events) and _trigger_ok({event}, check, triggers)
+    steps = job.get("steps")
+    for step in steps if isinstance(steps, list) else []:
+        if isinstance(step, dict) and not _disabled(step) and isinstance(step.get("run"), str):
+            ev = _script_events(step["run"], check_id, check)
+            if ev is not None and _trigger_ok(ev, check, triggers):
                 return True
-    return any(_node_wires(v, check_id, check) for k, v in node.items() if k not in ("env", "name", "with") and isinstance(v, (dict, list)))
+    return False
 
 
 def wired_workflows(check_id, check, workflows):
-    """Workflow paths that run the check. workflows: {path: text}. The text is parsed (comments dropped); a path counts when an
-    enabled (`if` not false) step's `run:` line holds `botvaerk_checks ... --only <id>` / `--checks <ids>` as a whole token, or
-    runs `botvaerk_checks run` for an event the check handles with no --only/--checks, or `uses:` the reusable toolkit
-    workflow (`with: only/checks` naming the id, or no such param and an event the check handles). Names, env values and
-    echo text never count."""
+    """Workflow paths that really run the check. workflows: {path: text}. The text is parsed strictly (several documents, tab
+    indentation, duplicate keys: not wired). A path counts when, in `jobs.<job>.steps[].run` of a job and step that are not
+    disabled (`if` false, e.g. `false && x`) and not allowed to fail (`continue-on-error`), a line is `botvaerk_checks run
+    --event E` as its leading command (after `env VAR=x`, `cd x &&`), with `--only <id>` (the last one wins) or, without --only,
+    an event and stage the check handles; or the job `uses:` the reusable toolkit workflow for such an event; and the workflow
+    is triggered by something that can run that event (pull_request or workflow_call for `pr`; schedule or workflow_dispatch
+    for `weekly`). Echo, comments, heredocs, `||`, an earlier `exit`, `doctor`, names and env values never count."""
     out = []
+    check = check if hasattr(check, "events") else None  # no events known: any trigger will do
     for path, text in sorted(workflows.items()):
         try:
             tree = load_workflow(text)
         except (RecursionError, IndexError, ValueError):
             continue
-        if _node_wires(tree, check_id, check):
+        if not isinstance(tree, dict) or not isinstance(tree.get("jobs"), dict):
+            continue
+        triggers = _triggers(tree.get("on"))
+        if any(_job_wires(job, check_id, check, triggers) for job in tree["jobs"].values()):
             out.append(path)
     return out
 

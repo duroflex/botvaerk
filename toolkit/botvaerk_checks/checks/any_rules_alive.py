@@ -10,8 +10,16 @@ link was not posted at its decision.
 What is verified, exactly. With a GitHub context (token): evidence_run belongs to THIS repository, exists, concluded success,
 is a run of the enforcing workflow and ran on the last_run date; run_posted_at is an issue, PR or ADR link of this repository
 whose body, a comment or text contains the evidence_run link, and it is the decision thread itself or a thread the decision
-links to. NOT verified: that the run really exercised the rule (only that the enforcing workflow ran and passed), who wrote
-the comment, or that the checks in the run were not weakened. Offline (fixture, local, no token) none of that is looked up,
+links to. Wiring is read from the base workflows with a strict reader: the check must be the leading command of a `run:` line in
+jobs.*.steps (`botvaerk_checks run --event E --only <id>`, the last --only wins), or a reusable toolkit workflow job, in a step
+and job that is not disabled (`if` false) and not `continue-on-error`, and the workflow must have a trigger that runs the
+event (pull_request or workflow_call for pr; schedule or workflow_dispatch for weekly). Several YAML documents, tab
+indentation, duplicate keys, echo, `||`, an earlier `exit`, heredocs, `doctor` and unclosed quotes count as not wired. An ADR,
+and its text, is read from the trusted root only; an issue or ADR with an empty text does not contain the run link.
+NOT verified: that the run really exercised the rule (only that the enforcing workflow ran and passed), who wrote the
+comment, that the checks in the run were not weakened, shell semantics beyond the leading command (functions, `set +e`,
+variables holding the command), branch or path filters of the trigger, `needs`/`environment` gates, and what an `if`
+expression with a runtime value evaluates to. Offline (fixture, local, no token) none of that is looked up,
 only the link syntax: the output says UNVERIFIED and the status is WARN, never PASS, unless trusted params set
 allow_unverified: true. Without a trusted root and with a rules file in the head the check FAILs (head rules would judge
 themselves). Params: default_max_age_days (1..365, default 30), required (true: a missing rules file fails), allow_unverified.
@@ -24,6 +32,7 @@ from ..context.github import GhError
 from ..lib import rules as rl
 
 WORKFLOW_DIR = ".github/workflows/"
+FAILED = object()  # a lookup that errored: not the same as an empty or missing text
 
 
 def builtin_check_ids():
@@ -89,7 +98,7 @@ class RulesAlive:
             check_wired=lambda c: rl.wired_workflows(c, objects.get(c), workflows),
             workflow_problem=lambda p: rl.workflow_problem(p, lambda q: ctx.trusted_read(q)),
             today=today, default_max_age=default_age, verify_run=verifier, verify_posted=posted,
-            adr_exists=lambda p: ctx.trusted_read(p) is not None or ctx.read(p) is not None)
+            adr_exists=lambda p: ctx.trusted_read(p) is not None)  # the base only: a PR cannot add the ADR that vouches for itself
         unverified = verifier is None or bool(notes)
         if verifier is None:
             mode = "UNVERIFIED (OFFLINE): run links and posting places checked by syntax only, not looked up on GitHub"
@@ -152,14 +161,15 @@ def _posted_verifier(ctx, notes):
     here = getattr(ctx, "repo", None)
 
     def text_of(ref):
+        """Text of the thread or ADR; None when it does not exist; FAILED when the lookup failed; '' is a real, empty text."""
         kind, repo, what = ref
         if kind == "adr":
-            return ctx.trusted_read(what) if ctx.trusted_read(what) is not None else ctx.read(what)
+            return ctx.trusted_read(what)  # the base only, never the PR head
         try:
             texts = ctx.thread_texts(repo, what)
         except GhError:
             notes.append("the issue and PR lookup failed (the workflow token needs issues: read)")
-            return ""
+            return FAILED
         return None if texts is None else "\n".join(texts)
 
     def verify(rule):
@@ -174,7 +184,9 @@ def _posted_verifier(ctx, notes):
         text = text_of(ref)
         if text is None:
             return [f"{posted} does not exist"]
-        if text and not rl.mentions_run(text, run):
+        if text is FAILED:
+            return []  # reported as UNVERIFIED through notes
+        if not rl.mentions_run(text, run):
             return [f"{posted} does not contain the evidence_run link; post {run} there"]
         kind, value = rl.decision_kind(rule)
         dref = rl.posted_ref(value) if kind == "url" else (("adr", here, value) if kind == "adr" else None)
@@ -187,7 +199,7 @@ def _posted_verifier(ctx, notes):
         dtext = text_of(dref)
         if dtext is None:
             return [f"cannot be tied to the decision: {value} does not exist"]
-        if dtext and not rl.mentions_ref(dtext, ref):
+        if dtext is not FAILED and not rl.mentions_ref(dtext, ref):
             return [f"{posted} is not the decision thread {value} and the decision does not link to it; post the run link in the decision "
                     "thread, or link the posting thread from the decision"]
         return []
