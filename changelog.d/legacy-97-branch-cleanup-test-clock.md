@@ -1,0 +1,1 @@
+- `branch_cleanup.py`: `run()` takes an optional `now` (default: the real clock) and the tests pass their fixed `NOW`, so they no longer go red as real time passes.
