@@ -6,7 +6,7 @@ Botværk is three layers. Each one exists because the layer above it is not enou
 |---|---|---|
 | Playbooks | Skills that tell Claude how to play each role at each stage | An agent can skip a step it was only told about |
 | Checks | Scripts and CI jobs that fail when a step was skipped | A check that nobody wired into CI never runs |
-| Liveness | A check that every agreed rule has a check, a workflow and a recent real run | Nothing above it; this one is run in CI like any other |
+| Liveness | A check that every agreed rule has a check, a workflow and a recent real run | Nothing above it. It ships in the toolkit; wiring it into this repository's own CI is still open |
 
 ## The pipeline
 
@@ -95,7 +95,7 @@ A project lists its agreed rules in `.botvaerk/rules.json`. The `any.rules-alive
 
 ## Independent QA
 
-The model that wrote the code is the worst judge of it. In Validate, QA runs in a separate agent or thread, on a different model where the project has more than one. The QA report carries `Built by:` and `QA by:` lines and a verdict per acceptance criterion with observed output. The merge gate and the `validate.qa-report` check read the report and compare the names on those two lines, and the merge bot will not land a PR without a passing report when the project turns that on. This proves that the report names a different model, not who wrote it.
+The model that wrote the code is the worst judge of it. In Validate, QA runs in a separate agent or thread, on a different model where the project has more than one. The QA report carries `Built by:` and `QA by:` lines and a verdict per acceptance criterion with observed output. The merge gate and the `validate.qa-report` check read the report and compare the names on those two lines, and in the batch flow the merge bot will not land a `claude/*` PR on a batch branch without a passing report (on by default). This proves that the report names a different model, not who wrote it.
 
 ## From many small PRs to one release PR
 

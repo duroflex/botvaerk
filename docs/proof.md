@@ -54,7 +54,7 @@ No rounding up. "Live here" means it runs in this repository and you can see the
 | Part | Status | Evidence or note |
 |---|---|---|
 | Six stages, 18 skills, `/botvaerk:setup` | Live | `plugins/botvaerk/` |
-| Git guard hook | Live | Blocks protected branches, plain `--force`, bad names, agent merges; its 37 tests are run locally, not in CI yet |
+| Git guard hook | Shipped; used in the private project | Blocks protected branches, plain `--force`, bad names, agent merges; its 37 tests are run locally, not in CI yet |
 | Check engine, 47 checks | Partly live here | [repo checks](https://github.com/duroflex/botvaerk/actions/workflows/repo-checks.yml) runs the engine's tests and one check, `build.base-allowed`, on every PR. The other 46 run in the private project, not here |
 | Branch policy, changelog fragments, secret scan | Live here | Several hundred green runs each in [Actions](https://github.com/duroflex/botvaerk/actions) |
 | Stage bot | Live here | [stage bot runs](https://github.com/duroflex/botvaerk/actions/workflows/stage-bot.yml) |

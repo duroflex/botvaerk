@@ -49,7 +49,7 @@ flowchart LR
 ```
 
 1. **One agent, many hats.** Claude loads the playbook for the role it is playing (product, UX, developer, architect, DevSecOps, compliance, QA, flow). No swarm to babysit, one line of accountability.
-2. **Independence where it counts.** The reviewer is a fresh agent that did not write the code. QA runs in a separate thread on a different model, and the merge gate refuses a PR whose QA report does not name a different model than the build.
+2. **Independence where it counts.** The reviewer is a fresh agent that did not write the code. QA runs in a separate thread on a different model, and for PRs into a batch branch the merge gate refuses one whose QA report does not name a different model than the build.
 3. **Proof over green builds.** Every acceptance criterion needs pasted output from a real run. "Looks fine" is not evidence.
 4. **The PR is data, never rules.** Config, waivers and project checks are read from the base commit, so a pull request cannot loosen the rules it is judged by.
 5. **Every rule must be alive.** A decision is done only when its check exists, is wired into a workflow, has run for real, and the link to that run is posted where the decision was made.
@@ -116,7 +116,7 @@ The step by step guide, including CI checks and the guard, is [docs/quick-start.
 
 ## Status
 
-Young and moving fast: the first commit was on 2026-11-30. The playbooks, the stage bot, the merge bot and the branch, changelog and secret checks run in this repository on every PR. The full check engine, the release flows and the guard are in daily use in a private project, where the runs cannot be linked. Some newer parts are shipped but not wired here yet, and one is still on a branch. [docs/proof.md](docs/proof.md) says exactly which, with no rounding up.
+Young and moving fast: the first commit was on 2026-11-30. In this repository the branch, changelog and secret checks run on every PR, the stage bot runs on every merge and issue event, and the merge bot runs whenever checks finish. The full check engine, the release flows and the guard are in daily use in a private project, where the runs cannot be linked. Some newer parts are shipped but not wired here yet, and one is still on a branch. [docs/proof.md](docs/proof.md) says exactly which, with no rounding up.
 
 ## The name
 
