@@ -1,0 +1,41 @@
+# Opens the one release PR next -> main (#225) and starts `branch policy` on it. Dispatched by botvaerk-next-bot.yml.
+# A PR opened with GITHUB_TOKEN gets no pull_request runs, and the main ruleset requires `branch policy`, so the check
+# is dispatched on `next` with the PR number (branch-policy.yml reads the PR through the API). Always dispatches: it is cheap.
+# Skipped until the repo variable NEXT_FLOW is 'on'.
+name: botvaerk release pr
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: botvaerk-release-pr
+  cancel-in-progress: false
+
+jobs:
+  release-pr:
+    if: ${{ vars.NEXT_FLOW == 'on' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: write
+    steps:
+      - name: Open the release PR and start branch policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          ahead="$(gh api "repos/$GH_REPO/compare/main...next" --jq .ahead_by)"
+          if [ "$ahead" -eq 0 ]; then echo "next is not ahead of main"; exit 0; fi
+          pr="$(gh api "repos/$GH_REPO/pulls?state=open&base=main&head=$OWNER:next" --jq '.[0].number // empty')"
+          if [ -z "$pr" ]; then
+            body="$(gh api "repos/$GH_REPO/compare/main...next" --jq '"Merged on next:\n" + ([.commits[] | select(.parents | length == 1) | "- " + (.commit.message | split("\n")[0])] | join("\n"))')"
+            pr="$(gh api -X POST "repos/$GH_REPO/pulls" -f title="Release: next to main" -f head=next -f base=main -f body="$body" --jq .number)"
+            echo "opened #$pr"
+          fi
+          gh api -X POST "repos/$GH_REPO/actions/workflows/branch-policy.yml/dispatches" -f ref=next -f "inputs[pr]=$pr"
