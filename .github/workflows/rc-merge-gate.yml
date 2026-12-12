@@ -3,7 +3,7 @@
 #   1. the engine's `build.base-allowed` (claude/* -> batch/* -> rc/* -> main), with the rules read from the BASE branch
 #      (--trusted-root = config of a checkout of the PR's base commit; a PR cannot loosen its own rules). Fail closed.
 #   2. batch/<issue>-* -> rc/*: the outcome issue's sub-issues are re-read through the API; all must be closed.
-#   3. claude/* -> batch/* (input require_qa, default on): an independent QA report comment.
+#   3. claude/* -> batch/* and claude/* -> next (input require_qa, default on): an independent QA report comment.
 # Trust: the caller triggers it on `pull_request` (never pull_request_target); this job only reads, takes the config
 # from the BASE commit and the scripts from the toolkit ref the caller pins. Callers pin this file and toolkit_ref
 # to the same commit SHA. The job is named `merge-gate`; in a caller it is reported as `<caller job id> / merge-gate`,
@@ -30,7 +30,7 @@ on:
         required: false
         default: ""
       require_qa:
-        description: Require an independent QA report comment (### QA report, Verdict PASS, other model than Built by) on claude/* -> batch/* PRs.
+        description: Require an independent QA report comment (### QA report, Verdict PASS, other model than Built by) on claude/* -> batch/* and claude/* -> next PRs.
         type: boolean
         required: false
         default: true
@@ -100,7 +100,7 @@ jobs:
           python3 -m botvaerk_checks run --event pr --only build.base-allowed \
             --context github --repo "$REPO" --pr "$PR" --trusted-root "$RUNNER_TEMP/trusted"
 
-      - name: Sub-issues closed (batch -> rc) and independent QA (claude -> batch)
+      - name: Sub-issues closed (batch -> rc) and independent QA (claude -> batch or next)
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

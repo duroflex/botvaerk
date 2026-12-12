@@ -148,7 +148,7 @@ class CallerWakeJobs(unittest.TestCase):
         for name in CALLERS:
             text = read(name)
             jobs = re.findall(r"(?m)^  ([a-z-]+):$", text.split("\njobs:\n", 1)[1])
-            self.assertEqual(jobs[-1], "wake", name)
+            self.assertEqual([j for j in jobs if j != "wake-next"][-1], "wake", name)   # wake-next (#219) may follow
             self.assertNotRegex(job_block(text, "wake"), r"(?m)^    name:")
 
     def test_top_level_permissions_stay_empty(self):

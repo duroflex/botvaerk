@@ -117,6 +117,14 @@ class GatesTest(unittest.TestCase):
         g = mg.evaluate("claude/feat-1-x", "batch/7-x", self.api(), BUILT, [comment(report())])
         self.assertEqual(g, [("independent-qa", [])])
 
+    def test_claude_to_next_needs_qa(self):
+        g = mg.evaluate("claude/feat-1-x", "next", self.api(), BUILT, [])
+        self.assertEqual(g[0][0], "independent-qa")
+        self.assertTrue(g[0][1])
+        g = mg.evaluate("claude/feat-1-x", "next", self.api(), BUILT, [comment(report())])
+        self.assertEqual(g, [("independent-qa", [])])
+        self.assertEqual(mg.evaluate("claude/feat-1-x", "next-test/1", self.api(), BUILT, []), [])
+
     def test_other_pairs_have_no_extra_gate(self):
         for h, b in (("rc/2026-12-10", "main"), ("dependabot/pip/x", "main"), ("main", "batch/7-x"),
                      ("batch/7-x", "main"), ("claude/x", "main")):
