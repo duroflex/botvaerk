@@ -1,5 +1,5 @@
 # Reusable "next" bot (toolkit/docs/next-flow.md, ADR 0370 of the first adopter): one integration branch, tested merges.
-# Three actions, one workflow, chosen by the caller (the old batch flow is merge-bot.yml and stays as it is):
+# Three actions, one workflow, chosen by the caller:
 #   queue  (syncs main first, then) PRs labelled merge:ready into `base`, oldest first: test base + PR on `next-test/<n>`,
 #          advance base to the tested tip only if green
 #   watch  base is red after a merge: re-run once, then revert the last merge commit (normal commit, never forced)

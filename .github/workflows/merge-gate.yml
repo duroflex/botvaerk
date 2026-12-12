@@ -1,17 +1,15 @@
-# Reusable merge gate of the RC flow (toolkit/docs/rc-flow.md). Callers use it as the required check of the merge bot.
+# Reusable merge gate of Botvaerk (toolkit/docs/next-flow.md). Callers use it as the required check of the next bot.
 # It enforces at merge time:
-#   1. the engine's `build.base-allowed` (claude/* -> batch/* -> rc/* -> main), with the rules read from the BASE branch
+#   1. the engine's `build.base-allowed` (claude/* -> next -> main), with the rules read from the BASE branch
 #      (--trusted-root = config of a checkout of the PR's base commit; a PR cannot loosen its own rules). Fail closed.
-#   2. batch/<issue>-* -> rc/*: the outcome issue's sub-issues are re-read through the API; all must be closed.
-#   3. claude/* -> batch/* and claude/* -> next (input require_qa, default on): an independent QA report comment.
+#   2. claude/* -> next (input require_qa, default on): an independent QA report comment.
 # Trust: the caller triggers it on `pull_request` (never pull_request_target); this job only reads, takes the config
 # from the BASE commit and the scripts from the toolkit ref the caller pins. Callers pin this file and toolkit_ref
-# to the same commit SHA. The job is named `merge-gate`; in a caller it is reported as `<caller job id> / merge-gate`,
-# and that exact string is what the merge bot lists in required_checks.
-# Dispatch: PRs the bot opens itself get no pull_request run, so cut/sync dispatch the CALLER workflow (workflow_dispatch,
+# to the same commit SHA. The job is named `merge-gate`; in a caller it is reported as `<caller job id> / merge-gate`.
+# Dispatch: PRs the bot opens itself get no pull_request run, so the bot dispatches the CALLER workflow (workflow_dispatch,
 # input `pr`) on the PR's head branch. Then there is no pull_request event, so the first step reads the PR through the
 # API and refuses a stale dispatch (head sha != this run's sha) or a PR that is not open.
-name: rc merge gate
+name: merge gate
 
 on:
   workflow_call:
@@ -30,7 +28,7 @@ on:
         required: false
         default: ""
       require_qa:
-        description: Require an independent QA report comment (### QA report, Verdict PASS, other model than Built by) on claude/* -> batch/* and claude/* -> next PRs.
+        description: Require an independent QA report comment (### QA report, Verdict PASS, other model than Built by) on claude/* -> next PRs.
         type: boolean
         required: false
         default: true
@@ -45,7 +43,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: read   # PR, comments
-      issues: read          # sub-issues of the batch's outcome issue
     env:
       PR: ${{ inputs.pr }}
     steps:
@@ -95,12 +92,12 @@ jobs:
         run: |
           args=()
           for k in $DROP_KEYS; do args+=(--drop-key "$k"); done
-          python3 -m botvaerk_rc.merge_gate --export-trusted-root "$RUNNER_TEMP/trusted" \
+          python3 -m botvaerk_gate.merge_gate --export-trusted-root "$RUNNER_TEMP/trusted" \
             --config base/.botvaerk/config.json "${args[@]}"
           python3 -m botvaerk_checks run --event pr --only build.base-allowed \
             --context github --repo "$REPO" --pr "$PR" --trusted-root "$RUNNER_TEMP/trusted"
 
-      - name: Sub-issues closed (batch -> rc) and independent QA (claude -> batch or next)
+      - name: Independent QA (claude -> next)
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -109,4 +106,4 @@ jobs:
         run: |
           qa=--require-qa
           [ "$REQUIRE_QA" = "true" ] || qa=--no-require-qa
-          python3 -m botvaerk_rc.merge_gate --pr "$PR" "$qa"
+          python3 -m botvaerk_gate.merge_gate --pr "$PR" "$qa"
