@@ -1,0 +1,92 @@
+{
+  "$comment": "botvaerk-rules/1: .botvaerk/rules.json, read from the BASE commit. The rules a project has agreed on, and the evidence that each one is alive. Checked by any.rules-alive and doctor (role liveness).",
+  "type": "object",
+  "required": [
+    "rules"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "role",
+          "decision"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Unique within the file."
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "product-owner",
+              "ux",
+              "developer",
+              "sre",
+              "architect",
+              "compliance",
+              "qa",
+              "flow"
+            ]
+          },
+          "decision": {
+            "type": "string",
+            "description": "Link (https) to where the rule was decided, or an ADR path (docs/adr/....md) that exists, or the explicit \"none-recorded\" (a warning)."
+          },
+          "enforced_by": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "check": {
+                "type": "string",
+                "description": "Check id (built-in, or project.* in .botvaerk/checks/)."
+              },
+              "workflow": {
+                "type": "string",
+                "description": "Path of a workflow or CronJob manifest in the repo."
+              }
+            },
+            "description": "Every enforcer named must exist and be wired: a check is run by a workflow of the base commit; a workflow is a file under .github/workflows/ or a CronJob manifest."
+          },
+          "evidence_run": {
+            "type": "string",
+            "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/actions/runs/[0-9]+(/attempts/[0-9]+)?/?$",
+            "description": "Link to a real GitHub Actions run of the enforcement. Verified against the API when a token is available."
+          },
+          "run_posted_at": {
+            "type": "string",
+            "format": "uri",
+            "description": "Link to where the evidence_run link was posted (the decision's issue, ADR or PR)."
+          },
+          "last_run": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}",
+            "description": "Date (UTC) of that run; ISO timestamps are read in UTC. Not in the future."
+          },
+          "max_age_days": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Default: params default_max_age_days of any.rules-alive, else 30.",
+            "maximum": 365
+          },
+          "decided_on": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}",
+            "description": "Date of the decision (UTC). The run and its posting must not predate it."
+          },
+          "run_posted_on": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}",
+            "description": "Date the run link was posted (UTC)."
+          }
+        }
+      }
+    }
+  }
+}

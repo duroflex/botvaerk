@@ -7,9 +7,10 @@ import subprocess
 import tempfile
 
 from ..config import Config, Profile
+from .trust import TrustDefaults
 
 
-class LocalContext:
+class LocalContext(TrustDefaults):
     def __init__(self, base="origin/main", body_file=None, cwd="."):
         self.cwd = cwd
         self.base = base
@@ -40,6 +41,10 @@ class LocalContext:
         rows = [l.split("\t", 2) for l in self._git("diff", "--numstat", "--no-renames", self._merge_base, "HEAD").splitlines()]
         return [(0 if a == "-" else int(a), 0 if d == "-" else int(d), p) for a, d, p in rows]
 
+    @property
+    def head_sha(self):
+        return self._git("rev-parse", "HEAD").strip()
+
     @functools.cached_property
     def pr(self):
         user = subprocess.run(["git", "config", "user.name"], cwd=self.cwd, capture_output=True, text=True).stdout.strip()
@@ -58,7 +63,7 @@ class LocalContext:
 
     @functools.cached_property
     def tree(self):
-        return sorted(p for p in self._git("ls-files", "-z").split("\0") if p)
+        return sorted(p for p in self._git("ls-files", "-z", "--full-name", ":/").split("\0") if p)
 
     @functools.cached_property
     def diff_stat(self):
@@ -83,9 +88,9 @@ class LocalContext:
 
 @contextlib.contextmanager
 def trusted_root_from_merge_base(base="origin/main", cwd="."):
-    """Yield a temp dir holding `.botvaerk/` as of `git merge-base BASE HEAD`; removed on exit.
+    """Yield a temp dir holding `.botvaerk/` and `.github/workflows/` as of `git merge-base BASE HEAD`; removed on exit.
 
-    If the merge-base has no `.botvaerk`, the dir is empty (built-in defaults apply).
+    If the merge-base has neither, the dir is empty (built-in defaults apply).
     """
     def git(*args, raw=False):
         p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=not raw)
@@ -96,8 +101,9 @@ def trusted_root_from_merge_base(base="origin/main", cwd="."):
     mb = git("merge-base", base, "HEAD").strip()
     root = tempfile.mkdtemp(prefix="botvaerk-trusted-")
     try:
-        if git("ls-tree", "-r", "--name-only", mb, "--", ".botvaerk").strip():
-            tar = git("archive", "--format=tar", mb, ".botvaerk", raw=True)
+        paths = [d for d in (".botvaerk", ".github/workflows") if git("ls-tree", "-r", "--name-only", mb, "--", d).strip()]
+        if paths:  # workflows too: any.rules-alive checks the base commit's wiring
+            tar = git("archive", "--format=tar", mb, *paths, raw=True)
             p = subprocess.run(["tar", "-x", "-C", root], input=tar, capture_output=True)
             if p.returncode != 0:
                 raise ValueError(f"tar failed: {p.stderr.decode(errors='replace').strip()}")

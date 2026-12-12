@@ -94,7 +94,7 @@ New → Ready → Build → Validate → Deliver → Operate
   5. *Self-check:* before pushing, run the `self-check` skill on the PR (and on any other hand-over, such as a gate comment or owner question).
   6. *Review:* `reviewer` skill, a fresh agent.
 - **Hand-over:** the PR, with plan, proof (pasted output) and review answers.
-- **Exit checklist (Definition of Done):** CI green (the named test jobs for each level in the plan pass); proof pasted per criterion as real run output (never assertion or code reading); every acceptance criterion has a test or a run; security and compliance checks done; review findings answered; pre-PR self-check passed; for user-facing work the `a11y` automated check is green (0 serious or critical violations); docs and ADR updated; operator steps listed.
+- **Exit checklist (Definition of Done):** CI green (the named test jobs for each level in the plan pass); proof pasted per criterion as real run output (never assertion or code reading); every acceptance criterion has a test or a run; security and compliance checks done; review findings answered; pre-PR self-check passed; for user-facing work the `a11y` automated check is green (0 serious or critical violations); docs and ADR updated; operator steps listed; every decision made in the PR meets the definition of done for a decision (enforcing check exists, wired into a workflow or CronJob, ran for real, run link posted where it was decided).
 - **Gate:** the merger squash-merges, or not.
 
 ### 4. Validate: works end to end in test
@@ -110,7 +110,7 @@ New → Ready → Build → Validate → Deliver → Operate
 - **In:** validated work on `main`.
 - **Does:** the release batch moves `release`; the GitOps controller syncs. The agent prepares the release but holds no prod credentials. Rollback is one rehearsed step.
 - **Hand-over:** Release note, rollback step, and Ops hand-over (what to watch, SLO, runbook link, data and compliance records updated).
-- **Exit checklist:** release note written; rollback step named; ops hand-over complete; records updated; the owner authorised the release; live and healthy.
+- **Exit checklist (Definition of Done):** release note written; rollback step named; ops hand-over complete; records updated; the owner authorised the release; live and healthy; every rule decided in this release is alive (see Definition of done for a decision below).
 - **Gate:** the owner authorises each prod release and runs any cluster command. The issue closes when the Deliver to Operate gate passes.
 
 ### 6. Operate: run it, learn from it
@@ -120,6 +120,9 @@ New → Ready → Build → Validate → Deliver → Operate
 - **Hand-over:** Incident report or postmortem; SLO review.
 - **Exit checklist (per incident):** service restored; timeline written; cause and contributing factors named; regression test added; follow-up issues filed with `source:operate`.
 - **Gate:** none to leave. The loop closes by feeding New.
+
+### Definition of done for a decision (every role, every stage)
+A rule agreed in chat or on an issue is not done until it runs. A decision is only done when its enforcing check exists, is wired into a workflow or CronJob, has run for real once, and the link to that run is posted where the decision was made (issue, ADR or PR). Declare it in `.botvaerk/rules.json` (judged from the base commit, so a PR cannot loosen its own rules); the `any.rules-alive` check and `doctor` (role liveness) flag a rule that has no recorded decision, no enforcement, names a check or workflow that does not exist or is not wired into a workflow, has no real GitHub Actions run link, has not run within `max_age_days`, or is decided without its run link posted. Prose alone never closes a decision.
 
 ### Learn: every miss becomes a rule
 Runs after any escaped bug, incident or owner correction, in the step where the miss happened (not only in Operate).

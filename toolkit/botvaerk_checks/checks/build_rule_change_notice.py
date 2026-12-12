@@ -2,11 +2,11 @@
 
 Rules come from the base commit, so a change to them is judged by the old rules. The note in the
 evidence lets the owner see the change before merging. Rule files: .botvaerk/config.json,
-.botvaerk/manifest.json, .botvaerk/profile.md, .botvaerk/checks/** and toolkit/**.
+.botvaerk/manifest.json, .botvaerk/profile.md, .botvaerk/rules.json, .botvaerk/checks/** and toolkit/**.
 """
 from ..api import Result, Status
 
-RULE_FILES = {".botvaerk/config.json", ".botvaerk/manifest.json", ".botvaerk/profile.md"}
+RULE_FILES = {".botvaerk/config.json", ".botvaerk/manifest.json", ".botvaerk/profile.md", ".botvaerk/rules.json"}
 RULE_DIRS = (".botvaerk/checks/", "toolkit/")
 
 

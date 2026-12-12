@@ -1,0 +1,9 @@
+{
+  "id": "any.rules-alive",
+  "stage": "any",
+  "kind": "D",
+  "check": "any.rules-alive",
+  "stamp": null,
+  "planned": false,
+  "step": "Every declared rule is enforced, ran for real, ran recently and has its run link posted"
+}
