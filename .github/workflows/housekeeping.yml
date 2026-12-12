@@ -1,0 +1,67 @@
+# Reusable housekeeping: deletes parked (action_required) runs, expires old run logs and artifacts, and flags stale work, in the CALLER repo.
+#   uses: duroflex/botvaerk/.github/workflows/housekeeping.yml@<commit sha>
+# Dry run by default. Flagged items go into one issue "Housekeeping: stale items"; they are never closed or deleted.
+# The job runs only this repo's script at the pinned toolkit commit; no caller code is executed, so the write token is safe here.
+name: housekeeping
+
+on:
+  workflow_call:
+    inputs:
+      dry_run:
+        description: "Only print what would be deleted or changed. Set false to delete."
+        type: boolean
+        required: false
+        default: true
+      retention_days:
+        description: "Delete logs and artifacts of runs older than this many days (7 or more)."
+        type: string
+        required: false
+        default: "30"
+      stale_days:
+        description: "Flag stage: issues and draft PRs with no update for this many days."
+        type: string
+        required: false
+        default: "7"
+      runs_on:
+        description: "Runner label for the job, e.g. a self-hosted runner scale set name. Default: GitHub-hosted ubuntu-latest."
+        type: string
+        required: false
+        default: ubuntu-latest
+
+permissions: {}
+
+jobs:
+  housekeeping:
+    name: housekeeping
+    runs-on: ${{ inputs.runs_on }}
+    timeout-minutes: 30
+    permissions:
+      actions: write
+      issues: write
+      pull-requests: read
+      contents: read
+    steps:
+      - name: Require a toolkit ref
+        env:
+          TOOLKIT_REF: ${{ job.workflow_sha }}
+        run: |
+          if [ -z "$TOOLKIT_REF" ]; then
+            echo "::error::job.workflow_sha is empty, so the toolkit commit is unknown; call this workflow by full commit SHA (uses: duroflex/botvaerk/.github/workflows/housekeeping.yml@<sha>)"
+            exit 1
+          fi
+      - name: Check out the toolkit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ job.workflow_sha }}
+          path: botvaerk
+          persist-credentials: false
+      - name: Housekeeping (token; runs only the toolkit script)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          RETENTION_DAYS: ${{ inputs.retention_days }}
+          STALE_DAYS: ${{ inputs.stale_days }}
+        run: |
+          python3 -I botvaerk/scripts/housekeeping.py
