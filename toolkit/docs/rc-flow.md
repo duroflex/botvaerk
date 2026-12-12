@@ -46,7 +46,7 @@ post-merge step. Consequences:
 
 ### The wake job: waking the merge bot after the last dispatched check
 
-The 30 minute sweep is a best-effort backstop (GitHub drops scheduled runs). The event-driven wake is `.github/workflows/wake-merge-bot.yml` (`on: workflow_call`, inputs `pr` and `bot_workflow`). It runs `gh workflow run "$BOT" --ref "$DEFAULT_BRANCH"` **without** `pr`, so the bot does a full sweep of every open `merge:ready` PR (waits are silent, refusals remove the label first). Reason: the bot caller's concurrency group keeps only ONE pending run, so a wake for PR C would cancel a pending wake for PR B and strand B; a sweep covers B as well. `pr` is validated and only used for the log line (`::notice::woke merge bot after checks for PR #N`). The default branch is `github.event.repository.default_branch`. The bot is never dispatched on the head branch: the dispatched checks run the head branch's copy of their files, the bot must not. `pr` must be 1 to 9 digits and `bot_workflow` a plain `name.yml` / `name.yaml` (both through env, never interpolated into the script); a bad input or a failed dispatch prints a `::warning::` and the job still succeeds. The job has `actions: write` and nothing else, no checkout, no secrets.
+The 30 minute sweep is a best-effort backstop (GitHub drops scheduled runs). The event-driven wake is `.github/workflows/wake-merge-bot.yml` (`on: workflow_call`, inputs `pr`, `bot_workflow` and the optional `runs_on`). It runs `gh workflow run "$BOT" --ref "$DEFAULT_BRANCH"` **without** `pr`, so the bot does a full sweep of every open `merge:ready` PR (waits are silent, refusals remove the label first). Reason: the bot caller's concurrency group keeps only ONE pending run, so a wake for PR C would cancel a pending wake for PR B and strand B; a sweep covers B as well. `pr` is validated and only used for the log line (`::notice::woke merge bot after checks for PR #N`). The default branch is `github.event.repository.default_branch`. The bot is never dispatched on the head branch: the dispatched checks run the head branch's copy of their files, the bot must not. `pr` must be 1 to 9 digits and `bot_workflow` a plain `name.yml` / `name.yaml` (both through env, never interpolated into the script); a bad input or a failed dispatch prints a `::warning::` and the job still succeeds. The job has `actions: write` and nothing else, no checkout, no secrets.
 
 A caller adds one last job to every workflow in its `check_workflows` that takes `pr`:
 
@@ -60,7 +60,10 @@ A caller adds one last job to every workflow in its `check_workflows` that takes
     with:
       pr: ${{ inputs.pr }}
       bot_workflow: merge-bot.yml      # your merge bot caller: workflow_dispatch; an input pr must be optional (the wake sends none)
+      # runs_on: my-runner-pool        # optional, default ubuntu-latest (GitHub-hosted)
 ```
+
+- **Self-hosted pools:** a caller that runs on its own runners (for example because its GitHub-hosted minutes are used up) passes `runs_on: <runner label or scale set name>`. The value is used only in the job's `runs-on:`, never in a `run:` line. Callers that pass nothing keep `ubuntu-latest`.
 
 - `!cancelled()` so the bot is also woken when a check failed (it then refuses and comments); a cancelled run is replaced by a newer run that wakes the bot itself. `inputs.pr != ''` skips runs without a PR (the refresh dispatch, `push`, `schedule`, `pull_request`).
 - **Pin rule:** pin the reusable workflow by a SHA that is **merged on `main`** of `duroflex/botvaerk` (never a branch name, a tag you can move, or a SHA that only exists on a PR branch). Botvaerk itself uses `uses: ./.github/workflows/wake-merge-bot.yml`.
