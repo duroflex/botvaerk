@@ -1,0 +1,35 @@
+# Keeps ONE open PR next -> main for the owner (#219) while next is ahead of main; otherwise does nothing.
+# GITHUB_TOKEN creates the PR: the repo setting "Allow GitHub Actions to create and approve pull requests" must be on.
+# Skipped until the repo variable NEXT_FLOW is 'on'. No checkout, no third-party action, nothing interpolated into the script.
+name: botvaerk release pr
+
+on:
+  push:
+    branches: [next]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  release-pr:
+    if: vars.NEXT_FLOW == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Open the release PR if next is ahead of main and none is open
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          ahead=$(gh api "repos/$REPO/compare/main...next" --jq .ahead_by)
+          open=$(gh api "repos/$REPO/pulls?state=open&base=main&head=$OWNER:next" --jq length)
+          if [ "$ahead" -eq 0 ] || [ "$open" -gt 0 ]; then
+            echo "nothing to do: next is $ahead commit(s) ahead of main, $open open release PR(s)"; exit 0
+          fi
+          gh api -X POST "repos/$REPO/pulls" -f head=next -f base=main -f title="Release: next to main" \
+            -f body="next is $ahead commit(s) ahead of main. The owner reviews and squash-merges; the next bot then merges main back into next (action sync)." \
+            --jq '"opened " + .html_url'

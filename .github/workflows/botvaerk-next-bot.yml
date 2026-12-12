@@ -1,0 +1,95 @@
+# Botvaerk's own next bot caller (toolkit/docs/next-flow.md, #219), modelled on examples/merge-bot/next-bot-caller.yml.
+# It runs beside the batch/rc flow (botvaerk-merge-bot.yml): the bases differ (next vs batch/*, rc/*). Until the repo variable
+# NEXT_FLOW is 'on' every job below is skipped (no failed runs, no runner held).
+# The repo calls its own reusable workflow by relative path and takes the script from `main` (toolkit_ref), so there is no pin
+# to keep in step (same convention as botvaerk-merge-bot.yml).
+# workflow_run and push always run the copy of this file on the default branch, so a PR cannot change the bot that judges it.
+# No pull_request or pull_request_target. The merge:ready label arrives through merge-request.yml.
+# Required checks are the real job names of this repo's workflows:
+#   pr_checks (green on the PR head)       repo checks, changelog fragments  repo-checks.yml, changelog-fragments.yml
+#                                          gitleaks                          secret-scan.yml
+#                                          gate / merge-gate                 botvaerk-merge-gate.yml (job `gate`) calling rc-merge-gate.yml
+#   tested_checks (green on next-test/<n>) the same three workflow jobs, without the gate; each workflow has workflow_dispatch
+# Their wake-next jobs wake this file when the checks on next end (workflow_dispatch). The schedule below is the safety net:
+# checks the bot dispatches with GITHUB_TOKEN fire no workflow_run for this caller, so the watch polls next every 10 minutes.
+name: botvaerk next bot
+
+on:
+  workflow_run:   # zizmor: ignore[dangerous-triggers] runs the default-branch copy, never checks out PR code
+    workflows: ["merge gate", "merge request", "repo checks", "changelog fragments", "secret scan"]
+    types: [completed]
+  workflow_dispatch:   # the wake: runs the queue and the watch
+  schedule:
+    - cron: "*/10 * * * *"
+  push:
+    branches: [main]   # the owner squash-merged next -> main: merge main back into next
+
+permissions: {}
+
+jobs:
+  # A gate or label event or a wake wakes the queue. Runs on next and next-test/* are the bot's own: they must not wake it again.
+  queue:
+    if: vars.NEXT_FLOW == 'on' && github.event_name != 'push' && github.event_name != 'schedule' && github.event.workflow_run.head_branch != 'next' && !startsWith(github.event.workflow_run.head_branch, 'next-test/')
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: write
+    uses: ./.github/workflows/next-bot.yml
+    with:
+      action: queue
+      toolkit_ref: main
+      base: next
+      pr_checks: |
+        repo checks
+        changelog fragments
+        gitleaks
+        gate / merge-gate
+      tested_checks: |
+        repo checks
+        changelog fragments
+        gitleaks
+      check_workflows: |
+        repo-checks.yml
+        changelog-fragments.yml
+        secret-scan.yml
+      group_size: "1"
+  # Green or still running = nothing, red = re-run once, then revert the merge. Polled every 10 minutes (schedule) because
+  # the checks the bot dispatches fire no workflow_run; a run is cheap and idempotent.
+  watch:
+    if: vars.NEXT_FLOW == 'on' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'next'))
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: write
+    uses: ./.github/workflows/next-bot.yml
+    with:
+      action: watch
+      toolkit_ref: main
+      base: next
+      tested_checks: |
+        repo checks
+        changelog fragments
+        gitleaks
+      check_workflows: |
+        repo-checks.yml
+        changelog-fragments.yml
+        secret-scan.yml
+  # The owner squash-merged next -> main: merge main into next (one normal merge commit, never forced).
+  sync:
+    if: vars.NEXT_FLOW == 'on' && github.event_name == 'push'
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: write
+    uses: ./.github/workflows/next-bot.yml
+    with:
+      action: sync
+      toolkit_ref: main
+      base: next
+      check_workflows: |
+        repo-checks.yml
+        changelog-fragments.yml
+        secret-scan.yml

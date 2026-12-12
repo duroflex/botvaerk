@@ -11,7 +11,7 @@ run-name: "merge gate #${{ inputs.pr || github.event.pull_request.number }}"
 on:
   pull_request:
     types: [opened, reopened, synchronize, labeled]
-    branches: [main, "batch/**", "rc/**"]
+    branches: [main, next, "batch/**", "rc/**"]
   workflow_dispatch:
     inputs:
       pr:

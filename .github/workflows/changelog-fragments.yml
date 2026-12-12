@@ -10,9 +10,10 @@ on:
   workflow_dispatch:
     inputs:
       pr:
-        description: "Number of the PR to judge (digits only)"
+        description: "Number of the PR to judge (digits only); empty = the next bot's dispatch on next or next-test/*"
         type: string
-        required: true
+        required: false
+        default: ""
 
 permissions: {}
 
@@ -94,3 +95,15 @@ jobs:
     with:
       pr: ${{ inputs.pr }}
       bot_workflow: botvaerk-merge-bot.yml
+
+  # Wakes the next bot when the checks the bot dispatched on next or next-test/* end (no inputs, so `pr: '0'`; see
+  # examples/merge-bot/next-wake-job.yml). Skipped unless NEXT_FLOW is 'on'. Not a required check, never fails.
+  wake-next:
+    needs: [fragments]
+    if: ${{ !cancelled() && vars.NEXT_FLOW == 'on' && github.event_name == 'workflow_dispatch' && (github.ref_name == 'next' || startsWith(github.ref_name, 'next-test/')) }}
+    permissions:
+      actions: write
+    uses: ./.github/workflows/wake-merge-bot.yml
+    with:
+      pr: '0'
+      bot_workflow: botvaerk-next-bot.yml

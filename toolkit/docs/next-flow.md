@@ -191,3 +191,9 @@ to commenting; it closes a PR itself only if the PR head still equals the tested
 Real GitHub behaviour is covered only through a fake API: that pushes and merges by `GITHUB_TOKEN` start no checks (the
 bot dispatches them, as in the batch flow), that GitHub marks PRs merged after a REST ref update (the bot closes them itself if not), and the
 self-hosted runner timing. See the PR description.
+
+## Botværk uses it too
+
+Botværk runs this flow on itself beside its batch flow (`.github/workflows/botvaerk-next-bot.yml`, `botvaerk-release-pr.yml`,
+the `wake-next` jobs of `repo-checks.yml`, `changelog-fragments.yml` and `secret-scan.yml`). It calls `./.github/workflows/next-bot.yml`
+by relative path with `toolkit_ref: main`, so there is no pin. Every job is skipped until the repo variable `NEXT_FLOW` is `on`.
