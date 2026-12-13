@@ -1,0 +1,9 @@
+{
+  "id": "build.workflow-permissions",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.workflow-permissions",
+  "stamp": null,
+  "planned": false,
+  "step": "Caller job grants the permissions its reusable callee declares"
+}

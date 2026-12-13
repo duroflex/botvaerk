@@ -171,6 +171,26 @@ def _doc_para(obj):
     return " ".join(doc.split("\n\n")[0].split())
 
 
+def lint_qa_report(path, issue_file=None):
+    """Run the validate.qa-report rules on a comment file; print one finding per line, exit 1 on any."""
+    from .lib import gates
+    try:
+        with open(path, encoding="utf-8") as f:
+            body = f.read()
+        issue = None
+        if issue_file:
+            with open(issue_file, encoding="utf-8") as f:
+                issue = {"body": f.read()}
+    except OSError as ex:
+        print(f"error: {ex}", file=sys.stderr)
+        return 2
+    errs = gates.qa_summary(issue, [{"body": body}])["errs"]
+    if not issue_file:
+        errs = [e for e in errs if "Built by" not in e]
+    print("\n".join(errs) if errs else "QA report lint: no findings")
+    return 1 if errs else 0
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="botvaerk_checks")
     p.add_argument("--project-checks", default=".botvaerk/checks")
@@ -189,9 +209,14 @@ def main(argv=None):
     r.add_argument("--trusted-root", help="base checkout: rules, config, profile and project checks come only from here")
     r.add_argument("--data-root", help="head checkout: data only, never imported")
     sub.add_parser("list")
+    q = sub.add_parser("lint-qa-report", help="lint a draft '### QA report' comment before posting it")
+    q.add_argument("file")
+    q.add_argument("--issue-file", help="file holding the issue body (test plan, Built by); without it independence is not checked")
     e = sub.add_parser("explain")
     e.add_argument("id")
     a = p.parse_args(argv)
+    if a.cmd == "lint-qa-report":
+        return lint_qa_report(a.file, a.issue_file)
     stack = contextlib.ExitStack()  # owns any temp trusted root; closed on every exit path
     try:
         trusted = getattr(a, "trusted_root", None)

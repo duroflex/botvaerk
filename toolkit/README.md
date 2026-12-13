@@ -69,6 +69,16 @@ A child repo runs the engine on every PR with the reusable workflow. Pin both th
         with:
           toolkit_ref: <commit sha>
 
+## Calling the QA queue
+
+`.github/workflows/qa-queue.yml` (labels PRs `qa:needed`/`qa:done`) is reusable too. Call it from a workflow triggered by `pull_request` and `issue_comment`, pinned to a commit SHA, with `toolkit_ref` set to the same SHA (empty keeps the base commit's own `toolkit/`, for this repo):
+
+    uses: duroflex/botvaerk/.github/workflows/qa-queue.yml@<commit sha>
+    with:
+      toolkit_ref: <commit sha>
+
+The calling job must grant `contents: read`, `pull-requests: write` and `issues: write`. Optional `runs_on` sets the runner label (default `ubuntu-latest`), e.g. a self-hosted runner scale set.
+
 ## Add a check
 
 Create `botvaerk_checks/checks/<name>.py` (or `.botvaerk/checks/<name>.py` in a child repo) with a class that has `id`, `stage`, `owner`, `events`, `requires` and `run(ctx) -> Result`, and expose `CHECKS = [MyCheck()]`. A check never fetches data or prints. Return SKIP only when the facet does not apply, and give the reason as a finding. Add `tests/test_<name>.py` with PASS, FAIL and SKIP fixtures; `test_contract.py` runs every check against an empty fixture.

@@ -1,0 +1,9 @@
+{
+  "id": "build.pin-on-main",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.pin-on-main",
+  "stamp": null,
+  "planned": false,
+  "step": "Pinned sibling-repo workflow SHAs are on that repo's main"
+}

@@ -168,6 +168,15 @@ class GitHubContext(TrustDefaults):
             return None
         return [{k: f[k] for k in ("filename", "status", "previous_filename") if f.get(k)} for f in files]
 
+    def reachable_from(self, repo, base, sha):
+        """True when `sha` is on branch `base` of `repo` (compare says identical or behind), False when it is not, None when unknown."""
+        try:
+            r = self._gh(f"repos/{repo}/compare/{base}...{sha}")
+        except GhNotFound:
+            return None
+        status = (r or {}).get("status")
+        return None if status is None else status in ("behind", "identical")
+
     @functools.cached_property
     def tree(self):
         """Tracked files at the PR head (git tree API); empty if the tree is unavailable or truncated."""

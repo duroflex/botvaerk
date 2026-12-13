@@ -1,0 +1,1 @@
+- Token cost rules: a finished thread is resolved and new work starts a fresh one; wait for CI by PR subscription or the new `scripts/wait_for_checks.py` instead of polling; QA model sized by tier (trivial, light, deep) and picked up by `qa:needed` label; QA report lint checklist.

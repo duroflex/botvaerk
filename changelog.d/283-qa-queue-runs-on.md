@@ -1,0 +1,2 @@
+`.github/workflows/qa-queue.yml` now has an optional `runs_on` input (`workflow_call`, default `ubuntu-latest`) that sets the runner label of the job, e.g. a self-hosted runner scale set, like `branch-policy.yml`. Without the input (this repo's own `pull_request` and `issue_comment` runs) the job still runs on `ubuntu-latest`. Documented in `toolkit/README.md`.
+  Why the toolkit must change: child repos on self-hosted runners could not run the QA queue on their own runner.

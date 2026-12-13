@@ -50,4 +50,6 @@ class Context(Protocol):
 
     def compare_files(self, base: str, head: str) -> Optional[list]: ...  # files changed on head since base; None = unknown
 
+    def reachable_from(self, repo: str, base: str, sha: str) -> Optional[bool]: ...  # sha is on branch `base` of `repo`; None = unknown
+
     def read(self, path: str) -> Optional[str]: ...
