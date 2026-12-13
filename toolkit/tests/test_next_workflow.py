@@ -134,6 +134,12 @@ class NextCallerWakeTest(unittest.TestCase):
         self.assertIn("INPUT_FREEZE_TIMEOUT_MINUTES: ${{ inputs.freeze_timeout_minutes }}", text)
         self.assertEqual(common.load_cfg({"INPUT_BASE": "next"})["freeze_timeout_minutes"], 90)
 
+    def test_the_release_freeze_is_an_input_of_the_workflow_default_on(self):
+        text = read(".github", "workflows", "next-bot.yml")
+        self.assertIn("freeze_while_release_pr_ready:", text)
+        self.assertIn("INPUT_FREEZE_WHILE_RELEASE_PR_READY: ${{ inputs.freeze_while_release_pr_ready }}", text)
+        self.assertIn('default: "true"', text.split("freeze_while_release_pr_ready:")[1].split("runs_on:")[0])
+
 
 if __name__ == "__main__":
     unittest.main()

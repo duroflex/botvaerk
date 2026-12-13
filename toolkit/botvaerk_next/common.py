@@ -36,6 +36,10 @@ def load_cfg(env=None):
             raise ValueError(f"{key} must be a whole number, got {raw!r}") from None
         if cfg[key] < 1:
             raise ValueError(f"{key} must be at least 1")
+    raw = env.get("INPUT_FREEZE_WHILE_RELEASE_PR_READY", "").strip().lower()
+    if raw not in ("", "true", "false"):
+        raise ValueError(f"freeze_while_release_pr_ready must be true or false, got {raw!r}")
+    cfg["freeze_while_release_pr_ready"] = raw != "false"   # default on
     if not BRANCH_RE.fullmatch(cfg["base"]) or cfg["base"] in bot.HARD_BLOCKED:
         raise ValueError("base must be an integration branch name (never main or release)")
     for wf in cfg["check_workflows"]:

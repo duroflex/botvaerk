@@ -65,7 +65,7 @@ jobs:
           fi
           pr="$(gh api "repos/$GH_REPO/pulls?state=open&base=main&head=$OWNER:next" --jq '.[0].number // empty')"
           if [ -z "$pr" ]; then
-            pr="$(gh api -X POST "repos/$GH_REPO/pulls" -f title="Release: next to main" -f head=next -f base=main -f body="$body" --jq .number)"
+            pr="$(gh api -X POST "repos/$GH_REPO/pulls" -f title="Release: next to main" -f head=next -f base=main -F draft=true -f body="$body" --jq .number)"
             echo "opened #$pr"
           else
             gh api -X PATCH "repos/$GH_REPO/pulls/$pr" -f body="$body" --silent
