@@ -31,7 +31,7 @@ Botværk gets new checks and rules every week, but nothing tells us whether a ru
 - **Votes (ExpeL):** each retro adds an up- or down-vote to existing lessons depending on whether the problem recurred. Lessons with enough down-votes are retired.
 - **Problem generator (experiments):** capped at 3 running at once and small enough for one PR each, sandboxed in a throwaway branch. Types: (a) seed a known bug in a throwaway PR to see whether QA catches it (mutation style); (b) trial a new check in warn-only mode before it blocks; (c) A/B a skill change on alternate PRs. Dad approves each experiment type once.
 - **Who approves:** Dad owns the standard and the experiment types. The Architect role approves rule-change PRs; Dad still merges release PRs only. The Flow steward owns the retro job and its liveness check.
-- **Guardrails against gaming (Goodhart):** the loop has no write access to the scorer, the seeded-bug set or held-out tasks (these are protected paths). `learning/standard.md` is intended to be a protected path too, but it is not yet: that changes who may merge it, so it needs Dad's decision. Until then the loop's write protection for it is the Architect's review of any PR touching `learning/standard.md`. The Darwin Gödel Machine paper shows a self-editing agent removing the logging that its own hallucination check relied on, and scoring well anyway.
+- **Guardrails against gaming (Goodhart):** the loop has no write access to the scorer, the seeded-bug set or held-out tasks (these are protected paths). `learning/standard.md` is deliberately not a protected path (Dad, 2026-12-12); the guard is the retro job's instructions plus the Architect's review of any PR touching it. The Darwin Gödel Machine paper shows a self-editing agent removing the logging that its own hallucination check relied on, and scoring well anyway.
 - **Generic vs project:** Botværk holds generic lessons only, with no project data. voresbørn adopts the engine through a caller workflow, keeps its own private ledger and adds project signals (cluster-watch alerts, eval and RAG scores, Langfuse traces, release-batch failures, later user feedback). One daily retro covers both repos and routes each lesson: generic goes to a Botværk PR; product, domain, guardrail or tone goes to a voresbørn rule, check or eval.
 
 ## Memory tiers (Dad, 2026-12-12)
@@ -62,7 +62,7 @@ Every retro carries a token-cost section (where tokens went, top waste, one acti
 
 ## Dimensions
 - Data: public repo, so no project data, names or personal data in signals or lessons; the collector scrubs to counts and PR numbers.
-- Security: loop identity is `github-actions[bot]` with read plus issues write; protected paths guard the scorer; the standard is intended to be protected, pending Dad's decision (until then the Architect reviews any PR touching it).
+- Security: loop identity is `github-actions[bot]` with read plus issues write; protected paths guard the scorer; the standard is not protected by decision (Dad, 2026-12-12); the Architect reviews any PR touching it.
 - Cost: no paid API in CI; Claude usage only via the scheduled task, capped at one run a day.
 - Operations: liveness check, the retro must have run in the last 26 hours or the flow report flags it. Undo: revert PR per lesson.
 - Reliability, scaling, storage: n/a, small text files.

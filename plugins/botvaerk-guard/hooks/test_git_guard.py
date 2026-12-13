@@ -19,11 +19,12 @@ class GitGuard(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.main = os.path.join(cls.tmp.name, "repo")      # main checkout, on main
-        cls.wt = os.path.join(cls.tmp.name, "repo-topic")  # worktree, on claude/fix-x
+        cls.wt = os.path.join(cls.tmp.name, "repo-topic")  # worktree, on claude/fix-1-x
+        cls.bad = os.path.join(cls.tmp.name, "repo-bad")
         os.makedirs(cls.main)
         git(cls.main, "init", "-q", "-b", "main")
         git(cls.main, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init")
-        git(cls.main, "worktree", "add", "-q", cls.wt, "-b", "claude/fix-x")
+        git(cls.main, "worktree", "add", "-q", cls.wt, "-b", "claude/fix-1-x")
 
     @classmethod
     def tearDownClass(cls):
@@ -57,10 +58,23 @@ class GitGuard(unittest.TestCase):
         self.assertAllowed("git commit -m x", cwd=self.wt)
 
     def test_push_worktree_branch(self):
-        self.assertAllowed(f"git -C {self.wt} push -u origin claude/fix-x")
+        self.assertAllowed(f"git -C {self.wt} push -u origin claude/fix-1-x")
         self.assertAllowed(f"cd {self.wt} && git push")
 
     # main and release stay blocked in every case
+    def test_push_badly_named_branch_blocked(self):
+        git(self.main, "worktree", "add", "-q", self.bad, "-b", "claude/project-thread-abc123")
+        self.assertBlocked(f"cd {self.bad} && git push")
+        self.assertBlocked(f"git -C {self.bad} push -u origin HEAD")
+        self.assertBlocked("git push -u origin claude/project-thread-abc123")
+        self.assertBlocked(f"git -C {self.wt} push origin HEAD:claude/project-thread-abc123")
+
+    def test_push_well_named_or_foreign_branch_allowed(self):
+        self.assertAllowed("git push -u origin claude/fix-12-x")
+        self.assertAllowed("git push -u origin chore-topic")
+        self.assertAllowed("git push origin --delete claude/project-thread-abc123")
+        self.assertAllowed("git push origin :claude/project-thread-abc123")
+
     def test_commit_on_main(self):
         self.assertBlocked("git commit -m x")
         self.assertBlocked(f"git -C {self.main} commit -m x", cwd=self.wt)
@@ -70,7 +84,7 @@ class GitGuard(unittest.TestCase):
     def test_push_to_protected_from_worktree(self):
         self.assertBlocked(f"git -C {self.wt} push origin main")
         self.assertBlocked(f"git -C {self.wt} push origin HEAD:release")
-        self.assertBlocked(f"cd {self.wt} && git push origin claude/fix-x:refs/heads/main")
+        self.assertBlocked(f"cd {self.wt} && git push origin claude/fix-1-x:refs/heads/main")
 
     def test_push_on_main(self):
         self.assertBlocked("git push")
@@ -141,8 +155,8 @@ class GitGuard(unittest.TestCase):
 
     def test_push_own_branch_allowed_with_globs(self):
         p = self.with_globs()
-        for cmd in ["git push -u origin claude/fix-x", "git push origin HEAD:claude/fix-x", "git push",
-                    "git push origin HEAD", "git push -u origin claude/fix-x:claude/fix-x"]:
+        for cmd in ["git push -u origin claude/fix-1-x", "git push origin HEAD:claude/fix-1-x", "git push",
+                    "git push origin HEAD", "git push -u origin claude/fix-1-x:claude/fix-1-x"]:
             self.assertEqual(self.run_hook(cmd, cwd=self.wt, project_dir=p), 0, cmd)
 
     def test_push_from_protected_glob_branch(self):
@@ -159,8 +173,8 @@ class GitGuard(unittest.TestCase):
             "gh api -X PUT repos/o/r/pulls/5/merge", "gh api --method POST repos/o/r/pulls/5/merge",
             "gh api repos/o/r/pulls/5/merge -f merge_method=squash", "gh api repos/o/r/pulls/5/merge",
             "gh api -X DELETE repos/o/r/pulls/5/merge",
-            "gh api -X POST repos/o/r/merges -f base=batch/x -f head=claude/fix-x",
-            "gh api repos/o/r/merges -f base=batch/x -f head=claude/fix-x",
+            "gh api -X POST repos/o/r/merges -f base=batch/x -f head=claude/fix-1-x",
+            "gh api repos/o/r/merges -f base=batch/x -f head=claude/fix-1-x",
             "gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:\"x\"}) { clientMutationId } }'",
             "curl -X PUT https://api.github.com/repos/o/r/pulls/5/merge",
             "curl --request PUT -H 'Authorization: token x' https://api.github.com/repos/o/r/pulls/5/merge",
@@ -185,17 +199,17 @@ class GitGuard(unittest.TestCase):
         for cmd in ["push origin HEAD:heads/batch/x", "push origin HEAD:refs/heads/batch/x", "push origin HEAD:heads/main",
                     "push origin refs/heads/*:refs/heads/*", "push origin HEAD:refs/heads/batch/*", "push origin 'claude/*:batch/*'",
                     "push --all origin", "push --mirror origin", "push origin @:main", "push origin @:batch/x",
-                    "push -uf origin claude/fix-x", "push -fu origin claude/fix-x", "push -f origin claude/fix-x",
+                    "push -uf origin claude/fix-1-x", "push -fu origin claude/fix-1-x", "push -f origin claude/fix-1-x",
                     "-c remote.origin.push=HEAD:batch/x push origin", "-c remote.origin.push=refs/heads/main push",
                     "-c remote.origin.push=+refs/heads/*:refs/heads/* push origin"]:
             self.assertEqual(self.run_hook(f"git -C {self.wt} {cmd}", project_dir=p), 2, cmd)
 
     def test_push_bypass_fixes_keep_own_pushes(self):
         p = self.with_globs()
-        for cmd in ["git push -u origin claude/fix-x", "git push --force-with-lease origin claude/fix-x",
-                    "git push -u --force-with-lease origin claude/fix-x", "git push origin @:claude/fix-x",
-                    "git push origin HEAD:heads/claude/fix-x", "git -c user.name=x commit -m y",
-                    "git -c remote.origin.push=HEAD:claude/fix-x push origin", "git push -o ci.skip origin claude/fix-x"]:
+        for cmd in ["git push -u origin claude/fix-1-x", "git push --force-with-lease origin claude/fix-1-x",
+                    "git push -u --force-with-lease origin claude/fix-1-x", "git push origin @:claude/fix-1-x",
+                    "git push origin HEAD:heads/claude/fix-1-x", "git -c user.name=x commit -m y",
+                    "git -c remote.origin.push=HEAD:claude/fix-1-x push origin", "git push -o ci.skip origin claude/fix-1-x"]:
             self.assertEqual(self.run_hook(cmd, cwd=self.wt, project_dir=p), 0, cmd)
 
     def test_merge_bypasses_blocked(self):
@@ -217,7 +231,7 @@ class GitGuard(unittest.TestCase):
             self.assertBlocked(cmd, cwd=self.wt)
 
     def test_must_allow_cases(self):
-        for cmd in ["git push -u origin claude/fix-x", "git commit -m x", "gh pr create --title t --body b",
+        for cmd in ["git push -u origin claude/fix-1-x", "git commit -m x", "gh pr create --title t --body b",
                     "gh pr -R o/r view 5", "gh pr view 5", "timeout 20 git status", "echo hi | xargs echo",
                     "eval 'echo hi'", "gh api -p x repos/o/r/pulls/5", "curl https://api.github.com/repositories/1/pulls/5",
                     "curl 'https://api.github.com/repos/o/r/pulls/{5,6}'",
