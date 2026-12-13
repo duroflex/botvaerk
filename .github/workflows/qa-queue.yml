@@ -3,7 +3,7 @@
 # Same-repo PRs only. Uses the engine of the base commit (trusted); the PR head is never run.
 # Also callable as a reusable workflow from a child repo's pull_request / issue_comment workflow. Pin it by commit SHA:
 #   uses: duroflex/botvaerk/.github/workflows/qa-queue.yml@<commit sha>
-#   with: { toolkit_ref: <the same commit sha> }
+#   with: { toolkit_ref: <the same commit sha> }   # optional: runs_on: <runner label>, default ubuntu-latest
 # The calling job must grant: contents: read, pull-requests: write, issues: write (a reusable workflow cannot raise its
 # caller's token). With toolkit_ref the engine comes from duroflex/botvaerk at that SHA; without it from this repo's base.
 # Rules and config are always read from the caller repo's trusted base checkout. Docs: toolkit/README.md
@@ -16,6 +16,11 @@ on:
         description: Commit SHA of duroflex/botvaerk that provides the check engine (empty = engine of this repo's base commit)
         type: string
         default: ""
+      runs_on:
+        description: "Runner label for the job(s), e.g. a self-hosted runner scale set name. Default: GitHub-hosted ubuntu-latest."
+        type: string
+        required: false
+        default: ubuntu-latest
   pull_request:
     types: [opened, reopened, ready_for_review, synchronize]
   issue_comment:
@@ -34,7 +39,8 @@ jobs:
     if: >-
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
       || (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '### QA report'))
-    runs-on: ubuntu-latest
+    # On pull_request / issue_comment (this repo's own run) there are no inputs, so fall back to the hosted runner.
+    runs-on: ${{ inputs.runs_on || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
