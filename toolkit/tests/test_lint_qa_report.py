@@ -36,5 +36,27 @@ class LintQaReportTest(unittest.TestCase):
             rc, out, _ = cli3("lint-qa-report", write(d, "c.md", GOOD.replace("Sonnet", "Opus")), "--issue-file", write(d, "i.md", ISSUE))
         self.assertEqual(rc, 1)
 
+    def test_canonical_template_passes_lint_and_merge_gate_rules(self):
+        tpl = ("### QA report (#7)\nEnvironment and version: x\n| Acceptance criterion | Verdict (PASS / FAIL) | Evidence |\n"
+               "|---|---|---|\n| AC1 | PASS | 3 passed |\nBugs filed: none\nRegression checks: ok\n"
+               "Overall: PASS\nQA by: qa | Sonnet 5.5\nReviewed head: " + "a" * 40 + "\n")
+        with tempfile.TemporaryDirectory() as d:
+            rc, out, _ = cli3("lint-qa-report", write(d, "c.md", tpl), "--issue-file", write(d, "i.md", ISSUE),
+                              "--pr-body-file", write(d, "b.md", "Built by: build | Opus 5.5\n"))
+        self.assertEqual((rc, out.strip()), (0, "QA report lint: no findings"))
+
+    def test_missing_qa_by_fails_without_duplicates(self):
+        with tempfile.TemporaryDirectory() as d:
+            rc, out, _ = cli3("lint-qa-report", write(d, "c.md", GOOD.replace("QA by: qa | Sonnet\n", "")))
+        lines = out.strip().splitlines()
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(lines), len(set(lines)))
+        self.assertEqual(sum("QA by" in x for x in lines), 1)
+
+    def test_pr_body_same_model_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            rc, out, _ = cli3("lint-qa-report", write(d, "c.md", GOOD), "--pr-body-file", write(d, "b.md", "Built by: b | Sonnet\n"))
+        self.assertEqual(rc, 1)
+
     def test_missing_file(self):
         self.assertEqual(cli3("lint-qa-report", "/nonexistent/x.md")[0], 2)
