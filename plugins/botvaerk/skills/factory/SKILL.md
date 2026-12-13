@@ -171,6 +171,8 @@ Start on the cheapest that fits. When decide-work (design, ADR, diagnosis) turns
 | Deliver (deploy) | Small to watch the batch and the controller; Mid for release steps | Top for rollback decisions |
 | Operate (SRE) | Small to watch; Mid for routine fixes | Top for incidents and postmortems |
 
+A deep-tier change (see the `qa` skill) is still built on a model other than Opus, even after the step up, so the Opus QA stays independent.
+
 ## Outcome loop
 For an owner-given outcome the agent loops through the stages alone and asks the owner only when a decision is uncertain. See the `outcome-loop` skill.
 

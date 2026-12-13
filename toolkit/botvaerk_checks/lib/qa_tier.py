@@ -5,7 +5,7 @@ from ..checks.build_protected_path_pure import DEFAULT as PROTECTED
 from ..checks.build_ready_means_ready import is_trivial
 
 RISKY = [".github/workflows/*", ".github/actions/*", "*token*", "*secret*", "*credential*", "*permission*",
-         "toolkit/*gate*", "toolkit/*check*", "scripts/*gate*", "scripts/*check*", "docs/adr/*", "*/security/*", "security/*", *PROTECTED]
+         "plugins/*/hooks/*", "toolkit/*gate*", "toolkit/*check*", "scripts/*gate*", "scripts/*check*", "docs/adr/*", "*/security/*", "security/*", *PROTECTED]
 DEEP_LINES = 400
 EVIDENCE = "tier={}; QA model should be: trivial=self-check, light=Haiku or Sonnet, deep=Opus"
 

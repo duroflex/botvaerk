@@ -53,3 +53,7 @@ class QaTierCheckTest(unittest.TestCase):
         r = ValidateQaTier().run(FixtureContext())
         self.assertEqual(r.status, Status.SKIP)
         self.assertTrue(r.findings[0])
+
+    def test_deep_for_plugin_hooks(self):
+        r = run(["plugins/botvaerk/hooks/guard.py"], 5)
+        self.assertIn("tier=deep", r.evidence)

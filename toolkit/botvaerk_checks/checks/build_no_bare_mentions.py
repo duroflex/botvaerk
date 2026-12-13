@@ -1,12 +1,13 @@
 """The PR description (and comments by bots) has no bare GitHub @mention: it would notify a real account.
 
-Wrap names in backticks (`@name`). Code spans, fenced blocks, HTML comments, emails and attribution lines are ignored.
+Wrap names in backticks (`@name`). Code spans, fenced blocks (an unclosed one runs to the end), 4-space-indented lines, HTML comments, emails and attribution lines are ignored.
 """
 import re
 
 from ..api import Result, Status
+from ..lib.gates import strip_fences
 
-FENCE = re.compile(r"^\s*(`{3,}|~{3,}).*?^\s*\1[`~]*\s*$", re.M | re.S)
+INDENTED = re.compile(r"^(?: {4}|\t).*$", re.M)
 CODE = re.compile(r"`[^`\n]*`")
 MENTION = re.compile(r"(?<![\w`@/.])@([A-Za-z0-9][A-Za-z0-9-]*(?:/[\w.-]+)?)")
 ATTRIBUTION = re.compile(r"^\s*(?:_?Requested by|Co-Authored-By:|Claude-Session:|Built by:|QA by:)", re.I)
@@ -14,7 +15,7 @@ ATTRIBUTION = re.compile(r"^\s*(?:_?Requested by|Co-Authored-By:|Claude-Session:
 
 def bare_mentions(text):
     text = re.sub(r"<!--.*?-->", "", text or "", flags=re.S)
-    text = CODE.sub("", FENCE.sub("", text))
+    text = CODE.sub("", INDENTED.sub("", strip_fences(text)))
     return sorted({m for line in text.splitlines() if not ATTRIBUTION.match(line) for m in MENTION.findall(line)})
 
 

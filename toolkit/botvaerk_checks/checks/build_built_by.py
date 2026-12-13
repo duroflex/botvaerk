@@ -18,7 +18,7 @@ class BuiltBy:
             return Result(self.id, Status.SKIP, ("no pull request in context",))
         if ctx.pr.get("draft"):
             return Result(self.id, Status.SKIP, ("PR is a draft",))
-        found = gates.BUILT_BY.search(ctx.pr.get("body") or "") or gates.parse_built_by(ctx.issue, ctx.comments or [])
+        found = gates.BUILT_BY.search(gates.strip_fences(ctx.pr.get("body"))) or gates.parse_built_by(ctx.issue, ctx.comments or [])
         if found:
             return Result(self.id, Status.PASS, (), "Built by line found")
         return Result(self.id, Status.FAIL, ("add 'Built by: <thread> | <model>' to the PR description, the issue or a Build plan comment",))

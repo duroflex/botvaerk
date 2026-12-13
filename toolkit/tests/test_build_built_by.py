@@ -28,3 +28,6 @@ class BuiltByTest(unittest.TestCase):
         r = run(pr={"body": "", "draft": True})
         self.assertEqual(r.status, Status.SKIP)
         self.assertTrue(r.findings[0])
+
+    def test_fail_built_by_inside_fence(self):
+        self.assertEqual(run(pr={"body": "```\nBuilt by: t | Sonnet\n```"}).status, Status.FAIL)

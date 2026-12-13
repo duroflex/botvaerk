@@ -12,7 +12,7 @@ Stage: **Validate**. Hat: QA. A different hat than the developer, and **a separa
 QA runs for **real changes**, sized by tier (next section). The author's word that a change is trivial does not count; the check measures it.
 
 In: an open PR running in the test environment, or the merged PR on `main`, and its Spec.
-Out: a **QA report** comment (template in `factory/references/artifacts.md`).
+Out: a **QA report** comment on the PR (template in `factory/references/artifacts.md`).
 
 ## QA tier and model
 The tier is derived by script (engine check `validate.qa-tier`, function `lib/qa_tier.py`), never by the author. The one table:
@@ -29,7 +29,7 @@ Independence still holds: `QA by:` differs from `Built by:` in thread and model.
 The Build thread only makes the PR ready (CI green); it does not ask a coordinator for QA and does not run it. A workflow (`.github/workflows/qa-queue.yml`) labels a ready, non-trivial PR with no passing independent QA report `qa:needed` plus `qa:tier-light` or `qa:tier-deep`, and `qa:done` once it has one. The `validate.qa-report` engine check (with `ready.test-plan` and `build.ci-green`) fails the PR until the report exists and is independent.
 
 ### Pickup by label
-The labels and tier are deterministic CI. The QA itself needs a Claude session (no paid API in Actions). Cheapest: one scheduled QA session (or any idle QA thread) whose exact first step is the search `gh api -X GET search/issues -f q='repo:OWNER/REPO is:pr is:open label:qa:needed'` (REST). Empty: stop at once, spending nothing more. Otherwise pick the model by the tier label, run the Steps, post the report on the issue; the workflow flips the label. Resolve the thread when the report is posted.
+The labels and tier are deterministic CI. The QA itself needs a Claude session (no paid API in Actions). Cheapest: one scheduled QA session (or any idle QA thread) whose exact first step is the search `gh api -X GET search/issues -f q='repo:OWNER/REPO is:pr is:open label:qa:needed'` (REST). Empty: stop at once, spending nothing more. Otherwise pick the model by the tier label, run the Steps, post the report as a comment on the PR (the workflow only runs for PR comments; the engine reads PR and issue comments); the workflow flips the label. Resolve the thread when the report is posted.
 
 **QA never QA's its own work.** Same thread, or same model, as the one that built it is a FAIL of the gate, even if every criterion passes.
 

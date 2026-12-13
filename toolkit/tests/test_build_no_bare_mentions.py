@@ -30,3 +30,12 @@ class NoBareMentionsTest(unittest.TestCase):
         r = NoBareMentions().run(FixtureContext())
         self.assertEqual(r.status, Status.SKIP)
         self.assertTrue(r.findings[0])
+
+    def test_unclosed_fence_is_code_to_end(self):
+        self.assertEqual(run("hi\n```\n@fenced\nmore @x").status, Status.PASS)
+
+    def test_indented_line_is_code(self):
+        self.assertEqual(run("text\n\n    @indented\n\ttab @t").status, Status.PASS)
+
+    def test_text_after_closed_fence_still_checked(self):
+        self.assertEqual(run("```\n@a\n```\nthanks @b").status, Status.FAIL)
