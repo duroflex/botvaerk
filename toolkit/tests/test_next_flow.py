@@ -1,5 +1,6 @@
 """Offline flow tests of the `next` bot (queue, watch, sync from main) against a small stateful fake of the GitHub REST API."""
 import base64
+import json
 import re
 import unittest
 from datetime import datetime, timezone
@@ -486,6 +487,151 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(self.watch(gh)["decision"], "wait")
 
 
+class WatchSyncsMainTest(unittest.TestCase):
+    """The scheduled watch also brings main into base (so main reaches base without PR activity), unless base is frozen."""
+
+    def watch_main(self, status, green=True, conflict=False, dry=False):
+        gh = WatchTest().red_next()
+        gh.runs["m1"] = []
+        gh.add_run("m1", "next", green)
+        gh.compare, gh.sync_conflict = {"status": status}, conflict
+        out = StringIO()
+        with redirect_stdout(out), redirect_stderr(StringIO()):
+            code = watch.main(gh, cfg(), dry)
+        return gh, code, [json.loads(line) for line in out.getvalue().splitlines()]
+
+    def test_green_base_behind_main_is_merged_and_checked(self):
+        gh, code, rows = self.watch_main("diverged")
+        self.assertEqual([r["decision"] for r in rows], ["ok", "merge"])
+        self.assertEqual(code, 0)
+        self.assertEqual([c[:2] for c in gh.writes()], [("POST", "/repos/o/r/merges"),
+                         ("POST", "/repos/o/r/actions/workflows/checks.yml/dispatches")])
+        self.assertFalse([c for c in gh.calls if c[0] == "PATCH" or (c[2] or {}).get("force")])
+
+    def test_a_frozen_base_is_not_synced(self):
+        gh, code, rows = self.watch_main("diverged", green=False)
+        self.assertEqual([r["decision"] for r in rows], ["rerun"])
+        self.assertFalse([c for c in gh.writes() if c[1].endswith("/merges")])
+
+    def test_a_conflict_opens_an_issue_and_changes_nothing(self):
+        gh, code, rows = self.watch_main("diverged", conflict=True)
+        self.assertEqual((rows[1]["decision"], rows[1]["issue"], code), ("conflict", 77, 0))   # the issue is the signal
+        self.assertEqual(gh.branches["next"], "m1")
+        self.assertEqual([c[:2] for c in gh.writes()], [("POST", "/repos/o/r/merges"), ("POST", "/repos/o/r/issues")])
+
+    def test_identical_does_nothing(self):
+        gh, code, rows = self.watch_main("identical")
+        self.assertEqual([r["decision"] for r in rows], ["ok", "none"])
+        self.assertEqual(code, 0)
+        self.assertFalse(gh.writes())
+
+    def test_dry_run_sends_no_write(self):
+        gh, code, rows = self.watch_main("diverged", dry=True)
+        self.assertEqual(rows[1]["decision"], "merge")
+        self.assertFalse(gh.writes())
+
+    def test_a_lasting_conflict_comments_once_per_main_sha_and_never_fails_the_watch(self):
+        gh, code, rows = self.watch_main("diverged", conflict=True)
+        for _ in range(3):   # three more scheduled runs, main has not moved
+            out = StringIO()
+            with redirect_stdout(out), redirect_stderr(StringIO()):
+                self.assertEqual(watch.main(gh, cfg(), False), 0)
+        self.assertEqual(len(gh.issues), 1)
+        self.assertFalse(gh.issues[0].get("comments"))   # no comment: the body already reports this main
+        gh.branches["main"] = "main1"   # main moved: one new comment
+        gh.request = (lambda orig: lambda m, p, b=None: orig(m, p, dict(b, head="main0") if p.endswith("/merges") else b))(gh.request)
+        gh.compare = {"status": "diverged"}
+        with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            watch.main(gh, cfg(), False)
+            watch.main(gh, cfg(), False)
+        self.assertEqual(len(gh.issues[0]["comments"]), 1)
+        self.assertIn("main1", gh.issues[0]["comments"][0])
+
+    def test_a_conflict_whose_issue_could_not_be_written_fails_the_watch(self):
+        gh = WatchTest().red_next()
+        gh.runs["m1"] = []
+        gh.add_run("m1", "next", True)
+        gh.compare, gh.sync_conflict, gh.fail = {"status": "diverged"}, True, {"/issues": 500}
+        with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            self.assertEqual(watch.main(gh, cfg(), False), 1)
+
+    def test_no_sync_in_a_run_that_reverted(self):
+        gh = WatchTest().red_next(attempt=2)   # red after a re-run: the watch reverts
+        gh.compare = {"status": "diverged"}
+        with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            watch.main(gh, cfg(), False)
+        self.assertTrue([c for c in gh.writes() if c[1].endswith("/git/commits")])
+        self.assertFalse([c for c in gh.writes() if c[1].endswith("/merges")])
+
+    def test_no_sync_in_a_run_that_dispatched_or_reran(self):
+        gh, code, rows = self.watch_main("diverged", green=False)
+        self.assertEqual(rows[0]["decision"], "rerun")
+        self.assertFalse([c for c in gh.writes() if c[1].endswith("/merges")])
+
+    def test_an_unchecked_fresh_landing_is_not_synced(self):
+        gh = FakeGh(prs=())   # the queue just landed: a head with no bot run on it yet
+        gh.branches["next"], gh.compare = "fresh", {"status": "diverged"}
+        gh.commits["fresh"] = {"commit": {"message": "Merge pull request #3 from o/b",
+                                          "committer": {"date": "2026-01-01T11:59:00Z"}}, "parents": [{"sha": "a"}, {"sha": "b"}]}
+        with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            self.assertEqual(watch.main(gh, cfg(), False), 0)
+        self.assertFalse(gh.writes())   # no dispatch (the queue does that), no sync
+
+    def test_a_queue_landing_with_an_old_commit_date_is_not_dispatched(self):
+        """The merge commit was built on next-test before the checks ran (old date); it just reached next, green there."""
+        for author, message in (({"login": "github-actions[bot]"}, "Merge pull request #3 from o/b"),
+                                (None, "Merge pull request #3 from o/b\n\nNext-group: 3")):
+            gh = FakeGh(prs=())
+            gh.branches["next"], gh.compare = "landed", {"status": "diverged"}
+            gh.commits["landed"] = {"author": author, "commit": {"message": message, "committer": {"date": "2026-01-01T11:00:00Z"}},
+                                    "parents": [{"sha": "a"}, {"sha": "b"}]}
+            gh.add_run("landed", "next-test/3", True)
+            with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                self.assertEqual(watch.main(gh, cfg(), False), 0)
+            self.assertFalse(gh.writes())
+
+    def test_a_warning_when_no_bot_run_and_no_check_workflows(self):
+        gh = FakeGh(prs=())
+        gh.branches["next"] = "fresh"
+        gh.commits["fresh"] = {"commit": {"message": "Merge pull request #3 from o/b",
+                                          "committer": {"date": "2026-01-01T11:59:00Z"}}, "parents": [{"sha": "a"}, {"sha": "b"}]}
+        err = StringIO()
+        with redirect_stdout(StringIO()), redirect_stderr(err):
+            watch.main(gh, {**cfg(), "check_workflows": []}, False)
+        self.assertIn("no check_workflows", err.getvalue())
+
+    def test_an_old_head_with_no_bot_run_gets_checks_then_syncs_once_green(self):
+        gh = FakeGh(prs=())
+        gh.branches["next"], gh.compare = "old", {"status": "diverged"}
+        gh.commits["old"] = {"author": {"login": "dad"}, "commit": {"message": "Merge pull request #3 from o/b",
+                                        "committer": {"date": "2026-01-01T11:00:00Z"}}, "parents": [{"sha": "a"}, {"sha": "b"}]}
+        with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            watch.main(gh, cfg(), False)
+            self.assertEqual([c[1] for c in gh.writes()], ["/repos/o/r/actions/workflows/checks.yml/dispatches"])
+            watch.main(gh, cfg(), False)   # the dispatched run finished green (the fake completes it at once)
+        self.assertEqual([c[1] for c in gh.writes() if c[1].endswith("/merges")], ["/repos/o/r/merges"])
+
+    def test_the_frozen_too_long_alert_is_not_repeated_by_later_runs(self):
+        gh = WatchTest().red_next()
+        gh.runs["m1"] = []
+        gh.add_run("m1", "next", True, created="2026-01-01T09:00:00Z")
+        run, job = gh.runs["m1"][0]
+        run.update(status="queued", conclusion=None)
+        job.update(status="queued", conclusion=None)
+        gh.compare = {"status": "diverged"}
+        clock = [datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)]
+        c = cfg()
+        c["now"] = lambda: clock[0]
+        c["freeze_timeout_minutes"] = 500
+        c["timeout_minutes"] = 45
+        for minute in (0, 10, 20, 30):
+            clock[0] = datetime(2026, 1, 1, 12, minute, tzinfo=timezone.utc)
+            with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                watch.main(gh, c, False)
+        self.assertEqual(len(gh.issues), 1)
+        self.assertFalse(gh.issues[0].get("comments"))
+
+
 class SyncMainTest(unittest.TestCase):
     def sync(self, status, conflict=False, dry=False, issues=()):
         gh = FakeGh(prs=())
@@ -726,12 +872,12 @@ class StuckTest(unittest.TestCase):
         gh = self.head(50)
         self.assertEqual([r["decision"] for r in run_queue(gh)], ["wait"])
         self.assertEqual(len(gh.issues), 1)
-        self.assertIn("frozen for 50 minutes (limit 45)", gh.issues[0]["body"])
+        self.assertIn("frozen for more than 45 minutes", gh.issues[0]["body"])
 
     def test_checks_running_longer_than_the_freeze_limit_no_longer_freeze(self):
         gh = self.head(100)
         self.assertEqual([r.get("pr") for r in run_queue(gh) if r["decision"] == "merged"], [3])
-        self.assertIn("100 minutes (limit 90): the freeze no longer applies", gh.issues[0]["body"])
+        self.assertIn("for more than 90 minutes: the freeze no longer applies", gh.issues[0]["body"])
 
     def test_the_limit_is_configurable(self):
         gh = self.head(100)
@@ -1001,7 +1147,7 @@ class UnseenHeadTest(unittest.TestCase):
         run.update(created_at="2026-01-01T09:00:00Z")   # queued for 180 minutes: now it times out, with the real reason
         rows = run_queue(gh)
         self.assertEqual([r.get("pr") for r in rows if r["decision"] == "merged"], [3])
-        self.assertIn("queued or running for 180 minutes", gh.issues[0]["body"])
+        self.assertIn("queued or running for more than 90 minutes", gh.issues[0]["body"])
 
 
 class StateTest(unittest.TestCase):
