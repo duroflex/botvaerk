@@ -1,6 +1,6 @@
 # Flow policies
 
-Explicit policies for an agent factory: agents do the work, runners are the constraint, the owner's attention is the scarcest resource. Numbers are defaults; the profile overrides them (section `Flow policy`, one `- <name>: <number>` bullet each). The weekly check `weekly.flow-metrics` (toolkit, `lib/flow.py`) enforces the rules below and the flow report shows the numbers. No forecasting, no standups, no retro rituals: the report is the review.
+Explicit policies for an agent factory: agents do the work, runners are the constraint, the owner's attention is the scarcest resource. Numbers are defaults; the profile overrides them (section `Flow policy`, one `- <name>: <number>` bullet each). The weekly flow report (`scripts/flow_report.py`, using toolkit `lib/flow.py`) shows the numbers and lists every breach of the rules below; the report is the enforcement path, there is no separate check. No forecasting, no standups, no retro rituals: the report is the review.
 
 ## Classes of service
 Every issue from `stage:ready` on carries exactly one label.
@@ -12,7 +12,7 @@ Every issue from `stage:ready` on carries exactly one label.
 | `class:standard` | normal feature or fix | pulled by age order | 14 days |
 | `class:intangible` | hygiene, cleanup, tooling | pulled only when a slot is free, but at least 1 in 5 pulls so it never starves | 30 days |
 
-The target ages are defaults; the profile sets them (`Target age <class>: <days>`). Use the cycle-time p85 in the report to tune them.
+The target ages are defaults; the profile sets them (`Target age <class>: <days>`). Use the PR cycle-time p85 in the report to tune them.
 
 ## Pull order
 Take the first that applies:
@@ -44,21 +44,19 @@ When an item is blocked, or older than its target age, nobody pulls new work. Th
 Any reason except `waiting-on-owner` also needs a comment line `Unblock owner: @login` (who acts next). Remove the label the moment it is no longer true.
 
 ## Aging
-Age of an open item is the time since its creation (stage labels are often set in bulk by bots, so they say nothing about elapsed time). Each Build or Validate item is compared with its class target (see above). Over it, there are three exits and no fourth:
+Age of an open item is the time since its first `stage:build` label event (else `stage:ready`; creation when there is none), so an old backlog item is not over age on arrival. Each Build or Validate item is compared with its class target (see above). Over it, there are three exits and no fourth:
 1. **Finish** it (swarm).
 2. **Unblock** it (reason and owner set, owner acts).
 3. **Park** it: label `parked` and a comment line `Parked: <why, and what would restart it>`. Parked items leave WIP and the age check, and are looked at again at the next report.
 
 ## Metrics
-Computed weekly from issues, label events and merged pull requests over the last 28 days, in the flow report. Each number below drives a decision; nothing else is reported.
-- **Cycle time** p50, p85, p95 (per merged PR: opened to merged), and **throughput** (merged PRs) per week.
+Computed weekly over the last 28 days, in the flow report. **Cycle time and throughput are per merged PR (opened to merged); WIP, age and blockers are per issue.** The two are never combined (no Little's law, no flow efficiency). Each number below drives a decision; nothing else is reported.
+- **Cycle time** p50, p85, p95 per merged PR, and **throughput** (merged PRs) per week.
 - **WIP** in flight (Build and Validate), and in Build against the cap.
-- **Little's law check:** WIP divided by throughput is the cycle time the system implies. If it exceeds the measured mean by more than `Little tolerance` (default 1.5x), you have taken on more than the system finishes: stop pulling until WIP drops. Needs 3 merged PRs.
-- **Flow efficiency:** share of PR cycle time not spent blocked (blocked days from labels).
 - **Blocked days per reason**, and the **waiting-on-owner counter** with the age of the oldest. The owner's queue is the first place to look when cycle time grows.
 
-## What fails the weekly check
-An open issue from `stage:ready` on without exactly one class label (closed issues are never flagged); a blocker without a taxonomy reason, or without an owner line; a Build or Validate item over its target age (or past its `due:` date) that is not parked; a parked item without a `Parked:` line; more than one open expedite; Build over the cap; a Little's law breach. A failing check is the signal to swarm, not to raise the numbers.
+## What the weekly report flags
+An open issue from `stage:ready` on without exactly one class label (closed issues are never flagged); a blocker without a taxonomy reason, or without an owner line; a Build or Validate item over its target age (or past its `due:` date) that is not parked; a parked item without a `Parked:` line; more than one open expedite; Build over the cap. A breach in the report is the signal to swarm, not to raise the numbers.
 
 ## Lean: keep only what earns its place
 The default is to delete, abstain or disable. Every workflow, script, check, label, doc and rule needs an owner and a value; if it is unused or unneeded, remove it. Adding something means removing something or saying why it is worth its cost. See `factory/references/clean-code.md`; the monthly cleanup issue is where unused things get listed and dropped.

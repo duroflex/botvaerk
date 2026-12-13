@@ -25,7 +25,7 @@ Hat: **Flow manager**, the Lean and Kanban "agile manager". Stages: all. You loo
 - **The stage bot enforces three of these as a script** (`docs/stage-bot/` in the Botværk repo): a merged PR moves its issue to `stage:validate` with a gate stub; closing an issue below Deliver needs a PASS gate or an owner waiver, else the bot reopens it; an issue without Type, `area:` label or assignee is flagged. Do not move labels by hand to get around it.
 
 ## Flow policies
-Classes of service, pull order, WIP cap, swarming, aging and the metrics are in `references/flow-policies.md`. The weekly check `weekly.flow-metrics` enforces them; the numbers live in the profile section `Flow policy`. Lean: keep only what earns its place; delete, abstain or disable the rest.
+Classes of service, pull order, WIP cap, swarming, aging and the metrics are in `references/flow-policies.md`. The weekly flow report lists every breach; the numbers live in the profile section `Flow policy`. Lean: keep only what earns its place; delete, abstain or disable the rest.
 
 ## Spot trouble
 - `blocked` items: is the reason current? Who can unblock?

@@ -24,7 +24,6 @@ class LocalContext(TrustDefaults):
         self.check_runs = []
         self.workflow_runs = []
         self.label_events = []
-        self.flow_data = None  # needs GitHub
         self.open_pr_files = {}  # needs GitHub
         self.pr_file_changes = []  # needs GitHub
 

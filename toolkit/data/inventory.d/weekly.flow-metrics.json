@@ -1,9 +1,0 @@
-{
-  "id": "weekly.flow-metrics",
-  "stage": "weekly",
-  "kind": "D",
-  "check": "weekly.flow-metrics",
-  "stamp": null,
-  "planned": false,
-  "step": "Flow policy holds: class label, blocked reason and owner, age vs p85, WIP cap, Little's law; cycle time, throughput, flow efficiency, blocked time in the weekly report"
-}

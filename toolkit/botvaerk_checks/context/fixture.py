@@ -20,7 +20,6 @@ class FixtureContext:
         self.check_runs = d.get("check_runs", [])
         self.workflow_runs = d.get("workflow_runs", [])
         self.label_events = d.get("label_events", [])  # [{label, actor, action}]
-        self.flow_data = d.get("flow_data")  # {items, runner_queue?, now?}: see lib/flow.py
         self.config = Config(d.get("config"))
         self.profile = Profile(d.get("profile_text", ""))
         self._files = d.get("files", {})

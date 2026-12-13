@@ -283,7 +283,7 @@ class FlowSection(unittest.TestCase):
         self.assertIn("Flow metrics", text)
         self.assertIn("#1 has no class label", text)
         report = fr.render(fr.analyse([], {}, OWNERS), [], datetime.date(2026, 12, 10), flow=lines)
-        self.assertIn("Cycle time p50", report)
+        self.assertIn("PR cycle time p50", report)
 
     def test_api_error_omits_section(self):
         class B(self.A):

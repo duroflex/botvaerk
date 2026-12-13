@@ -4,14 +4,12 @@ Every facet is a lazy property, so a check that only reads `pr` costs one API ca
 All network access goes through ONE function, `gh_json(path)`, which tests replace.
 """
 import base64
-import datetime
 import functools
 import json
 import re
 import subprocess
 
 from ..config import Config, Profile
-from ..lib import flow
 from .trust import TrustDefaults
 
 PER_PAGE = 100
@@ -219,12 +217,6 @@ class GitHubContext(TrustDefaults):
         for x in out:
             del x["_at"]
         return out
-
-    @functools.cached_property
-    def flow_data(self):
-        """Repo-wide issues for the flow metrics (weekly); the PR number is not used."""
-        return flow.fetch(lambda p: self._pages(f"repos/{self.repo}/{p}"), lambda p: self._gh(f"repos/{self.repo}/{p}"),
-                          datetime.datetime.now(datetime.timezone.utc))
 
     def read(self, path):
         try:
