@@ -1,0 +1,1 @@
+- Botværk runs the portfolio kanban mover itself in `.github/workflows/kanban-mover.yml`: only issues labelled `outcome` become cards in the Project; a no-op notice until `KANBAN_PROJECT_ID` is set. The toolkit is checked out at a pinned commit.
