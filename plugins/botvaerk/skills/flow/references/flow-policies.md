@@ -1,6 +1,6 @@
 # Flow policies
 
-Explicit policies for an agent factory: agents do the work, runners are the constraint, the owner's attention is the scarcest resource. Numbers are defaults; the profile overrides them (section `Flow policy`, one `- <name>: <number>` bullet each). The weekly flow report (`scripts/flow_report.py`, using toolkit `lib/flow.py`) shows the numbers and lists every breach of the rules below; the report is the enforcement path, there is no separate check. No forecasting, no standups, no retro rituals: the report is the review.
+Explicit policies for an agent factory: agents do the work, runners are the constraint, the owner's attention is the scarcest resource. Numbers are defaults; the profile overrides them (section `Flow policy`, one `- <name>: <number>` bullet each). The flow report (`scripts/flow_report.py`, using toolkit `lib/flow.py`; cadence: hourly, event of change; weekly summary for role skips) shows the numbers and lists every breach of the rules below; the report is the enforcement path, there is no separate check. No forecasting, no standups, no retro rituals: the report is the review.
 
 ## Classes of service
 Every issue from `stage:ready` on carries exactly one label.
