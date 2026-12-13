@@ -77,7 +77,7 @@ A child repo runs the engine on every PR with the reusable workflow. Pin both th
     with:
       toolkit_ref: <commit sha>
 
-The calling job must grant `contents: read`, `pull-requests: write` and `issues: write`.
+The calling job must grant `contents: read`, `pull-requests: write` and `issues: write`. Optional `runs_on` sets the runner label (default `ubuntu-latest`), e.g. a self-hosted runner scale set.
 
 ## Add a check
 
