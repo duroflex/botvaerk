@@ -1,0 +1,77 @@
+# Labels a PR for the QA queue, by script (no model, no paid API): qa:needed + qa:tier-light|qa:tier-deep while an
+# independent QA report is missing, qa:done once validate.qa-report passes. Trivial diffs and drafts get no qa:* label.
+# Same-repo PRs only. Uses the engine of the base commit (trusted); the PR head is never run.
+name: qa queue
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+  issue_comment:
+    types: [created, edited]
+
+permissions: {}
+
+concurrency:
+  group: qa-queue-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  label:
+    name: qa labels
+    # a PR event of this repo, or a comment on a PR that carries a QA report
+    if: >-
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '### QA report'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    steps:
+      # base commit for a PR event, the default branch for a comment: trusted rules and engine
+      - name: Checkout base (trusted)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          persist-credentials: false
+
+      - name: Judge and label
+        env:
+          PYTHONPATH: ${{ github.workspace }}/trusted/toolkit
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          pr=$(gh api "repos/$REPO/pulls/$PR_NUMBER")
+          if [ "$(jq -r '.state' <<<"$pr")" != open ] || [ "$(jq -r '.head.repo.full_name' <<<"$pr")" != "$REPO" ]; then
+            echo "closed or fork PR: nothing to do"; exit 0
+          fi
+          draft=$(jq -r '.draft' <<<"$pr")
+          rc=0
+          python3 -m botvaerk_checks run --event pr --only validate.qa-tier,validate.qa-report --context github \
+            --repo "$REPO" --pr "$PR_NUMBER" --trusted-root "$GITHUB_WORKSPACE/trusted" --format json > "$RUNNER_TEMP/qa.json" || rc=$?
+          [ "$rc" -le 1 ] || { echo "::error::engine failed with exit code $rc"; exit 1; }   # 1 = a check failed, which is normal here
+          tier=$(jq -r '.[] | select(.check_id == "validate.qa-tier") | .evidence | capture("tier=(?<t>[a-z]+)").t' "$RUNNER_TEMP/qa.json")
+          tier_status=$(jq -r '.[] | select(.check_id == "validate.qa-tier") | .status' "$RUNNER_TEMP/qa.json")
+          report=$(jq -r '.[] | select(.check_id == "validate.qa-report") | .status' "$RUNNER_TEMP/qa.json")
+          echo "tier=$tier tier-check=$tier_status qa-report=$report draft=$draft"
+
+          want=""
+          if [ "$draft" = false ] && [ "$tier" != trivial ]; then
+            if [ "$report" = PASS ] && [ "$tier_status" != FAIL ]; then want="qa:done"
+            else want="qa:needed qa:tier-$tier"; fi
+          fi
+
+          have=$(jq -r '.labels[].name | select(startswith("qa:"))' <<<"$pr")
+          for l in $have; do
+            case " $want " in *" $l "*) ;; *) gh api -X DELETE "repos/$REPO/issues/$PR_NUMBER/labels/$(jq -rn --arg l "$l" '$l|@uri')" >/dev/null ;; esac
+          done
+          for l in $want; do
+            case "$l" in qa:done) c=0E8A16;; qa:needed) c=FBCA04;; *) c=5319E7;; esac
+            gh label create "$l" --repo "$REPO" --color "$c" --description "QA queue (set by the qa queue workflow)" --force >/dev/null
+            case "$have" in *"$l"*) ;; *) gh api -X POST "repos/$REPO/issues/$PR_NUMBER/labels" -f "labels[]=$l" >/dev/null ;; esac
+          done
+          echo "labels now: ${want:-none}"

@@ -1,0 +1,9 @@
+{
+  "id": "build.built-by",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.built-by",
+  "stamp": null,
+  "planned": false,
+  "step": "Ready PR names 'Built by: thread | model'"
+}

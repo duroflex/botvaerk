@@ -9,13 +9,27 @@ Read `.botvaerk/profile.md` first; it overrides defaults here (test environment,
 Messages to the owner open with the tag 🔍 QA (see `factory/references/role-tags.md`).
 
 Stage: **Validate**. Hat: QA. A different hat than the developer, and **a separate agent or thread** from the one that wrote the code, on **a different model where the project has more than one** (`testing` skill).
-QA runs for **real changes**. A change the check measures as trivial (at most 10 changed lines, 1 file, no protected path; engine check `build.ready-means-ready`) may instead carry the comment `QA: self-check (trivial)`; the author's word that it is trivial does not count.
+QA runs for **real changes**, sized by tier (next section). The author's word that a change is trivial does not count; the check measures it.
 
 In: an open PR running in the test environment, or the merged PR on `main`, and its Spec.
 Out: a **QA report** comment (template in `factory/references/artifacts.md`).
 
+## QA tier and model
+The tier is derived by script (engine check `validate.qa-tier`, function `lib/qa_tier.py`), never by the author. The one table:
+
+| Tier | Change | QA |
+|---|---|---|
+| trivial | at most 10 changed lines, 1 file, no protected path (`build.ready-means-ready`) | the author's comment `QA: self-check (trivial)` |
+| light | docs, small, low risk | separate thread on Haiku or Sonnet |
+| deep | workflows, tokens or secrets, security, gate and check scripts, ADRs, protected paths, over 400 changed lines | separate thread on Opus |
+
+Independence still holds: `QA by:` differs from `Built by:` in thread and model. So: Sonnet builds a light change, QA on Haiku. A deep change needs Opus QA, so it must not be built on Opus; build it on Sonnet (QA Opus). Never QA a deep change on a lower model to save cost.
+
 ## Trigger
-When the PR is ready and CI is green, the **Build thread must ask the coordinator for a separate QA thread on another model** and hand it the issue and PR. It does not run QA itself. The QA thread runs the steps below and **posts the report** as a comment on the issue. The `validate.qa-report` engine check (with `ready.test-plan` and `build.ci-green`) fails the PR until that report exists and is independent.
+The Build thread only makes the PR ready (CI green); it does not ask a coordinator for QA and does not run it. A workflow (`.github/workflows/qa-queue.yml`) labels a ready, non-trivial PR with no passing independent QA report `qa:needed` plus `qa:tier-light` or `qa:tier-deep`, and `qa:done` once it has one. The `validate.qa-report` engine check (with `ready.test-plan` and `build.ci-green`) fails the PR until the report exists and is independent.
+
+### Pickup by label
+The labels and tier are deterministic CI. The QA itself needs a Claude session (no paid API in Actions). Cheapest: one scheduled QA session (or any idle QA thread) whose exact first step is the search `gh api -X GET search/issues -f q='repo:OWNER/REPO is:pr is:open label:qa:needed'` (REST). Empty: stop at once, spending nothing more. Otherwise pick the model by the tier label, run the Steps, post the report on the issue; the workflow flips the label. Resolve the thread when the report is posted.
 
 **QA never QA's its own work.** Same thread, or same model, as the one that built it is a FAIL of the gate, even if every criterion passes.
 
@@ -49,6 +63,15 @@ Regression checks:
 Overall: <PASS or FAIL, one word>
 QA by: <thread> | <model>
 ```
+
+Before posting, lint the comment file with `python3 -m botvaerk_checks lint-qa-report <comment-file>` so the first post passes. Recurring first-pass failures, each now an engine check:
+- [ ] bare `@mentions` wrapped in backticks (`build.no-bare-mentions`)
+- [ ] actions pinned to commits that are on the other repo's main (`build.pin-on-main`)
+- [ ] `Built by:` line present (`build.built-by`)
+- [ ] QA report template exact (`validate.qa-report`)
+- [ ] branch name rule (`build.branch-name`)
+- [ ] caller job grants the permissions the reusable workflow needs (`build.workflow-permissions`)
+- [ ] tier matches the QA model (`validate.qa-tier`)
 
 After posting the report, re-run the stage gates: the `qa-report` gate only turns green once the report exists, so a run made earlier (at PR open) stays red until it is run again. The CI workflow should also trigger on `issue_comment` (a new '### QA report' comment) so the gate re-runs by itself; until it does, re-run it by hand. `Overall: CONCERNS` does not pass: file the issues, then post PASS or FAIL.
 

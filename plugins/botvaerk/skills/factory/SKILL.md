@@ -141,6 +141,12 @@ AI features walk six guardrail layers and multi-user systems answer tenant isola
 Where each stage runs (local, sandbox, test, staging, prod) and what stability each tier promises: `architect` skill (`references/environments.md`).
 A throw-away environment for a spike, an e2e run across parts, or a destructive test: `devsecops` skill (`references/sandbox.md`).
 
+## Token cost
+Every wake re-reads the whole thread, so cost grows with thread length and wake count.
+- **Done = resolve the thread.** Its owner resolves it in the turn the work ends. Follow-ups, rework after merge and new topics start a fresh, small thread with a short brief (issue and PR links, what to do); never reopen a long one. Never wake an idle thread just for status.
+- **Never poll, never re-check on a timer inside a turn.** To wait for CI or reviews, in order of preference: (a) subscribe to the PR's activity (events wake you when checks finish or a review arrives) and end the turn; (b) where there is no subscription, start ONE background run of Botværk's `scripts/wait_for_checks.py --repo OWNER/REPO --ref <sha or branch>`, which sleeps between REST calls itself (no model tokens) and prints one line (`checks: all green`, `checks: failed: <names>` or `checks: timeout`, exit 0, 1 or 2); (c) a long queue changes nothing: do not look again until woken. Use REST (`gh api`); GraphQL and `gh pr` are refused in some environments.
+- **Right-size QA:** the QA model follows the change's tier ([qa skill](../qa/SKILL.md#qa-tier-and-model)).
+
 ## Models
 One rule: pick by the kind of task, not by role.
 - **Small model (low effort) watches:** polling, reading logs and CI, status checks, copying results.
@@ -161,7 +167,7 @@ Start on the cheapest that fits. When decide-work (design, ADR, diagnosis) turns
 | Build (code) | Mid | Top when the spec is unclear or after 2 failed attempts |
 | Self-check (any handoff) | Small | Mid for spec/ACs |
 | Reviewer | Top for the review before merge | Mid is enough for a tiny docs-only PR |
-| QA (Validate) | Small to run tests and read results; Mid to compare with the baseline and write evidence | Top to judge pass/fail when borderline |
+| QA (Validate) | By tier, see the `qa` skill | Top to judge pass/fail when borderline |
 | Deliver (deploy) | Small to watch the batch and the controller; Mid for release steps | Top for rollback decisions |
 | Operate (SRE) | Small to watch; Mid for routine fixes | Top for incidents and postmortems |
 

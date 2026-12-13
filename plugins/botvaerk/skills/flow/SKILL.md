@@ -27,6 +27,9 @@ Hat: **Flow manager**, the Lean and Kanban "agile manager". Stages: all. You loo
 ## Flow policies
 Classes of service, pull order, WIP cap, swarming, aging and the metrics are in `references/flow-policies.md`. The weekly flow report lists every breach; the numbers live in the profile section `Flow policy`. Lean: keep only what earns its place; delete, abstain or disable the rest.
 
+## Keep threads small
+Rules in the `factory` skill, "Token cost": a finished thread is resolved by its owner; new work gets a fresh thread; idle threads are not woken for status. QA is picked up by label, not relayed by you (`qa` skill, "Pickup by label"). When you review flow, flag long-lived open threads.
+
 ## Spot trouble
 - `blocked` items: is the reason current? Who can unblock?
 - Ageing items: older than the usual cycle time for the stage. Ask why.

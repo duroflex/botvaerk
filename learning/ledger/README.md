@@ -39,3 +39,7 @@ Expected effect: which scorecard metric should move.
 `python3 scripts/learning_ledger.py select --role R --area A [--files F1,F2] [--failure-type T] [--budget-words 2000]` prints the lessons to load before a task, best first. Each filter takes a comma list. A lesson is loaded when any given filter shares a tag with it, or its tag is `any`. Order: most matching tags first, then score `max(0, usefulness + 1) x recency` (recency halves every 90 days), then the newest. Loading stops at the soft word budget. `reverted` and `retired` lessons are never loaded. There is no cap on what is stored.
 
 `python3 scripts/learning_ledger.py promote` lists lessons seen 3 or more times that have no `promoted` field yet.
+
+## Token cost in every retro
+
+Every retro has a **Token cost** section with three lines: where the tokens went (largest threads, wakes, QA runs, by model), the top waste, and one concrete action. The signals script and the owner's usage numbers are the inputs; if no number exists, say so and estimate from thread length and wake counts. Actions the retro judges viable and feasible are not parked: they become issues and enter normal work under the WIP limit and the pull order (unblock, land ready, finish QA, new). Each action names the scorecard metric it should move, and the next retro checks whether the waste dropped.
