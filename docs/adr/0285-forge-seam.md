@@ -1,8 +1,8 @@
 # 0285. Forge seam: Botværk talks to the code host through one small interface
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-13
-- Decided by: Dad (decision card in the project thread "Make Botværk forge-independent"; Dad said yes to the idea, the card confirms this wording)
+- Decided by: Dad (decision card in the project thread "Make Botværk forge-independent", option 1, 2026-12-13)
 - Issue: #285
 
 ## Context
@@ -26,7 +26,7 @@ Botværk's check engine is plain Python, but about 25 modules and scripts call G
 2. **Big-bang rewrite with GitHub and GitLab adapters now.** Most complete, but a large PR, a second adapter nobody needs yet, and untested against a real GitLab.
 3. **Do nothing.** Free today; the cost grows with every new GitHub call.
 
-## Decision (proposed: option 1)
+## Decision (Dad chose option 1)
 - Add `toolkit/botvaerk_forge/` with the `Forge` interface and a `GitHubForge` adapter built from the existing `gh_rest.py` and `botvaerk_gh.py`.
 - Migrate modules only when touched for another reason, oldest offenders first (merge bot, refresh-prs, next watch).
 - Add `build.forge-seam` to the one check engine with a shrinking allowlist.
