@@ -15,9 +15,9 @@ def at(days_ago):
 
 def item(n, labels=("stage:build", "class:standard"), age=1, state="open", closed_ago=None, events=None, texts=("",), **kw):
     ev = [{"label": "stage:build", "action": "labeled", "at": at(age)}] if "stage:build" in labels and events is None else (events or [])
-    d = {"number": n, "title": "t", "state": state, "state_reason": "completed" if state == "closed" else None,
+    d = {"number": n, "state": state, "state_reason": "completed" if state == "closed" else None,
          "labels": list(labels), "created_at": at(age + 1), "closed_at": at(closed_ago) if closed_ago is not None else None,
-         "assignees": [], "texts": list(texts), "events": ev}
+         "texts": list(texts), "events": ev}
     return {**d, **kw}
 
 
@@ -35,12 +35,6 @@ class PureTest(unittest.TestCase):
     def test_percentile_nearest_rank(self):
         self.assertEqual([flow.percentile(range(1, 11), p) for p in (50, 85, 95)], [5, 9, 10])
         self.assertIsNone(flow.percentile([], 50))
-
-    def test_threshold_fallback_and_p85(self):
-        pol = flow.DEFAULTS
-        self.assertEqual(flow.threshold("standard", {}, [1, 2], pol), (14, "default"))
-        self.assertEqual(flow.threshold("standard", {}, list(range(1, 11)), pol), (9, "p85 of all"))
-        self.assertEqual(flow.threshold("standard", {"standard": [2] * 10}, list(range(1, 11)), pol), (2, "p85 of the class"))
 
     def test_policy_from_profile(self):
         class P:
@@ -113,11 +107,10 @@ class CheckTest(unittest.TestCase):
 
     def test_over_age_unparked_fails_default_threshold(self):
         r = run([item(1, age=20)])
-        self.assertTrue(any("20 days old, over its 14 days (default)" in f for f in r.findings))
+        self.assertTrue(any("20 days old, over its 14 days" in f for f in r.findings))
 
-    def test_over_age_uses_p85_with_enough_samples(self):
-        samples = [done(n, 2) for n in range(10, 22)]
-        self.assertIn("p85", run(samples + [item(1, age=5)]).findings[0])
+    def test_profile_sets_target_age(self):
+        self.assertEqual(run([item(1, age=20)], "## Flow policy\n- Target age standard: 30 days\n").status, Status.PASS)
 
     def test_parked_is_exempt_but_needs_reason(self):
         parked = item(1, labels=("stage:build", "class:standard", "parked"), age=40)
@@ -150,7 +143,7 @@ class CheckTest(unittest.TestCase):
 
 class FetchTest(unittest.TestCase):
     def test_fetch(self):
-        issue = {"number": 1, "state": "open", "title": "a", "body": "b", "labels": [{"name": "stage:build"}], "assignees": [{"login": "x"}],
+        issue = {"number": 1, "state": "open", "title": "a", "body": "b", "labels": [{"name": "stage:build"}],
                  "created_at": at(3), "closed_at": None}
         calls = []
 

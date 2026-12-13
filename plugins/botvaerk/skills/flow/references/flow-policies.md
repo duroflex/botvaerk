@@ -12,7 +12,7 @@ Every issue from `stage:ready` on carries exactly one label.
 | `class:standard` | normal feature or fix | pulled by age order | 14 days |
 | `class:intangible` | hygiene, cleanup, tooling | pulled only when a slot is free, but at least 1 in 5 pulls so it never starves | 30 days |
 
-A target age is only a default. Once a class has 10 completed items (`Min samples`) its target becomes the 85th percentile of their cycle time; below that the overall 85th percentile, and below that the table.
+The target ages are defaults; the profile sets them (`Target age <class>: <days>`). Use the cycle-time p85 in the report to tune them.
 
 ## Pull order
 Take the first that applies:
@@ -50,8 +50,8 @@ Age of an open item is the time since it first got `stage:build` (else since cre
 3. **Park** it: label `parked` and a comment line `Parked: <why, and what would restart it>`. Parked items leave WIP and the age check, and are looked at again at the next report.
 
 ## Metrics
-Computed weekly from issues and label events over the last 28 days, in the flow report:
-- **Cycle time** p50, p85, p95 (first `stage:build` to close), and **throughput** per week, also per class.
+Computed weekly from issues and label events over the last 28 days, in the flow report. Each number below drives a decision; nothing else is reported.
+- **Cycle time** p50, p85, p95 (first `stage:build` to close), and **throughput** per week.
 - **WIP** in flight (Build and Validate), and in Build against the cap.
 - **Little's law check:** WIP divided by throughput is the cycle time the system implies. If it exceeds the measured mean by more than `Little tolerance` (default 1.5x), you have taken on more than the system finishes: stop pulling until WIP drops. Needs 3 done items.
 - **Flow efficiency:** share of cycle time not spent blocked.
@@ -60,7 +60,7 @@ Computed weekly from issues and label events over the last 28 days, in the flow 
 ## What fails the weekly check
 An issue from `stage:ready` on without exactly one class label; a blocker without a taxonomy reason, or without an owner line; a Build or Validate item over its target age (or past its `due:` date) that is not parked; a parked item without a `Parked:` line; more than one open expedite; Build over the cap; a Little's law breach. A failing check is the signal to swarm, not to raise the numbers.
 
-## Considered and not done
-- **Forecasting and Monte Carlo:** the owner declined; percentiles of past cycle time are enough to judge age.
-- **Standups and retros:** the weekly report replaces them.
-- **Per-item estimates:** size is one small PR or split; the age tells the rest.
+## Lean: keep only what earns its place
+The default is to delete, abstain or disable. Every workflow, script, check, label, doc and rule needs an owner and a value; if it is unused or unneeded, remove it. Adding something means removing something or saying why it is worth its cost. See `factory/references/clean-code.md`; the monthly cleanup issue is where unused things get listed and dropped.
+
+Not done, on purpose: forecasting (percentiles of past cycle time are enough), standups and retros (the weekly report is the review), estimates (one small PR, or split it), per-class throughput.
