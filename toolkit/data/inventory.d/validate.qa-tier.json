@@ -1,0 +1,9 @@
+{
+  "id": "validate.qa-tier",
+  "stage": "validate",
+  "kind": "D",
+  "check": "validate.qa-tier",
+  "stamp": null,
+  "planned": false,
+  "step": "QA depth by script (trivial, light, deep) and QA model fits it"
+}

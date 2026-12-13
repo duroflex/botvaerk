@@ -28,7 +28,7 @@ class Parse(unittest.TestCase):
 
     def test_seed_lessons_are_valid(self):
         lessons = ll.load(os.path.join(ROOT, "learning", "ledger"))
-        self.assertEqual(len(lessons), 8)
+        self.assertEqual(len(lessons), 9)
         for l in lessons:
             self.assertEqual(l["status"], "proposed")
             self.assertTrue(l["body"])

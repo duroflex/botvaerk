@@ -1,0 +1,9 @@
+{
+  "id": "build.no-bare-mentions",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.no-bare-mentions",
+  "stamp": null,
+  "planned": false,
+  "step": "PR text has no bare @mention (wrap in backticks)"
+}
