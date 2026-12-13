@@ -41,6 +41,29 @@ def queue(api, cfg, dry_run):
     return ready, rows
 
 
+FROZEN = "frozen"   # decision of a queue run that lands nothing because the release PR is ready for review
+
+
+def release_pr(api, cfg):
+    """The open, non-draft release PR (head = base, same repo, base = the default branch), or None. One GET.
+    `freeze_while_release_pr_ready: false` skips the look-up. The PR object carries the default branch itself."""
+    if not cfg["freeze_while_release_pr_ready"]:
+        return None
+    owner = api.repo.split("/")[0]
+    for pr in api.get(f"/repos/{api.repo}/pulls?state=open&head={owner}:{cfg['base']}"):
+        base = pr.get("base") or {}
+        if (pr.get("head") or {}).get("ref") == cfg["base"] and not pr.get("draft") \
+                and (pr.get("head", {}).get("repo") or {}).get("full_name") == api.repo \
+                and base.get("ref") == (base.get("repo") or {}).get("default_branch"):
+            return pr
+    return None
+
+
+def frozen_row(pr):
+    return {"pr": pr["number"], "decision": FROZEN, "reasons": [
+        f"release PR #{pr['number']} is ready for review: nothing lands on next until it is merged or back to draft"]}
+
+
 def merge_message(pr, numbers):
     """GitHub's own message of a PR merge commit (watch's revert_target matches it) plus the group trailer."""
     head = pr["head"]
@@ -84,6 +107,14 @@ def test_group(api, cfg, group):
         api.request("DELETE", f"/repos/{api.repo}/git/refs/heads/{name}")
 
 
+class ReleaseFrozen(Exception):
+    """The release PR became ready for review while the group was tested: nothing is landed, the PRs keep their labels."""
+
+    def __init__(self, release):
+        super().__init__(f"release PR #{release['number']} is ready for review")
+        self.release = release
+
+
 class LandError(Exception):
     """The ref update failed in a way that is not "base moved"; nothing was landed."""
 
@@ -111,6 +142,9 @@ def land(api, cfg, group, tested_base, tip):
         decision, _ = bot.evaluate(api, fresh, pr_cfg)
         if decision != "merge" or fresh["head"]["sha"] != pr["head"]["sha"] or fresh.get("_sync_exempt"):
             return []
+    release = release_pr(api, cfg)   # the last look before the ref write: a group can wait minutes for its checks
+    if release:
+        raise ReleaseFrozen(release)
     try:
         api.request("PATCH", f"/repos/{api.repo}/git/refs/heads/{cfg['base']}", {"sha": tip, "force": False})
     except bot.ApiError as e:
@@ -141,6 +175,9 @@ def process(api, cfg, group, rows):
     """Test a group; on red split it. Appends one result row per PR it decided. Returns True if the base moved."""
     try:
         state, reasons, landed = test_group(api, cfg, group)
+    except ReleaseFrozen as e:
+        rows.append(frozen_row(e.release))
+        return True
     except LandError as e:
         print(f"error: {e}", file=sys.stderr)
         rows += [{"pr": pr["number"], "decision": "error", "reasons": [str(e)]} for pr in group]
@@ -177,11 +214,17 @@ def admit(cfg, frozen, ready, rows):
 
 def run(api, cfg, dry_run):
     """One pass over the queue. Returns result rows (one per PR decided, or one `wait` row while base is frozen)."""
+    release = release_pr(api, cfg)   # one GET, before anything is tested or landed
     frozen = freeze(api, cfg)   # red or still being checked: land nothing, sync nothing (see watch.freeze)
     if not frozen:   # first: a waiting sync run can be replaced by a newer queue run
         synced = sync_main.run(api, cfg, dry_run, check_freeze=False)
         if synced["decision"] in ("report", "conflict"):
             return [synced]   # base cannot take main: land nothing on top of it
+    if release:
+        # Only the landing of PRs is frozen. The sync above still ran on purpose: main must reach base (a release needs it,
+        # and a replaced waiting sync run must lose nothing) even if that changes the release PR. The watch (revert) is
+        # a different action and never reads this freeze: a revert keeps base green.
+        return [frozen_row(release)]
     ready, rows = queue(api, cfg, dry_run)
     ready = admit(cfg, frozen, ready, rows)
     if dry_run:
