@@ -44,21 +44,21 @@ When an item is blocked, or older than its target age, nobody pulls new work. Th
 Any reason except `waiting-on-owner` also needs a comment line `Unblock owner: @login` (who acts next). Remove the label the moment it is no longer true.
 
 ## Aging
-Age of an open item is the time since it first got `stage:build` (else since creation). Each Build or Validate item is compared with its class target (see above). Over it, there are three exits and no fourth:
+Age of an open item is the time since its creation (stage labels are often set in bulk by bots, so they say nothing about elapsed time). Each Build or Validate item is compared with its class target (see above). Over it, there are three exits and no fourth:
 1. **Finish** it (swarm).
 2. **Unblock** it (reason and owner set, owner acts).
 3. **Park** it: label `parked` and a comment line `Parked: <why, and what would restart it>`. Parked items leave WIP and the age check, and are looked at again at the next report.
 
 ## Metrics
-Computed weekly from issues and label events over the last 28 days, in the flow report. Each number below drives a decision; nothing else is reported.
-- **Cycle time** p50, p85, p95 (first `stage:build` to close), and **throughput** per week.
+Computed weekly from issues, label events and merged pull requests over the last 28 days, in the flow report. Each number below drives a decision; nothing else is reported.
+- **Cycle time** p50, p85, p95 (per merged PR: opened to merged), and **throughput** (merged PRs) per week.
 - **WIP** in flight (Build and Validate), and in Build against the cap.
-- **Little's law check:** WIP divided by throughput is the cycle time the system implies. If it exceeds the measured mean by more than `Little tolerance` (default 1.5x), you have taken on more than the system finishes: stop pulling until WIP drops. Needs 3 done items.
-- **Flow efficiency:** share of cycle time not spent blocked.
+- **Little's law check:** WIP divided by throughput is the cycle time the system implies. If it exceeds the measured mean by more than `Little tolerance` (default 1.5x), you have taken on more than the system finishes: stop pulling until WIP drops. Needs 3 merged PRs.
+- **Flow efficiency:** share of PR cycle time not spent blocked (blocked days from labels).
 - **Blocked days per reason**, and the **waiting-on-owner counter** with the age of the oldest. The owner's queue is the first place to look when cycle time grows.
 
 ## What fails the weekly check
-An issue from `stage:ready` on without exactly one class label; a blocker without a taxonomy reason, or without an owner line; a Build or Validate item over its target age (or past its `due:` date) that is not parked; a parked item without a `Parked:` line; more than one open expedite; Build over the cap; a Little's law breach. A failing check is the signal to swarm, not to raise the numbers.
+An open issue from `stage:ready` on without exactly one class label (closed issues are never flagged); a blocker without a taxonomy reason, or without an owner line; a Build or Validate item over its target age (or past its `due:` date) that is not parked; a parked item without a `Parked:` line; more than one open expedite; Build over the cap; a Little's law breach. A failing check is the signal to swarm, not to raise the numbers.
 
 ## Lean: keep only what earns its place
 The default is to delete, abstain or disable. Every workflow, script, check, label, doc and rule needs an owner and a value; if it is unused or unneeded, remove it. Adding something means removing something or saying why it is worth its cost. See `factory/references/clean-code.md`; the monthly cleanup issue is where unused things get listed and dropped.

@@ -220,7 +220,7 @@ def flow_section(api, now):
         except urllib.error.HTTPError:
             text = ""
         data = flow.fetch(api.paginate, lambda p: api._call("GET", p), now)
-        m = flow.metrics(data["items"], now, flow.policy_from_profile(Profile(text)), data["runner_queue"])
+        m = flow.metrics(data["items"], now, flow.policy_from_profile(Profile(text)), data["runner_queue"], data["prs"])
         return flow.render(m, data["items"], flow.findings(data["items"], m))
     except (ImportError, urllib.error.URLError, TimeoutError) as e:
         print(f"::warning::flow metrics left out of the flow report: {getattr(e, 'code', None) or e}")

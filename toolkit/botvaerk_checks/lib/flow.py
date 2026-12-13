@@ -2,8 +2,10 @@
 
 The policy lives in `plugins/botvaerk/skills/flow/references/flow-policies.md`. An item is a plain dict:
 {number, state, state_reason, labels, created_at, closed_at, texts, events}, where `events` is a
-chronological list of {label, action ("labeled" | "unlabeled"), at}. `fetch()` builds the items from the GitHub REST API
-(the caller passes the HTTP functions, so tests and both callers share one code path). No forecasting.
+chronological list of {label, action ("labeled" | "unlabeled"), at}. Cycle time and throughput come from merged pull
+requests, `prs`: [{created_at, merged_at}] (labels move instantly when bots set them, so label times say nothing about
+elapsed work). `fetch()` builds both from the GitHub REST API (the caller passes the HTTP functions, so tests and both
+callers share one code path). No forecasting.
 """
 import datetime
 import math
@@ -99,38 +101,28 @@ def blocked_spans(item, now):
     return out
 
 
-def started_at(item):
-    firsts = [ts(e["at"]) for e in item["events"] if e["label"] == "stage:build" and e["action"] == "labeled"]
-    return min(firsts) if firsts else ts(item["created_at"])
-
-
 def overlap(span, lo, hi):
     return max(0.0, days(min(span[2], hi) - max(span[1], lo)))
-
-
-def completed(item):
-    return item["state"] == "closed" and item.get("state_reason") not in ("not_planned", "duplicate") and bool(item.get("closed_at"))
 
 
 def parked(item):
     return "parked" in item["labels"]
 
 
-def metrics(items, now, policy, runner_queue=None):
+def metrics(items, now, policy, runner_queue=None, prs=()):
     lo = now - datetime.timedelta(days=WINDOW_DAYS)
-    in_win = [i for i in items if completed(i) and ts(i["closed_at"]) >= lo]
-    win_cyc = [days(ts(i["closed_at"]) - started_at(i)) for i in in_win]
+    in_win = [p for p in prs if p.get("merged_at") and ts(p["merged_at"]) >= lo]
+    win_cyc = [days(ts(p["merged_at"]) - ts(p["created_at"])) for p in in_win]
     open_items = [i for i in items if i["state"] == "open"]
     live = [i for i in open_items if not parked(i)]
     build = [i for i in live if stage(i) == "build"]
-    blocked_by_reason, blocked_in_cycle = {}, 0.0
+    blocked_by_reason = {}
     for i in items:
         for sp in blocked_spans(i, now):
             d = overlap(sp, lo, now)
             if d:
                 blocked_by_reason[sp[0] or "no reason"] = blocked_by_reason.get(sp[0] or "no reason", 0.0) + d
-    for i in in_win:
-        blocked_in_cycle += sum(overlap(sp, started_at(i), ts(i["closed_at"])) for sp in blocked_spans(i, now))
+    blocked_in_cycle = sum(blocked_by_reason.values())
     waiting = [min(s for r, s, _ in blocked_spans(i, now) if r == "waiting-on-owner")
                for i in open_items if any(r == "waiting-on-owner" for r, _, _ in blocked_spans(i, now))]
     cap = policy["wip_cap"]
@@ -144,14 +136,14 @@ def metrics(items, now, policy, runner_queue=None):
         "cycle_mean": sum(win_cyc) / len(win_cyc) if win_cyc else None,
         "throughput_week": len(in_win) / (WINDOW_DAYS / 7),
         "wip_build": len(build), "wip": sum(1 for i in live if stage(i) in IN_FLIGHT), "wip_cap": cap, "runner_queue": runner_queue,
-        "flow_efficiency": 1 - blocked_in_cycle / sum(win_cyc) if win_cyc and sum(win_cyc) > 0 else None,
+        "flow_efficiency": max(0.0, 1 - blocked_in_cycle / sum(win_cyc)) if win_cyc and sum(win_cyc) > 0 else None,
         "blocked_days_by_reason": blocked_by_reason,
         "waiting_on_owner": len(waiting), "waiting_on_owner_oldest_days": days(now - min(waiting)) if waiting else None,
     }
 
 
 def little(m):
-    """(implied cycle time in days, measured mean, breach). None without enough completed items in the window."""
+    """(implied cycle time in days, measured mean, breach). None without enough merged PRs in the window."""
     if m["window_done"] < LITTLE_MIN_DONE or not m["cycle_mean"]:
         return None
     implied = m["wip"] / (m["throughput_week"] / 7)
@@ -169,7 +161,7 @@ def findings(items, m):
                 out.append(f"#{n} is parked without a reason: comment a line 'Parked: <why>'")
             continue
         classes = [lb for lb in i["labels"] if lb.startswith("class:")]
-        if stage(i) in STAGES[1:] and item_class(i) is None:
+        if stage(i) in STAGES[1:] and item_class(i) is None:  # open issues only: no backfilling of history
             out.append(f"#{n} has {'no' if not classes else 'more than one'} class label: set exactly one of "
                        + ", ".join(f"class:{c}" for c in CLASSES))
         reasons = {lb[8:] for lb in i["labels"] if lb.startswith("blocked:") and lb[8:] in REASONS}
@@ -179,7 +171,7 @@ def findings(items, m):
             out.append(f"#{n} is blocked without an owner: comment a line 'Unblock owner: @login'")
         if stage(i) in IN_FLIGHT:
             cls = item_class(i) or "standard"
-            limit, age = policy["target_age"][cls], days(now - started_at(i))
+            limit, age = policy["target_age"][cls], days(now - ts(i["created_at"]))
             due = next((DUE.match(lb) for lb in i["labels"] if DUE.match(lb)), None)
             why = (f"is {age:.0f} days old, over its {limit:.0f} days" if age > limit
                    else f"is past its due date {due.group(1)}" if due and now.date().isoformat() > due.group(1) else None)
@@ -203,7 +195,7 @@ def _d(v, unit="d"):
 def render(m, items, found):
     """Markdown lines of the flow section of the weekly report."""
     lt = little(m)
-    lines = [f"### Flow metrics (last {m['window_days']} days, {m['window_done']} items done)", "",
+    lines = [f"### Flow metrics (last {m['window_days']} days, {m['window_done']} PRs merged)", "",
              "| Metric | Value |", "|---|---|",
              f"| Cycle time p50 / p85 / p95 | {_d(m['cycle_p50'])} / {_d(m['cycle_p85'])} / {_d(m['cycle_p95'])} |",
              f"| Throughput | {m['throughput_week']:.1f} per week |",
@@ -221,12 +213,16 @@ def render(m, items, found):
 def fetch(pages, get, now):
     """Items from the REST API. `pages(path)` returns all pages of a repo-relative list path, `get(path)` one JSON value.
     Reads every open issue and the issues closed in the last FETCH_DAYS days (one events call each, comments for open ones),
-    and the number of queued Actions runs (None when it cannot be read)."""
+    the merged PRs among the same list (no extra calls), and the number of queued Actions runs (None when it cannot be read)."""
     since = (now - datetime.timedelta(days=FETCH_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     raw = pages("issues?state=open") + pages(f"issues?state=closed&since={since}")
-    items = []
+    items, prs = [], []
     for r in raw:
-        if "pull_request" in r or (r["state"] == "closed" and (r.get("closed_at") or "") < since):
+        if "pull_request" in r:
+            if r["pull_request"].get("merged_at"):
+                prs.append({"created_at": r["created_at"], "merged_at": r["pull_request"]["merged_at"]})
+            continue
+        if r["state"] == "closed" and (r.get("closed_at") or "") < since:
             continue
         n = r["number"]
         events = [{"label": e["label"]["name"], "action": e["event"], "at": e["created_at"]}
@@ -240,4 +236,4 @@ def fetch(pages, get, now):
         queue = (get("actions/runs?status=queued&per_page=1") or {}).get("total_count")
     except Exception:  # best effort: needs actions: read
         queue = None
-    return {"items": items, "runner_queue": queue}
+    return {"items": items, "prs": prs, "runner_queue": queue}

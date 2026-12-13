@@ -16,18 +16,17 @@ def at(days_ago):
 def item(n, labels=("stage:build", "class:standard"), age=1, state="open", closed_ago=None, events=None, texts=("",), **kw):
     ev = [{"label": "stage:build", "action": "labeled", "at": at(age)}] if "stage:build" in labels and events is None else (events or [])
     d = {"number": n, "state": state, "state_reason": "completed" if state == "closed" else None,
-         "labels": list(labels), "created_at": at(age + 1), "closed_at": at(closed_ago) if closed_ago is not None else None,
+         "labels": list(labels), "created_at": at(age), "closed_at": at(closed_ago) if closed_ago is not None else None,
          "texts": list(texts), "events": ev}
     return {**d, **kw}
 
 
-def done(n, cycle, closed_ago=3, cls="class:standard"):
-    return item(n, labels=(cls,), age=cycle + closed_ago, state="closed", closed_ago=closed_ago,
-                events=[{"label": "stage:build", "action": "labeled", "at": at(cycle + closed_ago)}])
+def pr(cycle, merged_ago=3):
+    return {"created_at": at(cycle + merged_ago), "merged_at": at(merged_ago)}
 
 
-def run(items, profile="", queue=None):
-    data = {"flow_data": {"items": items, "now": NOW.isoformat(), "runner_queue": queue}, "profile_text": profile}
+def run(items, profile="", queue=None, prs=()):
+    data = {"flow_data": {"items": items, "prs": list(prs), "now": NOW.isoformat(), "runner_queue": queue}, "profile_text": profile}
     return FlowMetrics().run(FixtureContext(data))
 
 
@@ -52,27 +51,27 @@ class PureTest(unittest.TestCase):
         self.assertEqual([(r, round(flow.days(e - s))) for r, s, e in flow.blocked_spans(i, NOW)], [("ci-queue", 1), ("ci-queue", 1)])
 
     def test_metrics(self):
-        items = [done(n, 2) for n in range(1, 5)] + [item(9, labels=("stage:build", "class:standard"), age=2)]
-        m = flow.metrics(items, NOW, flow.DEFAULTS)
+        items = [item(9, labels=("stage:build", "class:standard"), age=2)]
+        m = flow.metrics(items, NOW, flow.DEFAULTS, prs=[pr(2) for _ in range(4)] + [pr(2, merged_ago=40)])
         self.assertEqual((m["cycle_p50"], m["window_done"], m["wip"], m["wip_build"]), (2, 4, 1, 1))
         self.assertAlmostEqual(m["throughput_week"], 1.0)
         self.assertEqual(m["flow_efficiency"], 1.0)
 
     def test_flow_efficiency_and_waiting(self):
-        d = done(1, 4)
-        d["events"] += [{"label": "blocked:external", "action": "labeled", "at": at(6)},
-                        {"label": "blocked:external", "action": "unlabeled", "at": at(5)}]
+        d = item(1, labels=("class:standard",), state="closed", closed_ago=3,
+                 events=[{"label": "blocked:external", "action": "labeled", "at": at(6)},
+                         {"label": "blocked:external", "action": "unlabeled", "at": at(5)}])
         w = item(2, labels=("stage:build", "class:standard", "blocked:waiting-on-owner"), age=3,
                  events=[{"label": "blocked:waiting-on-owner", "action": "labeled", "at": at(2)}])
-        m = flow.metrics([d, w], NOW, flow.DEFAULTS)
-        self.assertAlmostEqual(m["flow_efficiency"], 0.75)
+        m = flow.metrics([d, w], NOW, flow.DEFAULTS, prs=[pr(4)])
+        self.assertAlmostEqual(m["flow_efficiency"], 0.25)  # 1 + 2 blocked days of 4 cycle days
         self.assertEqual(m["waiting_on_owner"], 1)
         self.assertAlmostEqual(m["waiting_on_owner_oldest_days"], 2)
         self.assertAlmostEqual(m["blocked_days_by_reason"]["external"], 1)
 
     def test_render_has_all_metrics(self):
-        items = [done(n, 2) for n in range(1, 5)]
-        m = flow.metrics(items, NOW, flow.DEFAULTS)
+        items = []
+        m = flow.metrics(items, NOW, flow.DEFAULTS, prs=[pr(2) for _ in range(4)])
         text = "\n".join(flow.render(m, items, []))
         for word in ("Cycle time p50", "Throughput", "WIP", "Little", "Flow efficiency", "Blocked days", "Waiting on owner", "holds"):
             self.assertIn(word, text)
@@ -80,7 +79,7 @@ class PureTest(unittest.TestCase):
 
 class CheckTest(unittest.TestCase):
     def test_pass(self):
-        r = run([done(n, 2) for n in range(1, 13)] + [item(99, age=1)])
+        r = run([item(99, age=1)], prs=[pr(2) for _ in range(12)])
         self.assertEqual((r.status, r.findings), (Status.PASS, ()))
 
     def test_skip_without_data(self):
@@ -91,6 +90,15 @@ class CheckTest(unittest.TestCase):
         r = run([item(1, labels=("stage:ready",))])
         self.assertEqual(r.status, Status.FAIL)
         self.assertIn("no class label", r.findings[0])
+
+    def test_closed_issue_without_class_not_flagged(self):
+        r = run([item(1, labels=("stage:deliver",), state="closed", closed_ago=2), item(2, age=1)])
+        self.assertEqual((r.status, r.findings), (Status.PASS, ()))
+
+    def test_age_counts_from_creation_not_label(self):
+        # label set 1 day ago by a bot, issue created 20 days ago
+        i = item(1, age=1, created_at=at(20))
+        self.assertTrue(any("20 days old" in f for f in run([i]).findings))
 
     def test_two_classes(self):
         self.assertIn("more than one", run([item(1, labels=("stage:ready", "class:standard", "class:expedite"))]).findings[0])
@@ -135,10 +143,10 @@ class CheckTest(unittest.TestCase):
 
     def test_littles_law_breach(self):
         # 4 done in 28 days (1 per week), cycle 2 days; 3 in flight implies 21 days
-        items = [done(n, 2) for n in range(1, 5)] + [item(n, age=1) for n in range(10, 13)]
-        r = run(items)
+        items = [item(n, age=1) for n in range(10, 13)]
+        r = run(items, prs=[pr(2) for _ in range(4)])
         self.assertTrue(any("Little's law" in f for f in r.findings))
-        self.assertEqual(run(items, "## Flow policy\n- Little tolerance: 20\n").status, Status.PASS)
+        self.assertEqual(run(items, "## Flow policy\n- Little tolerance: 20\n", prs=[pr(2) for _ in range(4)]).status, Status.PASS)
 
 
 class FetchTest(unittest.TestCase):
@@ -152,13 +160,16 @@ class FetchTest(unittest.TestCase):
             if path == "issues?state=open":
                 return [issue, {**issue, "number": 2, "pull_request": {}}]
             if path.startswith("issues?state=closed"):
-                return [{**issue, "number": 3, "state": "closed", "closed_at": "2000-01-01T00:00:00Z"}]
+                return [{**issue, "number": 3, "state": "closed", "closed_at": "2000-01-01T00:00:00Z"},
+                        {**issue, "number": 4, "state": "closed", "closed_at": at(2), "pull_request": {"merged_at": at(2)}},
+                        {**issue, "number": 5, "state": "closed", "closed_at": at(2), "pull_request": {"merged_at": None}}]
             if path == "issues/1/events":
                 return [{"event": "labeled", "label": {"name": "stage:build"}, "created_at": at(2)}, {"event": "closed", "created_at": at(1)}]
             return [{"body": "Parked: x"}]
         data = flow.fetch(pages, lambda p: {"total_count": 4}, NOW)
         self.assertEqual(data["runner_queue"], 4)
         self.assertEqual([i["number"] for i in data["items"]], [1])
+        self.assertEqual(data["prs"], [{"created_at": at(3), "merged_at": at(2)}])
         self.assertEqual(data["items"][0]["events"], [{"label": "stage:build", "action": "labeled", "at": at(2)}])
         self.assertEqual(data["items"][0]["texts"], ["b", "Parked: x"])
 
