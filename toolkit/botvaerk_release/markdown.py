@@ -34,37 +34,59 @@ def duration(minutes):
 
 
 def undone(facts):
-    """Numbers of reverted PRs whose revert (a later PR titled Revert that mentions them) is also in this release."""
-    out = set()
+    """Numbers of PRs in this release that a later merged `Revert ...` PR in it undoes: it mentions #N, or says "This reverts commit"
+    plus N's merge commit. The `next:reverted` label is not needed."""
+    out, numbers = set(), {f["number"] for f in facts}
     for f in facts:
-        if "is_revert" in f and f["is_revert"]:
-            out |= {n for n in f["mentions"] if any(g["number"] == n and g["reverted"] for g in facts)}
+        if not f.get("is_revert") or not f["merged"]:
+            continue
+        out |= {n for n in f["mentions"] if n in numbers}
+        out |= {g["number"] for g in facts if g.get("merge_sha") and any(g["merge_sha"].lower().startswith(x) for x in f.get("reverts_shas", ()))}
+    return out
+
+
+def required_checks(f, cfg):
+    """Labels of the checks this PR must pass. A sync skips the ones in `sync_exempt_checks` (by label or check name)."""
+    if f["kind"] != "sync":
+        return list(cfg["required_checks"])
+    return [x for x in cfg["required_checks"] if x not in cfg["sync_exempt_checks"] and cfg["checks"].get(x) not in cfg["sync_exempt_checks"]]
+
+
+def qa_issues(qa):
+    """Plain sentences about a QA report that exists but cannot be fully trusted."""
+    out = []
+    if qa["state"] == "fail":
+        out.append("QA said FAIL")
+    if qa["no_qa_by"]:
+        out.append("QA report doesn't say who checked")
+    elif qa["same_model"]:
+        out.append(f"QA was done by the same model that built it ({clean(qa['model'])})")
+    elif qa["unknown_independence"]:
+        out.append("can't tell if QA was independent (the model of the builder or of QA is not clear)")
+    if qa["stale"]:
+        out.append("QA looked at an older version of the code")
+    if qa["older_than_change"]:
+        out.append("QA was done before the last change")
     return out
 
 
 def problems(f, cfg, gone=()):
-    """Plain sentences: what is wrong or unproven about one PR. Syncs from main have nothing of their own to prove."""
+    """Plain sentences: what is wrong or unproven about one PR. Syncs have nothing of their own to prove, but their checks still count."""
     out, qa = [], f["qa"]
-    if f["kind"] == "sync":
-        return out
     if not f["merged"]:
         out.append("is not merged (closed or reopened)")
     if f["kind"] not in cfg["qa_exempt_kinds"]:
         if qa["state"] == "missing":
-            out.append("has no QA report")
-        elif qa["state"] == "fail":
-            out.append("QA said FAIL")
-        elif qa["same_model"]:
-            out.append(f"QA used the same model as the builder ({clean(qa['model'])}), so it is not independent")
-        elif not qa["builder_model"]:
-            out.append("does not say which model built it, so QA independence is unknown")
-        if qa["stale"] and qa["state"] != "missing":
-            out.append("QA looked at an older version of the code")
-    for label in cfg["required_checks"]:
+            out.append("has no QA report from a trusted reviewer" if qa["untrusted_only"] else "has no QA report")
+        else:
+            out += qa_issues(qa)
+    for label in required_checks(f, cfg):
         state = f["checks"].get(label, "missing")
         if state != "pass":
             out.append({"fail": f"check \"{label}\" failed", "running": f"check \"{label}\" is still running"}
                        .get(state, f"check \"{label}\" did not run"))
+    if f["kind"] == "sync":
+        return out
     out += [f"used a waiver ({clean(w)})" for w in f["waivers"]]
     if f["reverted"] and f["number"] not in gone:
         out.append("was reverted")
@@ -72,11 +94,10 @@ def problems(f, cfg, gone=()):
 
 
 def headline(facts, cfg):
-    own = [f for f in facts if f["kind"] != "sync"]
     users = sum(f["kind"] in ("feature", "fix") for f in facts)
-    need = [f for f in own if f["kind"] not in cfg["qa_exempt_kinds"]]
-    passed = sum(f["qa"]["state"] == "pass" and not f["qa"]["same_model"] and not f["qa"]["stale"] for f in need)
-    red = sum(any(f["checks"].get(c) != "pass" for c in cfg["required_checks"]) for f in own)
+    need = [f for f in facts if f["kind"] not in cfg["qa_exempt_kinds"]]
+    passed = sum(f["qa"]["state"] == "pass" and not qa_issues(f["qa"]) for f in need)
+    red = sum(any(f["checks"].get(c) != "pass" for c in required_checks(f, cfg)) for f in facts)
     return (f"**{len(facts)} changes · {users} for users · QA: {passed}/{len(need)} passed · "
             f"checks: {'all green' if not red else f'{red} red'}**")
 
@@ -117,7 +138,7 @@ def qa_cell(f, cfg):
     who = f" ({clean(qa['model'])})" if qa["model"] else ""
     if qa["state"] == "fail":
         return "❌ FAIL" + who
-    return "⚠️ PASS, same model" + who if qa["same_model"] else "✅ PASS" + who
+    return "⚠️ PASS, see above" + who if qa_issues(qa) else "✅ PASS" + who
 
 
 def evidence(facts, cfg):
@@ -132,7 +153,9 @@ def evidence(facts, cfg):
                 cell += f" {f['mutation']}%"
             cells.append(cell)
         out.append(f"| {link(f)} {plain_title(f)} | {qa_cell(f, cfg)} | " + " | ".join(cells) + " |")
-    return out
+    return out + ["", "_In plain words: **merge gate** is the bot's rules check, including that QA was done by someone other than the builder. "
+                  "**Mutation** shows how well the tests catch bugs that were injected on purpose. "
+                  "A **waiver** is a risk someone accepted on purpose._"]
 
 
 def effort(facts, cfg):
@@ -146,7 +169,7 @@ def effort(facts, cfg):
                    f"longest {duration(longest[0])} ({link(longest[1])}).")
     syncs = kinds["sync"]
     if syncs:
-        out.append(f"- {syncs} sync{'s' if syncs != 1 else ''} from main (no own changes).")
+        out.append(f"- {syncs} sync{'s' if syncs != 1 else ''} from main (kept out of the table above; their checks are still counted).")
     out += [f"- PR #{n} was tried and undone in this release." for n in sorted(undone(facts))]
     return out + [f"- Reverted: {sum(f['reverted'] for f in facts)}."]
 
@@ -154,7 +177,7 @@ def effort(facts, cfg):
 def watch(facts, cfg):
     out, gone = [], undone(facts)
     for f in facts:
-        if f["kind"] == "sync":   # main's changes, already shipped
+        if f["kind"] == "sync":   # main's changes, already shipped; red checks are in Attention
             continue
         if f["risky_files"]:
             names = "<br>".join(f"`{clean(p)}`" for p in f["risky_files"])

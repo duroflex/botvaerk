@@ -9,11 +9,15 @@ DEFAULTS = {
     "waiver_labels": ["risk:accepted"],
     "waiver_texts": [],                                       # texts in the PR body or comments that count as an explicit acceptance (none by default)
     "accepted_risk_files": [],                                # a PR that adds lines to one of these files counts as accepting a risk
-    "sync_head_branches": ["main"],                           # a PR whose head branch is one of these is a sync from it
+    "sync_head_branches": ["main"],                           # a PR whose head branch is one of these, from this same repo, is a sync
     "risky_paths": ["deploy/", ".github/", "security/"],      # path prefixes to watch after deploy
     "chore_types": ["chore", "docs", "ci", "test", "build", "style", "refactor"],
-    "sync_title_regex": r"^(?:\w+(?:\([^)]*\))?:\s*)?(sync|merge)\b",                   # bot sync PRs: no QA needed, folded into one count
-    "qa_exempt_kinds": ["sync"],
+    "sync_title_regexes": [r"^(chore: )?sync main into next( \(#\d+\))?$",
+                           r"^MERGE COMMIT ONLY: sync main into next( \(#\d+\))?$"],   # full, case-insensitive matches of a title: a sync too
+    "qa_exempt_kinds": ["sync"],                              # kinds that need no QA report
+    "sync_exempt_checks": ["merge-gate"],                     # checks (name or label) a sync need not pass: they judge QA, which syncs skip
+    "qa_trusted_associations": ["OWNER", "MEMBER", "COLLABORATOR"],   # author_association values whose QA comments count
+    "ignore_skipped_runs": True,                              # a skipped run does not replace an older real result (docs-only PRs)
 }
 
 

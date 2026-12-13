@@ -48,6 +48,7 @@ Bugs filed: #...
 Regression checks:
 Overall: <PASS or FAIL, one word>
 QA by: <thread> | <model>
+Reviewed head: <full sha of the PR head you checked>
 ```
 
 After posting the report, re-run the stage gates: the `qa-report` gate only turns green once the report exists, so a run made earlier (at PR open) stays red until it is run again. The CI workflow should also trigger on `issue_comment` (a new '### QA report' comment) so the gate re-runs by itself; until it does, re-run it by hand. `Overall: CONCERNS` does not pass: file the issues, then post PASS or FAIL.

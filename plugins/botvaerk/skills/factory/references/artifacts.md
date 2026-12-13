@@ -65,6 +65,7 @@ Bugs filed: #...
 Regression checks:
 Overall: PASS | FAIL   <- keep exactly one word: PASS or FAIL (the gate rejects the placeholder)
 QA by: <thread> | <model>   <- differs from 'Built by:' in thread and model
+Reviewed head: <full sha of the PR head you checked>   <- the release report flags QA of an older commit
 ```
 
 ## Release note and Ops hand-over (Deliver)

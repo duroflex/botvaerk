@@ -34,11 +34,12 @@ def main(argv=None):
     except (ValueError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
-    if not token():
+    tok = token()
+    if not tok:
         print("error: set GITHUB_TOKEN (or sign in with gh)", file=sys.stderr)
         return 2
     try:
-        print(render(gather(bot.Api(token(), a.repo, dry_run=True), numbers, cfg), cfg))
+        print(render(gather(bot.Api(tok, a.repo, dry_run=True), numbers, cfg), cfg))
     except bot.ApiError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
