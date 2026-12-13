@@ -1,0 +1,1 @@
+- Portfolio kanban: the Project mover only moves issues labelled `outcome`, one Project can be fed from several repos (docs/kanban.md, project-mover.yml.example), and Botværk runs it itself in `.github/workflows/kanban-mover.yml` (no-op until `KANBAN_PROJECT_ID` is set).

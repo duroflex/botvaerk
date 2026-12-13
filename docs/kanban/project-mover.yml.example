@@ -8,6 +8,12 @@
 #   KANBAN_PROJECT_ID   node id of the Project (starts with PVT_)
 # The Project needs a single-select field "Status" with the options New, Ready, Build, Validate,
 # Deliver, Operate, Done.
+#
+# Portfolio model: ONE Project can be fed from several repositories. Copy this file into each repository
+# with the same secret and variable. Only issues that carry the outcome label become cards: the job `if:`
+# below is the setting (change the label name there, and in the Project's auto-add filter, if your label
+# differs). Set the Project's auto-add workflow per repository with the filter `label:outcome`.
+# Progress comes from sub-issues. There are no due dates, so no roadmap dates.
 name: kanban mover
 
 on:
@@ -23,6 +29,8 @@ concurrency:
 jobs:
   move:
     name: move card
+    # SETTING: the outcome label. Only issues with this label become cards (keep it the same in every repo).
+    if: contains(github.event.issue.labels.*.name, 'outcome')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}          # PROJECT_TOKEN does the writing; the default token gets no scope at all

@@ -6,6 +6,16 @@ Botværk's flow is a board, not a calendar. There are no sprints and no due date
 
 The columns are the stages: **New, Ready, Build, Validate, Deliver, Operate**, and **Done** for closed issues. The `stage:*` label of an issue is the truth; the Project card follows it. An issue with no stage label is in New, a closed issue is in Done.
 
+## One portfolio Project, fed by outcomes
+
+One GitHub Project can hold the work of several repositories. Only issues that carry the label `outcome` become cards, so the board shows results, not every small task. (The label name is a setting: use another word if you like, but use the same one everywhere.)
+
+- Each repository gets its own copy of the mover workflow. All copies use the same `PROJECT_TOKEN` and `KANBAN_PROJECT_ID`. The job runs only when the issue has the label `outcome`.
+- In the Project, add the built-in auto-add workflow once per repository, with the filter `label:outcome`. New outcomes then land on the board by themselves.
+- The mover sets the Status column from the `stage:*` label, as above.
+- Progress of an outcome comes from its sub-issues: the small tasks are sub-issues, and the card shows how many are done.
+- There are no due dates, so there are no roadmap dates. The board shows flow, not a calendar.
+
 ## WIP limit: the adaptive thread cap
 
 Work in progress is limited by how many threads (Claude sessions, or people) can really work at the same time without stepping on each other. That is the cap. It is not a fixed number:
@@ -36,9 +46,9 @@ Thresholds are in hours and only describe how long is too long to stay silent. T
 
 ## Examples to copy
 
-Botværk adds no workflow of its own for this. Copy what you need into your project:
+Copy what you need into your project (Botværk runs the mover on itself in `.github/workflows/kanban-mover.yml`; it does nothing until the variable `KANBAN_PROJECT_ID` is set):
 
-- [`kanban/project-mover.yml.example`](kanban/project-mover.yml.example): keeps the Project card in the right Status column. It needs a secret `PROJECT_TOKEN`, a variable `KANBAN_PROJECT_ID`, and a token that can edit the Project. Projects is an account permission, not a repository one, so a fine-grained token "Projects, repo-only" is not certain to work. A user-owned Project may need a classic token with only the `project` scope. A private repository may also need Issues read. Try it once with a real token before you rely on it. The job has `permissions: {}`.
+- [`kanban/project-mover.yml.example`](kanban/project-mover.yml.example): keeps the Project card of every `outcome` issue in the right Status column. It needs a secret `PROJECT_TOKEN`, a variable `KANBAN_PROJECT_ID`, and a token that can edit the Project. Projects is an account permission, not a repository one, so a fine-grained token "Projects, repo-only" is not certain to work. A user-owned Project may need a classic token with only the `project` scope. A private repository may also need Issues read. Try it once with a real token before you rely on it. The job has `permissions: {}`.
 - [`kanban/flow-alerts.yml.example`](kanban/flow-alerts.yml.example): on a label or comment event, keeps one alert comment up to date (`issues: write`, nothing else).
 
 Pin every action and the Botværk checkout to a full commit SHA, in your project. Workflow files need the owner, so an agent does not add them by itself.
