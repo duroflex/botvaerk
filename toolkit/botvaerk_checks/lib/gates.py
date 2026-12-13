@@ -137,6 +137,9 @@ def latest_qa_report(comments):
 
 
 def real_text(s):
+    """True if s holds real evidence: not empty, and not just a template placeholder like '<pasted output>'."""
+    if re.fullmatch(r"<[^<>]*>", (s or "").strip().strip("`").strip()):
+        return False
     return bool(re.search(r"[A-Za-z0-9]", re.sub(r"[`<>.\-–—_*]|\.\.\.", "", s or "")))
 
 
