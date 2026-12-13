@@ -34,7 +34,7 @@ When an item is blocked, or older than its target age, nobody pulls new work. Th
 - Blocked on another thread: the Flow manager contacts that thread and names the dependency.
 - Blocked on the owner: Flow asks once, in one message with a recommendation, then counts it (below).
 - Over age and not blocked: whoever has the free slot pairs on it; the author does not pull a new item meanwhile.
-- Running longer than the PR cycle-time p85 (and not already over its target age): the report says to split it into smaller items, so one item does not outgrow the usual PR size.
+- Running longer than the PR cycle-time p85 and than `Split min age` (default 1 day, so a tiny p85 does not flag items only hours old) (and not already over its target age): the report says to split it into smaller items, so one item does not outgrow the usual PR size.
 
 **A blocker needs a reason and an owner.** Reason is the label `blocked:<reason>`, one of:
 

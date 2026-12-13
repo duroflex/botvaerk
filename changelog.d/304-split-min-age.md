@@ -1,0 +1,1 @@
+- Flow report: the "split it into smaller items" finding no longer fires for items only hours old when the PR cycle-time p85 is tiny. An item must now be older than both the p85 and the new policy `Split min age` (default 1 day; profile bullet `Split min age: <days>` under Flow policy). Fixes #304.

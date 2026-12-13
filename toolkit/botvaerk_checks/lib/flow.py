@@ -17,7 +17,7 @@ REASONS = ("waiting-on-owner", "ci-queue", "conflict", "other-thread", "external
 STAGES = ("new", "ready", "build", "validate", "deliver", "operate")
 IN_FLIGHT = ("build", "validate")
 DEFAULTS = {
-    "wip_cap": 3, "runner_queue_limit": 2, "intangible_quota": 20, "quota_tolerance": 5, "size_cap": 1000,
+    "wip_cap": 3, "runner_queue_limit": 2, "intangible_quota": 20, "quota_tolerance": 5, "size_cap": 1000, "split_min_age": 1,
     "target_age": {"expedite": 1, "defect": 5, "standard": 14, "intangible": 30},
 }
 PARKED = re.compile(r"^\s*Parked:\s*\S", re.M)
@@ -45,7 +45,7 @@ def percentile(values, p):
 
 def policy_from_profile(profile):
     """Defaults, overridden by `- <name>: <number>` bullets of the profile section 'Flow policy'.
-    Names: WIP cap, Runner queue limit, Intangible quota, Quota tolerance, Size cap, Target age <class> (days)."""
+    Names: WIP cap, Runner queue limit, Intangible quota, Quota tolerance, Size cap, Split min age (days, may be fractional), Target age <class> (days)."""
     p = {**DEFAULTS, "target_age": dict(DEFAULTS["target_age"])}
     for b in profile.bullets("Flow policy"):
         m = re.fullmatch(r"([A-Za-z ]+?):\s*(\d+(?:\.\d+)?)(?:\s*days?)?", b)
@@ -56,7 +56,8 @@ def policy_from_profile(profile):
             if name[11:] in CLASSES:
                 p["target_age"][name[11:]] = num
         elif name.replace(" ", "_") in DEFAULTS and name.replace(" ", "_") != "target_age":
-            p[name.replace(" ", "_")] = int(num)
+            key = name.replace(" ", "_")
+            p[key] = num if key == "split_min_age" else int(num)
     return p
 
 
@@ -203,7 +204,7 @@ def findings(items, m):
             limit, age = policy["target_age"][cls], days(now - started_at(i))
             if age > limit:
                 out.append(f"#{n} ({cls}) is {age:.0f} days old, over its {limit:.0f} days: finish it, unblock it, or park it (label parked + 'Parked: <why>')")
-            elif m["window_done"] >= 5 and m["cycle_p85"] is not None and age > m["cycle_p85"]:
+            elif m["window_done"] >= 5 and m["cycle_p85"] is not None and age > max(m["cycle_p85"], policy["split_min_age"]):
                 out.append(f"#{n} has run {age:.0f} days, over the PR cycle-time p85 of {m['cycle_p85']:.1f} days: split it into smaller items")
     if sum(1 for i in open_items if item_class(i) == "expedite" and not parked(i)) > 1:
         out.append("more than one class:expedite item is open: only one may pre-empt at a time")

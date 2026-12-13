@@ -338,6 +338,19 @@ class RightSizeTest(unittest.TestCase):
         self.assertEqual(self._split([item(7, age=10, labels=("stage:build", "class:standard", "parked"), texts=("Parked: x",))]), [])
         self.assertEqual(self._split([item(7, age=10, labels=("stage:ready", "class:standard"))]), [])  # not in flight
 
+    def test_split_min_age_floor(self):
+        tiny = [pr(0.2)] * 5  # p85 = 0.2 days
+        self.assertEqual(self._split([item(7, age=0.5)], prs=tiny), [])  # hours old: no flag
+        self.assertEqual(len(self._split([item(7, age=2)], prs=tiny)), 1)
+        self.assertEqual(flow.DEFAULTS["split_min_age"], 1)
+
+    def test_split_min_age_from_profile(self):
+        tiny = [pr(0.2)] * 5
+        r = run([item(7, age=0.5)], "## Flow policy\n- Split min age: 0.25 days\n", prs=tiny)
+        self.assertEqual(len([f for f in r.findings if "split it" in f]), 1)
+        r = run([item(7, age=2)], "## Flow policy\n- Split min age: 3\n", prs=tiny)
+        self.assertEqual([f for f in r.findings if "split it" in f], [])
+
     def test_not_double_reported_when_over_target_age(self):
         r = run([item(7, age=20)], prs=self.PRS).findings
         self.assertEqual(len([f for f in r if "#7" in f]), 1)
