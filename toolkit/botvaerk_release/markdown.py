@@ -34,15 +34,27 @@ def duration(minutes):
 
 
 def undone(facts):
-    """Numbers of PRs in this release that a later merged `Revert ...` PR in it undoes: it mentions #N, or says "This reverts commit"
-    plus N's merge commit. The `next:reverted` label is not needed."""
-    out, numbers = set(), {f["number"] for f in facts}
+    """{N: revert PR number} for PRs in this release that a merged revert PR in it undoes. Pairing is strict: the revert's title is
+    `Revert "<title of N>"`, or its body says "Reverts #N" / "This reverts #N" / "This reverts commit <N's merge commit>".
+    The `next:reverted` label is not needed."""
+    out = {}
     for f in facts:
         if not f.get("is_revert") or not f["merged"]:
             continue
-        out |= {n for n in f["mentions"] if n in numbers}
-        out |= {g["number"] for g in facts if g.get("merge_sha") and any(g["merge_sha"].lower().startswith(x) for x in f.get("reverts_shas", ()))}
+        for g in facts:
+            if g["number"] == f["number"]:
+                continue
+            sha = (g.get("merge_sha") or "").lower()
+            if (g["number"] in f.get("reverts_prs", ()) or (f.get("reverts_title") and f["reverts_title"] == re.sub(r"\s*\(#\d+\)\s*$", "", g["title"].strip()))
+                    or (sha and any(sha.startswith(x) for x in f.get("reverts_shas", ())))):
+                out.setdefault(g["number"], f["number"])
     return out
+
+
+def gone_numbers(facts):
+    """PRs that are undone, and the revert PRs that undid them: out of the feature list and the counts, listed once under Effort."""
+    pairs = undone(facts)
+    return set(pairs) | set(pairs.values())
 
 
 def required_checks(f, cfg):
@@ -78,6 +90,9 @@ def problems(f, cfg, gone=()):
     if f["kind"] not in cfg["qa_exempt_kinds"]:
         if qa["state"] == "missing":
             out.append("has no QA report from a trusted reviewer" if qa["untrusted_only"] else "has no QA report")
+        elif qa["state"] == "noverdict":
+            out.append("QA report has no verdict")
+            out += qa_issues(qa)
         else:
             out += qa_issues(qa)
     for label in required_checks(f, cfg):
@@ -94,12 +109,13 @@ def problems(f, cfg, gone=()):
 
 
 def headline(facts, cfg):
-    users = sum(f["kind"] in ("feature", "fix") for f in facts)
+    gone = gone_numbers(facts)
+    users = sum(f["kind"] in ("feature", "fix") and f["number"] not in gone for f in facts)
     need = [f for f in facts if f["kind"] not in cfg["qa_exempt_kinds"]]
     passed = sum(f["qa"]["state"] == "pass" and not qa_issues(f["qa"]) for f in need)
     red = sum(any(f["checks"].get(c) != "pass" for c in required_checks(f, cfg)) for f in facts)
     return (f"**{len(facts)} changes · {users} for users · QA: {passed}/{len(need)} passed · "
-            f"checks: {'all green' if not red else f'{red} red'}**")
+            f"checks: {'all green' if not red else f'{red} not green'}**")
 
 
 def attention(facts, cfg):
@@ -109,7 +125,8 @@ def attention(facts, cfg):
 
 
 def changelog(facts, cfg):
-    users = [f for f in facts if f["kind"] in ("feature", "fix")]
+    gone = gone_numbers(facts)
+    users = [f for f in facts if f["kind"] in ("feature", "fix") and f["number"] not in gone]
     groups = {}
     for f in sorted(users, key=lambda f: f["kind"] != "feature"):   # features first, then fixes
         groups.setdefault(clean(f["outcome"]) if f["outcome"] else None, []).append(f)
@@ -119,7 +136,7 @@ def changelog(facts, cfg):
         out += [f"- {'Fix: ' if f['kind'] == 'fix' else ''}{plain_title(f)} ({link(f)})" for f in items] + [""]
     if not users:
         out += ["No change for users.", ""]
-    rest = [f for f in facts if f["kind"] not in ("feature", "fix")]
+    rest = [f for f in facts if f["kind"] not in ("feature", "fix") and f["number"] not in gone]
     if rest:
         out += [f"Behind the scenes: {len(rest)} small changes (chores, docs, CI, syncs). Users see nothing.", "",
                 "<details><summary>List</summary>", ""]
@@ -133,6 +150,8 @@ def mark(state, required):
 
 def qa_cell(f, cfg):
     qa = f["qa"]
+    if qa["state"] == "noverdict":
+        return "⚠️ no verdict" + (f" ({clean(qa['model'])})" if qa["model"] else "")
     if qa["state"] == "missing":
         return "–" if f["kind"] in cfg["qa_exempt_kinds"] else "⚠️ missing"
     who = f" ({clean(qa['model'])})" if qa["model"] else ""
@@ -159,10 +178,11 @@ def evidence(facts, cfg):
 
 
 def effort(facts, cfg):
-    kinds = {k: sum(f["kind"] == k for f in facts) for k in ("feature", "fix", "chore", "sync")}
+    pairs, gone = undone(facts), gone_numbers(facts)
+    kinds = {k: sum(f["kind"] == k and f["number"] not in gone for f in facts) for k in ("feature", "fix", "chore", "sync")}
     times = [(f["cycle_minutes"], f) for f in facts if f["cycle_minutes"] is not None]
     out = ["## Effort", "", f"- {len(facts)} PRs: {kinds['feature']} features, {kinds['fix']} fixes, "
-           f"{kinds['chore']} chores, {kinds['sync']} syncs."]
+           f"{kinds['chore']} chores, {kinds['sync']} syncs" + (f", {len(gone)} tried and undone (below)." if gone else ".")]
     if times:
         longest = max(times, key=lambda t: t[0])
         out.append(f"- Time from opened to merged: median {duration(statistics.median(t[0] for t in times))}, "
@@ -170,7 +190,8 @@ def effort(facts, cfg):
     syncs = kinds["sync"]
     if syncs:
         out.append(f"- {syncs} sync{'s' if syncs != 1 else ''} from main (kept out of the table above; their checks are still counted).")
-    out += [f"- PR #{n} was tried and undone in this release." for n in sorted(undone(facts))]
+    by_number = {f["number"]: f for f in facts}
+    out += [f"- PR {link(by_number[n])} was tried and undone in this release (reverted by {link(by_number[r])})." for n, r in sorted(pairs.items())]
     return out + [f"- Reverted: {sum(f['reverted'] for f in facts)}."]
 
 

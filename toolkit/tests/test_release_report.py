@@ -16,7 +16,7 @@ def qa(by="Opus 5.5", built="Sonnet 5.5", verdict="PASS", head=HEAD[:7]):
 
 def run(name, conclusion="success", **kw):
     return {"id": kw.pop("id", 1), "name": name, "status": kw.pop("status", "completed"), "conclusion": conclusion,
-            "output": kw}
+            "started_at": kw.pop("started_at", None), "output": kw}
 
 
 GREEN = [run("tests"), run("security"), run("merge-gate"), run("mutation", summary="Mutation score: 87% of 40")]
@@ -47,8 +47,9 @@ class FakeApi:
         parts = path.split("/")
         if parts[4] == "pulls" and parts[6] == "commits":
             n = int(parts[5])
-            return [{"parents": [{}] * p, "commit": {"committer": {"date": d}}}
-                    for d, p in self.prs[n]["commits"]]
+            rows, head = self.prs[n]["commits"], self.prs[n]["pr"]["head"]["sha"]
+            return [{"sha": (c[2] if len(c) > 2 else head if i == len(rows) - 1 else f"{i:07d}" + "0" * 33), "parents": [{}] * c[1],
+                     "commit": {"committer": {"date": c[0]}}} for i, c in enumerate(rows)]
         if parts[4] == "commits":
             n = next(n for n, p in self.prs.items() if p["pr"]["head"]["sha"] == parts[5])
             return self.prs[n]["runs"]
@@ -155,7 +156,7 @@ class ReleaseReportTest(unittest.TestCase):
 
     def test_chores_and_syncs_are_collapsed(self):
         prs = {1: pr(1), 2: pr(2, title="chore: tidy", comments=()), 3: pr(3, title="docs: words", comments=()),
-               4: pr(4, title="chore: sync main into next (#563)", comments=(), user="github-actions[bot]")}
+               4: pr(4, title="chore: sync main into next (#563)", comments=(), ref="main", user="github-actions[bot]")}
         facts, md, _ = report(prs)
         self.assertEqual([f["kind"] for f in facts], ["feature", "chore", "chore", "sync"])
         users = section(md, "What changes for users")
@@ -174,8 +175,8 @@ class ReleaseReportTest(unittest.TestCase):
                    required_checks=["tests", "security", "merge gate", "branch policy"])
         ok = GREEN + [run("branch-policy")]
         prs = {1: pr(1, runs=ok), 2: pr(2, title="Sync main into next", comments=(), runs=ok, ref="main", files=("deploy/a.yaml",)),
-               3: pr(3, title="chore: sync main into next (#5)", comments=(), runs=policy, files=(".github/x.yml",)),
-               4: pr(4, title="MERGE COMMIT ONLY: sync main into next", comments=(), runs=red)}
+               3: pr(3, title="chore: sync main into next (#5)", comments=(), runs=policy, ref="main", files=(".github/x.yml",)),
+               4: pr(4, title="MERGE COMMIT ONLY: sync main into next", comments=(), runs=red, ref="main")}
         facts, md, _ = report(prs, **cfg)
         self.assertEqual([f["kind"] for f in facts], ["feature", "sync", "sync", "sync"])
         att = section(md, "Needs your attention")
@@ -189,23 +190,26 @@ class ReleaseReportTest(unittest.TestCase):
             for n in "234":
                 self.assertNotIn(f"#{n}]", section(md, title))
         self.assertIn("3 syncs from main", section(md, "Effort"))
-        self.assertIn("checks: 2 red", md.splitlines()[0])
+        self.assertIn("checks: 2 not green", md.splitlines()[0])
 
-    def test_sync_detection_is_strict(self):
-        prs = {1: pr(1, title="feat: merge duplicate contacts", comments=()),
-               2: pr(2, title="Sync calendar export with school", comments=()),
-               3: pr(3, title="feat: x", ref="main", head_repo="fork/r", comments=()),
-               4: pr(4, title="feat: y", ref="main", comments=()),
-               5: pr(5, title="Chore: Sync main into next (#12)", comments=()),
-               6: pr(6, title="sync main into next and more", comments=())}
+    def test_a_sync_is_only_a_same_repo_pr_from_the_default_branch(self):
+        prs = {1: pr(1, title="Sync main into next", comments=()),                    # by title: not a sync
+               2: pr(2, title="chore: sync main into next (#12)", comments=()),
+               3: pr(3, title="feat: x", ref="main", head_repo="fork/r", comments=()),   # a fork's main
+               4: pr(4, title="feat: y", ref="main", comments=())}
         facts, md, _ = report(prs)
-        self.assertEqual([f["kind"] for f in facts], ["feature", "feature", "feature", "sync", "sync", "feature"])
+        self.assertEqual([f["kind"] for f in facts], ["feature", "chore", "feature", "sync"])
         att = section(md, "Needs your attention")
-        for n in (1, 2, 3, 6):
+        for n in (1, 2, 3):
             self.assertIn(f"#{n}]", att)
-        sync_cfg = {"sync_title_regexes": [r"^bot sync$"]}
-        facts, _, _ = report({1: pr(1, title="Bot Sync", comments=())}, **sync_cfg)
-        self.assertEqual(facts[0]["kind"], "sync")
+        self.assertNotIn("#4]", att)
+        self.assertIn("1 sync from main", section(md, "Effort"))
+        with self.assertRaises(ValueError):
+            with tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, "c.json")
+                with open(path, "w") as f:
+                    json.dump({"release_report": {"sync_title_regexes": []}}, f)
+                rr.load_config(path)
 
     def test_only_trusted_authors_count_for_qa(self):
         fake = note(qa(), assoc="NONE")
@@ -273,6 +277,77 @@ class ReleaseReportTest(unittest.TestCase):
         _, md, _ = report({1: pr(1, comments=qa_note, commits=[("2026-01-02T11:00:00Z", 2)])})   # all merges
         self.assertIn("Nothing needs", md)
 
+    def test_verdict_lines(self):
+        base = "### QA report\nQA by: Q | Opus 5.5\nBuilt by: B | Sonnet 5.5\n"
+        for line, state in (("Verdict: PASS", "pass"), ("Overall: PASS", "pass"), ("**Verdict:** PASS", "pass"),
+                            ("**Overall: FAIL**", "fail"), ("- Overall: **PASS**", "pass"), ("> Verdict: fail", "fail"),
+                            ("Overall: CONCERNS", "noverdict"), ("Overall: <PASS or FAIL, one word>", "noverdict"), ("no verdict here", "noverdict")):
+            facts, md, _ = report({1: pr(1, comments=(note(base + line + "\n"),))})
+            self.assertEqual(facts[0]["qa"]["state"], state, line)
+            if state == "noverdict":
+                self.assertIn("QA report has no verdict", section(md, "Needs your attention"))
+                self.assertNotIn("has no QA report", section(md, "Needs your attention"))
+                self.assertIn("no verdict", section(md, "Quality evidence"))
+        # the latest line wins
+        facts, _, _ = report({1: pr(1, comments=(note(base + "Verdict: FAIL\nVerdict: PASS\n"),))})
+        self.assertEqual(facts[0]["qa"]["state"], "pass")
+
+    def test_plugin_qa_template_verbatim(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        with open(os.path.join(here, "..", "..", "plugins", "botvaerk", "skills", "qa", "SKILL.md"), encoding="utf-8") as f:
+            skill = f.read()
+        template = skill.split("```\n### QA report", 1)[1].split("```", 1)[0]
+        template = "### QA report" + template
+        for overall in ("PASS", "FAIL"):
+            body = template.replace("<PASS or FAIL, one word>", overall).replace("<thread> | <model>", "QA thread | Opus 5.5")
+            body = body.replace("<full sha of the PR head you checked>", HEAD[:7])
+            facts, md, _ = report({1: pr(1, comments=(note(body),))})
+            self.assertEqual(facts[0]["qa"]["state"], overall.lower())
+            self.assertNotIn("has no QA report", md)
+        facts, md, _ = report({1: pr(1, comments=(note(template),))})   # placeholder left in: no verdict
+        self.assertEqual(facts[0]["qa"]["state"], "noverdict")
+
+    def test_qa_checked_before_the_push(self):
+        no_head = "### QA report\nQA by: Q | Opus 5.5\nBuilt by: B | Sonnet 5.5\nVerdict: PASS\n"
+        # committed at 10:50, pushed (checks started) at 11:05, QA at 11:00
+        started = [run("tests", started_at="2026-01-02T11:05:00Z"), run("security", started_at="2026-01-02T11:06:00Z"), run("merge-gate")]
+        late = pr(1, comments=(note(no_head, created="2026-01-02T11:00:00Z"),), commit_date="2026-01-02T10:50:00Z", runs=started)
+        _, md, _ = report({1: late})
+        self.assertIn("QA was done before the last change", section(md, "Needs your attention"))
+        ok = pr(1, comments=(note(no_head, created="2026-01-02T11:30:00Z"),), commit_date="2026-01-02T10:50:00Z", runs=started)
+        _, md, _ = report({1: ok})
+        self.assertIn("Nothing needs", md)
+        near = pr(1, comments=(note(no_head, created="2026-01-02T11:04:00Z"),), commit_date="2026-01-02T10:50:00Z", runs=started)
+        _, md, _ = report({1: near})   # checks started 1 minute after QA: runner queue, not a later push
+        self.assertIn("Nothing needs", md)
+        # head is a base merge: its push time is not a change
+        merged = pr(1, comments=(note(no_head, created="2026-01-02T11:00:00Z"),), runs=started,
+                    commits=[("2026-01-02T10:00:00Z", 1), ("2026-01-02T11:04:00Z", 2)])
+        _, md, _ = report({1: merged})
+        self.assertIn("Nothing needs", md)
+        # with a Reviewed head the push time is not used
+        _, md, _ = report({1: pr(1, comments=(note(qa(), created="2026-01-02T11:00:00Z"),), runs=started)})
+        self.assertIn("Nothing needs", md)
+
+    def test_reviewed_head_ignores_base_merges(self):
+        rev = "b" * 40
+        qa_old = (note(qa(head=rev[:7]), created="2026-01-02T11:00:00Z"),)
+        only_merge = [("2026-01-02T09:00:00Z", 1, rev), ("2026-01-02T11:30:00Z", 2)]
+        _, md, _ = report({1: pr(1, comments=qa_old, commits=only_merge)})
+        self.assertIn("Nothing needs", md)
+        real = [("2026-01-02T09:00:00Z", 1, rev), ("2026-01-02T11:30:00Z", 2), ("2026-01-02T12:00:00Z", 1)]
+        _, md, _ = report({1: pr(1, comments=qa_old, commits=real)})
+        self.assertIn("QA looked at an older version", section(md, "Needs your attention"))
+        _, md, _ = report({1: pr(1, comments=qa_old, commits=[("2026-01-02T09:00:00Z", 1)])})   # reviewed head not in the list
+        self.assertIn("QA looked at an older version", md)
+
+    def test_builder_line_with_several_models(self):
+        for built in ("Sonnet 5.5 / Opus 5.5", "claude-sonnet-5-5, claude-opus-5-5", "Sonnet 5.5 and Opus 5.5"):
+            _, md, _ = report({1: pr(1, comments=(qa(by="Opus 5.5", built=built),))})
+            self.assertIn("same model that built it", section(md, "Needs your attention"), built)
+        _, md, _ = report({1: pr(1, comments=(qa(by="Haiku", built="Sonnet 5.5 / Opus 5.5"),))})
+        self.assertIn("Nothing needs", md)
+
     def test_only_success_passes(self):
         for conc in ("neutral", "cancelled", "timed_out", "action_required", "failure"):
             facts, _, _ = report({1: pr(1, runs=[run("tests"), run("security"), run("merge-gate", conc)])})
@@ -292,11 +367,45 @@ class ReleaseReportTest(unittest.TestCase):
     def test_revert_linked_without_label(self):
         prs = {1: pr(1, title="feat: thing", merge_sha="c0ffee1234567890"), 2: pr(2, title="feat: other"),
                3: pr(3, title="Revert \"feat: thing\"", body="This reverts commit c0ffee1234567890.", comments=()),
-               4: pr(4, title="Revert other change (#2)", comments=()),
                5: pr(5, title="Revert x", body="Reverts #1", comments=(), merged=None)}
-        facts, md, _ = report(prs)
-        self.assertIn("PR #1 was tried and undone", section(md, "Effort"))
-        self.assertIn("PR #2 was tried and undone", section(md, "Effort"))
+        _, md, _ = report(prs)
+        eff = section(md, "Effort")
+        self.assertIn("PR [#1](https://github.com/o/r/pull/1) was tried and undone", eff)
+        self.assertEqual(eff.count("tried and undone in this release"), 1)
+
+    def test_revert_pairing_is_strict(self):
+        prs = {1: pr(1, title="feat: one", merge_sha="aaaaaaa1111111"), 2: pr(2, title="feat: two (#2)"), 3: pr(3, title="feat: three"),
+               4: pr(4, title="fix: four"),
+               # mentions #1 and #2 in prose, reverts only #3 by the body
+               5: pr(5, title="Revert broken thing", body="Reverts #3, which broke what #2 relied on, see #1", comments=()),
+               # quoted title of 2 (with the (#N) squash suffix)
+               6: pr(6, title="Revert \"feat: two (#2)\"", comments=()),
+               # a title that only mentions #4
+               7: pr(7, title="Revert the flag from #4", comments=())}
+        _, md, _ = report(prs)
+        eff = section(md, "Effort")
+        undone = [l for l in eff.splitlines() if "was tried and undone" in l]
+        self.assertEqual(len(undone), 2)
+        self.assertTrue(any("[#2]" in l and "[#6]" in l for l in undone))
+        self.assertTrue(any("[#3]" in l and "[#5]" in l for l in undone))
+        self.assertFalse(any("[#1]" in l or "[#4]" in l for l in undone))
+        _, md, _ = report({1: pr(1, labels=("next:reverted",)), 2: pr(2, title="Revert thing", body="Reverts #1, which broke what #3 relied on"),
+                           3: pr(3, labels=("next:reverted",))})
+        att = section(md, "Needs your attention")
+        self.assertNotIn("#1]", att)
+        self.assertIn("#3]", att)   # not paired: still "was reverted"
+
+    def test_undone_features_leave_the_user_list_and_count(self):
+        prs = {1: pr(1, title="feat: tried it", body="Closes #10"), 2: pr(2, title="Revert \"feat: tried it\"", comments=()),
+               3: pr(3, title="feat: kept it", body="Closes #10")}
+        facts, md, _ = report(prs, {10: {"parent": "P"}})
+        self.assertIn("1 for users", md.splitlines()[0])
+        users = section(md, "What changes for users")
+        self.assertIn("Kept it", users)
+        self.assertNotIn("Tried it", users)
+        self.assertNotIn("Revert", users)
+        self.assertEqual(section(md, "Effort").count("tried and undone in this release"), 1)
+        self.assertIn("1 features", section(md, "Effort"))
 
     def test_legend_and_single_token_fetch(self):
         _, md, _ = report({1: pr(1)})
@@ -315,9 +424,14 @@ class ReleaseReportTest(unittest.TestCase):
     def test_headline(self):
         runs = [run("tests", "failure"), run("security"), run("merge-gate")]
         prs = {1: pr(1), 2: pr(2, title="fix: x", comments=(), runs=runs), 3: pr(3, title="chore: c"),
-               4: pr(4, title="Sync main into next", comments=())}
+               4: pr(4, title="Sync main into next", comments=(), ref="main")}
         _, md, _ = report(prs)
-        self.assertEqual(md.splitlines()[0], "**4 changes · 2 for users · QA: 2/3 passed · checks: 1 red**")
+        self.assertEqual(md.splitlines()[0], "**4 changes · 2 for users · QA: 2/3 passed · checks: 1 not green**")
+        for runs in ([run("tests"), run("security")], [run("tests"), run("security"), run("merge-gate", status="in_progress", conclusion=None)]):
+            _, md, _ = report({1: pr(1, runs=runs)})
+            self.assertIn("checks: 1 not green", md.splitlines()[0])
+        _, md, _ = report({1: pr(1)})
+        self.assertIn("checks: all green", md.splitlines()[0])
 
     def test_default_waivers_are_explicit_only(self):
         self.assertEqual(rr.load_config()["waiver_texts"], [])
@@ -342,7 +456,7 @@ class ReleaseReportTest(unittest.TestCase):
         att = section(md, "Needs your attention")
         self.assertNotIn("#1]", att)
         self.assertIn("#3]", att)   # its revert is not in this release
-        self.assertIn("PR #1 was tried and undone in this release.", section(md, "Effort"))
+        self.assertIn("was tried and undone in this release (reverted by [#2]", section(md, "Effort"))
         self.assertNotIn("#1]", section(md, "After deploy, watch"))
         self.assertIn("#3]", section(md, "After deploy, watch"))
 

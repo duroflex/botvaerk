@@ -12,8 +12,6 @@ DEFAULTS = {
     "sync_head_branches": ["main"],                           # a PR whose head branch is one of these, from this same repo, is a sync
     "risky_paths": ["deploy/", ".github/", "security/"],      # path prefixes to watch after deploy
     "chore_types": ["chore", "docs", "ci", "test", "build", "style", "refactor"],
-    "sync_title_regexes": [r"^(chore: )?sync main into next( \(#\d+\))?$",
-                           r"^MERGE COMMIT ONLY: sync main into next( \(#\d+\))?$"],   # full, case-insensitive matches of a title: a sync too
     "qa_exempt_kinds": ["sync"],                              # kinds that need no QA report
     "sync_exempt_checks": ["merge-gate"],                     # checks (name or label) a sync need not pass: they judge QA, which syncs skip
     "qa_trusted_associations": ["OWNER", "MEMBER", "COLLABORATOR"],   # author_association values whose QA comments count
