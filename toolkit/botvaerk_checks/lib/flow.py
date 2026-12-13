@@ -167,7 +167,7 @@ def findings(items, m):
         if any(is_blocked_label(lb) for lb in i["labels"]) and not reasons:
             out.append(f"#{n} is blocked without a reason: use one of " + ", ".join(f"blocked:{r}" for r in REASONS))
         if reasons - {"waiting-on-owner"} and not any(UNBLOCK.search(t) for t in i["texts"]):
-            out.append(f"#{n} is blocked without an owner: comment a line 'Unblock owner: @login'")
+            out.append(f"#{n} is blocked without an owner: comment a line `Unblock owner: @login`")
         if stage(i) in IN_FLIGHT:
             cls = item_class(i) or "standard"
             limit, age = policy["target_age"][cls], days(now - started_at(i))
@@ -181,6 +181,14 @@ def findings(items, m):
     if m["wip_build"] > m["wip_cap"]:
         out.append(f"{m['wip_build']} items in Build, cap is {m['wip_cap']}: stop pulling and help finish")
     return out
+
+
+MENTION = re.compile(r"(?<![\w`@])@(\w[\w-]*)")
+
+
+def defang(text):
+    """Wrap every @login outside backticks in backticks, so flow text never becomes a live GitHub mention."""
+    return "`".join(part if i % 2 else MENTION.sub(r"`@\1`", part) for i, part in enumerate(text.split("`")))
 
 
 def _d(v, unit="d"):
@@ -198,12 +206,12 @@ def render(m, items, found):
              "| Blocked days by reason | " + (", ".join(f"{r} {d:.1f}" for r, d in sorted(m["blocked_days_by_reason"].items())) or "none") + " |",
              f"| Waiting on owner | {m['waiting_on_owner']}, oldest {_d(m['waiting_on_owner_oldest_days'])} |", ""]
     lines += ["**Policy breaches:**"] + [f"- {f}" for f in found] if found else ["**Flow policy holds.**"]
-    return lines
+    return [defang(ln) for ln in lines]
 
 
 def fetch(pages, get, now):
     """Items from the REST API. `pages(path)` returns all pages of a repo-relative list path, `get(path)` one JSON value.
-    Reads every open issue and the issues closed in the last FETCH_DAYS days (one events call each, which also dates when work began; comments for open ones),
+    Reads every open issue and the issues closed in the last FETCH_DAYS days (events only for in-flight or blocked or parked items, comments only for open blocked or parked ones: the labels of the list call decide, to spare the API budget),
     the merged PRs among the same list (no extra calls), and the number of queued Actions runs (None when it cannot be read)."""
     since = (now - datetime.timedelta(days=FETCH_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     raw = pages("issues?state=open") + pages(f"issues?state=closed&since={since}")
@@ -216,11 +224,15 @@ def fetch(pages, get, now):
         if r["state"] == "closed" and (r.get("closed_at") or "") < since:
             continue
         n = r["number"]
+        labels = [lb["name"] for lb in r.get("labels", [])]
+        held = any(is_blocked_label(lb) or lb == "parked" for lb in labels)
+        flying = any(lb in ("stage:build", "stage:validate") for lb in labels)
         events = [{"label": e["label"]["name"], "action": e["event"], "at": e["created_at"]}
-                  for e in pages(f"issues/{n}/events") if e.get("event") in ("labeled", "unlabeled") and e.get("label")]
-        texts = [r.get("body") or ""] + ([c.get("body") or "" for c in pages(f"issues/{n}/comments")] if r["state"] == "open" else [])
+                  for e in (pages(f"issues/{n}/events") if flying or held else [])
+                  if e.get("event") in ("labeled", "unlabeled") and e.get("label")]
+        texts = [r.get("body") or ""] + ([c.get("body") or "" for c in pages(f"issues/{n}/comments")] if held and r["state"] == "open" else [])
         items.append({"number": n, "state": r["state"], "state_reason": r.get("state_reason"),
-                      "labels": [lb["name"] for lb in r.get("labels", [])], "created_at": r["created_at"],
+                      "labels": labels, "created_at": r["created_at"],
                       "closed_at": r.get("closed_at"),
                       "texts": texts, "events": events})
     try:

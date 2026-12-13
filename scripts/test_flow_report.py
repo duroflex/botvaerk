@@ -1,6 +1,7 @@
 """Tests for flow_report.py. Run: python3 -m unittest discover -s scripts"""
 import datetime
 import os
+import re
 import sys
 import unittest
 import unittest.mock
@@ -351,6 +352,26 @@ class Changes(unittest.TestCase):
         api = FakeApi({"number": 9, "body": fr.ISSUE_MARK}, [c])
         fr.post_changes(api, "new", "s")
         self.assertEqual(api.writes, [("PATCH", "issues/comments/5", {"body": "new"})])
+
+    def test_no_bare_mention_in_changes_body(self):
+        keys = self.keys(["#1 is blocked without an owner: comment a line Unblock owner: @login", "#2 x @dev"])
+        body = fr.changes_body(keys, "abc", self.M)
+        self.assertNotRegex(re.sub(r"`[^`]*`", "", body), r"@\w")
+        self.assertIn("`@login`", body)
+
+    def test_run_changes_scans_comments_once(self):
+        class Scan(FakeApi):
+            n = 0
+
+            def paginate(self, path, stop=None):
+                self.n += path.endswith("/comments") or "/comments?" in path
+                return super().paginate(path)
+        api = Scan({"number": 9, "body": fr.ISSUE_MARK, "state": "open"})
+        with unittest.mock.patch.object(fr, "flow_data", return_value=({"waiting_on_owner": 0, "wip_build": 4, "wip_cap": 3},
+                                                                        ["#1 has no class label: x"], [])):
+            fr.run_changes(api, NOW)
+        self.assertEqual(api.n, 1)
+        self.assertEqual(api.writes[-1][0], "POST")
 
     def test_mode_must_be_known(self):
         with unittest.mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "tok", "FLOW_REPORT_MODE": "weekly"}):

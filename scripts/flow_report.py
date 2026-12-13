@@ -238,6 +238,11 @@ def flow_section(api, now):
     return d[2] if d else None
 
 
+def flow_defang(text):
+    from botvaerk_checks.lib import flow
+    return flow.defang(text)
+
+
 CHANGES_MARK = "<!-- botvaerk:flow-changes"
 CLEAR = "clear"
 
@@ -261,6 +266,7 @@ def decide(keys, last):
 
 
 def changes_body(keys, state, m):
+    keys = [flow_defang(k) for k in keys]
     head = f"{CHANGES_MARK} state={state} -->"
     if not keys:
         return f"{head}\n## Flow: clear\n\nNo flow breaches now (WIP in Build {m['wip_build']}/{m['wip_cap']})."
@@ -268,25 +274,37 @@ def changes_body(keys, state, m):
             + f"\n\nWIP in Build {m['wip_build']}/{m['wip_cap']}. Hourly check, posts only when this list changes; the Monday report has the full numbers.")
 
 
-def post_changes(api, body, state):
-    """Edit the one bot-written changes comment on the report issue, or create it."""
+def find_changes_comment(api, n):
+    """The bot-written changes comment on report issue n, or None. One scan of the comments."""
+    for c in api.paginate(f"issues/{n}/comments"):
+        if (c.get("body") or "").startswith(CHANGES_MARK) and (c.get("user") or {}).get("login") == BOT_LOGIN:
+            return c
+    return None
+
+
+_SCAN = object()
+
+
+def post_changes(api, body, state, found=_SCAN):
+    """Edit the one bot-written changes comment on the report issue, or create it. `found`: the comment already located."""
     n = report_issue(api)
     if n is None:
         return None
-    for c in api.paginate(f"issues/{n}/comments"):
-        if (c.get("body") or "").startswith(CHANGES_MARK) and (c.get("user") or {}).get("login") == BOT_LOGIN:
-            api.patch(f"issues/comments/{c['id']}", {"body": body})
-            return n
+    c = find_changes_comment(api, n) if found is _SCAN else found
+    if c:
+        api.patch(f"issues/comments/{c['id']}", {"body": body})
+        return n
     api.post(f"issues/{n}/comments", {"body": body})
     return n
 
 
+def state_of(comment):
+    mt = re.match(re.escape(CHANGES_MARK) + r" state=(\w+) -->", (comment or {}).get("body") or "")
+    return mt.group(1) if mt else None
+
+
 def last_state(api, n):
-    for c in api.paginate(f"issues/{n}/comments"):
-        mt = re.match(re.escape(CHANGES_MARK) + r" state=(\w+) -->", c.get("body") or "")
-        if mt and (c.get("user") or {}).get("login") == BOT_LOGIN:
-            return mt.group(1)
-    return None
+    return state_of(find_changes_comment(api, n))
 
 
 def run_changes(api, now):
@@ -297,11 +315,12 @@ def run_changes(api, now):
     m, found, _ = d
     keys = breach_keys(found, m)
     issue = find_report_issue(api)
-    action, state = decide(keys, last_state(api, issue["number"]) if issue else None)
+    found_c = find_changes_comment(api, issue["number"]) if issue else None
+    action, state = decide(keys, state_of(found_c))
     if action is None:
         print("flow changes: no change, nothing posted")
         return 0
-    post_changes(api, changes_body(keys, state, m), state)
+    post_changes(api, changes_body(keys, state, m), state, found_c)
     print(f"flow changes: {action}")
     return 0
 
