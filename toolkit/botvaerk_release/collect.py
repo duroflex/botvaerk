@@ -160,8 +160,10 @@ def pr_facts(api, number, cfg, issues):
     qa_comments = [c for c in comments if QA_HEADER_RE.search(c.get("body") or "")
                    and c.get("author_association") in cfg["qa_trusted_associations"]]
     commit_date = None
-    if qa_comments:   # +1 GET: when the last change was committed, to tell if QA is older than it
-        commit_date = ((api.get(f"/repos/{api.repo}/commits/{sha}").get("commit") or {}).get("committer") or {}).get("date")
+    if qa_comments:   # +1 call: when the last real change was committed. A merge of the base branch is not a change.
+        commits = api.paged(f"/repos/{api.repo}/pulls/{number}/commits")
+        dates = [((c.get("commit") or {}).get("committer") or {}).get("date") for c in commits if len(c.get("parents") or []) == 1]
+        commit_date = max((d for d in dates if d), default=None, key=parse_time)
     closes = CLOSES_RE.search(body)
     title = pr["title"]
     return {

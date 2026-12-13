@@ -32,9 +32,6 @@ class FakeApi:
         self.calls.append(path)
         parts = path.split("/")   # ['', 'repos', 'o', 'r', 'pulls', '5']
         kind = parts[4]
-        if kind == "commits":   # the head commit: its committer date
-            n = next(n for n, p in self.prs.items() if p["pr"]["head"]["sha"] == parts[5])
-            return {"commit": {"committer": {"date": self.prs[n].get("commit_date", "2026-01-02T09:00:00Z")}}}
         n = int(parts[5])
         if kind == "pulls":
             return self.prs[n]["pr"]
@@ -48,6 +45,10 @@ class FakeApi:
     def paged(self, path, key=None):
         self.calls.append(path)
         parts = path.split("/")
+        if parts[4] == "pulls" and parts[6] == "commits":
+            n = int(parts[5])
+            return [{"parents": [{}] * p, "commit": {"committer": {"date": d}}}
+                    for d, p in self.prs[n]["commits"]]
         if parts[4] == "commits":
             n = next(n for n, p in self.prs.items() if p["pr"]["head"]["sha"] == parts[5])
             return self.prs[n]["runs"]
@@ -59,13 +60,13 @@ class FakeApi:
 
 
 def pr(n, title="feat: add thing", body="", comments=(qa(),), runs=GREEN, files=("app/x.py",), labels=(), ref=None,
-       merged="2026-01-02T12:00:00Z", user="duroflex", head_repo="o/r", commit_date=None, merge_sha=None):
+       merged="2026-01-02T12:00:00Z", user="duroflex", head_repo="o/r", commit_date=None, merge_sha=None, commits=None):
     return {"pr": {"number": n, "html_url": f"https://github.com/o/r/pull/{n}", "title": title, "body": body,
                    "user": {"login": user}, "labels": [{"name": x} for x in labels], "created_at": "2026-01-02T10:00:00Z",
                    "merged_at": merged, "merge_commit_sha": merge_sha,
                    "head": {"sha": HEAD[:-1] + str(n), "ref": ref or f"claude/feat-{n}-x", "repo": {"full_name": head_repo}},
                    "base": {"repo": {"full_name": "o/r"}}},
-            "commit_date": commit_date or "2026-01-02T09:00:00Z", "runs": list(runs), "comments": list(comments), "files": list(files)}
+            "commits": commits or [(commit_date or "2026-01-02T09:00:00Z", 1)], "runs": list(runs), "comments": list(comments), "files": list(files)}
 
 
 def fix_head(c, p):
@@ -253,12 +254,24 @@ class ReleaseReportTest(unittest.TestCase):
         old = pr(1, comments=(note(no_head, created="2026-01-02T08:00:00Z"),), commit_date="2026-01-02T09:00:00Z")
         facts, md, api = report({1: old})
         self.assertIn("QA was done before the last change", section(md, "Needs your attention"))
-        self.assertIn("/repos/o/r/commits/" + old["pr"]["head"]["sha"], api.calls)
+        self.assertIn("/repos/o/r/pulls/1/commits", api.calls)
         new = pr(1, comments=(note(no_head, created="2026-01-02T10:00:00Z"),), commit_date="2026-01-02T09:00:00Z")
         _, md, _ = report({1: new})
         self.assertIn("Nothing needs", md)
         _, md, _ = report({1: pr(1, comments=(qa(head="0000000"),))})
         self.assertIn("older version", md)   # Reviewed head check stays
+
+    def test_base_merge_after_qa_is_not_a_change(self):
+        no_head = "### QA report\nQA by: Q | Opus 5.5\nBuilt by: B | Sonnet 5.5\nVerdict: PASS\n"
+        qa_note = (note(no_head, created="2026-01-02T10:00:00Z"),)
+        merge_only = [("2026-01-02T09:00:00Z", 1), ("2026-01-02T11:00:00Z", 2)]
+        _, md, _ = report({1: pr(1, comments=qa_note, commits=merge_only)})
+        self.assertIn("Nothing needs", md)
+        real = [("2026-01-02T09:00:00Z", 1), ("2026-01-02T11:00:00Z", 2), ("2026-01-02T12:00:00Z", 1)]
+        _, md, _ = report({1: pr(1, comments=qa_note, commits=real)})
+        self.assertIn("QA was done before the last change", section(md, "Needs your attention"))
+        _, md, _ = report({1: pr(1, comments=qa_note, commits=[("2026-01-02T11:00:00Z", 2)])})   # all merges
+        self.assertIn("Nothing needs", md)
 
     def test_only_success_passes(self):
         for conc in ("neutral", "cancelled", "timed_out", "action_required", "failure"):
