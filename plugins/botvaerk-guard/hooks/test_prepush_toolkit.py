@@ -16,7 +16,7 @@ class PrePushToolkit(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.repo = os.path.join(cls.tmp.name, "repo")
         os.makedirs(cls.repo)
-        subprocess.run(["git", "-C", cls.repo, "init", "-q", "-b", "claude/fix-x"], check=True)
+        subprocess.run(["git", "-C", cls.repo, "init", "-q", "-b", "claude/fix-1-x"], check=True)
         cls.tk = os.path.join(cls.tmp.name, "tk")
         pkg = os.path.join(cls.tk, "botvaerk_checks")
         os.makedirs(pkg)
@@ -62,7 +62,7 @@ class PrePushToolkit(unittest.TestCase):
         return r.returncode, r.stderr, ran
 
     def test_fail_blocks_push(self):
-        code, err, ran = self.run_hook("git push -u origin claude/fix-x", "fail")
+        code, err, ran = self.run_hook("git push -u origin claude/fix-1-x", "fail")
         self.assertEqual(code, 2)
         self.assertIn("stub finding", err)
         self.assertEqual(ran, "run --event local --format md --context local --base origin/main")
@@ -71,16 +71,16 @@ class PrePushToolkit(unittest.TestCase):
         self.assertEqual(self.run_hook("gh pr create --title x", "fail")[0], 2)
 
     def test_pass_allows(self):
-        code, err, ran = self.run_hook("git push origin claude/fix-x", "pass")
+        code, err, ran = self.run_hook("git push origin claude/fix-1-x", "pass")
         self.assertEqual((code, err), (0, ""))
         self.assertTrue(ran)
 
     def test_toolkit_from_config_relative(self):
-        self.assertEqual(self.run_hook("git push origin claude/fix-x", "fail", toolkit="config")[0], 2)
+        self.assertEqual(self.run_hook("git push origin claude/fix-1-x", "fail", toolkit="config")[0], 2)
 
     def test_missing_toolkit_allows_with_warning(self):
         for tk in ("missing", "none"):
-            code, err, ran = self.run_hook("git push origin claude/fix-x", "fail", toolkit=tk)
+            code, err, ran = self.run_hook("git push origin claude/fix-1-x", "fail", toolkit=tk)
             self.assertEqual(code, 0)
             self.assertIn("warning", err)
             self.assertEqual(len(err.strip().splitlines()), 1)
@@ -88,18 +88,18 @@ class PrePushToolkit(unittest.TestCase):
 
     def test_crash_allows_with_warning(self):
         for mode in ("crash", "unimpl", "exit70"):
-            code, err, _ = self.run_hook("git push origin claude/fix-x", mode)
+            code, err, _ = self.run_hook("git push origin claude/fix-1-x", mode)
             self.assertEqual(code, 0, mode)
             self.assertIn("warning", err)
 
     def test_engine_error_blocks(self):
-        code, err, _ = self.run_hook("git push origin claude/fix-x", "configerr")
+        code, err, _ = self.run_hook("git push origin claude/fix-1-x", "configerr")
         self.assertEqual(code, 2)
         self.assertIn("error: cannot import project check", err)
 
     def test_traceback_fails_open(self):
         for mode in ("tb1", "tb2"):
-            code, err, _ = self.run_hook("git push origin claude/fix-x", mode)
+            code, err, _ = self.run_hook("git push origin claude/fix-1-x", mode)
             self.assertEqual(code, 0, mode)
             self.assertIn("warning", err)
 
@@ -112,12 +112,12 @@ class PrePushToolkit(unittest.TestCase):
             git_guard.run_toolkit(self.repo)  # must not raise or exit
 
     def test_command_forms_run_toolkit(self):
-        for cmd in ("git --no-pager push origin claude/fix-x", "command git push origin claude/fix-x",
-                    "bash -c 'git push origin claude/fix-x'", "sh -lc \"cd . && git push origin claude/fix-x\"",
+        for cmd in ("git --no-pager push origin claude/fix-1-x", "command git push origin claude/fix-1-x",
+                    "bash -c 'git push origin claude/fix-1-x'", "sh -lc \"cd . && git push origin claude/fix-1-x\"",
                     "gh -R o/r pr create --title x", "gh --repo o/r pr create",
                     "gh api -X POST repos/o/r/pulls -f title=x", "gh api --method POST /repos/o/r/pulls",
-                    "gh api repos/o/r/pulls -f title=x", "env FOO=1 git push origin claude/fix-x",
-                    "git -c a=b push origin claude/fix-x", "git push origin claude/fix-x 2>&1 | tail"):
+                    "gh api repos/o/r/pulls -f title=x", "env FOO=1 git push origin claude/fix-1-x",
+                    "git -c a=b push origin claude/fix-1-x", "git push origin claude/fix-1-x 2>&1 | tail"):
             self.assertEqual(self.run_hook(cmd, "fail")[0], 2, cmd)
         for cmd in ("gh api repos/o/r/pulls", "gh api -X GET repos/o/r/pulls", "bash -c 'git status'",
                     "echo 'git push'", "gh -R o/r pr view 1"):
@@ -126,19 +126,19 @@ class PrePushToolkit(unittest.TestCase):
 
     def test_blocks_hidden_in_wrappers(self):
         self.assertEqual(self.run_hook("bash -c 'git push origin main'")[0], 2)
-        self.assertEqual(self.run_hook("command git --no-pager push --force origin claude/fix-x")[0], 2)
+        self.assertEqual(self.run_hook("command git --no-pager push --force origin claude/fix-1-x")[0], 2)
         self.assertEqual(self.run_hook("gh -R o/r pr merge 3")[0], 2)
         self.assertEqual(self.run_hook("gh api -X PUT repos/o/r/pulls/3/merge")[0], 2)
 
     def test_every_push_in_compound_runs_in_its_own_dir(self):
         wt2 = os.path.join(self.tmp.name, "wt2")
         os.makedirs(wt2, exist_ok=True)
-        subprocess.run(["git", "-C", wt2, "init", "-q", "-b", "claude/fix-y"], check=True)
-        code, _, ran = self.run_hook("git push origin claude/fix-x && cd ../wt2 && git push origin claude/fix-y", "pass")
+        subprocess.run(["git", "-C", wt2, "init", "-q", "-b", "claude/fix-2-y"], check=True)
+        code, _, ran = self.run_hook("git push origin claude/fix-1-x && cd ../wt2 && git push origin claude/fix-2-y", "pass")
         self.assertEqual(code, 0)
         self.assertEqual(len(ran.splitlines()), 2)
         # a failing second push is caught too (stub fails only when cwd is wt2)
-        code, _, _ = self.run_hook("git push origin claude/fix-x && cd ../wt2 && git push origin claude/fix-y", "failin:wt2")
+        code, _, _ = self.run_hook("git push origin claude/fix-1-x && cd ../wt2 && git push origin claude/fix-2-y", "failin:wt2")
         self.assertEqual(code, 2)
 
     def test_pr_body_passed(self):

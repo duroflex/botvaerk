@@ -73,7 +73,7 @@ class PureTest(unittest.TestCase):
         items = []
         m = flow.metrics(items, NOW, flow.DEFAULTS, prs=[pr(2) for _ in range(4)])
         text = "\n".join(flow.render(m, items, []))
-        for word in ("PR cycle time p50", "Throughput", "WIP", "Blocked days", "Waiting on owner", "holds"):
+        for word in ("PR cycle time p50", "Throughput", "WIP", "Blocked days", "Waiting on owner", "Class share", "holds"):
             self.assertIn(word, text)
 
 
@@ -127,9 +127,63 @@ class FindingsTest(unittest.TestCase):
         self.assertTrue(run([parked]).findings[0].startswith("#1 is parked without a reason"))
         self.assertEqual(run([{**parked, "texts": ["", "Parked: waiting for the vendor"]}]).status, "PASS")
 
-    def test_past_due_date(self):
-        r = run([item(1, labels=("stage:build", "class:fixed-date", "due:2026-12-01"), age=1)])
-        self.assertIn("past its due date", r.findings[0])
+    def test_defect_class_accepted_and_fixed_date_not(self):
+        self.assertEqual(flow.item_class(item(1, labels=("class:defect",))), "defect")
+        self.assertIsNone(flow.item_class(item(2, labels=("class:fixed-date",))))
+        self.assertEqual(flow.DEFAULTS["target_age"]["defect"], 5)
+        self.assertTrue(any("6 days old, over its 5 days" in f for f in run([item(3, labels=("stage:build", "class:defect"), age=6)]).findings))
+        self.assertEqual(run([item(4, labels=("stage:build", "class:defect"), age=4)]).status, "PASS")
+
+    def _done(self, intangible, other):
+        mk = lambda n, c: item(n, labels=(f"class:{c}",), state="closed", closed_ago=2)
+        return [mk(n, "intangible") for n in range(intangible)] + [mk(100 + n, "standard") for n in range(other)]
+
+    def _floor(self, items, profile=""):
+        return [f for f in run(items, profile).findings if "intangible is" in f]
+
+    def test_quota_flags_under(self):
+        self.assertEqual(self._floor(self._done(0, 5)),
+                         ["intangible is 0% of finished work by size, below its 20% quota: pull an intangible item next"])
+
+    def test_quota_flags_over(self):
+        self.assertEqual(self._floor(self._done(4, 6)),
+                         ["intangible is 40%, over its 20% quota: pull defect or standard next"])
+
+    def test_quota_within_tolerance_does_not_flag(self):
+        self.assertEqual(self._floor(self._done(3, 17)), [])  # 15%, exactly quota - tolerance
+        self.assertEqual(self._floor(self._done(1, 4)), [])  # 20%
+        self.assertEqual(self._floor(self._done(5, 15)), [])  # 25%, exactly quota + tolerance
+    def test_quota_needs_five_items(self):
+        self.assertEqual(self._floor(self._done(0, 4)), [])
+
+    def test_expedite_excluded_from_shares(self):
+        exp = [item(200 + n, labels=("class:expedite",), state="closed", closed_ago=2) for n in range(5)]
+        self.assertEqual(self._floor(exp + self._done(1, 4)), [])
+        m = flow.metrics(exp + self._done(1, 3) + [item(300, labels=("class:defect",), state="closed", closed_ago=2)], NOW, flow.DEFAULTS)
+        self.assertEqual(m["window_classed"], 5)
+        self.assertEqual((m["intangible_share"], m["defect_share"], m["standard_share"]), (20.0, 20.0, 60.0))
+        self.assertIsNone(flow.metrics(exp, NOW, flow.DEFAULTS)["intangible_share"])
+        self.assertEqual(self._floor(exp + self._done(0, 4)), [])  # only 4 non-expedite items
+
+    def test_quota_ignores_outside_window_and_not_completed(self):
+        old = [item(n, labels=("class:standard",), state="closed", closed_ago=40) for n in range(5)]
+        wontfix = [{**i, "state_reason": "not_planned"} for i in self._done(0, 5)]
+        self.assertEqual(self._floor(old + wontfix), [])
+        self.assertIsNone(flow.metrics(old, NOW, flow.DEFAULTS)["intangible_share"])
+
+    def test_quota_from_profile(self):
+        pol = flow.policy_from_profile(Profile("## Flow policy\n- Intangible quota: 40\n- Quota tolerance: 2\n"))
+        self.assertEqual((pol["intangible_quota"], pol["quota_tolerance"]), (40, 2))
+        self.assertEqual(self._floor(self._done(4, 6)), ["intangible is 40%, over its 20% quota: pull defect or standard next"])
+        self.assertEqual(self._floor(self._done(4, 6), "## Flow policy\n- Intangible quota: 40\n"), [])
+        r = self._floor(self._done(3, 7), "## Flow policy\n- Intangible quota: 40\n- Quota tolerance: 2\n")
+        self.assertEqual(r, ["intangible is 30% of finished work by size, below its 40% quota: pull an intangible item next"])
+
+    def test_render_class_share_row(self):
+        items = self._done(1, 4)
+        m = flow.metrics(items, NOW, flow.DEFAULTS)
+        text = "\n".join(flow.render(m, items, flow.findings(items, m)))
+        self.assertIn("| Class share of finished work (by size, expedite excluded) | intangible 20% (quota 20) / defect 0% / standard 80% of 5 items |", text)
 
     def test_wip_over_cap_and_expedite_exception(self):
         four = [item(n) for n in range(1, 5)]
@@ -143,6 +197,151 @@ class FindingsTest(unittest.TestCase):
         self.assertTrue(any("cap is 2" in f for f in run(three, queue=5).findings))
         self.assertEqual(run(three, "## Flow policy\n- WIP cap: 4\n").status, "PASS")
 
+
+
+class SizeWeightTest(unittest.TestCase):
+    def _mix(self, intangible_size):
+        done = [item(n, labels=("class:standard",), state="closed", closed_ago=2, size=10) for n in range(4)]
+        return done + [item(9, labels=("class:intangible",), state="closed", closed_ago=2, size=intangible_size)]
+
+    def _share(self, items):
+        return flow.metrics(items, NOW, flow.DEFAULTS)["intangible_share"]
+
+    def test_weight_changes_result_vs_count(self):
+        self.assertAlmostEqual(self._share(self._mix(10)), 20.0)  # equal sizes: same as count
+        self.assertAlmostEqual(self._share(self._mix(1)), 100 / 41)
+        self.assertTrue([f for f in run(self._mix(1)).findings if "by size, below" in f])  # 20% by count would pass
+        self.assertEqual([f for f in run(self._mix(10)).findings if "intangible is" in f], [])
+
+    def test_missing_size_counts_one(self):
+        items = [{k: v for k, v in i.items() if k != "size"} for i in self._mix(1)]
+        self.assertAlmostEqual(self._share(items), 20.0)
+
+    def test_size_weight_cap_and_floor(self):
+        self.assertEqual(flow.size_weight(0, 0, 0, 1000), 1)
+        self.assertEqual(flow.size_weight(5, 3, 2, 1000), 28)
+        self.assertEqual(flow.size_weight(5000, 0, 9, 1000), 1000)
+
+    def test_fetch_sizes_closed_classed_issues_from_closing_pr(self):
+        def issue(n, labels, **kw):
+            return {"number": n, "state": "closed", "state_reason": "completed", "labels": [{"name": x} for x in labels],
+                    "created_at": at(5), "closed_at": at(2), "body": "", **kw}
+        closing = issue(100, [], title="t", body="Fixes #1 and closes #3", pull_request={"merged_at": at(2)})
+        calls = []
+
+        def pages(path):
+            return [issue(1, ["class:standard"]), issue(2, ["class:standard"]), issue(3, ["stage:deliver"]), closing] if path.startswith("issues?state=closed") else []
+
+        def get(path):
+            calls.append(path)
+            if path == "pulls/100":
+                return {"additions": 30, "deletions": 20, "changed_files": 4}
+            return {"total_count": 0}
+        data = flow.fetch(pages, get, NOW)
+        sizes = {i["number"]: i.get("size") for i in data["items"]}
+        self.assertEqual(sizes, {1: 90, 2: None, 3: None})
+        self.assertEqual([c for c in calls if c.startswith("pulls/")], ["pulls/100"])
+        self.assertEqual(flow.fetch(pages, get, NOW, size_cap=50)["items"][0]["size"], 50)
+
+        def broken(path):
+            if path.startswith("pulls/"):
+                raise OSError("boom")
+            return {"total_count": 0}
+        self.assertNotIn("size", flow.fetch(pages, broken, NOW)["items"][0])
+
+
+class ComplexityBandTest(unittest.TestCase):
+    def test_complexity_and_weight(self):
+        self.assertEqual(flow.complexity([]), 1)
+        self.assertEqual(flow.complexity(["a/b/x", "a/b/y", "a/c/z", "top.md"]), 3)
+        self.assertEqual(flow.complexity(["toolkit/x.py"]), 6)  # one area plus 5 for the protected path
+        self.assertEqual(flow.size_weight(5, 3, 2, 1000, ["a/b/x", "c/d/y"]), 48)  # 8 + 20 + 20
+        self.assertEqual(flow.size_weight(5, 3, 2, 1000, ["toolkit/x.py"]), 128)
+        self.assertEqual(flow.size_weight(5, 3, 2, 30, ["a/b/x", "c/d/y"]), 30)
+
+    def test_fetch_uses_files_and_falls_back(self):
+        closed = {"number": 1, "state": "closed", "state_reason": "completed", "labels": [{"name": "class:standard"}],
+                  "created_at": at(5), "closed_at": at(2), "body": ""}
+        pr_ = {"number": 100, "state": "closed", "title": "t", "body": "Fixes #1", "labels": [], "created_at": at(5),
+               "closed_at": at(2), "pull_request": {"merged_at": at(2)}}
+
+        def pages(path):
+            if path.startswith("issues?state=closed"):
+                return [closed, pr_]
+            return [{"filename": "a/b/x"}, {"filename": "c/d/y"}] if path == "pulls/100/files" else []
+        get = lambda path: {"additions": 5, "deletions": 3, "changed_files": 2, "total_count": 0}
+        self.assertEqual(flow.fetch(pages, get, NOW)["items"][0]["size"], 48)
+
+        def no_files(path):
+            if path.endswith("/files"):
+                raise OSError("boom")
+            return pages(path)
+        self.assertEqual(flow.fetch(no_files, get, NOW)["items"][0]["size"], 28)
+
+    def _done(self, weights):
+        return [item(n, labels=("class:standard",), state="closed", closed_ago=2, size=w) for n, w in enumerate(weights)]
+
+    def test_band_counts_and_render(self):
+        r = flow.metrics(self._done([10] * 8 + [1, 100]), NOW, flow.DEFAULTS)
+        self.assertEqual((r["band"], r["small_items"], r["large_items"], r["weighted"]), ((10, 10), 1, 1, 10))
+        self.assertTrue(any("1 of 10 / 1 of 10" in ln for ln in flow.render(r, [], [])))
+
+    def test_no_band_under_eight(self):
+        items = self._done([1, 1, 1, 1, 1, 1, 1000])
+        m = flow.metrics(items, NOW, flow.DEFAULTS)
+        self.assertIsNone(m["band"])
+        self.assertEqual([f for f in flow.findings(items, m) if "weight band" in f], [])
+        self.assertTrue(any("n/a (needs 8" in ln for ln in flow.render(m, [], [])))
+
+    def _hist(self, recent, older=tuple(range(20, 50))):
+        old = [item(100 + n, labels=("class:standard",), state="closed", closed_ago=60, size=w) for n, w in enumerate(older)]
+        return old + [item(n, labels=("class:standard",), state="closed", closed_ago=2, size=w) for n, w in enumerate(recent)]
+
+    def _band(self, items):
+        m = flow.metrics(items, NOW, flow.DEFAULTS)
+        return m, [x for x in flow.findings(items, m) if "weight band" in x]
+
+    def test_breach_small_recent_against_history(self):
+        items = self._hist([1, 1, 1, 1])
+        m, f = self._band(items)
+        self.assertEqual((m["weighted"], m["small_items"], m["large_items"]), (4, 4, 0))
+        self.assertEqual(len(f), 1)
+        self.assertIn("bundle related small items into one PR", f[0])
+
+    def test_breach_large_recent_against_history(self):
+        _, f = self._band(self._hist([500, 500, 500]))
+        self.assertEqual(len(f), 1)
+        self.assertIn("split", f[0])
+
+    def test_mixed_recent_no_breach(self):
+        m, f = self._band(self._hist([1, 30, 40, 45]))
+        self.assertEqual((m["small_items"], m["large_items"]), (1, 0))
+        self.assertEqual(f, [])
+
+
+class RightSizeTest(unittest.TestCase):
+    PRS = [pr(2)] * 4 + [pr(6)]  # p85 = 6 days
+
+    def _split(self, items, prs=None):
+        return [f for f in run(items, prs=self.PRS if prs is None else prs).findings if "split it" in f]
+
+    def test_flags_over_p85(self):
+        self.assertEqual(self._split([item(7, age=10, texts=("",))]),
+                         ["#7 has run 10 days, over the PR cycle-time p85 of 6.0 days: split it into smaller items"])
+        self.assertEqual(self._split([item(7, age=10, labels=("stage:validate", "class:standard"), events=[
+            {"label": "stage:build", "action": "labeled", "at": at(10)}])]), self._split([item(7, age=10)]))
+
+    def test_guards(self):
+        self.assertEqual(self._split([item(7, age=5)]), [])  # under p85
+        self.assertEqual(self._split([item(7, age=10)], prs=self.PRS[:4]), [])  # fewer than 5 merged PRs
+        self.assertEqual(self._split([item(7, age=10)], prs=[]), [])  # no p85
+        self.assertEqual(self._split([item(7, age=10, labels=("stage:build", "class:standard", "parked"), texts=("Parked: x",))]), [])
+        self.assertEqual(self._split([item(7, age=10, labels=("stage:ready", "class:standard"))]), [])  # not in flight
+
+    def test_not_double_reported_when_over_target_age(self):
+        r = run([item(7, age=20)], prs=self.PRS).findings
+        self.assertEqual(len([f for f in r if "#7" in f]), 1)
+        self.assertIn("days old, over its 14 days", r[0])
 
 
 class FetchTest(unittest.TestCase):

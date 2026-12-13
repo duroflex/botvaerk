@@ -6,7 +6,7 @@ the PR head, so a PR cannot change the rules that judge it. The workflow first r
 `build.base-allowed` check (rules from the base checkout); this script adds:
 
   claude/* -> next (base exactly `next`, only with --require-qa): independent QA. A comment on the PR must start with `### QA report`
-     and carry `QA by: <thread> | <model>` and exactly one `Verdict: PASS` line; the QA model must differ from the model
+     and carry `QA by: <thread> | <model>` and a verdict line `Overall: PASS` (the QA template) or `Verdict: PASS` (alias), every verdict line exactly PASS; the QA model must differ from the model
      on the `Built by: <thread> | <model>` line (PR body or a comment). Only the LATEST report counts; only comments whose author_association is OWNER, MEMBER or
      COLLABORATOR count, for reports and for `Built by:` comments alike (the PR body is the PR author's). The template
      placeholder `PASS | FAIL` does not pass. Limit: when every agent posts as the same GitHub login this proves a
@@ -28,7 +28,7 @@ import sys
 from .gh_rest import ApiError, GhApi
 
 QA_HEAD = "### qa report"
-VERDICT = re.compile(r"^[ \t>*\-]*\**Verdict:\**[ \t]*(.*?)[ \t]*$", re.I | re.M)
+VERDICT = re.compile(r"^[ \t>*\-]*\**(Overall|Verdict):\**[ \t]*(.*?)[ \t]*$", re.I | re.M)
 QA_BY = re.compile(r"^[ \t>*\-]*\**QA by:\**[ \t]*(.+?)[ \t]*\|[ \t]*(.+?)[ \t]*$", re.I | re.M)
 BUILT_BY = re.compile(r"^[ \t>*\-]*\**Built by:\**[ \t]*(.+?)[ \t]*\|[ \t]*(.+?)[ \t]*$", re.I | re.M)
 
@@ -88,14 +88,14 @@ def check_qa(pr_body, comments):
         return ["no PR comment starting '### QA report' (post the QA report from the separate QA thread)"]
     body = rep.get("body") or ""
     errs = []
-    found = VERDICT.findall(body)
-    if len(found) != 1:
-        errs.append(f"the latest QA report must have exactly one 'Verdict:' line, found {len(found)}")
-    else:
-        value = re.sub(r"[*`_\s]+", " ", found[0]).strip().upper()
-        if value != "PASS":
-            errs.append(f"the latest QA report says 'Verdict: {found[0].strip()}': it must be exactly 'Verdict: PASS' "
-                        "(the template line 'PASS | FAIL' does not count)")
+    found = [(k.capitalize(), v.strip()) for k, v in VERDICT.findall(body)]
+    values = {re.sub(r"[*`_\s]+", " ", v).strip().upper() for _, v in found}
+    if not found:
+        errs.append("the latest QA report has no 'Overall: PASS' (template) or 'Verdict: PASS' line")
+    elif values != {"PASS"}:
+        shown = "; ".join(f"'{k}: {v}'" for k, v in found)
+        errs.append(f"the latest QA report says {shown}: every 'Overall:'/'Verdict:' line must be exactly PASS "
+                    "(the template line 'PASS | FAIL' does not count, and two lines must not disagree)")
     qa = QA_BY.search(body)
     if not qa or placeholder(qa.group(1)) or placeholder(qa.group(2)):
         errs.append("the latest QA report has no real 'QA by: <thread> | <model>' line")

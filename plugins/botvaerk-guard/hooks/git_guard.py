@@ -139,6 +139,14 @@ def name_problem(name: str) -> str | None:
     return None
 
 
+def check_pushed_name(dst: str, current: str) -> None:
+    """Block pushing a branch under PREFIX whose name breaks the policy (it was never checked at creation)."""
+    why = name_problem(dst) if dst.startswith(PREFIX) else None
+    if why:
+        block(f"branch name '{dst}' {why} Rename it before the first push: "
+              f"git branch -m {current} {PREFIX}<type>-<issue>-<topic>")
+
+
 def block(why: str) -> None:
     print(f"Blocked by the branch strategy (branching skill): {why}", file=sys.stderr)
     sys.exit(2)
@@ -424,8 +432,12 @@ def _check(cmd: str, cwd: str | None, runs: list) -> None:
                     dst = branch
                 if is_protected(dst):
                     block(f"never push to '{dst}'. Push your {PREFIX}... branch and open a PR.")
+                if r.split(":")[0] and "--delete" not in rest and "-d" not in rest:
+                    check_pushed_name(dst, branch)
             if not refs and is_protected(branch):
                 block(f"you're on '{branch}'; pushing it is not allowed.")
+            if not refs:
+                check_pushed_name(branch, branch)
             runs.append((where, []))
         new = None
         if sub in ("checkout", "switch"):
