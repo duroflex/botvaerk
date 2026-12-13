@@ -26,9 +26,12 @@ QA by: thread-qa | model-b
 """
 
 
-def run(qa=QA, issue=ISSUE, extra=()):
+def run(qa=QA, issue=ISSUE, extra=(), pr_body=None):
     comments = list(extra) + ([{"body": qa, "user": "bot", "created_at": "2026-01-01", "url": "u"}] if qa else [])
-    return ValidateQaReport().run(FixtureContext({"issue": {"number": 7, "body": issue}, "comments": comments}))
+    data = {"issue": {"number": 7, "body": issue}, "comments": comments}
+    if pr_body is not None:
+        data["pr"] = {"number": 9, "body": pr_body}
+    return ValidateQaReport().run(FixtureContext(data))
 
 
 class ValidateQaReportTest(unittest.TestCase):
@@ -44,6 +47,16 @@ class ValidateQaReportTest(unittest.TestCase):
         self.assertEqual(run(QA.replace("Overall: PASS", "Overall: FAIL")).status, Status.FAIL)
         self.assertEqual(run(QA.replace("ran suite, 3 passed", "")).status, Status.FAIL)
         self.assertEqual(run(QA.replace("| AC2 | PASS | e2e run output: ok |\n", "")).status, Status.FAIL)
+
+    def test_built_by_in_pr_body_only(self):
+        issue = ISSUE.replace("Built by: thread-dev | model-a\n", "")
+        self.assertEqual(run(issue=issue).status, Status.FAIL)
+        self.assertEqual(run(issue=issue, pr_body="Built by: thread-dev | model-a").status, Status.PASS)
+
+    def test_pr_body_same_thread_and_model_fail(self):
+        issue = ISSUE.replace("Built by: thread-dev | model-a\n", "")
+        self.assertEqual(run(issue=issue, pr_body="Built by: thread-qa | model-a").status, Status.FAIL)
+        self.assertEqual(run(issue=issue, pr_body="Built by: thread-dev | model-b").status, Status.FAIL)
 
     def test_fail_same_thread(self):
         self.assertEqual(run(QA.replace("thread-qa", "Thread-Dev")).status, Status.FAIL)
