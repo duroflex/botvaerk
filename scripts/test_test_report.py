@@ -161,6 +161,77 @@ class TestReport(unittest.TestCase):
         self.assertIn("## Gaps", r.stdout)
 
 
+class CallVolume(unittest.TestCase):
+    @staticmethod
+    def _commit(sha, subject):
+        return {"sha": sha, "commit": {"message": subject}}
+
+    def test_subject_first_makes_no_per_commit_calls(self):
+        commits = [self._commit(f"s{i}", f"thing (#{i + 1})") for i in range(311)]
+        calls = []
+        api = lambda path: calls.append(path) or []
+        prs, gaps = tr.collect_prs("o/r", commits, api, lambda repo, n: {"n": n})
+        self.assertEqual([c for c in calls if "/pulls" in c], [])
+        self.assertEqual(len(prs), 100)
+        self.assertEqual([p["n"] for p in prs], list(range(212, 312)))  # 100 most recent, input order
+
+    def test_unnamed_commits_use_api_and_order_is_kept(self):
+        commits = [self._commit("a", "x (#5)"), self._commit("b", "plain"), self._commit("c", "y (#5)"),
+                   self._commit("d", "plain2")]
+        calls = []
+
+        def api(path):
+            calls.append(path)
+            return [{"number": 9 if path.endswith("/b/pulls") else 3, "merged_at": "x"}]
+
+        prs, gaps = tr.collect_prs("o/r", commits, api, lambda repo, n: {"n": n})
+        self.assertEqual([p["n"] for p in prs], [5, 9, 3])  # #5 once, then API results in commit order
+        self.assertEqual(sorted(calls), ["repos/o/r/commits/b/pulls", "repos/o/r/commits/d/pulls"])
+        self.assertEqual(gaps, [])
+
+    def test_cap_of_100_prs_adds_gap_line(self):
+        commits = [self._commit(f"s{i}", f"thing (#{i + 1})") for i in range(150)]
+        prs, gaps = tr.collect_prs("o/r", commits, lambda p: [], lambda repo, n: {"n": n})
+        self.assertEqual(len(prs), 100)
+        self.assertEqual(prs[0]["n"], 51)
+        self.assertEqual(len(gaps), 1)
+        self.assertIn("skipped 50", gaps[0])
+        self.assertIn("100 most recent", gaps[0])
+
+    def test_no_cap_line_under_limits(self):
+        commits = [self._commit(f"s{i}", f"thing (#{i + 1})") for i in range(100)]
+        prs, gaps = tr.collect_prs("o/r", commits, lambda p: [], lambda repo, n: {"n": n})
+        self.assertEqual((len(prs), gaps), (100, []))
+
+    def test_gh_timeout_is_a_clean_error(self):
+        seen = {}
+
+        def fake_run(cmd, **kw):
+            seen.update(kw)
+            raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+
+        orig = tr.subprocess.run
+        tr.subprocess.run = fake_run
+        try:
+            with self.assertRaises(SystemExit) as cm:
+                tr.gh_api("repos/o/r/compare/a...b")
+        finally:
+            tr.subprocess.run = orig
+        self.assertIn("timed out after 60s", str(cm.exception))
+        self.assertEqual(seen["timeout"], 60)
+        self.assertEqual(seen["stdin"], subprocess.DEVNULL)
+
+    def test_progress_line_on_stderr(self):
+        import io
+        buf, old = io.StringIO(), sys.stderr
+        sys.stderr = buf
+        try:
+            tr.progress("compare", commits=3, prs=0)
+        finally:
+            sys.stderr = old
+        self.assertRegex(buf.getvalue(), r"^\[test_report\] commits=3 prs=0 api_calls=\d+ elapsed=[\d.]+s")
+
+
 class RunIdsForSha(unittest.TestCase):
     def test_report_runs_for_sha_latest_per_workflow(self):
         def lister(path, key=None):

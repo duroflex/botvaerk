@@ -1,0 +1,1 @@
+- `scripts/test_report.py` resolves PR numbers from commit subjects first (no API call), looks up the rest and fetches PRs concurrently (8 workers), caps a range at the 100 most recent PRs with a Gaps line, prints progress to stderr, and gives every `gh` call stdin=DEVNULL and a 60 s timeout (a 311-commit batch went from over 200 s unfinished to about 30 s).

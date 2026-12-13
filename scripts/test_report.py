@@ -25,8 +25,11 @@ asking for --run-id.
 a fenced json block mapping each level to CI job (check run) names:
   {"unit": ["checks"], "integration": ["db tests"], "e2e": ["playwright"]}
 Fixture keys: head_sha, check_runs, jobs (run jobs; used instead of check_runs), prs (list of {pr, issue, comments, pr_comments, events, repo_owner}).
-Merged PRs in the range are resolved per commit via repos/{repo}/commits/{sha}/pulls; when that gives
-nothing, the subject is parsed: squash '(#N)' at the end, or merge commit 'Merge pull request #N'.
+Merged PRs in the range are resolved from the commit subject first (squash '(#N)' at the end, or merge commit
+'Merge pull request #N'; no API call); repos/{repo}/commits/{sha}/pulls is called only for commits whose subject
+names no PR. Lookups and per-PR fetches run concurrently (8 workers); PR numbers are de-duplicated. Over 200
+commits or 100 distinct PRs the 100 most recent PRs are reported and a Gaps line says how many were skipped.
+Progress goes to stderr; every gh call has stdin=DEVNULL and a 60 s timeout.
 A number that is not a pull request (404, e.g. '(#N)' naming an issue) is skipped and listed under Gaps.
 Fixture may also hold 'gaps' (list of strings).
 """
@@ -36,6 +39,9 @@ import os
 import re
 import subprocess
 import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))
 from botvaerk_checks.checks.build_pr_closes import CLOSE  # noqa: E402
@@ -49,8 +55,30 @@ MERGE = re.compile(r"^Merge pull request #(\d+)\b")
 MAP_HEAD = re.compile(r"^\s{0,3}#{1,6}\s+Test jobs in CI map\s*$", re.I | re.M)
 
 
+GH_TIMEOUT = 60
+MAX_WORKERS = 8
+MAX_COMMITS = 200
+MAX_PRS = 100
+_START = time.monotonic()
+_CALLS = 0
+_LOCK = threading.Lock()
+
+
+def progress(phase, commits=0, prs=0):
+    """One progress line on stderr so a slow run is visible live."""
+    print(f"[test_report] commits={commits} prs={prs} api_calls={_CALLS} "
+          f"elapsed={time.monotonic() - _START:.1f}s {phase}".rstrip(), file=sys.stderr, flush=True)
+
+
 def gh_api(path):
-    r = subprocess.run(["gh", "api", path], capture_output=True, text=True)
+    global _CALLS
+    with _LOCK:
+        _CALLS += 1
+    try:
+        r = subprocess.run(["gh", "api", path], capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, timeout=GH_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f"gh api {path} timed out after {GH_TIMEOUT}s")
     if r.returncode != 0:
         raise SystemExit(f"gh api {path} failed: {r.stderr.strip()}")
     return json.loads(r.stdout)
@@ -324,32 +352,67 @@ def subject_pr_numbers(message):
     return [int(m.group(1))] if m else []
 
 
-def commit_pr_numbers(repo, commit, api):
-    """(numbers, from_subject). Prefer the commit->pulls API; fall back to the subject."""
+def api_pr_numbers(repo, commit, api):
     try:
         pulls = api(f"repos/{repo}/commits/{commit['sha']}/pulls")
-    except SystemExit:
-        pulls = None
-    if isinstance(pulls, list) and pulls:
-        return [p["number"] for p in pulls if p.get("merged_at") or p.get("state") == "closed"], False
-    return subject_pr_numbers(commit["commit"]["message"]), True
+    except SystemExit as e:
+        if "timed out" in str(e):
+            raise
+        return []
+    if isinstance(pulls, list):
+        return [p["number"] for p in pulls if p.get("merged_at") or p.get("state") == "closed"]
+    return []
 
 
 def collect_prs(repo, commits, api, fetch):
-    """Return (pr contexts, gaps). A number that is not a pull request never crashes the run."""
-    prs, gaps, seen = [], [], set()
-    for c in commits:
-        nums, _ = commit_pr_numbers(repo, c, api)
+    """Return (pr contexts, gaps). A number that is not a pull request never crashes the run.
+
+    Subjects first (no API call); commits/{sha}/pulls only for commits whose subject names no PR, unless
+    the range has more than MAX_COMMITS commits. Lookups and fetches run concurrently, results in input order.
+    Over MAX_PRS distinct PRs (or MAX_COMMITS commits) only the MAX_PRS most recent are fetched.
+    """
+    gaps = []
+    per_commit = [subject_pr_numbers(c["commit"]["message"]) for c in commits]
+    unnamed = [i for i, n in enumerate(per_commit) if not n]
+    too_many_commits = len(commits) > MAX_COMMITS
+    if unnamed and not too_many_commits:
+        with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+            found = list(pool.map(lambda i: api_pr_numbers(repo, commits[i], api), unnamed))
+        for i, nums in zip(unnamed, found):
+            per_commit[i] = nums
+    ordered, seen = [], set()
+    for nums in per_commit:
         for n in nums:
-            if n in seen:
-                continue
-            seen.add(n)
-            try:
-                prs.append(fetch(repo, n))
-            except SystemExit as e:
-                if "404" not in str(e):
-                    raise
-                gaps.append(f"#{n} referenced in a commit subject is not a pull request")
+            if n not in seen:
+                seen.add(n)
+                ordered.append(n)
+    progress("resolved", commits=len(commits), prs=len(ordered))
+    skipped = max(0, len(ordered) - MAX_PRS)
+    if too_many_commits or skipped:
+        ordered = ordered[len(ordered) - min(len(ordered), MAX_PRS):]
+        note = (f"range has {len(commits)} commits and {len(seen)} distinct PRs (caps: {MAX_COMMITS} commits, "
+                f"{MAX_PRS} PRs): reported the {MAX_PRS} most recent PRs, skipped {skipped}")
+        if too_many_commits and unnamed:
+            note += f"; {len(unnamed)} commits without a PR in the subject were not looked up"
+        gaps.append(note)
+
+    def one(n):
+        try:
+            return fetch(repo, n)
+        except SystemExit as e:
+            if "404" not in str(e):
+                raise
+            return None
+
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+        results = list(pool.map(one, ordered))
+    prs = []
+    for n, r in zip(ordered, results):
+        if r is None:
+            gaps.append(f"#{n} referenced in a commit subject is not a pull request")
+        else:
+            prs.append(r)
+    progress("fetched", commits=len(commits), prs=len(prs))
     return prs, gaps
 
 
@@ -359,6 +422,7 @@ def no_check_runs_gap(runs, head):
 
 def from_github(repo, ref_from, ref_to, run_ids=(), mapping=None, runs_for_sha=False):
     cmp_ = gh_api(f"repos/{repo}/compare/{ref_from}...{ref_to}")
+    progress("compare", commits=len(cmp_.get("commits", [])))
     head = gh_api(f"repos/{repo}/commits/{ref_to}")["sha"]
     ids = list(run_ids)
     if runs_for_sha:
@@ -367,9 +431,14 @@ def from_github(repo, ref_from, ref_to, run_ids=(), mapping=None, runs_for_sha=F
         runs = jobs_for_runs(repo, ids, gh_list)
     else:
         runs = gh_list(f"repos/{repo}/commits/{head}/check-runs", "check_runs")
+    progress("jobs", commits=len(cmp_.get("commits", [])))
     if mapping:
         enrich_annotations(repo, runs, mapping, gh_api)
+        progress("annotations", commits=len(cmp_.get("commits", [])))
     prs, gaps = collect_prs(repo, cmp_.get("commits", []), gh_api, fetch_pr_context)
+    total = cmp_.get("total_commits") or 0
+    if total > len(cmp_.get("commits", [])):
+        gaps.append(f"the compare API lists {len(cmp_.get('commits', []))} of {total} commits; the oldest are not covered")
     if runs_for_sha and not ids:
         gaps = [f"no workflow runs found for {head}"] + gaps
     if not ids:
