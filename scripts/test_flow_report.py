@@ -3,6 +3,7 @@ import datetime
 import os
 import sys
 import unittest
+import unittest.mock
 import urllib.error
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -290,6 +291,70 @@ class FlowSection(unittest.TestCase):
             def paginate(self, path, stop=None):
                 raise urllib.error.URLError("down")
         self.assertIsNone(fr.flow_section(B(), NOW))
+
+
+class Changes(unittest.TestCase):
+    M = {"waiting_on_owner": 0, "wip_build": 4, "wip_cap": 3}
+
+    def keys(self, found, **m):
+        return fr.breach_keys(found, {**self.M, **m})
+
+    def test_age_growth_is_not_a_change(self):
+        a = self.keys(["#5 (standard) is 12 days old, over its 10 days: finish it"])
+        b = self.keys(["#5 (standard) is 13 days old, over its 10 days: finish it"])
+        self.assertEqual(a, b)
+
+    def test_waiting_on_owner_is_a_breach(self):
+        self.assertEqual(self.keys([], waiting_on_owner=2), ["2 items waiting on the owner"])
+
+    def test_first_breach_posts_then_same_set_posts_nothing(self):
+        keys = self.keys(["#1 has no class label: x"])
+        action, state = fr.decide(keys, None)
+        self.assertEqual(action, "post")
+        self.assertEqual(fr.decide(keys, state), (None, state))
+
+    def test_new_item_changes_the_set(self):
+        a = self.keys(["#1 has no class label: x"])
+        b = self.keys(["#1 has no class label: x", "#2 has no class label: x"])
+        _, sa = fr.decide(a, None)
+        self.assertEqual(fr.decide(b, sa)[0], "post")
+
+    def test_order_does_not_matter(self):
+        a = self.keys(["a", "b"])
+        b = self.keys(["b", "a"])
+        self.assertEqual(fr.decide(a, None), fr.decide(b, None))
+
+    def test_recovery_posts_one_clear_note_once(self):
+        _, state = fr.decide(self.keys(["#1 x"]), None)
+        action, clear = fr.decide([], state)
+        self.assertEqual((action, clear), ("clear", fr.CLEAR))
+        self.assertEqual(fr.decide([], clear), (None, fr.CLEAR))
+
+    def test_no_breach_and_nothing_posted_before_stays_silent(self):
+        self.assertEqual(fr.decide([], None), (None, None))
+
+    def test_breach_after_clear_posts_again(self):
+        self.assertEqual(fr.decide(self.keys(["#1 x"]), fr.CLEAR)[0], "post")
+
+    def test_body_carries_the_state_marker_and_reads_back(self):
+        keys = self.keys(["#1 x"])
+        _, state = fr.decide(keys, None)
+        body = fr.changes_body(keys, state, self.M)
+        c = {"body": body, "user": {"login": fr.BOT_LOGIN}}
+        api = FakeApi({"number": 9, "body": fr.ISSUE_MARK}, [c])
+        self.assertEqual(fr.last_state(api, 9), state)
+        self.assertIn("- #1 x", body)
+        self.assertIsNone(fr.last_state(FakeApi({"number": 9}, [{"body": body, "user": {"login": "mallory"}}]), 9))
+
+    def test_post_changes_edits_own_comment_not_a_new_one(self):
+        c = {"id": 5, "body": fr.CHANGES_MARK + " state=abc -->", "user": {"login": fr.BOT_LOGIN}}
+        api = FakeApi({"number": 9, "body": fr.ISSUE_MARK}, [c])
+        fr.post_changes(api, "new", "s")
+        self.assertEqual(api.writes, [("PATCH", "issues/comments/5", {"body": "new"})])
+
+    def test_mode_must_be_known(self):
+        with unittest.mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "tok", "FLOW_REPORT_MODE": "weekly"}):
+            self.assertEqual(fr.main([]), 2)
 
 
 if __name__ == "__main__":
