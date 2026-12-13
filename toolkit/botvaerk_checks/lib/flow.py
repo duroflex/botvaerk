@@ -12,17 +12,16 @@ import datetime
 import math
 import re
 
-CLASSES = ("expedite", "fixed-date", "standard", "intangible")
+CLASSES = ("expedite", "defect", "standard", "intangible")
 REASONS = ("waiting-on-owner", "ci-queue", "conflict", "other-thread", "external")
 STAGES = ("new", "ready", "build", "validate", "deliver", "operate")
 IN_FLIGHT = ("build", "validate")
 DEFAULTS = {
-    "wip_cap": 3, "runner_queue_limit": 2,
-    "target_age": {"expedite": 1, "fixed-date": 7, "standard": 14, "intangible": 30},
+    "wip_cap": 3, "runner_queue_limit": 2, "intangible_floor": 10,
+    "target_age": {"expedite": 1, "defect": 5, "standard": 14, "intangible": 30},
 }
 PARKED = re.compile(r"^\s*Parked:\s*\S", re.M)
 UNBLOCK = re.compile(r"^\s*Unblock owner:\s*@?\w", re.M)
-DUE = re.compile(r"^due:(\d{4}-\d{2}-\d{2})$")
 FETCH_DAYS = 90  # closed issues older than this are not read
 WINDOW_DAYS = 28
 
@@ -45,7 +44,7 @@ def percentile(values, p):
 
 def policy_from_profile(profile):
     """Defaults, overridden by `- <name>: <number>` bullets of the profile section 'Flow policy'.
-    Names: WIP cap, Runner queue limit, Target age <class> (days)."""
+    Names: WIP cap, Runner queue limit, Intangible floor, Target age <class> (days)."""
     p = {**DEFAULTS, "target_age": dict(DEFAULTS["target_age"])}
     for b in profile.bullets("Flow policy"):
         m = re.fullmatch(r"([A-Za-z ]+?):\s*(\d+(?:\.\d+)?)(?:\s*days?)?", b)
@@ -134,6 +133,8 @@ def metrics(items, now, policy, runner_queue=None, prs=()):
                 blocked_by_reason[sp[0] or "no reason"] = blocked_by_reason.get(sp[0] or "no reason", 0.0) + d
     waiting = [min(s for r, s, _ in blocked_spans(i, now) if r == "waiting-on-owner")
                for i in open_items if any(r == "waiting-on-owner" for r, _, _ in blocked_spans(i, now))]
+    done = [item_class(i) for i in items if i["state"] == "closed" and i.get("state_reason") == "completed"
+            and i.get("closed_at") and ts(i["closed_at"]) >= lo and item_class(i)]
     cap = policy["wip_cap"]
     if runner_queue is not None and runner_queue > policy["runner_queue_limit"]:
         cap = max(1, cap - 1)
@@ -144,6 +145,8 @@ def metrics(items, now, policy, runner_queue=None, prs=()):
         "cycle_p50": percentile(win_cyc, 50), "cycle_p85": percentile(win_cyc, 85), "cycle_p95": percentile(win_cyc, 95),
         "throughput_week": len(in_win) / (WINDOW_DAYS / 7),
         "wip_build": len(build), "wip": sum(1 for i in live if stage(i) in IN_FLIGHT), "wip_cap": cap, "runner_queue": runner_queue,
+        "window_classed": len(done),
+        "intangible_share": 100 * done.count("intangible") / len(done) if done else None,
         "blocked_days_by_reason": blocked_by_reason,
         "waiting_on_owner": len(waiting), "waiting_on_owner_oldest_days": days(now - min(waiting)) if waiting else None,
     }
@@ -171,15 +174,16 @@ def findings(items, m):
         if stage(i) in IN_FLIGHT:
             cls = item_class(i) or "standard"
             limit, age = policy["target_age"][cls], days(now - started_at(i))
-            due = next((DUE.match(lb) for lb in i["labels"] if DUE.match(lb)), None)
-            why = (f"is {age:.0f} days old, over its {limit:.0f} days" if age > limit
-                   else f"is past its due date {due.group(1)}" if due and now.date().isoformat() > due.group(1) else None)
-            if why:
-                out.append(f"#{n} ({cls}) {why}: finish it, unblock it, or park it (label parked + 'Parked: <why>')")
+            if age > limit:
+                out.append(f"#{n} ({cls}) is {age:.0f} days old, over its {limit:.0f} days: finish it, unblock it, or park it (label parked + 'Parked: <why>')")
     if sum(1 for i in open_items if item_class(i) == "expedite" and not parked(i)) > 1:
         out.append("more than one class:expedite item is open: only one may pre-empt at a time")
     if m["wip_build"] > m["wip_cap"]:
         out.append(f"{m['wip_build']} items in Build, cap is {m['wip_cap']}: stop pulling and help finish")
+    share, floor = m["intangible_share"], policy["intangible_floor"]
+    if m["window_classed"] >= 5 and share < floor:
+        out.append(f"intangible is {share:.0f}% of the last {m['window_days']} days' finished work, below the {floor}% floor: "
+                   "pull an intangible item next")
     return out
 
 
@@ -204,6 +208,9 @@ def render(m, items, found):
              f"| WIP in flight / in Build / cap | {m['wip']} / {m['wip_build']} / {m['wip_cap']}"
              + (f" (runner queue {m['runner_queue']})" if m["runner_queue"] is not None else "") + " |",
              "| Blocked days by reason | " + (", ".join(f"{r} {d:.1f}" for r, d in sorted(m["blocked_days_by_reason"].items())) or "none") + " |",
+             "| Intangible share of finished work / floor | "
+             + ("n/a" if m["intangible_share"] is None else f"{m['intangible_share']:.0f}%")
+             + f" of {m['window_classed']} / {m['policy']['intangible_floor']}% |",
              f"| Waiting on owner | {m['waiting_on_owner']}, oldest {_d(m['waiting_on_owner_oldest_days'])} |", ""]
     lines += ["**Policy breaches:**"] + [f"- {f}" for f in found] if found else ["**Flow policy holds.**"]
     return [defang(ln) for ln in lines]

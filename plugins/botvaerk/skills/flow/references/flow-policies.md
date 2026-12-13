@@ -8,9 +8,11 @@ Every issue from `stage:ready` on carries exactly one label.
 | Label | For | Rules | Target age (default) |
 |---|---|---|---|
 | `class:expedite` | incident, release blocker | may pre-empt anything; at most one open at a time; may exceed the Build cap by one | 1 day |
-| `class:fixed-date` | has a real deadline (add `due:YYYY-MM-DD`) | pulled so it lands before the date; past the date is a breach | 7 days |
+| `class:defect` | anything already released that is found not to work as intended | pulled right after expedite, before standard; does not pre-empt | 5 days |
 | `class:standard` | normal feature or fix | pulled by age order | 14 days |
-| `class:intangible` | hygiene, cleanup, tooling | pulled only when a slot is free, but at least 1 in 5 pulls so it never starves | 30 days |
+| `class:intangible` | hygiene, cleanup, tooling | pulled only when a slot is free, but at least 10% of finished work (the floor, below) so it never starves | 30 days |
+
+**Intangible floor:** at least 10% (`Intangible floor`, percent) of the issues finished (closed as completed, with a class label) in the last 28 days must be `class:intangible`. The hourly flow report enforces it: with at least 5 such issues and a share below the floor it flags it, and the next pull is intangible (when one is ready).
 
 The target ages are defaults; the profile sets them (`Target age <class>: <days>`). Use the PR cycle-time p85 in the report to tune them.
 
@@ -19,7 +21,7 @@ Take the first that applies:
 1. **Unblock** a blocked item (yours or a teammate's).
 2. **Land** what is ready (reviewed, green, waiting for merge or release).
 3. **Finish** QA and validation.
-4. **Start new work**, only if Build is under its cap. Order: class (expedite, fixed-date, standard, intangible; but every 5th pull is intangible when one is ready), then age (oldest first).
+4. **Start new work**, only if Build is under its cap. Order: class (expedite, defect, standard, intangible), then age (oldest first). When the report flags the intangible floor, the next pull is intangible (when one is ready).
 
 **WIP cap:** 3 items in `stage:build` (`WIP cap`). It is hard: at the cap nothing new starts. Adaptive: when more than `Runner queue limit` (default 2) workflow runs are queued, the cap drops by one (never below 1), because more parallel branches only lengthen the queue. An open `class:expedite` item in Build raises the cap by one. Parked items do not count.
 
@@ -53,10 +55,11 @@ Age of an open item is the time since its first `stage:build` label event (else 
 Computed weekly over the last 28 days, in the flow report. **Cycle time and throughput are per merged PR (opened to merged); WIP, age and blockers are per issue.** The two are never combined (no Little's law, no flow efficiency). Each number below drives a decision; nothing else is reported.
 - **Cycle time** p50, p85, p95 per merged PR, and **throughput** (merged PRs) per week.
 - **WIP** in flight (Build and Validate), and in Build against the cap.
+- **Intangible share** of finished work against the floor.
 - **Blocked days per reason**, and the **waiting-on-owner counter** with the age of the oldest. The owner's queue is the first place to look when cycle time grows.
 
 ## What the weekly report flags
-An open issue from `stage:ready` on without exactly one class label (closed issues are never flagged); a blocker without a taxonomy reason, or without an owner line; a Build or Validate item over its target age (or past its `due:` date) that is not parked; a parked item without a `Parked:` line; more than one open expedite; Build over the cap. A breach in the report is the signal to swarm, not to raise the numbers.
+An open issue from `stage:ready` on without exactly one class label (closed issues are never flagged); a blocker without a taxonomy reason, or without an owner line; a Build or Validate item over its target age that is not parked; a parked item without a `Parked:` line; more than one open expedite; the intangible share of finished work below the floor; Build over the cap. A breach in the report is the signal to swarm, not to raise the numbers.
 
 ## Lean: keep only what earns its place
 The default is to delete, abstain or disable. Every workflow, script, check, label, doc and rule needs an owner and a value; if it is unused or unneeded, remove it. Adding something means removing something or saying why it is worth its cost. See `factory/references/clean-code.md`; the monthly cleanup issue is where unused things get listed and dropped.
