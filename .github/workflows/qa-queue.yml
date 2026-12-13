@@ -54,7 +54,7 @@ jobs:
           python3 -m botvaerk_checks run --event pr --only validate.qa-tier,validate.qa-report --context github \
             --repo "$REPO" --pr "$PR_NUMBER" --trusted-root "$GITHUB_WORKSPACE/trusted" --format json > "$RUNNER_TEMP/qa.json" || rc=$?
           [ "$rc" -le 1 ] || { echo "::error::engine failed with exit code $rc"; exit 1; }   # 1 = a check failed, which is normal here
-          tier=$(jq -r '.[] | select(.check_id == "validate.qa-tier") | .evidence | capture("tier=(?<t>[a-z]+)") | .t' | head -n1 "$RUNNER_TEMP/qa.json")
+          tier=$(jq -r '.[] | select(.check_id == "validate.qa-tier") | .evidence | capture("tier=(?<t>[a-z]+)") | .t' "$RUNNER_TEMP/qa.json" | head -n1)
           tier_status=$(jq -r '.[] | select(.check_id == "validate.qa-tier") | .status' "$RUNNER_TEMP/qa.json")
           report=$(jq -r '.[] | select(.check_id == "validate.qa-report") | .status' "$RUNNER_TEMP/qa.json")
           echo "tier=$tier tier-check=$tier_status qa-report=$report draft=$draft"
