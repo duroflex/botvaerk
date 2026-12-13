@@ -263,5 +263,34 @@ class Post(unittest.TestCase):
         self.assertEqual(fr.post(api, "b", "2026-W50"), 9)
 
 
+class FlowSection(unittest.TestCase):
+    class A:
+        """Fake API: one open Build issue without a class label, no profile file."""
+        def paginate(self, path, stop=None):
+            if path == "issues?state=open":
+                return [{"number": 1, "state": "open", "title": "t", "body": "", "labels": [{"name": "stage:build"}], "assignees": [],
+                         "created_at": "2026-12-08T00:00:00Z", "closed_at": None}]
+            return []
+
+        def _call(self, method, path, data=None):
+            if path.startswith("contents/"):
+                raise urllib.error.HTTPError(path, 404, "nf", {}, None)
+            return {"total_count": 0}
+
+    def test_section_lists_breach_and_render_embeds_it(self):
+        lines = fr.flow_section(self.A(), NOW)
+        text = "\n".join(lines)
+        self.assertIn("Flow metrics", text)
+        self.assertIn("#1 has no class label", text)
+        report = fr.render(fr.analyse([], {}, OWNERS), [], datetime.date(2026, 12, 10), flow=lines)
+        self.assertIn("Cycle time p50", report)
+
+    def test_api_error_omits_section(self):
+        class B(self.A):
+            def paginate(self, path, stop=None):
+                raise urllib.error.URLError("down")
+        self.assertIsNone(fr.flow_section(B(), NOW))
+
+
 if __name__ == "__main__":
     unittest.main()

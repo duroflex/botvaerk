@@ -13,7 +13,7 @@ Hat: **Flow manager**, the Lean and Kanban "agile manager". Stages: all. You loo
 ## Pull the next item
 1. Read the issues and their `stage:` labels from GitHub.
 2. Work on the stage furthest right that has a ready item (finish before you start).
-3. Take items by priority. Incidents (`stage:operate`) pre-empt everything.
+3. Take items by the pull order and class of service in `references/flow-policies.md`. Incidents (`class:expedite`) pre-empt everything.
 4. Pull a new item into a stage only if it is under its WIP limit (defaults in the `factory` skill).
 
 ## Enforce policies
@@ -23,6 +23,9 @@ Hat: **Flow manager**, the Lean and Kanban "agile manager". Stages: all. You loo
 - A FAIL stops the line: handle it before new work in that stage.
 - Check that the gate was checked by a different hat than the author.
 - **The stage bot enforces three of these as a script** (`docs/stage-bot/` in the Botværk repo): a merged PR moves its issue to `stage:validate` with a gate stub; closing an issue below Deliver needs a PASS gate or an owner waiver, else the bot reopens it; an issue without Type, `area:` label or assignee is flagged. Do not move labels by hand to get around it.
+
+## Flow policies
+Classes of service, pull order, WIP cap, swarming, aging and the metrics are in `references/flow-policies.md`. The weekly check `weekly.flow-metrics` enforces them; the numbers live in the profile section `Flow policy`.
 
 ## Spot trouble
 - `blocked` items: is the reason current? Who can unblock?

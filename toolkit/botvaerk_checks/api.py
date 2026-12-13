@@ -45,6 +45,7 @@ class Context(Protocol):
     open_pr_files: dict  # {number: [paths]} of the other open PRs (GitHub context only; empty elsewhere)
     pr_file_changes: list  # [{filename, status, previous_filename?}] of the PR (GitHub context; empty elsewhere)
     workflow_runs: list  # raw Actions run dicts of the head sha: id, workflow_id, path, name, check_suite_id, run_attempt, status, conclusion
+    flow_data: Optional[dict]  # {items, runner_queue}: every open issue and recently closed ones with label events (lib/flow.py); None offline
     profile: object  # config.Profile
     config: object  # config.Config
 
