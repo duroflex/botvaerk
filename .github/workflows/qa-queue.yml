@@ -1,9 +1,21 @@
 # Labels a PR for the QA queue, by script (no model, no paid API): qa:needed + qa:tier-light|qa:tier-deep while an
 # independent QA report is missing, qa:done once validate.qa-report passes. Trivial diffs and drafts get no qa:* label.
 # Same-repo PRs only. Uses the engine of the base commit (trusted); the PR head is never run.
+# Also callable as a reusable workflow from a child repo's pull_request / issue_comment workflow. Pin it by commit SHA:
+#   uses: duroflex/botvaerk/.github/workflows/qa-queue.yml@<commit sha>
+#   with: { toolkit_ref: <the same commit sha> }
+# The calling job must grant: contents: read, pull-requests: write, issues: write (a reusable workflow cannot raise its
+# caller's token). With toolkit_ref the engine comes from duroflex/botvaerk at that SHA; without it from this repo's base.
+# Rules and config are always read from the caller repo's trusted base checkout. Docs: toolkit/README.md
 name: qa queue
 
 on:
+  workflow_call:
+    inputs:
+      toolkit_ref:
+        description: Commit SHA of duroflex/botvaerk that provides the check engine (empty = engine of this repo's base commit)
+        type: string
+        default: ""
   pull_request:
     types: [opened, reopened, ready_for_review, synchronize]
   issue_comment:
@@ -29,6 +41,13 @@ jobs:
       pull-requests: write
       issues: write
     steps:
+      - name: Validate toolkit_ref
+        if: inputs.toolkit_ref != ''
+        env:
+          TOOLKIT_REF: ${{ inputs.toolkit_ref }}
+        run: |
+          printf '%s' "$TOOLKIT_REF" | grep -Eq '^[0-9a-f]{40}$' || { echo "toolkit_ref must be a full 40-char lowercase commit SHA"; exit 1; }
+
       # base commit for a PR event, the default branch for a comment: trusted rules and engine
       - name: Checkout base (trusted)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,9 +56,18 @@ jobs:
           path: trusted
           persist-credentials: false
 
+      - name: Checkout toolkit
+        if: inputs.toolkit_ref != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ inputs.toolkit_ref }}
+          path: toolkit-src
+          persist-credentials: false
+
       - name: Judge and label
         env:
-          PYTHONPATH: ${{ github.workspace }}/trusted/toolkit
+          PYTHONPATH: ${{ inputs.toolkit_ref != '' && format('{0}/toolkit-src/toolkit', github.workspace) || format('{0}/trusted/toolkit', github.workspace) }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}

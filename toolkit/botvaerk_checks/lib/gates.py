@@ -120,9 +120,10 @@ def strip_fences(text):
     return "\n".join(out)
 
 
-def parse_built_by(issue, comments):
+def parse_built_by(issue, comments, pr_body=None):
     texts = [(issue or {}).get("body") or ""]
     texts += [c.get("body") or "" for c in comments if (c.get("body") or "").lstrip().lower().startswith("### build plan")]
+    texts.append(pr_body or "")
     for t in texts:
         m = BUILT_BY.search(strip_fences(t))
         if m:
@@ -160,7 +161,7 @@ def parse_verdicts(body):
     return out
 
 
-def qa_summary(issue, comments):
+def qa_summary(issue, comments, pr_body=None):
     """Facts about the QA report: dict with verdict (PASS/FAIL/MISSING), independent (True/False/None), errs."""
     rep = latest_qa_report(comments)
     if rep is None:
@@ -195,12 +196,12 @@ def qa_summary(issue, comments):
                 errs.append(f"QA report verdict for {ac} is FAIL")
     if not plan and not verdicts:
         errs.append("QA report has no per-criterion verdicts (| AC1 | PASS | evidence |)")
-    qa, built = QA_BY.search(body), parse_built_by(issue, comments)
+    qa, built = QA_BY.search(body), parse_built_by(issue, comments, pr_body)
     independent = None
     if not qa:
         errs.append("QA report has no 'QA by: <thread> | <model>' line")
     elif not built:
-        errs.append("no 'Built by: <thread> | <model>' line in the issue body or a Build plan comment, so independence cannot be checked")
+        errs.append("no 'Built by: <thread> | <model>' line in the issue body, PR body or a Build plan comment, so independence cannot be checked")
     else:
         same_t = names_clash(qa.group(1), built[0])
         same_m = names_clash(qa.group(2), built[1])
