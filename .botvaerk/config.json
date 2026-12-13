@@ -12,5 +12,9 @@
         {"head": "dependabot/*", "bases": ["main"], "author": "dependabot[bot]"}
       ]
     }
+  },
+  "release_report": {
+    "checks": {"tests": "repo checks", "merge gate": "gate / merge-gate", "branch policy": "branch policy", "secrets scan": "gitleaks"},
+    "required_checks": ["tests", "merge gate", "branch policy", "secrets scan"]
   }
 }
