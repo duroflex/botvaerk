@@ -136,11 +136,22 @@ def latest_qa_report(comments):
     return reports[-1] if reports else None
 
 
+PLACEHOLDER_EVIDENCE = frozenset({
+    "pasted output", "pasted output here", "pasted real output", "pasted real output, metric, log",
+    "output", "evidence", "tbd", "todo", "n/a", "none", "...", "-", "",
+})
+
+
 def real_text(s):
-    """True if s holds real evidence: not empty, and not just a template placeholder like '<pasted output>'."""
-    if re.fullmatch(r"<[^<>]*>", (s or "").strip().strip("`").strip()):
+    """True if s holds real evidence. Not real: no alphanumeric character, or the whole text is a template
+    placeholder phrase (PLACEHOLDER_EVIDENCE, e.g. 'pasted output', 'TBD') once wrapping brackets/backticks/quotes
+    (<>[](){}`'") and trailing punctuation are stripped; case and inner whitespace are ignored. The same words
+    inside longer text ('<3 passed>', 'output: 3 passed') stay real."""
+    t = (s or "").strip()
+    t = re.sub(r"\s+", " ", t.strip("<>[](){}`'\" \t\n")).strip().rstrip(".,;:!?").strip().lower()
+    if t in PLACEHOLDER_EVIDENCE:
         return False
-    return bool(re.search(r"[A-Za-z0-9]", re.sub(r"[`<>.\-–—_*]|\.\.\.", "", s or "")))
+    return bool(re.search(r"[A-Za-z0-9]", s or ""))
 
 
 def parse_verdicts(body):

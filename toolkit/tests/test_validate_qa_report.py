@@ -49,13 +49,15 @@ class ValidateQaReportTest(unittest.TestCase):
         self.assertEqual(run(QA.replace("| AC2 | PASS | e2e run output: ok |\n", "")).status, Status.FAIL)
 
     def test_placeholder_evidence_fails(self):
-        for ph in ("<pasted output>", "<pasted real output, metric, log>", " <...> ", "`<x>`"):
+        for ph in ("<pasted output>", "[pasted output]", "(pasted output)", "{output}", "TBD",
+                   "<pasted real output, metric, log>", " <...> "):
             r = run(QA.replace("ran suite, 3 passed", ph))
             self.assertEqual(r.status, Status.FAIL, ph)
             self.assertIn("no evidence for AC1", " ".join(r.findings))
 
-    def test_evidence_with_angle_brackets_passes(self):
-        self.assertEqual(run(QA.replace("ran suite, 3 passed", "ran <cmd>: 3 passed")).status, Status.PASS)
+    def test_real_evidence_containing_placeholder_words_or_brackets_passes(self):
+        for ev in ("<3 passed>", "ran <cmd>: 3 passed", "output: 3 passed"):
+            self.assertEqual(run(QA.replace("ran suite, 3 passed", ev)).status, Status.PASS, ev)
 
     def test_built_by_in_pr_body_only(self):
         issue = ISSUE.replace("Built by: thread-dev | model-a\n", "")
