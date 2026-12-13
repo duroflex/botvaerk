@@ -171,12 +171,18 @@ API, one normal merge commit, never forced.
 - `next` already contains `main` (compare status identical or behind): nothing is done.
 - Frozen head (see above): nothing is done, the run reports `wait` (exit 0).
 - Conflict: the bot stops, changes nothing, exits 1 and opens an issue ("next: syncing main into next needs a person")
-  or comments on the one still open. A person merges `main` into `next` by hand.
+  or comments on the one still open, only when `main` has moved since its last bot text (a hidden marker holds the sha
+  of `main`), so a lasting conflict makes no comment per run. The sync retries on every watch run and every push.
+  A person merges `main` into `next` by hand.
 - Pause: `queue` and `sync` share one concurrency group in `next-bot.yml`, so the queue does not run while a sync runs.
   GitHub keeps one pending run per group and a newer pending run replaces it, so a waiting sync can be lost to a
   queue run. That is why every queue run syncs first, and why the watch (own concurrency group, scheduled) syncs too
-  after its own work when `base` is not frozen (a conflict is handled as above), so `main` reaches `next` without PR
-  activity. Watch and queue may run at once: the sync is a merges-API commit and the queue's ref update is never forced
+  after its own work, so `main` reaches `next` without PR activity. The watch syncs only on a head verified green (a
+  strict freeze: completed, successful bot runs on it, so not a landing the queue has not yet dispatched checks on; the
+  watch dispatches checks itself on a head with no bot run once it is older than 10 minutes) and not in a run that wrote
+  something (re-run, dispatch, revert): the next run syncs. In the watch a conflict whose issue is written exits 0, so the
+  scheduled run and the `release-pr` job are not blocked while it lasts; it exits 1 only if the issue could not be
+  written. Every sync during a long queue run makes the queue start over (a moved `base`). Watch and queue may run at once: the sync is a merges-API commit and the queue's ref update is never forced
   (a moved `base` makes it start over). Give the watch job `check_workflows` so the synced head is checked.
 
 ## Security

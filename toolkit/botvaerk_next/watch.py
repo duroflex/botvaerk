@@ -177,8 +177,8 @@ def freeze(api, cfg, strict=False):
         not_started = bool(st["unchecked"]) and st["checks_since"] is None   # the watch has not dispatched the checks yet
         age = age_minutes(cfg, st["checks_since"] if st["unchecked"] else st["pending_since"])
         if age is not None and age > cfg["freeze_timeout_minutes"]:
-            alert(api, cfg, head, [f"checks on {bot.code(cfg['base'])} have been queued or running for {int(age)} minutes "
-                                   f"(limit {cfg['freeze_timeout_minutes']}): the freeze no longer applies; look at the runs"])
+            alert(api, cfg, head, [f"checks on {bot.code(cfg['base'])} have been queued or running for more than "
+                                   f"{cfg['freeze_timeout_minutes']} minutes: the freeze no longer applies; look at the runs"])
             return None
         if not_started:   # never lifts the freeze, but a person should hear of it (generic alert: "the watch has not started...")
             age = age_minutes(cfg, st["since"])
@@ -205,9 +205,18 @@ def freeze(api, cfg, strict=False):
             frozen = {"reason": f"{cfg['base']} is red and the watch cannot revert it; only a PR with the label "
                                 f"{cfg['unblock_label']} (the repair) lands", "unblock": True}
     if age is not None and age > cfg["timeout_minutes"] and not frozen["unblock"]:
-        alert(api, cfg, head, [f"{bot.code(cfg['base'])} has been frozen for {int(age)} minutes (limit "
-                               f"{cfg['timeout_minutes']}): {frozen['reason']}"])
+        alert(api, cfg, head, [f"{bot.code(cfg['base'])} has been frozen for more than {cfg['timeout_minutes']} minutes: "
+                               f"{frozen['reason']}"])   # no running minutes in the text: the issue gets one comment, not one per run
     return frozen
+
+
+FRESH_MINUTES = 10   # a head the bot just landed gets its checks from the queue within about a minute
+
+
+def settled(api, cfg, head):
+    """A head with no bot run at all is older than FRESH_MINUTES: not a landing the queue is about to dispatch on."""
+    age = age_minutes(cfg, ((api.get(f"/repos/{api.repo}/commits/{head}").get("commit") or {}).get("committer") or {}).get("date"))
+    return age is not None and age > FRESH_MINUTES
 
 
 def run(api, cfg, dry_run):
@@ -215,7 +224,7 @@ def run(api, cfg, dry_run):
     st = commit_state(api, head, cfg["base"], cfg["tested_checks"], cfg["check_workflows"])
     flakes = known_flakes(api, cfg) if st["state"] == plan.RED else set()
     action = "report" if st["missing"] else plan.watch_decision(st["state"], st["attempt"], st["failed"], flakes)
-    if action == "wait" and st["unchecked"] and st["seen"]:
+    if action == "wait" and st["unchecked"] and (st["seen"] or settled(api, cfg, head)):
         action = "dispatch"   # no bot verdict on this head (a person merged or dispatched): the watch starts the checks itself
     row = {"branch": cfg["base"], "head": head, "decision": action, "reasons": st["reasons"] if action != "ok" else []}
     if action == "dispatch" and not dry_run:   # only the missing workflows: the others have a bot run (queued, running or done)
@@ -244,7 +253,10 @@ def run(api, cfg, dry_run):
     return row
 
 
-def sync_row(api, cfg, dry_run):
+WROTE = ("dispatch", "rerun", "revert", "report")   # watch decisions that wrote something (or need a person): no sync in that run
+
+
+def sync_row(api, cfg, dry_run, row=None):
     """After the watch's own work: bring main into base when base is not frozen (same rule as the queue: never move a
     red or unverified head). None while frozen. This makes main reach base without PR activity: the push-triggered
     sync run shares a concurrency group with the queue and can be replaced while a long queue run is pending.
@@ -254,7 +266,9 @@ def sync_row(api, cfg, dry_run):
     (`tested_merge.land`: PATCH with force false, 422 and a moved base = MOVED, nothing lands, the next run starts
     over). A conflict behaves as in the sync action: nothing changed, issue opened or commented, row `conflict`."""
     from . import sync_main   # sync_main imports freeze from this module
-    if freeze(api, cfg):
+    if row and (row["decision"] in WROTE or row.get("pr")):   # the next watch run syncs, on a head with a clean verdict
+        return None
+    if freeze(api, cfg, strict=True):   # strict: a head with no bot run yet (a fresh landing) is not verified green
         return None
     return sync_main.run(api, cfg, dry_run, check_freeze=False)
 
@@ -268,12 +282,14 @@ def main(api, cfg, dry_run):
     print(json.dumps(row))
     code = 1 if row["decision"] == "report" and not row.get("issue") else 0   # an open issue is the signal
     try:
-        synced = sync_row(api, cfg, dry_run)
+        synced = sync_row(api, cfg, dry_run, row)
     except Exception as e:
         print(f"error: syncing {cfg['base']}: {type(e).__name__}: {e}", file=sys.stderr)
         return 1
     if synced:
         print(json.dumps(synced))
-        if synced["decision"] in ("report", "conflict"):   # as in the queue: the sync row fails the run, the issue says why
+        # A conflict whose issue is written is the signal (exit 0, so the scheduled run and the release-pr job are not
+        # blocked every 10 minutes); the watch fails only when the issue is missing or the compare status is unknown.
+        if synced["decision"] == "report" or (synced["decision"] == "conflict" and not synced.get("issue")):
             code = 1
     return code
