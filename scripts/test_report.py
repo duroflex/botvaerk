@@ -354,7 +354,8 @@ def subject_pr_numbers(message):
 
 RETRY_SLEEPS = (2, 5)
 RETRY_AFTER_CAP = 30
-RETRYABLE = re.compile(r"rate limit|HTTP 429|\b429\b|HTTP 5\d\d|\b50[0-4]\b", re.I)
+RETRYABLE = re.compile(r"rate limit|\bHTTP 429\b|\bHTTP 5\d\d\b", re.I)
+NOT_FOUND = re.compile(r"\bHTTP 404\b")
 RETRY_AFTER = re.compile(r"retry-after:?\s*(\d+)", re.I)
 
 
@@ -383,7 +384,7 @@ def api_pr_numbers(repo, commit, api, sleep=time.sleep):
     try:
         pulls = with_retry(lambda: api(f"repos/{repo}/commits/{commit['sha']}/pulls"), sleep)
     except (SystemExit, Exception) as e:
-        if "404" in str(e) and "timed out" not in str(e):
+        if NOT_FOUND.search(str(e)) and "timed out" not in str(e):
             return []
         raise
     if isinstance(pulls, list):
@@ -440,7 +441,7 @@ def collect_prs(repo, commits, api, fetch, sleep=time.sleep):
         except (SystemExit, Exception) as e:
             if "timed out" in str(e):
                 raise
-            return None if "404" in str(e) else e
+            return None if NOT_FOUND.search(str(e)) else e
 
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
         results = list(pool.map(one, ordered))
