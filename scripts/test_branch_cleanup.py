@@ -58,7 +58,7 @@ def closed(number=1, merged=None, sha="tip"):
 
 def run(api, listed=(), stale=False, merged=False, dry_run=False):
     out = io.StringIO()
-    result = bc.run(api, list(listed), stale, merged, dry_run, out)
+    result = bc.run(api, list(listed), stale, merged, dry_run, out, now=NOW)
     return result, out.getvalue()
 
 
@@ -212,7 +212,7 @@ class Only(unittest.TestCase):
 
 def run_only(api, only, min_age=bc.FRESH, **kw):
     out = io.StringIO()
-    return bc.run(api, [], kw.get("stale", False), kw.get("merged", False), False, out, only, min_age), out.getvalue()
+    return bc.run(api, [], kw.get("stale", False), kw.get("merged", False), False, out, only, min_age, now=NOW), out.getvalue()
 
 
 class Main(unittest.TestCase):

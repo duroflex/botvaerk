@@ -29,6 +29,14 @@ claude/<type>-<issue>-<topic> --bot--> next --owner--> main
 Keep `next` in `protected_branches` so the guard hook stops pushes to it. A `claude/*` rule that also lists `main` with
 `base_paths` keeps protected-path PRs going straight to `main` for the owner, as before.
 
+### Mergeable into `next` (`build.next-mergeable`)
+
+The sync merges `main` into `next` through the merges API, which does not follow renames: a PR to `main` that renames or
+deletes a file `next` changed since it last took `main` makes the next sync answer 409 and blocks the whole queue. Set
+`{"params": {"build.next-mergeable": {"integration_branch": "next"}}}` and the check (a step of `merge-gate.yml`, read-only,
+config from the base branch) fails such a PR before it merges: land the change on `next` through a normal PR first, or
+leave that file out. It only warns when the PR edits a file `next` also changed. Without the param it does nothing.
+
 ## Queue (`action: queue`)
 
 1. Open PRs on `base` with the label `merge:ready`, oldest first (creation time, then number).
