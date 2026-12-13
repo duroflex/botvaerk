@@ -272,15 +272,30 @@ class ComplexityBandTest(unittest.TestCase):
         self.assertEqual([f for f in flow.findings(items, m) if "weight band" in f], [])
         self.assertTrue(any("n/a (needs 8" in ln for ln in flow.render(m, [], [])))
 
-    def test_breach_over_thirty_percent(self):
-        items = self._done([1] * 8)
+    def _hist(self, recent, older=tuple(range(20, 50))):
+        old = [item(100 + n, labels=("class:standard",), state="closed", closed_ago=60, size=w) for n, w in enumerate(older)]
+        return old + [item(n, labels=("class:standard",), state="closed", closed_ago=2, size=w) for n, w in enumerate(recent)]
+
+    def _band(self, items):
         m = flow.metrics(items, NOW, flow.DEFAULTS)
-        m.update(band=(5, 50), small_items=4, large_items=2)  # band and counts as the window would give them
-        f = flow.findings(items, m)
-        self.assertEqual(len([x for x in f if "weight band" in x]), 1)
-        self.assertIn("bundle related small items into one PR", [x for x in f if "weight band" in x][0])
-        m.update(small_items=0, large_items=3)
-        self.assertIn("split", [x for x in flow.findings(items, m) if "weight band" in x][0])
+        return m, [x for x in flow.findings(items, m) if "weight band" in x]
+
+    def test_breach_small_recent_against_history(self):
+        items = self._hist([1, 1, 1, 1])
+        m, f = self._band(items)
+        self.assertEqual((m["weighted"], m["small_items"], m["large_items"]), (4, 4, 0))
+        self.assertEqual(len(f), 1)
+        self.assertIn("bundle related small items into one PR", f[0])
+
+    def test_breach_large_recent_against_history(self):
+        _, f = self._band(self._hist([500, 500, 500]))
+        self.assertEqual(len(f), 1)
+        self.assertIn("split", f[0])
+
+    def test_mixed_recent_no_breach(self):
+        m, f = self._band(self._hist([1, 30, 40, 45]))
+        self.assertEqual((m["small_items"], m["large_items"]), (1, 0))
+        self.assertEqual(f, [])
 
 
 class RightSizeTest(unittest.TestCase):

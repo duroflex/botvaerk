@@ -154,9 +154,11 @@ def metrics(items, now, policy, runner_queue=None, prs=()):
                for i in open_items if any(r == "waiting-on-owner" for r, _, _ in blocked_spans(i, now))]
     done = [(item_class(i), i.get("size", 1)) for i in items if i["state"] == "closed" and i.get("state_reason") == "completed"
             and i.get("closed_at") and ts(i["closed_at"]) >= lo and item_class(i)]
-    weights = [i["size"] for i in items if "size" in i and i["state"] == "closed" and i.get("state_reason") == "completed"
-               and i.get("closed_at") and ts(i["closed_at"]) >= lo and item_class(i)]
-    band = (percentile(weights, 15), percentile(weights, 85)) if len(weights) >= 8 else None
+    sized = [i for i in items if "size" in i and i["state"] == "closed" and i.get("state_reason") == "completed"
+             and i.get("closed_at") and item_class(i)]
+    history = [i["size"] for i in sized]  # the band comes from the whole fetched history, so the window can breach it
+    weights = [i["size"] for i in sized if ts(i["closed_at"]) >= lo]
+    band = (percentile(history, 15), percentile(history, 85)) if len(history) >= 8 else None
     cap = policy["wip_cap"]
     if runner_queue is not None and runner_queue > policy["runner_queue_limit"]:
         cap = max(1, cap - 1)
@@ -254,9 +256,8 @@ def render(m, items, found):
 def fetch(pages, get, now, size_cap=DEFAULTS["size_cap"]):
     """Items from the REST API. `pages(path)` returns all pages of a repo-relative list path, `get(path)` one JSON value.
     Reads every open issue and the issues closed in the last FETCH_DAYS days (events only for in-flight or blocked or parked items, comments only for open blocked or parked ones: the labels of the list call decide, to spare the API budget),
-    the merged PRs among the same list (no extra calls; one `pulls/{n}` call per completed, classed issue of the window that a merged PR closes, to size it), and the number of queued Actions runs (None when it cannot be read)."""
+    the merged PRs among the same list (no extra calls; one `pulls/{n}` call per completed, classed issue of the fetched history that a merged PR closes, to size it), and the number of queued Actions runs (None when it cannot be read)."""
     since = (now - datetime.timedelta(days=FETCH_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    win = (now - datetime.timedelta(days=WINDOW_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     raw = pages("issues?state=open") + pages(f"issues?state=closed&since={since}")
     items, prs, closer = [], [], {}
     for r in raw:  # first pass: which merged PR closes which issue
@@ -283,7 +284,7 @@ def fetch(pages, get, now, size_cap=DEFAULTS["size_cap"]):
                 "closed_at": r.get("closed_at"),
                 "texts": texts, "events": events}
         if (r["state"] == "closed" and r.get("state_reason") == "completed" and n in closer
-                and (r.get("closed_at") or "") >= win and any(lb.startswith("class:") for lb in labels)):
+                and any(lb.startswith("class:") for lb in labels)):
             try:
                 pr = get(f"pulls/{closer[n]}")
                 try:
