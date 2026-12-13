@@ -2,7 +2,8 @@
 # Three actions, one workflow, chosen by the caller:
 #   queue  (syncs main first, then) PRs labelled merge:ready into `base`, oldest first: test base + PR on `next-test/<n>`,
 #          advance base to the tested tip only if green
-#   watch  base is red after a merge: re-run once, then revert the last merge commit (normal commit, never forced)
+#   watch  base is red after a merge: re-run once, then revert the last merge commit (normal commit, never forced);
+#          then, when base is not frozen, the same sync as below (so main reaches base without PR activity)
 #   sync   base -> main was squash-merged by the owner: merge main into base with one normal merge commit (never forced;
 #          nothing if base has main already; on a conflict change nothing and open/comment an issue)
 # Callers trigger it on workflow_run (completed) or workflow_dispatch and NEVER on pull_request / pull_request_target:
@@ -39,7 +40,7 @@ on:
         required: false
         default: ""
       check_workflows:
-        description: "queue: workflow file names (bare, with workflow_dispatch) dispatched on the test branch and on base after a merge."
+        description: "queue, watch, sync: workflow file names (bare, with workflow_dispatch) dispatched on the test branch and on base after a merge."
         type: string
         required: false
         default: ""
@@ -59,7 +60,7 @@ on:
         required: false
         default: "30"
       freeze_timeout_minutes:
-        description: "queue, sync: checks on base still queued or running after this many minutes no longer freeze it (and are reported in the issue `next is red: <sha>`)."
+        description: "queue, watch, sync: checks on base still queued or running after this many minutes no longer freeze it (and are reported in the issue `next is red: <sha>`)."
         type: string
         required: false
         default: "90"
@@ -96,7 +97,9 @@ jobs:
     name: next bot
     # One run per action group and repository. queue and sync share a group, so the queue is paused while a sync runs
     # (and the other way round). Only one run can wait in a group and a newer waiting run replaces it: every run reads
-    # the whole queue / compares the branches again, and the queue syncs first, so a replaced sync run loses nothing.
+    # the whole queue / compares the branches again, and the queue syncs first, so a replaced sync run loses nothing
+    # while queue runs keep coming. With no PR activity the watch (own group, scheduled) syncs too; it runs in parallel
+    # with the write group, which is safe: the sync is a merges-API merge commit and the queue's ref update is never forced.
     # timeout-minutes must stay >= 3x the timeout_minutes input (a cut run leaves a temp branch, never a half landing).
     # The ref updates are never forced, so no action can overwrite another.
     concurrency:

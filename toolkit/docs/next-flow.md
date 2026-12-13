@@ -174,7 +174,10 @@ API, one normal merge commit, never forced.
   or comments on the one still open. A person merges `main` into `next` by hand.
 - Pause: `queue` and `sync` share one concurrency group in `next-bot.yml`, so the queue does not run while a sync runs.
   GitHub keeps one pending run per group and a newer pending run replaces it, so a waiting sync can be lost to a
-  queue run. That is why every queue run syncs first.
+  queue run. That is why every queue run syncs first, and why the watch (own concurrency group, scheduled) syncs too
+  after its own work when `base` is not frozen (a conflict is handled as above), so `main` reaches `next` without PR
+  activity. Watch and queue may run at once: the sync is a merges-API commit and the queue's ref update is never forced
+  (a moved `base` makes it start over). Give the watch job `check_workflows` so the synced head is checked.
 
 ## Security
 

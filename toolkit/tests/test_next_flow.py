@@ -1,5 +1,6 @@
 """Offline flow tests of the `next` bot (queue, watch, sync from main) against a small stateful fake of the GitHub REST API."""
 import base64
+import json
 import re
 import unittest
 from datetime import datetime, timezone
@@ -484,6 +485,50 @@ class WatchTest(unittest.TestCase):
         gh = self.red_next()
         gh.runs["m1"][0][0]["actor"] = {"login": "someone"}
         self.assertEqual(self.watch(gh)["decision"], "wait")
+
+
+class WatchSyncsMainTest(unittest.TestCase):
+    """The scheduled watch also brings main into base (so main reaches base without PR activity), unless base is frozen."""
+
+    def watch_main(self, status, green=True, conflict=False, dry=False):
+        gh = WatchTest().red_next()
+        gh.runs["m1"] = []
+        gh.add_run("m1", "next", green)
+        gh.compare, gh.sync_conflict = {"status": status}, conflict
+        out = StringIO()
+        with redirect_stdout(out), redirect_stderr(StringIO()):
+            code = watch.main(gh, cfg(), dry)
+        return gh, code, [json.loads(line) for line in out.getvalue().splitlines()]
+
+    def test_green_base_behind_main_is_merged_and_checked(self):
+        gh, code, rows = self.watch_main("diverged")
+        self.assertEqual([r["decision"] for r in rows], ["ok", "merge"])
+        self.assertEqual(code, 0)
+        self.assertEqual([c[:2] for c in gh.writes()], [("POST", "/repos/o/r/merges"),
+                         ("POST", "/repos/o/r/actions/workflows/checks.yml/dispatches")])
+        self.assertFalse([c for c in gh.calls if c[0] == "PATCH" or (c[2] or {}).get("force")])
+
+    def test_a_frozen_base_is_not_synced(self):
+        gh, code, rows = self.watch_main("diverged", green=False)
+        self.assertEqual([r["decision"] for r in rows], ["rerun"])
+        self.assertFalse([c for c in gh.writes() if c[1].endswith("/merges")])
+
+    def test_a_conflict_opens_an_issue_and_changes_nothing(self):
+        gh, code, rows = self.watch_main("diverged", conflict=True)
+        self.assertEqual((rows[1]["decision"], rows[1]["issue"], code), ("conflict", 77, 1))
+        self.assertEqual(gh.branches["next"], "m1")
+        self.assertEqual([c[:2] for c in gh.writes()], [("POST", "/repos/o/r/merges"), ("POST", "/repos/o/r/issues")])
+
+    def test_identical_does_nothing(self):
+        gh, code, rows = self.watch_main("identical")
+        self.assertEqual([r["decision"] for r in rows], ["ok", "none"])
+        self.assertEqual(code, 0)
+        self.assertFalse(gh.writes())
+
+    def test_dry_run_sends_no_write(self):
+        gh, code, rows = self.watch_main("diverged", dry=True)
+        self.assertEqual(rows[1]["decision"], "merge")
+        self.assertFalse(gh.writes())
 
 
 class SyncMainTest(unittest.TestCase):

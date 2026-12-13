@@ -244,6 +244,21 @@ def run(api, cfg, dry_run):
     return row
 
 
+def sync_row(api, cfg, dry_run):
+    """After the watch's own work: bring main into base when base is not frozen (same rule as the queue: never move a
+    red or unverified head). None while frozen. This makes main reach base without PR activity: the push-triggered
+    sync run shares a concurrency group with the queue and can be replaced while a long queue run is pending.
+
+    The watch group runs in parallel with the write group (queue, sync); that is safe: the sync is the merges API (a
+    normal merge commit that GitHub refuses on a conflict) and the queue never forces its ref update
+    (`tested_merge.land`: PATCH with force false, 422 and a moved base = MOVED, nothing lands, the next run starts
+    over). A conflict behaves as in the sync action: nothing changed, issue opened or commented, row `conflict`."""
+    from . import sync_main   # sync_main imports freeze from this module
+    if freeze(api, cfg):
+        return None
+    return sync_main.run(api, cfg, dry_run, check_freeze=False)
+
+
 def main(api, cfg, dry_run):
     try:
         row = run(api, cfg, dry_run)
@@ -251,4 +266,14 @@ def main(api, cfg, dry_run):
         print(f"error: {type(e).__name__}: {e}", file=sys.stderr)
         return 1
     print(json.dumps(row))
-    return 1 if row["decision"] == "report" and not row.get("issue") else 0   # an open issue is the signal
+    code = 1 if row["decision"] == "report" and not row.get("issue") else 0   # an open issue is the signal
+    try:
+        synced = sync_row(api, cfg, dry_run)
+    except Exception as e:
+        print(f"error: syncing {cfg['base']}: {type(e).__name__}: {e}", file=sys.stderr)
+        return 1
+    if synced:
+        print(json.dumps(synced))
+        if synced["decision"] in ("report", "conflict"):   # as in the queue: the sync row fails the run, the issue says why
+            code = 1
+    return code

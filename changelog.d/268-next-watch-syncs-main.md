@@ -1,0 +1,1 @@
+- `next` bot: the `watch` action also syncs `main` into the base branch (after its own work, only when the base is not frozen), so `main` reaches `next` without PR activity even when the push-triggered sync run was replaced in the concurrency group by a long queue run. A sync conflict opens or comments on the issue as before. Closes #268.
