@@ -22,7 +22,15 @@ jobs:
       contents: read
       pull-requests: write
       actions: write
+      issues: read
+      checks: read
     steps:
+      # The report code and its config come from this repo at the workflow's own SHA (the dispatch ref), never from next.
+      - name: Check out the report tool
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - name: Open the release PR and start branch policy
         env:
           GH_TOKEN: ${{ github.token }}
@@ -38,7 +46,23 @@ jobs:
           SINCE="$(gh api "repos/$GH_REPO/pulls?state=closed&base=main&head=$OWNER:next&sort=updated&direction=desc&per_page=100" --jq '[.[] | select(.merged_at != null) | .merged_at] | max // "1970-01-01T00:00:00Z"')"
           export SINCE
           merged="$(gh api "repos/$GH_REPO/pulls?state=closed&base=next&sort=updated&direction=desc&per_page=100" --jq '.[] | select(.merged_at != null and .merged_at > env.SINCE) | "- #\(.number) \(.title)"')"
-          body="$(printf 'Merged on next since the last release:\n%s' "$merged")"
+          list="$(printf 'Merged on next since the last release:\n%s' "$merged")"
+          # The body is Botvaerk's own release report (read-only; its "## Quality evidence" heading satisfies build.pr-evidence).
+          # If it cannot be made the body says so and keeps the plain list; the job never fails because of it.
+          nums="$(gh api "repos/$GH_REPO/pulls?state=closed&base=next&sort=updated&direction=desc&per_page=100" --jq '[.[] | select(.merged_at != null and .merged_at > env.SINCE) | .number] | sort | reverse | join(",")')"
+          if [ -z "$nums" ]; then
+            body="$(printf '⚠️ Release report missing: no merged PRs found on next since the last release.\n\n%s' "$list")"
+          elif report="$(PYTHONPATH=toolkit python3 -m botvaerk_release report --repo "$GH_REPO" --prs "$nums" --config .botvaerk/config.json 2>/tmp/report.err)" && [ -n "$report" ]; then
+            body="$report"
+          else
+            reason="$(head -c 300 /tmp/report.err | tr '\n' ' ')"
+            echo "::warning::release report failed: $reason"
+            body="$(printf '⚠️ Release report missing: %s\n\n%s' "${reason:-the report was empty}" "$list")"
+          fi
+          # GitHub caps a PR body at 65536 characters.
+          if [ "${#body}" -gt 60000 ]; then
+            body="$(printf '%s' "$body" | head -c 60000)"$'\n\n'"_(report cut: too long for a PR body)_"
+          fi
           pr="$(gh api "repos/$GH_REPO/pulls?state=open&base=main&head=$OWNER:next" --jq '.[0].number // empty')"
           if [ -z "$pr" ]; then
             pr="$(gh api -X POST "repos/$GH_REPO/pulls" -f title="Release: next to main" -f head=next -f base=main -f body="$body" --jq .number)"

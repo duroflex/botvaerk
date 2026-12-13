@@ -59,5 +59,17 @@ class NextFlowSwitch(unittest.TestCase):
         self.assertIn("::warning::", run)
         self.assertIn("env.SINCE", run)
 
+    def test_release_pr_body_is_the_release_report(self):
+        job = load("botvaerk-release-pr.yml")["jobs"]["release-pr"]
+        self.assertEqual(job["permissions"], {"contents": "read", "pull-requests": "write", "actions": "write",
+                                              "issues": "read", "checks": "read"})
+        checkout = job["steps"][0]
+        self.assertIs(checkout["with"]["persist-credentials"], False)
+        run = str(job["steps"])
+        self.assertIn("botvaerk_release report", run)
+        self.assertIn("Release report missing", run)
+        self.assertIn("60000", run)
+
+
 if __name__ == "__main__":
     unittest.main()
