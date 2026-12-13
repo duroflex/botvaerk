@@ -352,19 +352,46 @@ def subject_pr_numbers(message):
     return [int(m.group(1))] if m else []
 
 
-def api_pr_numbers(repo, commit, api):
+RETRY_SLEEPS = (2, 5)
+RETRY_AFTER_CAP = 30
+RETRYABLE = re.compile(r"rate limit|HTTP 429|\b429\b|HTTP 5\d\d|\b50[0-4]\b", re.I)
+RETRY_AFTER = re.compile(r"retry-after:?\s*(\d+)", re.I)
+
+
+def first_line(e):
+    return (str(e).strip().splitlines() or [type(e).__name__])[0]
+
+
+def with_retry(fn, sleep=time.sleep):
+    """Call fn(); retry up to 3 attempts on rate limit / 429 / 5xx (sleep 2 s then 5 s, or Retry-After, cap 30 s).
+
+    Timeouts and every other error are raised at once.
+    """
+    for attempt in range(len(RETRY_SLEEPS) + 1):
+        try:
+            return fn()
+        except (SystemExit, Exception) as e:
+            text = str(e)
+            if "timed out" in text or attempt == len(RETRY_SLEEPS) or not RETRYABLE.search(text):
+                raise
+            m = RETRY_AFTER.search(text)
+            sleep(min(int(m.group(1)), RETRY_AFTER_CAP) if m else RETRY_SLEEPS[attempt])
+
+
+def api_pr_numbers(repo, commit, api, sleep=time.sleep):
+    """PR numbers for a commit: a 404 means none, any other error is raised for the caller to report."""
     try:
-        pulls = api(f"repos/{repo}/commits/{commit['sha']}/pulls")
-    except SystemExit as e:
-        if "timed out" in str(e):
-            raise
-        return []
+        pulls = with_retry(lambda: api(f"repos/{repo}/commits/{commit['sha']}/pulls"), sleep)
+    except (SystemExit, Exception) as e:
+        if "404" in str(e) and "timed out" not in str(e):
+            return []
+        raise
     if isinstance(pulls, list):
         return [p["number"] for p in pulls if p.get("merged_at") or p.get("state") == "closed"]
     return []
 
 
-def collect_prs(repo, commits, api, fetch):
+def collect_prs(repo, commits, api, fetch, sleep=time.sleep):
     """Return (pr contexts, gaps). A number that is not a pull request never crashes the run.
 
     Subjects first (no API call); commits/{sha}/pulls only for commits whose subject names no PR, unless
@@ -377,8 +404,19 @@ def collect_prs(repo, commits, api, fetch):
     too_many_commits = len(commits) > MAX_COMMITS
     if unnamed and not too_many_commits:
         with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
-            found = list(pool.map(lambda i: api_pr_numbers(repo, commits[i], api), unnamed))
+            def lookup(i):
+                try:
+                    return api_pr_numbers(repo, commits[i], api, sleep)
+                except (SystemExit, Exception) as e:
+                    if "timed out" in str(e):
+                        raise
+                    return e
+
+            found = list(pool.map(lookup, unnamed))
         for i, nums in zip(unnamed, found):
+            if isinstance(nums, BaseException):
+                gaps.append(f"commit {commits[i]['sha'][:7]}: PR lookup failed ({first_line(nums)})")
+                nums = []
             per_commit[i] = nums
     ordered, seen = [], set()
     for nums in per_commit:
@@ -398,11 +436,11 @@ def collect_prs(repo, commits, api, fetch):
 
     def one(n):
         try:
-            return fetch(repo, n)
-        except SystemExit as e:
-            if "404" not in str(e):
+            return with_retry(lambda: fetch(repo, n), sleep)
+        except (SystemExit, Exception) as e:
+            if "timed out" in str(e):
                 raise
-            return None
+            return None if "404" in str(e) else e
 
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
         results = list(pool.map(one, ordered))
@@ -410,6 +448,8 @@ def collect_prs(repo, commits, api, fetch):
     for n, r in zip(ordered, results):
         if r is None:
             gaps.append(f"#{n} referenced in a commit subject is not a pull request")
+        elif isinstance(r, BaseException):
+            gaps.append(f"PR #{n}: lookup failed ({first_line(r)})")
         else:
             prs.append(r)
     progress("fetched", commits=len(commits), prs=len(prs))
