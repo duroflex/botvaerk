@@ -93,7 +93,7 @@ class TestReport(unittest.TestCase):
                 return [{"number": 7, "merged_at": "2026-01-01"}]
             if path.endswith("/commits/d/pulls"):
                 return [{"number": 205, "merged_at": "2026-01-01"}]
-            raise SystemExit(f"gh api {path} failed: 404")
+            raise SystemExit(f"gh api {path} failed: Not Found (HTTP 404)")
 
         def fetch(repo, n):
             if n == 186:
@@ -106,11 +106,12 @@ class TestReport(unittest.TestCase):
         out = tr.build_report(self.MAP, self.RUNS, "abc", [], "", gaps)
         self.assertIn("- #186 referenced in a commit subject is not a pull request", out)
 
-    def test_collect_prs_other_errors_still_raise(self):
+    def test_collect_prs_other_errors_are_listed_in_gaps(self):
         def fetch(repo, n):
             raise SystemExit("gh api failed: 500")
-        with self.assertRaises(SystemExit):
-            tr.collect_prs("o/r", [self._commit("a", "x (#1)")], lambda p: [], fetch)
+        prs, gaps = tr.collect_prs("o/r", [self._commit("a", "x (#1)")], lambda p: [], fetch, sleep=lambda s: None)
+        self.assertEqual(prs, [])
+        self.assertEqual(gaps, ["PR #1: lookup failed (gh api failed: 500)"])
 
     def test_find_run_matches_reusable_job_names(self):
         runs = [{"name": "checks / checks"}, {"name": "ci / playwright (chromium)"}, {"name": "other"}]
@@ -159,6 +160,285 @@ class TestReport(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("MISSING", r.stdout)
         self.assertIn("## Gaps", r.stdout)
+
+
+class CallVolume(unittest.TestCase):
+    @staticmethod
+    def _commit(sha, subject):
+        return {"sha": sha, "commit": {"message": subject}}
+
+    def test_subject_first_makes_no_per_commit_calls(self):
+        commits = [self._commit(f"s{i}", f"thing (#{i + 1})") for i in range(311)]
+        calls = []
+        api = lambda path: calls.append(path) or []
+        prs, gaps = tr.collect_prs("o/r", commits, api, lambda repo, n: {"n": n})
+        self.assertEqual([c for c in calls if "/pulls" in c], [])
+        self.assertEqual(len(prs), 100)
+        self.assertEqual([p["n"] for p in prs], list(range(212, 312)))  # 100 most recent, input order
+
+    def test_unnamed_commits_use_api_and_order_is_kept(self):
+        commits = [self._commit("a", "x (#5)"), self._commit("b", "plain"), self._commit("c", "y (#5)"),
+                   self._commit("d", "plain2")]
+        calls = []
+
+        def api(path):
+            calls.append(path)
+            return [{"number": 9 if path.endswith("/b/pulls") else 3, "merged_at": "x"}]
+
+        prs, gaps = tr.collect_prs("o/r", commits, api, lambda repo, n: {"n": n})
+        self.assertEqual([p["n"] for p in prs], [5, 9, 3])  # #5 once, then API results in commit order
+        self.assertEqual(sorted(calls), ["repos/o/r/commits/b/pulls", "repos/o/r/commits/d/pulls"])
+        self.assertEqual(gaps, [])
+
+    def test_cap_of_100_prs_adds_gap_line(self):
+        commits = [self._commit(f"s{i}", f"thing (#{i + 1})") for i in range(150)]
+        prs, gaps = tr.collect_prs("o/r", commits, lambda p: [], lambda repo, n: {"n": n})
+        self.assertEqual(len(prs), 100)
+        self.assertEqual(prs[0]["n"], 51)
+        self.assertEqual(len(gaps), 1)
+        self.assertIn("skipped 50", gaps[0])
+        self.assertIn("100 most recent", gaps[0])
+
+    def test_no_cap_line_under_limits(self):
+        commits = [self._commit(f"s{i}", f"thing (#{i + 1})") for i in range(100)]
+        prs, gaps = tr.collect_prs("o/r", commits, lambda p: [], lambda repo, n: {"n": n})
+        self.assertEqual((len(prs), gaps), (100, []))
+
+    def test_gh_timeout_is_a_clean_error(self):
+        seen = {}
+
+        def fake_run(cmd, **kw):
+            seen.update(kw)
+            raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+
+        orig = tr.subprocess.run
+        tr.subprocess.run = fake_run
+        try:
+            with self.assertRaises(SystemExit) as cm:
+                tr.gh_api("repos/o/r/compare/a...b")
+        finally:
+            tr.subprocess.run = orig
+        self.assertIn("timed out after 60s", str(cm.exception))
+        self.assertEqual(seen["timeout"], 60)
+        self.assertEqual(seen["stdin"], subprocess.DEVNULL)
+
+    def test_progress_line_on_stderr(self):
+        import io
+        buf, old = io.StringIO(), sys.stderr
+        sys.stderr = buf
+        try:
+            tr.progress("compare", commits=3, prs=0)
+        finally:
+            sys.stderr = old
+        self.assertRegex(buf.getvalue(), r"^\[test_report\] commits=3 prs=0 api_calls=\d+ elapsed=[\d.]+s")
+
+
+class LookupFailures(unittest.TestCase):
+    RATE = "gh api x failed: HTTP 403: You have exceeded a secondary rate limit\nsecond line"
+
+    @staticmethod
+    def _commit(sha, subject):
+        return {"sha": sha, "commit": {"message": subject}}
+
+    def setUp(self):
+        self.sleeps = []
+
+    def run_collect(self, commits, api, fetch):
+        return tr.collect_prs("o/r", commits, api, fetch, sleep=self.sleeps.append)
+
+    def test_rate_limited_commit_lookup_is_listed_in_gaps(self):
+        commits = [self._commit("aaaaaaaaaa", "x (#5)"), self._commit("bbbbbbbbbbbb", "direct merge of PR 9")]
+
+        def api(path):
+            raise SystemExit(self.RATE)
+
+        prs, gaps = self.run_collect(commits, api, lambda repo, n: {"n": n})
+        self.assertEqual([p["n"] for p in prs], [5])
+        self.assertEqual(len(gaps), 1)
+        self.assertIn("bbbbbbb", gaps[0])
+        self.assertNotIn("bbbbbbbb", gaps[0])
+        self.assertIn("HTTP 403: You have exceeded a secondary rate limit", gaps[0])
+        self.assertNotIn("second line", gaps[0])
+        self.assertEqual(self.sleeps, [2, 5])
+        out = tr.build_report({}, [], "abc", [], "", gaps)
+        self.assertIn("rate limit", out)
+
+    def test_failed_pr_fetch_is_listed_and_others_reported(self):
+        commits = [self._commit("a", "x (#1)"), self._commit("b", "y (#2)"), self._commit("c", "z (#3)")]
+
+        def fetch(repo, n):
+            if n == 2:
+                raise SystemExit(self.RATE)
+            return {"n": n}
+
+        prs, gaps = self.run_collect(commits, lambda p: [], fetch)
+        self.assertEqual([p["n"] for p in prs], [1, 3])
+        self.assertEqual(len(gaps), 1)
+        self.assertIn("PR #2", gaps[0])
+        self.assertIn("lookup failed", gaps[0])
+        self.assertIn("rate limit", gaps[0])
+
+    def test_non_systemexit_exception_is_also_listed(self):
+        def fetch(repo, n):
+            raise ValueError("boom\nmore")
+
+        prs, gaps = self.run_collect([self._commit("a", "x (#1)")], lambda p: [], fetch)
+        self.assertEqual(prs, [])
+        self.assertEqual(len(gaps), 1)
+        self.assertIn("PR #1", gaps[0])
+        self.assertIn("boom", gaps[0])
+        self.assertNotIn("more", gaps[0])
+
+    def test_retry_succeeds_on_second_attempt(self):
+        attempts = []
+
+        def fetch(repo, n):
+            attempts.append(n)
+            if len(attempts) == 1:
+                raise SystemExit("gh api failed: HTTP 502 Bad Gateway")
+            return {"n": n}
+
+        prs, gaps = self.run_collect([self._commit("a", "x (#1)")], lambda p: [], fetch)
+        self.assertEqual(prs, [{"n": 1}])
+        self.assertEqual(gaps, [])
+        self.assertEqual(attempts, [1, 1])
+        self.assertEqual(self.sleeps, [2])
+
+    def test_gives_up_after_three_attempts(self):
+        attempts = []
+
+        def fetch(repo, n):
+            attempts.append(n)
+            raise SystemExit("gh api failed: HTTP 429 too many requests")
+
+        prs, gaps = self.run_collect([self._commit("a", "x (#1)")], lambda p: [], fetch)
+        self.assertEqual(prs, [])
+        self.assertEqual(len(attempts), 3)
+        self.assertEqual(self.sleeps, [2, 5])
+        self.assertIn("PR #1", gaps[0])
+
+    def test_retry_after_is_honored_and_capped(self):
+        results = iter(["HTTP 429 Retry-After: 7", "HTTP 429 Retry-After: 120"])
+
+        def fetch(repo, n):
+            try:
+                raise SystemExit(next(results))
+            except StopIteration:
+                return {"n": n}
+
+        prs, gaps = self.run_collect([self._commit("a", "x (#1)")], lambda p: [], fetch)
+        self.assertEqual(prs, [{"n": 1}])
+        self.assertEqual(self.sleeps, [7, 30])
+
+    def test_non_retryable_error_is_not_retried(self):
+        attempts = []
+
+        def fetch(repo, n):
+            attempts.append(n)
+            raise SystemExit("gh api failed: HTTP 401 bad credentials")
+
+        prs, gaps = self.run_collect([self._commit("a", "x (#1)")], lambda p: [], fetch)
+        self.assertEqual(attempts, [1])
+        self.assertEqual(self.sleeps, [])
+        self.assertIn("PR #1", gaps[0])
+
+    def test_timeout_still_raises_and_is_not_retried(self):
+        attempts = []
+
+        def fetch(repo, n):
+            attempts.append(n)
+            raise SystemExit("gh api x timed out after 60s")
+
+        with self.assertRaises(SystemExit):
+            self.run_collect([self._commit("a", "x (#1)")], lambda p: [], fetch)
+        self.assertEqual(attempts, [1])
+
+        def api(path):
+            raise SystemExit("gh api x timed out after 60s")
+
+        with self.assertRaises(SystemExit):
+            self.run_collect([self._commit("a", "plain")], api, lambda repo, n: {"n": n})
+
+    def test_404_commit_lookup_stays_silent(self):
+        def api(path):
+            raise SystemExit("gh api failed: HTTP 404 Not Found")
+
+        prs, gaps = self.run_collect([self._commit("a", "plain")], api, lambda repo, n: {"n": n})
+        self.assertEqual((prs, gaps), ([], []))
+
+
+class StatusDetection(unittest.TestCase):
+    """404 and retry detection read the HTTP status, never digits inside a sha or PR number."""
+
+    @staticmethod
+    def _commit(sha, subject):
+        return {"sha": sha, "commit": {"message": subject}}
+
+    def setUp(self):
+        self.sleeps = []
+
+    def run_collect(self, commits, api, fetch):
+        return tr.collect_prs("o/r", commits, api, fetch, sleep=self.sleeps.append)
+
+    def test_rate_limit_on_sha_with_404_is_a_gap_and_retried(self):
+        def api(path):
+            raise SystemExit(f"gh api {path} failed: rate limit exceeded for commits/ab404cd/pulls")
+
+        prs, gaps = self.run_collect([self._commit("ab404cdef0", "plain")], api, lambda repo, n: {"n": n})
+        self.assertEqual(prs, [])
+        self.assertEqual(len(gaps), 1)
+        self.assertIn("ab404cd", gaps[0])
+        self.assertIn("PR lookup failed", gaps[0])
+        self.assertEqual(self.sleeps, [2, 5])
+
+    def test_rate_limited_fetch_of_pr_1404_is_lookup_failed_not_not_a_pr(self):
+        def fetch(repo, n):
+            raise SystemExit(f"gh api repos/o/r/pulls/{n} failed: secondary rate limit (HTTP 403)")
+
+        prs, gaps = self.run_collect([self._commit("a", "x (#1404)")], lambda p: [], fetch)
+        self.assertEqual(prs, [])
+        self.assertEqual(len(gaps), 1)
+        self.assertNotIn("not a pull request", gaps[0])
+        self.assertIn("1404", gaps[0])
+
+    def test_real_http_404_on_commit_lookup_is_silent_even_with_404_sha(self):
+        def api(path):
+            raise SystemExit(f"gh api {path} failed: Not Found (HTTP 404)")
+
+        prs, gaps = self.run_collect([self._commit("ab404cdef0", "plain")], api, lambda repo, n: {"n": n})
+        self.assertEqual((prs, gaps), ([], []))
+        self.assertEqual(self.sleeps, [])
+
+    def test_real_http_404_on_pr_fetch_is_not_a_pull_request(self):
+        def fetch(repo, n):
+            raise SystemExit("gh api repos/o/r/pulls/1404 failed: Not Found (HTTP 404)")
+
+        prs, gaps = self.run_collect([self._commit("a", "x (#1404)")], lambda p: [], fetch)
+        self.assertEqual(gaps, ["#1404 referenced in a commit subject is not a pull request"])
+
+    def test_sha_with_500_is_not_retried_as_5xx(self):
+        def api(path):
+            raise SystemExit(f"gh api repos/o/r/commits/ab500cd/pulls failed: HTTP 401 Bad credentials")
+
+        prs, gaps = self.run_collect([self._commit("ab500cdef0", "plain")], api, lambda repo, n: {"n": n})
+        self.assertEqual(len(gaps), 1)
+        self.assertEqual(self.sleeps, [])
+
+    def test_pr_number_429_or_500_in_path_is_not_retried(self):
+        def fetch(repo, n):
+            raise SystemExit(f"gh api repos/o/r/pulls/{n} failed: Bad credentials (HTTP 401)")
+
+        _, gaps = self.run_collect([self._commit("a", "x (#429)"), self._commit("b", "y (#500)")],
+                                   lambda p: [], fetch)
+        self.assertEqual(len(gaps), 2)
+        self.assertEqual(self.sleeps, [])
+
+    def test_real_http_502_is_still_retried(self):
+        def api(path):
+            raise SystemExit("gh api x failed: Bad Gateway (HTTP 502)")
+
+        self.run_collect([self._commit("a", "plain")], api, lambda repo, n: {"n": n})
+        self.assertEqual(self.sleeps, [2, 5])
 
 
 class RunIdsForSha(unittest.TestCase):
