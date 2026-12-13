@@ -1,0 +1,1 @@
+- The reusable branch policy workflow also grants `issues: read`, so private callers no longer get HTTP 403 when the engine reads the linked issue; callers must grant it too (#257).

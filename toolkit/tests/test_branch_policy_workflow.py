@@ -28,7 +28,7 @@ class BranchPolicyWorkflow(unittest.TestCase):
         for line in m.group(1).splitlines():
             k, v = line.split("#")[0].strip().split(":", 1)
             perms[k.strip()] = v.strip()
-        self.assertEqual(perms, {"contents": "read", "pull-requests": "read"})
+        self.assertEqual(perms, {"contents": "read", "pull-requests": "read", "issues": "read"})
 
     def test_no_expression_in_run_blocks(self):
         in_run, indent = False, 0
