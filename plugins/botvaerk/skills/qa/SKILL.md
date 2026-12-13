@@ -62,6 +62,7 @@ Bugs filed: #...
 Regression checks:
 Overall: <PASS or FAIL, one word>
 QA by: <thread> | <model>
+Reviewed head: <full sha of the PR head you checked>
 ```
 
 Before posting, lint the comment file with `python3 -m botvaerk_checks lint-qa-report <comment-file>` so the first post passes. Recurring first-pass failures, each now an engine check:
