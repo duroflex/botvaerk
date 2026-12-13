@@ -54,6 +54,25 @@ class QaTest(unittest.TestCase):
     def test_bold_verdict_passes(self):
         self.assertEqual(mg.check_qa(BUILT, [comment("### QA report\nQA by: t | Opus 5\n**Verdict:** **PASS**\n")]), [])
 
+    def test_overall_line_from_the_template_passes(self):
+        t = "### QA report (#7)\n| AC1 | PASS | ok |\nOverall: PASS\nQA by: t | Opus 5\nReviewed head: abc\n"
+        self.assertEqual(mg.check_qa(BUILT, [comment(t)]), [])
+        self.assertEqual(mg.check_qa(BUILT, [comment(report())]), [])
+
+    def test_overall_and_verdict_agreeing_pass_disagreeing_fail(self):
+        self.assertEqual(mg.check_qa(BUILT, [comment(report(extra="Overall: PASS\n"))]), [])
+        self.assertTrue(mg.check_qa(BUILT, [comment(report(extra="Overall: FAIL\n"))]))
+
+    def test_overall_placeholder_or_fail_fails(self):
+        for v in ("PASS | FAIL", "FAIL", "<PASS or FAIL, one word>"):
+            body = f"### QA report\nQA by: t | Opus 5\nOverall: {v}\n"
+            with self.subTest(verdict=v):
+                self.assertTrue(mg.check_qa(BUILT, [comment(body)]))
+
+    def test_no_verdict_line_fails(self):
+        errs = mg.check_qa(BUILT, [comment("### QA report\nQA by: t | Opus 5\n")])
+        self.assertTrue(any("Overall" in e and "Verdict" in e for e in errs))
+
     def test_two_verdict_lines_fail(self):
         self.assertTrue(mg.check_qa(BUILT, [comment(report("PASS", extra="Verdict: FAIL\n"))]))
 

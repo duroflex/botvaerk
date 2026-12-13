@@ -171,22 +171,34 @@ def _doc_para(obj):
     return " ".join(doc.split("\n\n")[0].split())
 
 
-def lint_qa_report(path, issue_file=None):
-    """Run the validate.qa-report rules on a comment file; print one finding per line, exit 1 on any."""
+def lint_qa_report(path, issue_file=None, pr_body_file=None):
+    """Run the validate.qa-report rules and the merge-gate QA rules on a comment file; print one finding per line, exit 1 on any."""
+    from botvaerk_gate import merge_gate
     from .lib import gates
     try:
         with open(path, encoding="utf-8") as f:
             body = f.read()
-        issue = None
+        issue = pr_body = None
         if issue_file:
             with open(issue_file, encoding="utf-8") as f:
                 issue = {"body": f.read()}
+        if pr_body_file:
+            with open(pr_body_file, encoding="utf-8") as f:
+                pr_body = f.read()
     except OSError as ex:
         print(f"error: {ex}", file=sys.stderr)
         return 2
-    errs = gates.qa_summary(issue, [{"body": body}])["errs"]
-    if not issue_file:
+    errs = gates.qa_summary(issue, [{"body": body}], pr_body)["errs"]
+    if not (issue_file or pr_body_file):
         errs = [e for e in errs if "Built by" not in e]
+    # the merge gate must accept it too; drop what the rules above already said and Built by without a PR body
+    merge = merge_gate.check_qa(pr_body or "", [{"body": body, "author_association": "OWNER"}])
+    for e in merge:
+        if ("Built by" in e and pr_body is None) or ("QA by" in e and any("QA by" in x for x in errs)) \
+                or (("Overall" in e or "Verdict" in e) and any("Overall" in x for x in errs)):
+            continue
+        if e not in errs:
+            errs.append(e)
     print("\n".join(errs) if errs else "QA report lint: no findings")
     return 1 if errs else 0
 
@@ -212,11 +224,12 @@ def main(argv=None):
     q = sub.add_parser("lint-qa-report", help="lint a draft '### QA report' comment before posting it")
     q.add_argument("file")
     q.add_argument("--issue-file", help="file holding the issue body (test plan, Built by); without it independence is not checked")
+    q.add_argument("--pr-body-file", help="file holding the PR body (Built by line); without it the merge gate's Built by check is skipped")
     e = sub.add_parser("explain")
     e.add_argument("id")
     a = p.parse_args(argv)
     if a.cmd == "lint-qa-report":
-        return lint_qa_report(a.file, a.issue_file)
+        return lint_qa_report(a.file, a.issue_file, a.pr_body_file)
     stack = contextlib.ExitStack()  # owns any temp trusted root; closed on every exit path
     try:
         trusted = getattr(a, "trusted_root", None)
