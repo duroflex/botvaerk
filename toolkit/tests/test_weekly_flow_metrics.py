@@ -1,4 +1,5 @@
 import datetime
+import re
 import unittest
 
 from types import SimpleNamespace
@@ -146,7 +147,7 @@ class FindingsTest(unittest.TestCase):
 
 class FetchTest(unittest.TestCase):
     def test_fetch(self):
-        issue = {"number": 1, "state": "open", "title": "a", "body": "b", "labels": [{"name": "stage:build"}],
+        issue = {"number": 1, "state": "open", "title": "a", "body": "b", "labels": [{"name": "stage:build"}, {"name": "parked"}],
                  "created_at": at(3), "closed_at": None}
         calls = []
 
@@ -167,6 +168,36 @@ class FetchTest(unittest.TestCase):
         self.assertEqual(data["prs"], [{"created_at": at(3), "merged_at": at(2)}])
         self.assertEqual(data["items"][0]["events"], [{"label": "stage:build", "action": "labeled", "at": at(2)}])
         self.assertEqual(data["items"][0]["texts"], ["b", "Parked: x"])
+
+    def test_defang_wraps_bare_mentions_only(self):
+        self.assertEqual(flow.defang("a @dev and `@ok` and x@y.dk"), "a `@dev` and `@ok` and x@y.dk")
+
+    def test_findings_and_render_have_no_bare_mention(self):
+        item_ = {"number": 1, "state": "open", "state_reason": None, "labels": ["stage:build", "class:standard", "blocked:conflict"],
+                 "created_at": at(3), "closed_at": None, "texts": [""], "events": []}
+        m = flow.metrics([item_], NOW, flow.DEFAULTS)
+        found = flow.findings([item_], m)
+        self.assertTrue(any("Unblock owner" in f for f in found))
+        text = "\n".join(flow.render(m, [item_], found))
+        self.assertNotRegex(re.sub(r"`[^`]*`", "", text), r"@\w")
+
+    def test_fetch_spends_calls_only_on_labelled_items(self):
+        def issue(n, labels, state="open"):
+            return {"number": n, "state": state, "labels": [{"name": x} for x in labels], "created_at": at(3),
+                    "closed_at": at(2) if state == "closed" else None, "body": ""}
+        calls = []
+
+        def pages(path):
+            calls.append(path)
+            if path == "issues?state=open":
+                return [issue(1, ["stage:build"]), issue(2, ["stage:new"]), issue(3, ["blocked:conflict"]), issue(4, ["parked"])]
+            if path.startswith("issues?state=closed"):
+                return [issue(5, ["stage:deliver"], "closed"), issue(6, ["stage:build"], "closed")]
+            return []
+        flow.fetch(pages, lambda p: {"total_count": 0}, NOW)
+        self.assertEqual(sorted(c for c in calls if c.startswith("issues/")),
+                         ["issues/1/events", "issues/3/comments", "issues/3/events", "issues/4/comments", "issues/4/events",
+                          "issues/6/events"])
 
 
 if __name__ == "__main__":

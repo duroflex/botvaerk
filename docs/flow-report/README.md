@@ -1,10 +1,15 @@
-# Weekly flow report: a script says what each role skipped
+# Flow report: a script says what each role skipped, and hourly what breached
 
 Role audit 2026-12-10: flow reviews had run 0 times, because the review lived only in the `flow` skill. This is the script that does the collecting; the Flow manager (an agent) only reads it and files the one improvement.
 
 Files (not part of the plugin): `scripts/flow_report.py` (self-contained, standard library only), `scripts/test_flow_report.py`, and `flow-report.yml.example` here.
 
-## What it does
+## Cadence: hourly on change, weekly full
+- **Hourly, mode `changes`** (`FLOW_REPORT_MODE=changes`): computes only the flow metrics and breaches (no role-skip table), and edits ONE marker comment on the report issue only when the set of breaches (WIP over the cap, aging, blocked or unlabelled items, items waiting on the owner) differs from the last posted one (a hash in the comment). Growing ages are not a change. No change posts nothing and exits 0; going back to no breaches posts one "clear" note, once. Cheap on runners: no issue-comment scan, one short job.
+- **Monday, mode `full`** (the default): the whole report below. Kept only because it carries the role-skip table, which the hourly run does not compute.
+- **Triggers:** `workflow_dispatch` (input `mode`), the hourly `schedule` (`17 * * * *`) and the Monday one. The hourly cron is a backup only, because GitHub schedules are unreliable and can skip or delay runs. Any external scheduler (for example a CronJob that calls `workflow_dispatch` with `mode=changes`) can drive the hourly run instead; nothing in Botvaerk depends on one. `concurrency: flow-report` (no cancel) keeps two runs from posting at once.
+
+## What the full report does
 Every Monday a scheduled workflow reads all issues and issue comments, runs a fixed list of checks and posts one comment (per ISO week; a re-run edits it) on the pinned issue "Flow report" (created and pinned on first run; pinning is best effort). The table lists, per role, how many issues skipped the artifact and which ones:
 
 | Role | Artifact checked | Due from |
