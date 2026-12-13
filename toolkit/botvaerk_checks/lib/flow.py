@@ -17,7 +17,7 @@ REASONS = ("waiting-on-owner", "ci-queue", "conflict", "other-thread", "external
 STAGES = ("new", "ready", "build", "validate", "deliver", "operate")
 IN_FLIGHT = ("build", "validate")
 DEFAULTS = {
-    "wip_cap": 3, "runner_queue_limit": 2, "intangible_floor": 10, "size_cap": 1000,
+    "wip_cap": 3, "runner_queue_limit": 2, "intangible_quota": 20, "quota_tolerance": 5, "size_cap": 1000,
     "target_age": {"expedite": 1, "defect": 5, "standard": 14, "intangible": 30},
 }
 PARKED = re.compile(r"^\s*Parked:\s*\S", re.M)
@@ -45,7 +45,7 @@ def percentile(values, p):
 
 def policy_from_profile(profile):
     """Defaults, overridden by `- <name>: <number>` bullets of the profile section 'Flow policy'.
-    Names: WIP cap, Runner queue limit, Intangible floor, Size cap, Target age <class> (days)."""
+    Names: WIP cap, Runner queue limit, Intangible quota, Quota tolerance, Size cap, Target age <class> (days)."""
     p = {**DEFAULTS, "target_age": dict(DEFAULTS["target_age"])}
     for b in profile.bullets("Flow policy"):
         m = re.fullmatch(r"([A-Za-z ]+?):\s*(\d+(?:\.\d+)?)(?:\s*days?)?", b)
@@ -153,7 +153,7 @@ def metrics(items, now, policy, runner_queue=None, prs=()):
     waiting = [min(s for r, s, _ in blocked_spans(i, now) if r == "waiting-on-owner")
                for i in open_items if any(r == "waiting-on-owner" for r, _, _ in blocked_spans(i, now))]
     done = [(item_class(i), i.get("size", 1)) for i in items if i["state"] == "closed" and i.get("state_reason") == "completed"
-            and i.get("closed_at") and ts(i["closed_at"]) >= lo and item_class(i)]
+            and i.get("closed_at") and ts(i["closed_at"]) >= lo and item_class(i) not in (None, "expedite")]  # expedite sits outside the quotas
     sized = [i for i in items if "size" in i and i["state"] == "closed" and i.get("state_reason") == "completed"
              and i.get("closed_at") and item_class(i)]
     history = [i["size"] for i in sized]  # the band comes from the whole fetched history, so the window can breach it
@@ -172,7 +172,8 @@ def metrics(items, now, policy, runner_queue=None, prs=()):
         "window_classed": len(done), "weighted": len(weights), "band": band,
         "small_items": sum(1 for w in weights if w < band[0]) if band else None,
         "large_items": sum(1 for w in weights if w > band[1]) if band else None,
-        "intangible_share": 100 * sum(w for c, w in done if c == "intangible") / sum(w for _, w in done) if done else None,
+        **{f"{c}_share": 100 * sum(w for k, w in done if k == c) / sum(w for _, w in done) if done else None
+           for c in ("intangible", "defect", "standard")},
         "blocked_days_by_reason": blocked_by_reason,
         "waiting_on_owner": len(waiting), "waiting_on_owner_oldest_days": days(now - min(waiting)) if waiting else None,
     }
@@ -208,10 +209,12 @@ def findings(items, m):
         out.append("more than one class:expedite item is open: only one may pre-empt at a time")
     if m["wip_build"] > m["wip_cap"]:
         out.append(f"{m['wip_build']} items in Build, cap is {m['wip_cap']}: stop pulling and help finish")
-    share, floor = m["intangible_share"], policy["intangible_floor"]
-    if m["window_classed"] >= 5 and share < floor:
-        out.append(f"intangible is {share:.0f}% of the last {m['window_days']} days' finished work by size, below the {floor}% floor: "
-                   "pull an intangible item next")
+    share, quota, tol = m["intangible_share"], policy["intangible_quota"], policy["quota_tolerance"]
+    if m["window_classed"] >= 5:
+        if share < quota - tol:
+            out.append(f"intangible is {share:.0f}% of finished work by size, below its {quota}% quota: pull an intangible item next")
+        elif share > quota + tol:
+            out.append(f"intangible is {share:.0f}%, over its {quota}% quota: pull defect or standard next")
     if m["band"]:
         for key, text in (("small_items", "work is cut too small: bundle related small items into one PR"),
                           ("large_items", "work is cut too large: split large items until they fit the band")):
@@ -242,9 +245,10 @@ def render(m, items, found):
              f"| WIP in flight / in Build / cap | {m['wip']} / {m['wip_build']} / {m['wip_cap']}"
              + (f" (runner queue {m['runner_queue']})" if m["runner_queue"] is not None else "") + " |",
              "| Blocked days by reason | " + (", ".join(f"{r} {d:.1f}" for r, d in sorted(m["blocked_days_by_reason"].items())) or "none") + " |",
-             "| Intangible share of finished work (by size) / floor | "
-             + ("n/a" if m["intangible_share"] is None else f"{m['intangible_share']:.0f}%")
-             + f" of {m['window_classed']} / {m['policy']['intangible_floor']}% |",
+             "| Class share of finished work (by size, expedite excluded) | "
+             + ("n/a" if m["intangible_share"] is None else
+                f"intangible {m['intangible_share']:.0f}% (quota {m['policy']['intangible_quota']}) / defect {m['defect_share']:.0f}% / "
+                f"standard {m['standard_share']:.0f}%") + f" of {m['window_classed']} items |",
              "| Weight band p15-p85 / small (bundle candidates) / large (split candidates) | "
              + (f"{m['band'][0]}-{m['band'][1]} / {m['small_items']} of {m['weighted']} / {m['large_items']} of {m['weighted']}"
                 if m["band"] else f"n/a (needs 8 weighted finished items, has {m['weighted']})") + " |",

@@ -73,7 +73,7 @@ class PureTest(unittest.TestCase):
         items = []
         m = flow.metrics(items, NOW, flow.DEFAULTS, prs=[pr(2) for _ in range(4)])
         text = "\n".join(flow.render(m, items, []))
-        for word in ("PR cycle time p50", "Throughput", "WIP", "Blocked days", "Waiting on owner", "Intangible share", "holds"):
+        for word in ("PR cycle time p50", "Throughput", "WIP", "Blocked days", "Waiting on owner", "Class share", "holds"):
             self.assertIn(word, text)
 
 
@@ -138,31 +138,52 @@ class FindingsTest(unittest.TestCase):
         mk = lambda n, c: item(n, labels=(f"class:{c}",), state="closed", closed_ago=2)
         return [mk(n, "intangible") for n in range(intangible)] + [mk(100 + n, "standard") for n in range(other)]
 
-    def _floor(self, items):
-        return [f for f in run(items).findings if "intangible is" in f]
+    def _floor(self, items, profile=""):
+        return [f for f in run(items, profile).findings if "intangible is" in f]
 
-    def test_intangible_floor_flags_below(self):
-        f = self._floor(self._done(0, 5))
-        self.assertEqual(f, ["intangible is 0% of the last 28 days' finished work by size, below the 10% floor: pull an intangible item next"])
+    def test_quota_flags_under(self):
+        self.assertEqual(self._floor(self._done(0, 5)),
+                         ["intangible is 0% of finished work by size, below its 20% quota: pull an intangible item next"])
 
-    def test_intangible_floor_at_or_above_does_not_flag(self):
-        self.assertEqual(self._floor(self._done(1, 9)), [])  # exactly 10%
-        self.assertEqual(self._floor(self._done(3, 3)), [])
+    def test_quota_flags_over(self):
+        self.assertEqual(self._floor(self._done(4, 6)),
+                         ["intangible is 40%, over its 20% quota: pull defect or standard next"])
 
-    def test_intangible_floor_needs_five_items(self):
+    def test_quota_within_tolerance_does_not_flag(self):
+        self.assertEqual(self._floor(self._done(3, 17)), [])  # 15%, exactly quota - tolerance
+        self.assertEqual(self._floor(self._done(1, 4)), [])  # 20%
+        self.assertEqual(self._floor(self._done(5, 15)), [])  # 25%, exactly quota + tolerance
+    def test_quota_needs_five_items(self):
         self.assertEqual(self._floor(self._done(0, 4)), [])
 
-    def test_intangible_floor_ignores_outside_window_and_not_completed(self):
+    def test_expedite_excluded_from_shares(self):
+        exp = [item(200 + n, labels=("class:expedite",), state="closed", closed_ago=2) for n in range(5)]
+        self.assertEqual(self._floor(exp + self._done(1, 4)), [])
+        m = flow.metrics(exp + self._done(1, 3) + [item(300, labels=("class:defect",), state="closed", closed_ago=2)], NOW, flow.DEFAULTS)
+        self.assertEqual(m["window_classed"], 5)
+        self.assertEqual((m["intangible_share"], m["defect_share"], m["standard_share"]), (20.0, 20.0, 60.0))
+        self.assertIsNone(flow.metrics(exp, NOW, flow.DEFAULTS)["intangible_share"])
+        self.assertEqual(self._floor(exp + self._done(0, 4)), [])  # only 4 non-expedite items
+
+    def test_quota_ignores_outside_window_and_not_completed(self):
         old = [item(n, labels=("class:standard",), state="closed", closed_ago=40) for n in range(5)]
         wontfix = [{**i, "state_reason": "not_planned"} for i in self._done(0, 5)]
         self.assertEqual(self._floor(old + wontfix), [])
         self.assertIsNone(flow.metrics(old, NOW, flow.DEFAULTS)["intangible_share"])
 
-    def test_intangible_floor_from_profile(self):
-        self.assertEqual(flow.policy_from_profile(Profile("## Flow policy\n- Intangible floor: 40\n"))["intangible_floor"], 40)
-        self.assertEqual(self._floor(self._done(3, 7)), [])
-        r = run(self._done(3, 7), "## Flow policy\n- Intangible floor: 40\n")
-        self.assertTrue(any("below the 40% floor" in f for f in r.findings))
+    def test_quota_from_profile(self):
+        pol = flow.policy_from_profile(Profile("## Flow policy\n- Intangible quota: 40\n- Quota tolerance: 2\n"))
+        self.assertEqual((pol["intangible_quota"], pol["quota_tolerance"]), (40, 2))
+        self.assertEqual(self._floor(self._done(4, 6)), ["intangible is 40%, over its 20% quota: pull defect or standard next"])
+        self.assertEqual(self._floor(self._done(4, 6), "## Flow policy\n- Intangible quota: 40\n"), [])
+        r = self._floor(self._done(3, 7), "## Flow policy\n- Intangible quota: 40\n- Quota tolerance: 2\n")
+        self.assertEqual(r, ["intangible is 30% of finished work by size, below its 40% quota: pull an intangible item next"])
+
+    def test_render_class_share_row(self):
+        items = self._done(1, 4)
+        m = flow.metrics(items, NOW, flow.DEFAULTS)
+        text = "\n".join(flow.render(m, items, flow.findings(items, m)))
+        self.assertIn("| Class share of finished work (by size, expedite excluded) | intangible 20% (quota 20) / defect 0% / standard 80% of 5 items |", text)
 
     def test_wip_over_cap_and_expedite_exception(self):
         four = [item(n) for n in range(1, 5)]

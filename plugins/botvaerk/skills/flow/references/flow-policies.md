@@ -7,12 +7,12 @@ Every issue from `stage:ready` on carries exactly one label.
 
 | Label | For | Rules | Target age (default) |
 |---|---|---|---|
-| `class:expedite` | incident, release blocker | may pre-empt anything; at most one open at a time; may exceed the Build cap by one | 1 day |
-| `class:defect` | anything already released that is found not to work as intended | pulled right after expedite, before standard; does not pre-empt | 5 days |
-| `class:standard` | normal feature or fix | pulled by age order | 14 days |
-| `class:intangible` | hygiene, cleanup, tooling | pulled only when a slot is free, but at least 10% of finished work (the floor, below) so it never starves | 30 days |
+| `class:expedite` | incident, release blocker | may pre-empt anything; at most one open at a time; may exceed the Build cap by one; outside all quotas and excluded from the shares | 1 day |
+| `class:defect` | anything already released that is found not to work as intended | pulled right after expedite, before standard; does not pre-empt; no quota, it takes what it needs | 5 days |
+| `class:standard` | normal feature or fix: the rest, about 80% minus the defects | pulled by age order | 14 days |
+| `class:intangible` | factory work (Botværk itself), scaling, efficiency, maintenance, hygiene, tooling | pulled only when a slot is free, but held to a 20% quota of finished work, both floor and cap (below), so it never starves and never crowds out the rest | 30 days |
 
-**Intangible floor:** at least 10% (`Intangible floor`, percent) of the finished work, by size and not by count (issues closed as completed, with a class label, in the last 28 days), must be `class:intangible`. An issue weighs `min(Size cap, max(1, additions + deletions + 10 * changed files + 20 * (complexity - 1)))` of the merged PR that closes it (`Closes #N` in its title or body); complexity is the number of distinct areas (first two path segments) the PR touches plus 5 per file under a merge-bot protected path (1 when the files cannot be read); the cap defaults to 1000, and an issue with no such PR, or whose PR cannot be read, weighs 1. The hourly flow report enforces it: with at least 5 such issues and a size-weighted share below the floor it flags it, and the next pull is intangible (when one is ready).
+**Class quotas:** `class:intangible` gets a 20% quota (`Intangible quota`, percent) of the finished work, by size and not by count (issues closed as completed, with a class label other than expedite, in the last 28 days), within a tolerance of 5 points (`Quota tolerance`). The quota is both a floor and a cap. Defect has no quota and takes what it needs; standard is the rest, about 80% minus the defects. Expedite is outside all quotas and excluded from the shares. An issue weighs `min(Size cap, max(1, additions + deletions + 10 * changed files + 20 * (complexity - 1)))` of the merged PR that closes it (`Closes #N` in its title or body); complexity is the number of distinct areas (first two path segments) the PR touches plus 5 per file under a merge-bot protected path (1 when the files cannot be read); the cap defaults to 1000, and an issue with no such PR, or whose PR cannot be read, weighs 1. The hourly flow report enforces it: with at least 5 such issues it flags an intangible share below quota minus tolerance (the next pull is intangible, when one is ready) or above quota plus tolerance (the next pull is defect or standard). It reports the intangible, defect and standard shares; defect and standard are never flagged.
 
 **Weight band:** from at least 8 weighted finished items in the fetched history (90 days), the band is [p15, p85] of their weights. The report counts items finished in the last 28 days under p15 (bundle candidates) and over p85 (split candidates), and flags a breach when more than 30% of them fall on one side: bundle related small items into one PR, or split large items, until work fits the band.
 
@@ -23,7 +23,7 @@ Take the first that applies:
 1. **Unblock** a blocked item (yours or a teammate's).
 2. **Land** what is ready (reviewed, green, waiting for merge or release).
 3. **Finish** QA and validation.
-4. **Start new work**, only if Build is under its cap. Order: class (expedite, defect, standard, intangible), then age (oldest first). When the report flags the intangible floor, the next pull is intangible (when one is ready).
+4. **Start new work**, only if Build is under its cap. Order: class (expedite, defect, standard, intangible), then age (oldest first), adjusted by the quota flags: intangible under quota, the next pull is intangible (when one is ready); intangible over quota, the next pull is defect or standard.
 
 **WIP cap:** 3 items in `stage:build` (`WIP cap`). It is hard: at the cap nothing new starts. Adaptive: when more than `Runner queue limit` (default 2) workflow runs are queued, the cap drops by one (never below 1), because more parallel branches only lengthen the queue. An open `class:expedite` item in Build raises the cap by one. Parked items do not count.
 
@@ -58,12 +58,12 @@ Age of an open item is the time since its first `stage:build` label event (else 
 Computed weekly over the last 28 days, in the flow report. **Cycle time and throughput are per merged PR (opened to merged); WIP, age and blockers are per issue.** The two are never combined (no Little's law, no flow efficiency). Each number below drives a decision; nothing else is reported.
 - **Cycle time** p50, p85, p95 per merged PR, and **throughput** (merged PRs) per week.
 - **WIP** in flight (Build and Validate), and in Build against the cap.
-- **Intangible share** of finished work, by size, against the floor.
+- **Class shares** (intangible, defect, standard) of finished work, by size, expedite excluded, against the intangible quota.
 - **Weight band** p15-p85 and the small (bundle) and large (split) counts of finished items.
 - **Blocked days per reason**, and the **waiting-on-owner counter** with the age of the oldest. The owner's queue is the first place to look when cycle time grows.
 
 ## What the weekly report flags
-An open issue from `stage:ready` on without exactly one class label (closed issues are never flagged); a blocker without a taxonomy reason, or without an owner line; a Build or Validate item over its target age that is not parked; a parked item without a `Parked:` line; more than one open expedite; the intangible share of finished work (by size) below the floor; a Build or Validate item that is not parked and has run longer than the PR cycle-time p85 (needs 5 merged PRs in the window); Build over the cap. A breach in the report is the signal to swarm, not to raise the numbers.
+An open issue from `stage:ready` on without exactly one class label (closed issues are never flagged); a blocker without a taxonomy reason, or without an owner line; a Build or Validate item over its target age that is not parked; a parked item without a `Parked:` line; more than one open expedite; the intangible share of finished work (by size) outside its quota plus or minus the tolerance; a Build or Validate item that is not parked and has run longer than the PR cycle-time p85 (needs 5 merged PRs in the window); Build over the cap. A breach in the report is the signal to swarm, not to raise the numbers.
 
 ## Lean: keep only what earns its place
 The default is to delete, abstain or disable. Every workflow, script, check, label, doc and rule needs an owner and a value; if it is unused or unneeded, remove it. Adding something means removing something or saying why it is worth its cost. See `factory/references/clean-code.md`; the monthly cleanup issue is where unused things get listed and dropped.
