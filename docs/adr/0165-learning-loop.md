@@ -43,6 +43,9 @@ Each role runs a small Reflexion loop: a hard signal (CI, QA verdict, gate, Dad'
 - The cleanup job merges duplicates and promotes; the "every rule is alive" check proves promoted rules run.
 - **Live state rule (miss, 3 times in 2 days):** any "ready for your merge" or "waiting on you" line must carry the PR's live state from `scripts/pr_state.py`, stamped at send time. Relays only forward lines stamped within 5 minutes.
 
+## Token cost (owner, 2026-12-13)
+Every retro carries a token-cost section (where tokens went, top waste, one action), and viable, feasible actions are executed afterwards under the normal WIP and pull order. Details: `learning/ledger/README.md`.
+
 ## Prior art (checked online 2026-12-11)
 - Reflexion, verbal self-critique stored in memory ([2303.11366](https://arxiv.org/abs/2303.11366)).
 - ExpeL, insights extracted from experience with add/vote/remove ([2308.10144](https://arxiv.org/abs/2308.10144)).

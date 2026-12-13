@@ -30,6 +30,9 @@ class LocalContext(TrustDefaults):
     def compare_files(self, base, head):
         return None  # needs GitHub
 
+    def reachable_from(self, repo, base, sha):
+        return None  # needs GitHub
+
     def _git(self, *args):
         p = subprocess.run(["git", *args], cwd=self.cwd, capture_output=True, text=True)
         if p.returncode != 0:

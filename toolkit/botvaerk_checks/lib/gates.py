@@ -105,11 +105,26 @@ def issue_acs(issue):
     return [norm_ac(m.group(1)) for m in (AC_LINE.match(l) for l in sec) if m]
 
 
+def strip_fences(text):
+    """Drop fenced code blocks; an unclosed fence runs to the end of the text."""
+    out, fence = [], None
+    for line in (text or "").splitlines():
+        m = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if fence is None:
+            if m:
+                fence = m.group(1)
+            else:
+                out.append(line)
+        elif m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not line.strip()[len(m.group(1)):].strip():
+            fence = None
+    return "\n".join(out)
+
+
 def parse_built_by(issue, comments):
     texts = [(issue or {}).get("body") or ""]
     texts += [c.get("body") or "" for c in comments if (c.get("body") or "").lstrip().lower().startswith("### build plan")]
     for t in texts:
-        m = BUILT_BY.search(t)
+        m = BUILT_BY.search(strip_fences(t))
         if m:
             return m.group(1).strip(), m.group(2).strip()
     return None
