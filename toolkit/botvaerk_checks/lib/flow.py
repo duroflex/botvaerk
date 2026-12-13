@@ -17,7 +17,7 @@ REASONS = ("waiting-on-owner", "ci-queue", "conflict", "other-thread", "external
 STAGES = ("new", "ready", "build", "validate", "deliver", "operate")
 IN_FLIGHT = ("build", "validate")
 DEFAULTS = {
-    "wip_cap": 3, "runner_queue_limit": 2, "intangible_quota": 20, "quota_tolerance": 5, "size_cap": 1000, "split_min_age": 1,
+    "wip_cap": 3, "runner_queue_limit": 2, "intangible_quota": 20, "quota_tolerance": 5, "size_cap": 1000, "split_min_age": 1, "default_class": "standard",
     "target_age": {"expedite": 1, "defect": 5, "standard": 14, "intangible": 30},
 }
 PARKED = re.compile(r"^\s*Parked:\s*\S", re.M)
@@ -69,6 +69,20 @@ def stage(item):
 def item_class(item):
     found = [lb[6:] for lb in item["labels"] if lb.startswith("class:") and lb[6:] in CLASSES]
     return found[0] if len(found) == 1 else None
+
+
+AREA_INTANGIBLE = ("area:factory", "area:ci", "area:platform", "area:devsecops", "area:security")
+
+
+def default_class(labels, repo_default="standard"):
+    """Class of an item for the quotas: a single class:* label wins, else a factory area -> intangible, else bug -> defect,
+    else the repo default."""
+    found = [lb[6:] for lb in labels if lb.startswith("class:") and lb[6:] in CLASSES]
+    if len(found) == 1:
+        return found[0]
+    if any(lb in AREA_INTANGIBLE for lb in labels):
+        return "intangible"
+    return "defect" if "bug" in labels else repo_default
 
 
 def started_at(item):
@@ -153,8 +167,10 @@ def metrics(items, now, policy, runner_queue=None, prs=()):
                 blocked_by_reason[sp[0] or "no reason"] = blocked_by_reason.get(sp[0] or "no reason", 0.0) + d
     waiting = [min(s for r, s, _ in blocked_spans(i, now) if r == "waiting-on-owner")
                for i in open_items if any(r == "waiting-on-owner" for r, _, _ in blocked_spans(i, now))]
-    done = [(item_class(i), i.get("size", 1)) for i in items if i["state"] == "closed" and i.get("state_reason") == "completed"
-            and i.get("closed_at") and ts(i["closed_at"]) >= lo and item_class(i) not in (None, "expedite")]  # expedite sits outside the quotas
+    dflt = policy.get("default_class", "standard")
+    done = [(default_class(i["labels"], dflt), i.get("size", 1)) for i in items if i["state"] == "closed" and i.get("state_reason") == "completed"
+            and i.get("closed_at") and ts(i["closed_at"]) >= lo
+            and default_class(i["labels"], dflt) != "expedite"]  # expedite sits outside the quotas
     sized = [i for i in items if "size" in i and i["state"] == "closed" and i.get("state_reason") == "completed"
              and i.get("closed_at") and item_class(i)]
     history = [i["size"] for i in sized]  # the band comes from the whole fetched history, so the window can breach it

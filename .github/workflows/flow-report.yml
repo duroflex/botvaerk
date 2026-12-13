@@ -38,6 +38,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           STAGE_BOT_OWNERS: duroflex
           FLOW_REPORT_CLOSE_MIN_STAGE: validate   # Botværk itself has no Deliver stage
+          FLOW_DEFAULT_CLASS: intangible   # Botværk itself is factory work: unlabelled finished items count as intangible
           # the Monday cron is the full run; the hourly cron and a dispatch default to changes
           FLOW_REPORT_MODE: ${{ github.event.schedule == '0 7 * * 1' && 'full' || github.event.inputs.mode || 'changes' }}
         run: python3 scripts/flow_report.py

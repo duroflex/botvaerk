@@ -69,6 +69,30 @@ class Analyse(unittest.TestCase):
         self.assertEqual(skipped(fr.analyse([i], {}, OWNERS, "build"), "Flow manager", what), ([], 1))
 
 
+class FlowDefaultClassEnv(unittest.TestCase):
+    def _policy(self, env):
+        from botvaerk_checks.lib import flow
+        seen = {}
+
+        def call(method, path):
+            raise urllib.error.HTTPError(path, 404, "nf", {}, None)
+        api = unittest.mock.Mock(_call=call, paginate=lambda *a, **k: [])
+        real = flow.metrics
+
+        def spy(items, now, policy, *a):
+            seen.update(policy)
+            return real(items, now, policy, *a)
+        with unittest.mock.patch.dict(os.environ, env), unittest.mock.patch.object(flow, "metrics", spy), \
+                unittest.mock.patch.object(flow, "fetch", return_value={"items": [], "prs": [], "runner_queue": None}):
+            fr.flow_data(api, datetime.datetime(2026, 12, 14, tzinfo=datetime.timezone.utc))
+        return seen["default_class"]
+
+    def test_env_validated(self):
+        self.assertEqual(self._policy({"FLOW_DEFAULT_CLASS": "intangible"}), "intangible")
+        self.assertEqual(self._policy({"FLOW_DEFAULT_CLASS": "bogus"}), "standard")
+        self.assertEqual(self._policy({"FLOW_DEFAULT_CLASS": ""}), "standard")
+
+
 class GateRules(unittest.TestCase):
     def gates(self, *bodies, login="qa"):
         return fr.gate_events([c(b, login) for b in bodies], OWNERS)

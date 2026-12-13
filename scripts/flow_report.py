@@ -225,6 +225,8 @@ def flow_data(api, now):
         except urllib.error.HTTPError:
             text = ""
         policy = flow.policy_from_profile(Profile(text))
+        env_class = os.environ.get("FLOW_DEFAULT_CLASS", "").strip()
+        policy["default_class"] = env_class if env_class in flow.CLASSES else "standard"
         data = flow.fetch(api.paginate, lambda p: api._call("GET", p), now, policy["size_cap"])
         m = flow.metrics(data["items"], now, policy, data["runner_queue"], data["prs"])
         found = flow.findings(data["items"], m)
