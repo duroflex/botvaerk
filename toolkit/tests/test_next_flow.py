@@ -1170,6 +1170,86 @@ class StateTest(unittest.TestCase):
         self.assertEqual(common.commit_state(gh, "s", "next", ["checks"])["state"], plan.WAIT)
 
 
+class ReleaseFreezeTest(unittest.TestCase):
+    """While the release PR (next -> main) is ready for review the queue lands nothing; revert and sync still work."""
+
+    def gh(self, draft=None, prs=(3, 5)):
+        gh = FakeGh(prs=prs)
+        if draft is not None:   # the release PR: head next, base main (the default branch), no merge:ready label
+            gh.prs[50] = {"number": 50, "state": "open", "draft": draft, "mergeable": True, "created_at": "2026-01-01",
+                          "labels": [], "base": {"ref": "main", "repo": {"full_name": REPO, "default_branch": "main"}},
+                          "head": {"sha": "n0", "ref": "next", "repo": {"full_name": REPO}}}
+        return gh
+
+    def test_a_ready_release_pr_freezes_the_queue_without_any_write(self):
+        gh = self.gh(draft=False)
+        rows = run_queue(gh)
+        self.assertEqual([(r["decision"], r["pr"]) for r in rows], [("frozen", 50)])
+        self.assertEqual(rows[0]["reasons"], ["release PR #50 is ready for review: nothing lands on next until it is "
+                                              "merged or back to draft"])
+        self.assertFalse(gh.writes())
+        self.assertEqual(gh.branches["next"], "base0")
+        self.assertEqual(sum(1 for c in gh.calls if c[1].startswith("/repos/o/r/pulls?state=open&head=o:next")), 1)
+
+    def test_a_frozen_run_exits_zero(self):
+        gh = self.gh(draft=False)
+        with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()):
+            code = tested_merge.main(gh, cfg(), False)
+        self.assertEqual(code, 0)
+        self.assertIn('"decision": "frozen"', out.getvalue())
+
+    def test_a_draft_release_pr_does_not_freeze(self):
+        rows = run_queue(self.gh(draft=True))
+        self.assertEqual([r["pr"] for r in rows if r["decision"] == "merged"], [3, 5])
+
+    def test_no_release_pr_does_not_freeze(self):
+        rows = run_queue(self.gh())
+        self.assertEqual([r["pr"] for r in rows if r["decision"] == "merged"], [3, 5])
+
+    def test_the_param_off_does_not_freeze_and_does_not_look(self):
+        gh = self.gh(draft=False)
+        rows = run_queue(gh, freeze_while_release_pr_ready="false")
+        self.assertEqual([r["pr"] for r in rows if r["decision"] == "merged"], [3, 5])
+        self.assertFalse([c for c in gh.calls if "head=o:next" in c[1]])
+
+    def test_the_param_is_validated_and_defaults_on(self):
+        self.assertTrue(common.load_cfg(ENV)["freeze_while_release_pr_ready"])
+        self.assertFalse(common.load_cfg({**ENV, "INPUT_FREEZE_WHILE_RELEASE_PR_READY": "false"})["freeze_while_release_pr_ready"])
+        with self.assertRaises(ValueError):
+            common.load_cfg({**ENV, "INPUT_FREEZE_WHILE_RELEASE_PR_READY": "maybe"})
+
+    def test_a_pr_from_another_head_or_base_is_not_the_release_pr(self):
+        gh = self.gh(draft=False)
+        gh.prs[50]["head"]["ref"] = "claude/feat-1-x"
+        self.assertEqual([r["decision"] for r in run_queue(gh) if r["decision"] == "frozen"], [])
+
+    def test_the_sync_still_runs_in_a_frozen_queue_run(self):
+        gh = self.gh(draft=False)
+        gh.compare = {"status": "diverged"}
+        rows = run_queue(gh)
+        self.assertEqual([r["decision"] for r in rows], ["frozen"])
+        self.assertEqual(gh.branches["next"], "sync1")   # main reached next, no PR landed
+        self.assertIn(("POST", "/repos/o/r/merges"), [c[:2] for c in gh.writes()])
+        self.assertFalse(gh.writes("PATCH"))
+
+    def test_the_sync_action_and_the_watch_revert_ignore_the_freeze(self):
+        gh = self.gh(draft=False, prs=())
+        gh.compare = {"status": "diverged"}
+        with redirect_stdout(StringIO()):
+            row = sync_main.run(gh, cfg(), False)
+        self.assertEqual(row["decision"], "merge")
+        gh = self.gh(draft=False, prs=())
+        gh.branches["next"] = "m1"
+        gh.add_run("m1", "next", False, 2)
+        gh.commits = {"m1": {"commit": {"message": "Merge pull request #41 from o/claude/feat-41-x"},
+                             "parents": [{"sha": "p1"}, {"sha": "p2"}]},
+                      "p1": {"commit": {"message": "x", "tree": {"sha": "tree-before"}}, "parents": []}}
+        with redirect_stdout(StringIO()):
+            row = watch.run(gh, cfg(), False)
+        self.assertEqual((row["decision"], row["pr"]), ("revert", 41))
+        self.assertFalse([c for c in gh.calls if "head=o:next" in c[1]])   # the watch never looks for the release PR
+
+
 if __name__ == "__main__":
     unittest.main()
 

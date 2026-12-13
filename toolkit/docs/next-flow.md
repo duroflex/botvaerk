@@ -67,6 +67,18 @@ freeze it; `timeout_minutes` (default 45) limits the wait of one group; the job'
 least three times that. A run cut by the job timeout leaves only a temp branch (removed by the next run) and lands
 nothing half-way, because landing is one ref update.
 
+### Release freeze
+
+While the release PR (`base` -> default branch, same repository) is open and not a draft, the queue lands nothing: it
+reads that PR with one GET at the start of the run and answers row `frozen` (`release PR #N is ready for review: nothing
+lands on next until it is merged or back to draft`), exit 0, no write. A landing would change the release PR, re-run its
+checks, rebuild the release report and ask the owner to approve again. PRs with `merge:ready` simply wait; the next queue
+run after the freeze lifts lands them. Input `freeze_while_release_pr_ready` (default `true`; `false` turns it off). The
+watch (revert) and the sync of `main` into `base` are never paused: a revert keeps `base` green, and `main` must reach
+`base` even if that changes the release PR. What wakes the queue afterwards: merging the release PR pushes `main`, the
+sync merges it into `base` and dispatches the checks, and the wake job at the end of them dispatches the caller. Going
+back to draft wakes nothing by itself: the next gate or label event does.
+
 ## Watch (`action: watch`)
 
 Run it when the checks on `base` finish (`workflow_run` with `head_branch == 'next'`):
