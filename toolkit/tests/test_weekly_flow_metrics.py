@@ -73,7 +73,7 @@ class PureTest(unittest.TestCase):
         items = []
         m = flow.metrics(items, NOW, flow.DEFAULTS, prs=[pr(2) for _ in range(4)])
         text = "\n".join(flow.render(m, items, []))
-        for word in ("PR cycle time p50", "Throughput", "WIP", "Blocked days", "Waiting on owner", "holds"):
+        for word in ("PR cycle time p50", "Throughput", "WIP", "Blocked days", "Waiting on owner", "Intangible share", "holds"):
             self.assertIn(word, text)
 
 
@@ -127,9 +127,42 @@ class FindingsTest(unittest.TestCase):
         self.assertTrue(run([parked]).findings[0].startswith("#1 is parked without a reason"))
         self.assertEqual(run([{**parked, "texts": ["", "Parked: waiting for the vendor"]}]).status, "PASS")
 
-    def test_past_due_date(self):
-        r = run([item(1, labels=("stage:build", "class:fixed-date", "due:2026-12-01"), age=1)])
-        self.assertIn("past its due date", r.findings[0])
+    def test_defect_class_accepted_and_fixed_date_not(self):
+        self.assertEqual(flow.item_class(item(1, labels=("class:defect",))), "defect")
+        self.assertIsNone(flow.item_class(item(2, labels=("class:fixed-date",))))
+        self.assertEqual(flow.DEFAULTS["target_age"]["defect"], 5)
+        self.assertTrue(any("6 days old, over its 5 days" in f for f in run([item(3, labels=("stage:build", "class:defect"), age=6)]).findings))
+        self.assertEqual(run([item(4, labels=("stage:build", "class:defect"), age=4)]).status, "PASS")
+
+    def _done(self, intangible, other):
+        mk = lambda n, c: item(n, labels=(f"class:{c}",), state="closed", closed_ago=2)
+        return [mk(n, "intangible") for n in range(intangible)] + [mk(100 + n, "standard") for n in range(other)]
+
+    def _floor(self, items):
+        return [f for f in run(items).findings if "intangible is" in f]
+
+    def test_intangible_floor_flags_below(self):
+        f = self._floor(self._done(0, 5))
+        self.assertEqual(f, ["intangible is 0% of the last 28 days' finished work, below the 10% floor: pull an intangible item next"])
+
+    def test_intangible_floor_at_or_above_does_not_flag(self):
+        self.assertEqual(self._floor(self._done(1, 9)), [])  # exactly 10%
+        self.assertEqual(self._floor(self._done(3, 3)), [])
+
+    def test_intangible_floor_needs_five_items(self):
+        self.assertEqual(self._floor(self._done(0, 4)), [])
+
+    def test_intangible_floor_ignores_outside_window_and_not_completed(self):
+        old = [item(n, labels=("class:standard",), state="closed", closed_ago=40) for n in range(5)]
+        wontfix = [{**i, "state_reason": "not_planned"} for i in self._done(0, 5)]
+        self.assertEqual(self._floor(old + wontfix), [])
+        self.assertIsNone(flow.metrics(old, NOW, flow.DEFAULTS)["intangible_share"])
+
+    def test_intangible_floor_from_profile(self):
+        self.assertEqual(flow.policy_from_profile(Profile("## Flow policy\n- Intangible floor: 40\n"))["intangible_floor"], 40)
+        self.assertEqual(self._floor(self._done(3, 7)), [])
+        r = run(self._done(3, 7), "## Flow policy\n- Intangible floor: 40\n")
+        self.assertTrue(any("below the 40% floor" in f for f in r.findings))
 
     def test_wip_over_cap_and_expedite_exception(self):
         four = [item(n) for n in range(1, 5)]
