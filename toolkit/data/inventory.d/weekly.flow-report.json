@@ -5,5 +5,5 @@
   "check": "weekly.flow-report",
   "stamp": null,
   "planned": true,
-  "step": "Cycle time, throughput, blocked, rework, escapes"
+  "step": "Flow policy breaches (class label, blocked reason and owner, age vs class target, WIP cap) and PR-based cycle time and throughput, in the weekly flow report (scripts/flow_report.py; the report is the enforcement path, no separate check)"
 }
