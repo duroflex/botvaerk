@@ -73,7 +73,7 @@ While the release PR (`base` -> default branch, same repository) is open and not
 reads that PR with one GET at the start of the run and answers row `frozen` (`release PR #N is ready for review: nothing
 lands on next until it is merged or back to draft`), exit 0, no write. A landing would change the release PR, re-run its
 checks, rebuild the release report and ask the owner to approve again. PRs with `merge:ready` simply wait; the next queue
-run after the freeze lifts lands them. Input `freeze_while_release_pr_ready` (default `true`; `false` turns it off). The
+run after the freeze lifts lands them. So the release PR is opened as a draft (the bot never marks it ready); marking it "Ready for review" is the signal "the owner is reviewing now", and starts the freeze. Input `freeze_while_release_pr_ready` (default `true`; `false` turns it off). The
 watch (revert) and the sync of `main` into `base` are never paused: a revert keeps `base` green, and `main` must reach
 `base` even if that changes the release PR. What wakes the queue afterwards: merging the release PR pushes `main`, the
 sync merges it into `base` and dispatches the checks, and the wake job at the end of them dispatches the caller. Going
