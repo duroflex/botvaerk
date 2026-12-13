@@ -8,6 +8,7 @@ import botvaerk_release as rr
 from botvaerk_merge_bot import ApiError
 
 HEAD = "a" * 40
+BASE = "f" * 40   # a commit of the base branch, not in any PR commit list
 
 
 def qa(by="Opus 5.5", built="Sonnet 5.5", verdict="PASS", head=HEAD[:7]):
@@ -48,8 +49,15 @@ class FakeApi:
         if parts[4] == "pulls" and parts[6] == "commits":
             n = int(parts[5])
             rows, head = self.prs[n]["commits"], self.prs[n]["pr"]["head"]["sha"]
-            return [{"sha": (c[2] if len(c) > 2 else head if i == len(rows) - 1 else f"{i:07d}" + "0" * 33), "parents": [{}] * c[1],
-                     "commit": {"committer": {"date": c[0]}}} for i, c in enumerate(rows)]
+            shas = [(c[2] if len(c) > 2 and c[2] else head if i == len(rows) - 1 else f"{i:07d}" + "0" * 33) for i, c in enumerate(rows)]
+            out = []
+            for i, c in enumerate(rows):
+                if len(c) > 3:   # explicit parent shas
+                    parents = list(c[3])
+                else:   # a chain: each commit on the one before, the first on the base; a merge also has a parent from the base
+                    parents = ([shas[i - 1]] if i else [BASE]) + ([f"{i:07d}" + "9" * 33] if c[1] == 2 else [])
+                out.append({"sha": shas[i], "parents": [{"sha": x} for x in parents], "commit": {"committer": {"date": c[0]}}})
+            return out
         if parts[4] == "commits":
             n = next(n for n, p in self.prs.items() if p["pr"]["head"]["sha"] == parts[5])
             return self.prs[n]["runs"]
@@ -288,9 +296,57 @@ class ReleaseReportTest(unittest.TestCase):
                 self.assertIn("QA report has no verdict", section(md, "Needs your attention"))
                 self.assertNotIn("has no QA report", section(md, "Needs your attention"))
                 self.assertIn("no verdict", section(md, "Quality evidence"))
-        # the latest line wins
-        facts, _, _ = report({1: pr(1, comments=(note(base + "Verdict: FAIL\nVerdict: PASS\n"),))})
+        # the verdict word comes first: notes after it do not matter
+        for line, state in (("Verdict: PASS (2 minor)", "pass"), ("Verdict: PASS with minors", "pass"), ("Verdict: FAIL, see B1", "fail"),
+                            ("Verdict: PASSED", "noverdict"), ("Verdict: CONCERNS", "noverdict")):
+            facts, _, _ = report({1: pr(1, comments=(note(base + line + "\n"),))})
+            self.assertEqual(facts[0]["qa"]["state"], state, line)
+        # several lines that disagree: no verdict (the merge gate calls this INVALID); lines that agree are fine
+        for lines in ("Verdict: FAIL\nVerdict: PASS\n", "Overall: FAIL\n\nVerdict: PASS\n", "Verdict: PASS\nVerdict: CONCERNS\n"):
+            facts, md, _ = report({1: pr(1, comments=(note(base + lines),))})
+            self.assertEqual(facts[0]["qa"]["state"], "noverdict", lines)
+            self.assertIn("QA report has no verdict", section(md, "Needs your attention"))
+        facts, _, _ = report({1: pr(1, comments=(note(base + "Overall: PASS\nVerdict: PASS\n"),))})
         self.assertEqual(facts[0]["qa"]["state"], "pass")
+
+    def stale(self, commits, head=None, **kw):
+        c = pr(1, comments=(note(qa(head=head or "b" * 7), created="2026-01-02T11:00:00Z"),), commits=commits, **kw)
+        facts, md, _ = report({1: c})
+        return "older version" in section(md, "Needs your attention"), facts, md
+
+    def test_staleness_is_by_ancestry_not_dates(self):
+        R, X, B1, M = "b" * 40, "c" * 40, "d" * 40, "e" * 40
+        # QA's probe D: a parallel branch X (made before R) is merged in after QA: the merge has both parents in the list
+        stale, *_ = self.stale([("2026-01-02T10:20:00Z", 1, X, [BASE]), ("2026-01-02T10:30:00Z", 1, R, [BASE]), ("2026-01-02T11:20:00Z", 2, M, [R, X])])
+        self.assertTrue(stale)
+        # probe G: a commit with a backdated committer date, pushed after QA
+        stale, *_ = self.stale([("2026-01-02T10:30:00Z", 1, R, [BASE]), ("2026-01-02T10:00:00Z", 1, X, [R])])
+        self.assertTrue(stale)
+        # a base merge after QA (one parent is outside the list): not a change, whatever the dates say
+        stale, *_ = self.stale([("2026-01-02T10:30:00Z", 1, R, [BASE]), ("2026-01-02T09:00:00Z", 2, M, [R, "9" * 40])])
+        self.assertFalse(stale)
+        # several base merges in a row, and a base merge in the middle of what QA saw
+        stale, *_ = self.stale([("2026-01-02T08:00:00Z", 2, B1, [BASE, "9" * 40]), ("2026-01-02T10:30:00Z", 1, R, [B1]),
+                                ("2026-01-02T11:20:00Z", 2, M, [R, "8" * 40])])
+        self.assertFalse(stale)
+        # a real commit after QA
+        stale, *_ = self.stale([("2026-01-02T10:30:00Z", 1, R, [BASE]), ("2026-01-02T11:20:00Z", 1, X, [R])])
+        self.assertTrue(stale)
+        # a real commit that QA saw, before the reviewed one: not stale; the head is a later base merge
+        stale, *_ = self.stale([("2026-01-02T12:00:00Z", 1, X, [BASE]), ("2026-01-02T10:00:00Z", 1, R, [X]), ("2026-01-02T13:00:00Z", 2, M, [R, "9" * 40])])
+        self.assertFalse(stale)
+        # reviewed commit not in the list (more than 250 commits): can't confirm
+        stale, *_ = self.stale([("2026-01-02T10:30:00Z", 1, X, [BASE])])
+        self.assertTrue(stale)
+
+    def test_report_without_reviewed_head_is_marked_in_the_table_only(self):
+        no_head = "### QA report\nQA by: Q | Opus 5.5\nBuilt by: B | Sonnet 5.5\nVerdict: PASS\n"
+        _, md, _ = report({1: pr(1, comments=(note(no_head, created="2026-01-02T10:00:00Z"),)), 2: pr(2)})
+        rows = {l.split("|")[1].strip(): l for l in section(md, "Quality evidence").splitlines() if l.startswith("| [#")}
+        self.assertIn("version not stated", next(v for k, v in rows.items() if "#1]" in k))
+        self.assertNotIn("version not stated", next(v for k, v in rows.items() if "#2]" in k))
+        self.assertIn("Nothing needs", md)   # not an Attention item
+        self.assertIn("QA: 2/2 passed", md.splitlines()[0])
 
     def test_plugin_qa_template_verbatim(self):
         here = os.path.dirname(os.path.abspath(__file__))
@@ -394,6 +450,56 @@ class ReleaseReportTest(unittest.TestCase):
         att = section(md, "Needs your attention")
         self.assertNotIn("#1]", att)
         self.assertIn("#3]", att)   # not paired: still "was reverted"
+
+    def test_revert_pairs_by_merge_commit_sha_in_body_or_title(self):
+        sha = "eef658fcc20b6bcfa0969ca1ad8b3c397fc88408"
+        prs = {1: pr(1, title="feat: pay", merge_sha=sha), 2: pr(2, title="feat: other", merge_sha="1abcdef" + "0" * 33),
+               3: pr(3, title="docs: undo the throwaway test", body="Reverts the throwaway test from #453 (merge eef658f)", comments=()),
+               4: pr(4, title="chore: revert 1abcdef again", comments=())}
+        facts, md, _ = report(prs)
+        eff = section(md, "Effort")
+        undone = [l for l in eff.splitlines() if "was tried and undone" in l]
+        self.assertEqual(len(undone), 2)
+        self.assertTrue(any("[#1]" in l and "[#3]" in l for l in undone))
+        self.assertTrue(any("[#2]" in l and "[#4]" in l for l in undone))
+        self.assertNotIn("doesn't say what it undoes", md)
+        users = section(md, "What changes for users")
+        self.assertNotIn("Pay", users)
+        # fewer than 7 hex characters, or a sha that matches no PR here: no pairing
+        prs = {1: pr(1, title="feat: pay", merge_sha=sha), 2: pr(2, title="chore: revert pay", body="merge eef65 and 0123456789abcdef", comments=())}
+        _, md, _ = report(prs)
+        self.assertNotIn("tried and undone", md)
+
+    def test_a_merged_revert_that_pairs_with_nothing_needs_attention(self):
+        prs = {1: pr(1, title="feat: pay"), 2: pr(2, title="Revert the thing", body="it broke", comments=()),
+               3: pr(3, title="docs: revert pay from next", comments=(), merged=None)}
+        _, md, _ = report(prs)
+        att = section(md, "Needs your attention")
+        self.assertIn("[#2]", att)
+        self.assertIn("is a revert that doesn't say what it undoes", att)
+        self.assertEqual(att.count("doesn't say what it undoes"), 1)   # #3 is not merged: another sentence
+        # a revert that pairs is not flagged, a feature that merely has no revert in its title is not either
+        _, md, _ = report({1: pr(1, title="feat: pay"), 2: pr(2, title="Revert \"feat: pay\"", comments=())})
+        self.assertNotIn("doesn't say", md)
+
+    def test_type_mapping(self):
+        prs = {1: pr(1, title="feat: add thing", body="Closes #10"), 2: pr(2, title="fix: stop crash"),
+               3: pr(3, title="sec: bump images with fixable CVEs"), 4: pr(4, title="perf: faster list"),
+               5: pr(5, title="Add something", ref="work/odd-branch"), 6: pr(6, title="docs: words"),
+               7: pr(7, title="security(deps): bump x")}
+        facts, md, _ = report(prs, {10: {"parent": "Parent"}})
+        self.assertEqual([f["kind"] for f in facts], ["feature", "fix", "security", "other", "other", "chore", "security"])
+        users = section(md, "What changes for users")
+        self.assertIn("**Security fixes**\n\n- Bump images with fixable CVEs ([#3]", users)
+        self.assertIn("[#7]", users.split("**Security fixes**")[1].split("**Other changes**")[0])
+        self.assertIn("**Other changes**", users)
+        other = users.split("**Other changes**")[1]
+        self.assertIn("Faster list", other)
+        self.assertIn("Add something", other)
+        self.assertNotIn("Faster list", users.split("**Security fixes**")[0])
+        self.assertNotIn("Words", users.split("Behind the scenes")[0])
+        self.assertIn("· 6 for users ·", md.splitlines()[0])
+        self.assertIn("2 security fixes, 2 other", section(md, "Effort"))
 
     def test_undone_features_leave_the_user_list_and_count(self):
         prs = {1: pr(1, title="feat: tried it", body="Closes #10"), 2: pr(2, title="Revert \"feat: tried it\"", comments=()),

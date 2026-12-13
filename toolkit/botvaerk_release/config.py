@@ -11,6 +11,8 @@ DEFAULTS = {
     "accepted_risk_files": [],                                # a PR that adds lines to one of these files counts as accepting a risk
     "sync_head_branches": ["main"],                           # a PR whose head branch is one of these, from this same repo, is a sync
     "risky_paths": ["deploy/", ".github/", "security/"],      # path prefixes to watch after deploy
+    "feature_types": ["feat", "feature"],                     # prefixes (or claude/<type>- branches) that are features; an unknown prefix is "Other changes"
+    "security_types": ["sec", "security"],                    # listed for users as "Security fixes"
     "chore_types": ["chore", "docs", "ci", "test", "build", "style", "refactor"],
     "qa_exempt_kinds": ["sync"],                              # kinds that need no QA report
     "sync_exempt_checks": ["merge-gate"],                     # checks (name or label) a sync need not pass: they judge QA, which syncs skip

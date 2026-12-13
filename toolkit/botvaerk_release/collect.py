@@ -18,6 +18,8 @@ VERSION_BEFORE_RE = re.compile(r"(?<!\d)(\d{1,2}(?:[._-]\d{1,2})?)[\s_-]*(?:fabl
 PUSH_GRACE = timedelta(minutes=2)   # a check run can start a little after the push (runner queue), so QA posted just before it is fine
 QA_HEADER_RE = re.compile(r"^### QA report\b", re.M)
 REVERTS_SHA_RE = re.compile(r"this reverts commit\s+([0-9a-f]{7,40})", re.I)
+HEX_RE = re.compile(r"(?<![0-9a-z])[0-9a-f]{7,40}(?![0-9a-z])", re.I)   # a (short) commit SHA written anywhere in text
+VERDICT_WORD_RE = re.compile(r"^(PASS|FAIL)(?=$|[\s(,.;:/-])")
 REVERTS_PR_RE = re.compile(r"\b(?:this\s+)?reverts\s+#(\d+)", re.I)
 REVERT_TITLE_RE = re.compile(r'^revert\s+"(.+)"\s*$', re.I)
 SPLIT_RE = re.compile(r"\s*(?:[/,+&;]|\band\b)\s*", re.I)
@@ -39,12 +41,16 @@ def is_sync(head_ref, same_repo, cfg):
 
 
 def kind_of(title, branch, cfg, same_repo=True):
-    """sync | chore | fix | feature, from the sync rule, the conventional-commit prefix, or the branch type."""
+    """sync | chore | fix | security | feature | other, from the sync rule, the conventional-commit prefix, or the branch type.
+    Only the configured feature types are features; an unknown or missing type is `other` (listed as "Other changes", never silently a feature)."""
     if is_sync(branch, same_repo, cfg):
         return "sync"
     m = TYPE_RE.match(title) or re.match(r"claude/(\w+?)-", branch or "")
     typ = m.group(1).lower() if m else ""
-    return "chore" if typ in cfg["chore_types"] else "fix" if typ == "fix" else "feature"
+    for kind, types in (("chore", cfg["chore_types"]), ("fix", ["fix"]), ("security", cfg["security_types"]), ("feature", cfg["feature_types"])):
+        if typ in types:
+            return kind
+    return "other"
 
 
 def model_id(text):
@@ -78,23 +84,39 @@ def parse_time(text):
 
 
 def verdict_of(text):
-    """PASS, FAIL, or None (no `Verdict:`/`Overall:` line, or something else such as the template placeholder or CONCERNS). The last line wins."""
-    found = VERDICT_RE.findall(text)
-    value = re.sub(r"[*`_\s]", " ", found[-1]).strip().upper() if found else ""
-    return value if value in ("PASS", "FAIL") else None
+    """PASS, FAIL, or None (no `Verdict:`/`Overall:` line, something else such as the template placeholder or CONCERNS, or several
+    lines that disagree). The verdict word comes first on the line: `PASS (2 minor)` and `PASS with minors` are PASS."""
+    words = set()
+    for line in VERDICT_RE.findall(text):
+        m = VERDICT_WORD_RE.match(re.sub(r"[*`_\s]+", " ", line).strip().upper())
+        words.add(m.group(1) if m else None)
+    return words.pop() if len(words) == 1 else None
+
+
+def shas_of(commit):
+    return [p.get("sha") or "" for p in commit.get("parents") or []]
 
 
 def qa_is_stale(seen, head_sha, commits):
-    """True if the QA names a head that differs from the PR head and a real (one-parent) commit came after it.
-    A reviewed commit that is not in the commit list counts as older. Heads that differ only by merges of the base are not stale."""
+    """True if the QA names a head that differs from the PR head and the PR has a change QA did not see. Dates play no part.
+    The commits QA saw are those reachable from the reviewed commit inside the PR commit list. Any one-parent commit (or a
+    parentless one) that is not among them is new, so QA is stale. A two-parent commit is a base merge, ignored, when one of
+    its parents is outside the list (it came from the base); when both parents are in the list, what it merged in is walked
+    like any other commit. A reviewed commit that is not in the list (for example past the 250 cap) cannot be confirmed: stale."""
     if head_sha.startswith(seen):
         return False
-    reviewed = next((c for c in commits if (c.get("sha") or "").startswith(seen)), None)
-    when = parse_time(c_date(reviewed or {}))
-    if not reviewed or not when:
+    by_sha = {c.get("sha"): c for c in commits}
+    reviewed = next((sha for sha in by_sha if sha and sha.startswith(seen)), None)
+    if reviewed is None:
         return True
-    later = (parse_time(c_date(c)) for c in commits if len(c.get("parents") or []) == 1 and c is not reviewed)
-    return any(t and t > when for t in later)
+    seen_set, todo = set(), [reviewed]
+    while todo:
+        sha = todo.pop()
+        if sha in seen_set or sha not in by_sha:
+            continue
+        seen_set.add(sha)
+        todo += shas_of(by_sha[sha])
+    return any(sha not in seen_set and len(shas_of(c)) < 2 for sha, c in by_sha.items())
 
 
 def c_date(commit):
@@ -123,7 +145,7 @@ def qa_facts(comments, body, head_sha, cfg, commits=(), runs=()):
     builder = BUILT_RE.search(body or "") or BUILT_RE.search(text)
     out = {"state": "missing", "untrusted_only": bool(mine and not reports), "by": None, "model": None,
            "builder_model": builder.group(2) if builder else None, "same_model": False, "unknown_independence": False,
-           "no_qa_by": False, "stale": False, "older_than_change": False, "created_at": None}
+           "no_qa_by": False, "no_reviewed_head": False, "stale": False, "older_than_change": False, "created_at": None}
     if not reports:
         return out
     by, verdict, seen = QA_BY_RE.search(text), verdict_of(text), REVIEWED_RE.search(text)
@@ -133,6 +155,7 @@ def qa_facts(comments, body, head_sha, cfg, commits=(), runs=()):
     same = same_model(out["model"], out["builder_model"]) if by else None
     out["same_model"] = same is True
     out["unknown_independence"] = bool(by) and same is None
+    out["no_reviewed_head"] = not seen
     if seen:
         out["stale"] = bool(head_sha) and qa_is_stale(seen.group(1).lower(), head_sha, list(commits))
     else:
@@ -177,7 +200,13 @@ def waivers(labels, texts, cfg, files=()):
 
 
 def is_revert(title):
-    return bool(re.match(r"^(?:\w+(?:\([^)]*\))?:\s*)?revert\b", title.strip(), re.I))
+    """Looks like a revert: the title has the word "revert" in it (Revert "...", docs: revert x, Reverts the ...)."""
+    return "revert" in (title or "").lower()
+
+
+def sha_mentions(*texts):
+    """Lower-case hex strings of 7 to 40 characters written in the texts: a revert PR names the merge commit it undoes this way."""
+    return sorted({x.lower() for t in texts for x in HEX_RE.findall(t or "") if re.search(r"[a-f]", x, re.I)})
 
 
 def reverted_title(title):
@@ -220,8 +249,8 @@ def pr_facts(api, number, cfg, issues):
     return {
         "number": number, "url": pr.get("html_url", ""), "title": title, "author": (pr.get("user") or {}).get("login"),
         "kind": kind_of(title, pr["head"].get("ref"), cfg, same_repo), "labels": labels,
-        "is_revert": is_revert(title), "reverts_prs": sorted({int(n) for n in REVERTS_PR_RE.findall(body)} - {number}), "reverts_title": reverted_title(title),
-        "reverts_shas": [x.lower() for x in REVERTS_SHA_RE.findall(body)], "merge_sha": pr.get("merge_commit_sha"),
+        "is_revert": is_revert(title), "says_reverts": bool(re.search(r"\brevert", f"{title}\n{body}", re.I)), "reverts_prs": sorted({int(n) for n in REVERTS_PR_RE.findall(body)} - {number}), "reverts_title": reverted_title(title),
+        "reverts_shas": sorted({x.lower() for x in REVERTS_SHA_RE.findall(body)} | set(sha_mentions(body, title))), "merge_sha": pr.get("merge_commit_sha"),
         "merged": bool(pr.get("merged_at")), "created_at": pr.get("created_at"), "merged_at": pr.get("merged_at"),
         "cycle_minutes": minutes_between(pr.get("created_at"), pr.get("merged_at")),
         "reverted": any(x in cfg["revert_labels"] for x in labels),
