@@ -107,6 +107,14 @@ def test_group(api, cfg, group):
         api.request("DELETE", f"/repos/{api.repo}/git/refs/heads/{name}")
 
 
+class ReleaseFrozen(Exception):
+    """The release PR became ready for review while the group was tested: nothing is landed, the PRs keep their labels."""
+
+    def __init__(self, release):
+        super().__init__(f"release PR #{release['number']} is ready for review")
+        self.release = release
+
+
 class LandError(Exception):
     """The ref update failed in a way that is not "base moved"; nothing was landed."""
 
@@ -134,6 +142,9 @@ def land(api, cfg, group, tested_base, tip):
         decision, _ = bot.evaluate(api, fresh, pr_cfg)
         if decision != "merge" or fresh["head"]["sha"] != pr["head"]["sha"] or fresh.get("_sync_exempt"):
             return []
+    release = release_pr(api, cfg)   # the last look before the ref write: a group can wait minutes for its checks
+    if release:
+        raise ReleaseFrozen(release)
     try:
         api.request("PATCH", f"/repos/{api.repo}/git/refs/heads/{cfg['base']}", {"sha": tip, "force": False})
     except bot.ApiError as e:
@@ -164,6 +175,9 @@ def process(api, cfg, group, rows):
     """Test a group; on red split it. Appends one result row per PR it decided. Returns True if the base moved."""
     try:
         state, reasons, landed = test_group(api, cfg, group)
+    except ReleaseFrozen as e:
+        rows.append(frozen_row(e.release))
+        return True
     except LandError as e:
         print(f"error: {e}", file=sys.stderr)
         rows += [{"pr": pr["number"], "decision": "error", "reasons": [str(e)]} for pr in group]

@@ -1191,6 +1191,25 @@ class ReleaseFreezeTest(unittest.TestCase):
         self.assertEqual(gh.branches["next"], "base0")
         self.assertEqual(sum(1 for c in gh.calls if c[1].startswith("/repos/o/r/pulls?state=open&head=o:next")), 1)
 
+    def test_a_release_pr_that_becomes_ready_during_the_run_stops_the_landing(self):
+        gh = self.gh(draft=True)
+        looks = []
+        request = gh.request
+
+        def flipping(method, path, body=None):
+            if method == "GET" and "head=o:next" in path:   # first lookup: draft, second: ready
+                looks.append(path)
+                gh.prs[50]["draft"] = len(looks) < 2
+            return request(method, path, body)
+        gh.request = flipping
+        rows = run_queue(gh)
+        self.assertEqual([(r["decision"], r["pr"]) for r in rows], [("frozen", 50)])
+        self.assertEqual(len(looks), 2)
+        self.assertFalse(gh.writes("PATCH"))
+        self.assertEqual(gh.branches["next"], "base0")
+        self.assertFalse([b for b in gh.branches if b.startswith("next-test/")])   # the temp branch is deleted
+        self.assertTrue(all({"name": "merge:ready"} in gh.prs[n]["labels"] for n in (3, 5)))
+
     def test_a_frozen_run_exits_zero(self):
         gh = self.gh(draft=False)
         with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()):
