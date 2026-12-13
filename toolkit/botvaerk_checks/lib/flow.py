@@ -119,9 +119,22 @@ def parked(item):
     return "parked" in item["labels"]
 
 
-def size_weight(additions, deletions, changed_files, cap):
-    """Size of a finished item: changed lines plus 10 per changed file, at least 1 and at most `cap`."""
-    return min(cap, max(1, additions + deletions + 10 * changed_files))
+try:  # the merge bot's protected-path list; without it only the areas count
+    from botvaerk_merge_bot import PROTECTED_PREFIXES
+except ImportError:
+    PROTECTED_PREFIXES = ()
+
+
+def complexity(paths):
+    """Distinct areas (first two path segments) touched, plus 5 per protected-path file. 1 for no files."""
+    areas = {"/".join(p.split("/")[:2]) for p in paths}
+    return max(1, len(areas)) + 5 * sum(1 for p in paths if p.startswith(PROTECTED_PREFIXES))
+
+
+def size_weight(additions, deletions, changed_files, cap, paths=()):
+    """Weight of a finished item: changed lines plus 10 per changed file plus 20 per complexity point beyond the first,
+    at least 1 and at most `cap`."""
+    return min(cap, max(1, additions + deletions + 10 * changed_files + 20 * (complexity(paths) - 1)))
 
 
 def metrics(items, now, policy, runner_queue=None, prs=()):
@@ -141,6 +154,9 @@ def metrics(items, now, policy, runner_queue=None, prs=()):
                for i in open_items if any(r == "waiting-on-owner" for r, _, _ in blocked_spans(i, now))]
     done = [(item_class(i), i.get("size", 1)) for i in items if i["state"] == "closed" and i.get("state_reason") == "completed"
             and i.get("closed_at") and ts(i["closed_at"]) >= lo and item_class(i)]
+    weights = [i["size"] for i in items if "size" in i and i["state"] == "closed" and i.get("state_reason") == "completed"
+               and i.get("closed_at") and ts(i["closed_at"]) >= lo and item_class(i)]
+    band = (percentile(weights, 15), percentile(weights, 85)) if len(weights) >= 8 else None
     cap = policy["wip_cap"]
     if runner_queue is not None and runner_queue > policy["runner_queue_limit"]:
         cap = max(1, cap - 1)
@@ -151,7 +167,9 @@ def metrics(items, now, policy, runner_queue=None, prs=()):
         "cycle_p50": percentile(win_cyc, 50), "cycle_p85": percentile(win_cyc, 85), "cycle_p95": percentile(win_cyc, 95),
         "throughput_week": len(in_win) / (WINDOW_DAYS / 7),
         "wip_build": len(build), "wip": sum(1 for i in live if stage(i) in IN_FLIGHT), "wip_cap": cap, "runner_queue": runner_queue,
-        "window_classed": len(done),
+        "window_classed": len(done), "weighted": len(weights), "band": band,
+        "small_items": sum(1 for w in weights if w < band[0]) if band else None,
+        "large_items": sum(1 for w in weights if w > band[1]) if band else None,
         "intangible_share": 100 * sum(w for c, w in done if c == "intangible") / sum(w for _, w in done) if done else None,
         "blocked_days_by_reason": blocked_by_reason,
         "waiting_on_owner": len(waiting), "waiting_on_owner_oldest_days": days(now - min(waiting)) if waiting else None,
@@ -192,6 +210,12 @@ def findings(items, m):
     if m["window_classed"] >= 5 and share < floor:
         out.append(f"intangible is {share:.0f}% of the last {m['window_days']} days' finished work by size, below the {floor}% floor: "
                    "pull an intangible item next")
+    if m["band"]:
+        for key, text in (("small_items", "work is cut too small: bundle related small items into one PR"),
+                          ("large_items", "work is cut too large: split large items until they fit the band")):
+            if m[key] > 0.3 * m["weighted"]:
+                out.append(f"{m[key]} of {m['weighted']} finished items are {'under' if key == 'small_items' else 'over'} the weight band "
+                           f"{m['band'][0]}-{m['band'][1]}: {text}")
     return out
 
 
@@ -219,6 +243,9 @@ def render(m, items, found):
              "| Intangible share of finished work (by size) / floor | "
              + ("n/a" if m["intangible_share"] is None else f"{m['intangible_share']:.0f}%")
              + f" of {m['window_classed']} / {m['policy']['intangible_floor']}% |",
+             "| Weight band p15-p85 / small (bundle candidates) / large (split candidates) | "
+             + (f"{m['band'][0]}-{m['band'][1]} / {m['small_items']} of {m['weighted']} / {m['large_items']} of {m['weighted']}"
+                if m["band"] else f"n/a (needs 8 weighted finished items, has {m['weighted']})") + " |",
              f"| Waiting on owner | {m['waiting_on_owner']}, oldest {_d(m['waiting_on_owner_oldest_days'])} |", ""]
     lines += ["**Policy breaches:**"] + [f"- {f}" for f in found] if found else ["**Flow policy holds.**"]
     return [defang(ln) for ln in lines]
@@ -259,7 +286,11 @@ def fetch(pages, get, now, size_cap=DEFAULTS["size_cap"]):
                 and (r.get("closed_at") or "") >= win and any(lb.startswith("class:") for lb in labels)):
             try:
                 pr = get(f"pulls/{closer[n]}")
-                item["size"] = size_weight(pr["additions"], pr["deletions"], pr["changed_files"], size_cap)
+                try:
+                    paths = [f["filename"] for f in pages(f"pulls/{closer[n]}/files")]
+                except Exception:  # size only
+                    paths = []
+                item["size"] = size_weight(pr["additions"], pr["deletions"], pr["changed_files"], size_cap, paths)
             except Exception:  # best effort: weight stays 1
                 pass
         items.append(item)

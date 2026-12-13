@@ -229,6 +229,60 @@ class SizeWeightTest(unittest.TestCase):
         self.assertNotIn("size", flow.fetch(pages, broken, NOW)["items"][0])
 
 
+class ComplexityBandTest(unittest.TestCase):
+    def test_complexity_and_weight(self):
+        self.assertEqual(flow.complexity([]), 1)
+        self.assertEqual(flow.complexity(["a/b/x", "a/b/y", "a/c/z", "top.md"]), 3)
+        self.assertEqual(flow.complexity(["toolkit/x.py"]), 6)  # one area plus 5 for the protected path
+        self.assertEqual(flow.size_weight(5, 3, 2, 1000, ["a/b/x", "c/d/y"]), 48)  # 8 + 20 + 20
+        self.assertEqual(flow.size_weight(5, 3, 2, 1000, ["toolkit/x.py"]), 128)
+        self.assertEqual(flow.size_weight(5, 3, 2, 30, ["a/b/x", "c/d/y"]), 30)
+
+    def test_fetch_uses_files_and_falls_back(self):
+        closed = {"number": 1, "state": "closed", "state_reason": "completed", "labels": [{"name": "class:standard"}],
+                  "created_at": at(5), "closed_at": at(2), "body": ""}
+        pr_ = {"number": 100, "state": "closed", "title": "t", "body": "Fixes #1", "labels": [], "created_at": at(5),
+               "closed_at": at(2), "pull_request": {"merged_at": at(2)}}
+
+        def pages(path):
+            if path.startswith("issues?state=closed"):
+                return [closed, pr_]
+            return [{"filename": "a/b/x"}, {"filename": "c/d/y"}] if path == "pulls/100/files" else []
+        get = lambda path: {"additions": 5, "deletions": 3, "changed_files": 2, "total_count": 0}
+        self.assertEqual(flow.fetch(pages, get, NOW)["items"][0]["size"], 48)
+
+        def no_files(path):
+            if path.endswith("/files"):
+                raise OSError("boom")
+            return pages(path)
+        self.assertEqual(flow.fetch(no_files, get, NOW)["items"][0]["size"], 28)
+
+    def _done(self, weights):
+        return [item(n, labels=("class:standard",), state="closed", closed_ago=2, size=w) for n, w in enumerate(weights)]
+
+    def test_band_counts_and_render(self):
+        r = flow.metrics(self._done([10] * 8 + [1, 100]), NOW, flow.DEFAULTS)
+        self.assertEqual((r["band"], r["small_items"], r["large_items"], r["weighted"]), ((10, 10), 1, 1, 10))
+        self.assertTrue(any("1 of 10 / 1 of 10" in ln for ln in flow.render(r, [], [])))
+
+    def test_no_band_under_eight(self):
+        items = self._done([1, 1, 1, 1, 1, 1, 1000])
+        m = flow.metrics(items, NOW, flow.DEFAULTS)
+        self.assertIsNone(m["band"])
+        self.assertEqual([f for f in flow.findings(items, m) if "weight band" in f], [])
+        self.assertTrue(any("n/a (needs 8" in ln for ln in flow.render(m, [], [])))
+
+    def test_breach_over_thirty_percent(self):
+        items = self._done([1] * 8)
+        m = flow.metrics(items, NOW, flow.DEFAULTS)
+        m.update(band=(5, 50), small_items=4, large_items=2)  # band and counts as the window would give them
+        f = flow.findings(items, m)
+        self.assertEqual(len([x for x in f if "weight band" in x]), 1)
+        self.assertIn("bundle related small items into one PR", [x for x in f if "weight band" in x][0])
+        m.update(small_items=0, large_items=3)
+        self.assertIn("split", [x for x in flow.findings(items, m) if "weight band" in x][0])
+
+
 class RightSizeTest(unittest.TestCase):
     PRS = [pr(2)] * 4 + [pr(6)]  # p85 = 6 days
 

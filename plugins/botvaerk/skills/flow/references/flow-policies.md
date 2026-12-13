@@ -12,7 +12,9 @@ Every issue from `stage:ready` on carries exactly one label.
 | `class:standard` | normal feature or fix | pulled by age order | 14 days |
 | `class:intangible` | hygiene, cleanup, tooling | pulled only when a slot is free, but at least 10% of finished work (the floor, below) so it never starves | 30 days |
 
-**Intangible floor:** at least 10% (`Intangible floor`, percent) of the finished work, by size and not by count (issues closed as completed, with a class label, in the last 28 days), must be `class:intangible`. An issue weighs `min(Size cap, max(1, additions + deletions + 10 * changed files))` of the merged PR that closes it (`Closes #N` in its title or body); the cap defaults to 1000, and an issue with no such PR, or whose PR cannot be read, weighs 1. The hourly flow report enforces it: with at least 5 such issues and a size-weighted share below the floor it flags it, and the next pull is intangible (when one is ready).
+**Intangible floor:** at least 10% (`Intangible floor`, percent) of the finished work, by size and not by count (issues closed as completed, with a class label, in the last 28 days), must be `class:intangible`. An issue weighs `min(Size cap, max(1, additions + deletions + 10 * changed files + 20 * (complexity - 1)))` of the merged PR that closes it (`Closes #N` in its title or body); complexity is the number of distinct areas (first two path segments) the PR touches plus 5 per file under a merge-bot protected path (1 when the files cannot be read); the cap defaults to 1000, and an issue with no such PR, or whose PR cannot be read, weighs 1. The hourly flow report enforces it: with at least 5 such issues and a size-weighted share below the floor it flags it, and the next pull is intangible (when one is ready).
+
+**Weight band:** from at least 8 weighted finished items in the window, the band is [p15, p85] of their weights. The report counts finished items under p15 (bundle candidates) and over p85 (split candidates), and flags a breach when more than 30% of them fall on one side: bundle related small items into one PR, or split large items, until work fits the band.
 
 The target ages are defaults; the profile sets them (`Target age <class>: <days>`). Use the PR cycle-time p85 in the report to tune them.
 
@@ -57,6 +59,7 @@ Computed weekly over the last 28 days, in the flow report. **Cycle time and thro
 - **Cycle time** p50, p85, p95 per merged PR, and **throughput** (merged PRs) per week.
 - **WIP** in flight (Build and Validate), and in Build against the cap.
 - **Intangible share** of finished work, by size, against the floor.
+- **Weight band** p15-p85 and the small (bundle) and large (split) counts of finished items.
 - **Blocked days per reason**, and the **waiting-on-owner counter** with the age of the oldest. The owner's queue is the first place to look when cycle time grows.
 
 ## What the weekly report flags
