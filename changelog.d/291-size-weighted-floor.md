@@ -1,0 +1,1 @@
+- Flow report: the intangible floor is measured by size (changed lines plus 10 per file of the closing merged PR, capped at `size_cap`, default 1000; 1 when unknown) instead of by count, and a Build or Validate item that has run past the PR cycle-time p85 is flagged with a split advice.
