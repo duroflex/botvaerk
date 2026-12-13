@@ -20,11 +20,12 @@ Per PR 4 GETs: the PR, its comments, its files, the check runs of its head SHA. 
 
 ## The report
 
-1. **Needs your attention** (first). A PR is listed for: no QA report, QA FAIL, QA by the same model as the builder, builder model not stated, QA on an older commit, a required check red, not run or still running, a waiver, a reverted or not merged PR. With none: "Nothing needs your attention: every change has a passing independent QA and green checks."
+0. **One line on top:** `N changes · F for users · QA: passed/needed passed · checks: all green / k red`.
+1. **Needs your attention.** A PR is listed for: no QA report, QA FAIL, QA by the same model as the builder, builder model not stated, QA on an older commit, a required check red, not run or still running, an explicit waiver, a reverted (and not undone in this release) or not merged PR. Sync PRs from main (title or head branch) are never listed: they carry no changes of their own. With none: "Nothing needs your attention: every change has a passing independent QA and green checks."
 2. **What changes for users.** Features, then fixes, grouped by outcome. Chores, docs, CI and syncs fold into one count with a `<details>` list.
-3. **Quality evidence.** One row per PR: QA verdict and model, then one column per entry of `checks` (✅ passed, ❌ failed, ⚠️ required but did not run or still running, – not required and not run). Sync PRs with no problem are not listed.
-4. **Effort.** PR counts by kind, median and longest time from opened to merged, reverted count.
-5. **After deploy, watch.** PRs that touch `risky_paths`, waivers, reverted PRs.
+3. **Quality evidence.** One row per PR: QA verdict and model, then one column per entry of `checks` (✅ passed, ❌ failed, ⚠️ required but did not run or still running, – not required and not run). Sync PRs are not listed.
+4. **Effort.** PR counts by kind, median and longest time from opened to merged, reverted count, one line for syncs, and "PR #N was tried and undone in this release" when a PR and its `Revert` PR (title starts with Revert and mentions #N) are both in the list.
+5. **After deploy, watch.** One line per PR that touches `risky_paths` (files in a `<details>`), explicit waivers, reverted PRs. Never syncs.
 
 ## Config
 
@@ -37,7 +38,9 @@ Key `release_report` in the caller's `.botvaerk/config.json`. Every key is optio
 | `mutation_regex` | `mutation score[: ]+(\d+)%` | first group is the score |
 | `revert_labels` | `["next:reverted"]` | labels that mean reverted |
 | `waiver_labels` | `["risk:accepted"]` | labels shown as waivers |
-| `waiver_texts` | `["Risk register: unchanged because"]` | texts in the PR body or comments shown as waivers |
+| `waiver_texts` | `[]` | texts in the PR body or comments that count as an explicit acceptance (a stated "nothing changed" reason is not one) |
+| `accepted_risk_files` | `[]` | a PR that adds lines to one of these files counts as accepting a risk |
+| `sync_head_branches` | `["main"]` | PRs from these head branches are syncs |
 | `risky_paths` | `["deploy/", ".github/", "security/"]` | path prefixes to watch after deploy |
 | `chore_types` | `chore, docs, ci, test, build, style, refactor` | prefixes that are not user-visible |
 | `sync_title_regex` | `^(?:\w+(?:\([^)]*\))?:\s*)?(sync\|merge)\b` | titles of bot sync PRs |

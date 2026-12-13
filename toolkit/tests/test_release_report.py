@@ -48,7 +48,7 @@ class FakeApi:
             n = next(n for n, p in self.prs.items() if p["pr"]["head"]["sha"] == parts[5])
             return self.prs[n]["runs"]
         n = int(parts[5])
-        return [{"filename": f} for f in self.prs[n]["files"]] if parts[6] == "files" else \
+        return [{"filename": f, "additions": 3} for f in self.prs[n]["files"]] if parts[6] == "files" else \
             [{"body": b} for b in self.prs[n]["comments"]]
 
 
@@ -119,7 +119,7 @@ class ReleaseReportTest(unittest.TestCase):
         att = section(md, "Needs your attention")
         self.assertIn("was reverted", att)
         self.assertIn("label risk:accepted", att)
-        self.assertIn("Risk register: unchanged because", att)
+        self.assertNotIn("Risk register", md)   # a stated reason is not an acceptance
         self.assertIn("reverted", section(md, "After deploy, watch"))
         self.assertIn("Reverted: 1", section(md, "Effort"))
 
@@ -144,8 +144,56 @@ class ReleaseReportTest(unittest.TestCase):
         self.assertIn("Behind the scenes: 3 small changes", users)
         self.assertIn("<details>", users)
         self.assertNotIn("Tidy (", users.split("<details>")[0])
-        self.assertIn("Not listed: 1 sync PRs", section(md, "Quality evidence"))
         self.assertNotIn("#4", section(md, "Needs your attention"))   # sync needs no QA
+        self.assertNotIn("#4", section(md, "Quality evidence"))
+        self.assertIn("1 sync from main (no own changes)", section(md, "Effort"))
+
+    def test_syncs_are_out_of_attention_watch_and_table(self):
+        red = [run("tests"), run("security"), run("merge-gate", "failure")]
+        prs = {1: pr(1), 2: pr(2, title="Sync main into next", comments=(), runs=red, files=("deploy/a.yaml",)),
+               3: pr(3, title="feat: odd", comments=(), runs=red, ref="main", files=(".github/x.yml",)),
+               4: pr(4, title="MERGE COMMIT ONLY: sync main into next", comments=(), runs=red)}
+        facts, md, _ = report(prs)
+        self.assertEqual([f["kind"] for f in facts], ["feature", "sync", "sync", "sync"])
+        for title in ("Needs your attention", "After deploy, watch", "Quality evidence"):
+            for n in "234":
+                self.assertNotIn(f"#{n}]", section(md, title))
+        self.assertIn("3 syncs from main (no own changes)", section(md, "Effort"))
+        self.assertIn("checks: all green", md.splitlines()[0])
+
+    def test_headline(self):
+        runs = [run("tests", "failure"), run("security"), run("merge-gate")]
+        prs = {1: pr(1), 2: pr(2, title="fix: x", comments=(), runs=runs), 3: pr(3, title="chore: c"),
+               4: pr(4, title="Sync main into next", comments=())}
+        _, md, _ = report(prs)
+        self.assertEqual(md.splitlines()[0], "**4 changes · 2 for users · QA: 2/3 passed · checks: 1 red**")
+
+    def test_default_waivers_are_explicit_only(self):
+        self.assertEqual(rr.load_config()["waiver_texts"], [])
+        _, md, _ = report({1: pr(1, body="Risk register: unchanged because small.")})
+        self.assertIn("Nothing needs your attention", md)
+        self.assertNotIn("waiver", md)
+
+    def test_accepted_risks_file_and_custom_text(self):
+        p = pr(1, files=("docs/accepted-risks.md",))
+        _, md, _ = report({1: p}, accepted_risk_files=["docs/accepted-risks.md"])
+        self.assertIn("adds to docs/accepted-risks.md", section(md, "Needs your attention"))
+        _, md, _ = report({1: pr(1, files=("docs/other.md",))}, accepted_risk_files=["docs/accepted-risks.md"])
+        self.assertNotIn("waiver", md)
+        _, md, _ = report({1: pr(1, body="we ACCEPT this")}, waiver_texts=["accept this"])
+        self.assertIn('text "accept this"', section(md, "Needs your attention"))
+
+    def test_tried_and_undone_in_one_release(self):
+        prs = {1: pr(1, title="chore: throwaway", labels=("next:reverted",)),
+               2: pr(2, title="Revert throwaway", body="Reverts #1", comments=()),
+               3: pr(3, title="chore: other throwaway", labels=("next:reverted",))}
+        _, md, _ = report(prs)
+        att = section(md, "Needs your attention")
+        self.assertNotIn("#1]", att)
+        self.assertIn("#3]", att)   # its revert is not in this release
+        self.assertIn("PR #1 was tried and undone in this release.", section(md, "Effort"))
+        self.assertNotIn("#1]", section(md, "After deploy, watch"))
+        self.assertIn("#3]", section(md, "After deploy, watch"))
 
     def test_mutation_score_in_table_and_custom_regex(self):
         facts, md, _ = report({1: pr(1)})
@@ -160,11 +208,18 @@ class ReleaseReportTest(unittest.TestCase):
     def test_risky_paths_and_effort(self):
         p1, p2 = pr(1, files=("deploy/a.yaml", "app/x.py")), pr(2, merged="2026-01-04T10:00:00Z")
         _, md, _ = report({1: p1, 2: p2})
-        self.assertIn("`deploy/a.yaml`", section(md, "After deploy, watch"))
+        w = section(md, "After deploy, watch")
+        self.assertIn("`deploy/a.yaml`", w)
+        self.assertIn("<details>", w)
         eff = section(md, "Effort")
         self.assertIn("median 1 d 1 h", eff)   # 2 h and 2 d
         self.assertIn("longest 2 d 0 h", eff)
         self.assertIn("2 PRs: 2 features", eff)
+        p3 = pr(3, files=tuple(f"deploy/f{i}.yaml" for i in range(9)))
+        _, md, _ = report({3: p3})
+        w = section(md, "After deploy, watch")
+        self.assertEqual(len([l for l in w.splitlines() if l.startswith("- ")]), 1)
+        self.assertIn("(9)", w)
 
     def test_call_count_is_small(self):
         prs = {n: pr(n, body="Closes #10") for n in range(1, 11)}

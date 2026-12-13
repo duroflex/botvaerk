@@ -23,7 +23,7 @@ def minutes_between(start, end):
 
 def kind_of(title, branch, cfg):
     """sync | chore | fix | feature, from a bot sync title, the conventional-commit prefix, or the branch type."""
-    if re.search(cfg["sync_title_regex"], title.strip(), re.I):
+    if re.search(cfg["sync_title_regex"], title.strip(), re.I) or branch in cfg["sync_head_branches"]:
         return "sync"
     m = TYPE_RE.match(title) or re.match(r"claude/(\w+?)-", branch or "")
     typ = m.group(1).lower() if m else ""
@@ -73,10 +73,17 @@ def mutation_score(runs, cfg):
     return None
 
 
-def waivers(labels, texts, cfg):
+def waivers(labels, texts, cfg, files=()):
+    """Explicit acceptances only: a waiver label, a configured text, or added lines in an accepted-risks file."""
     found = [f"label {x}" for x in labels if x in cfg["waiver_labels"]]
+    found += [f"adds to {f['filename']}" for f in files
+              if f["filename"] in cfg["accepted_risk_files"] and f.get("additions", 1) > 0]
     blob = "\n".join(texts)
     return found + [f"text \"{t}\"" for t in cfg["waiver_texts"] if t.lower() in blob.lower()]
+
+
+def is_revert(title):
+    return bool(re.match(r"^(?:\w+(?:\([^)]*\))?:\s*)?revert\b", title.strip(), re.I))
 
 
 def outcome_of(api, number, cache):
@@ -97,7 +104,8 @@ def pr_facts(api, number, cfg, issues):
     pr = api.get(f"/repos/{api.repo}/pulls/{number}")
     body, sha = pr.get("body") or "", pr["head"]["sha"]
     comments = api.paged(f"/repos/{api.repo}/issues/{number}/comments")
-    files = [f["filename"] for f in api.paged(f"/repos/{api.repo}/pulls/{number}/files")]
+    file_rows = api.paged(f"/repos/{api.repo}/pulls/{number}/files")
+    files = [f["filename"] for f in file_rows]
     runs = api.paged(f"/repos/{api.repo}/commits/{sha}/check-runs", "check_runs")
     labels = [x["name"] for x in pr.get("labels", [])]
     closes = CLOSES_RE.search(body)
@@ -105,6 +113,7 @@ def pr_facts(api, number, cfg, issues):
     return {
         "number": number, "url": pr.get("html_url", ""), "title": title, "author": (pr.get("user") or {}).get("login"),
         "kind": kind_of(title, pr["head"].get("ref"), cfg), "labels": labels,
+        "is_revert": is_revert(title), "mentions": sorted({int(n) for n in re.findall(r"#(\d+)", f"{title}\n{body}")} - {number}),
         "merged": bool(pr.get("merged_at")), "created_at": pr.get("created_at"), "merged_at": pr.get("merged_at"),
         "cycle_minutes": minutes_between(pr.get("created_at"), pr.get("merged_at")),
         "reverted": any(x in cfg["revert_labels"] for x in labels),
@@ -113,7 +122,7 @@ def pr_facts(api, number, cfg, issues):
         "qa": qa_facts(comments, body, sha),
         "checks": {label: check_state(runs, name) for label, name in cfg["checks"].items()},
         "mutation": mutation_score(runs, cfg),
-        "waivers": waivers(labels, [body] + [c.get("body") or "" for c in comments], cfg),
+        "waivers": waivers(labels, [body] + [c.get("body") or "" for c in comments], cfg, file_rows),
         "risky_files": sorted(f for f in files if f.startswith(tuple(cfg["risky_paths"]))),
     }
 

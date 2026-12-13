@@ -33,9 +33,20 @@ def duration(minutes):
     return f"{m // (24 * 60)} d {m % (24 * 60) // 60} h"
 
 
-def problems(f, cfg):
-    """Plain sentences: what is wrong or unproven about one PR."""
+def undone(facts):
+    """Numbers of reverted PRs whose revert (a later PR titled Revert that mentions them) is also in this release."""
+    out = set()
+    for f in facts:
+        if "is_revert" in f and f["is_revert"]:
+            out |= {n for n in f["mentions"] if any(g["number"] == n and g["reverted"] for g in facts)}
+    return out
+
+
+def problems(f, cfg, gone=()):
+    """Plain sentences: what is wrong or unproven about one PR. Syncs from main have nothing of their own to prove."""
     out, qa = [], f["qa"]
+    if f["kind"] == "sync":
+        return out
     if not f["merged"]:
         out.append("is not merged (closed or reopened)")
     if f["kind"] not in cfg["qa_exempt_kinds"]:
@@ -55,13 +66,24 @@ def problems(f, cfg):
             out.append({"fail": f"check \"{label}\" failed", "running": f"check \"{label}\" is still running"}
                        .get(state, f"check \"{label}\" did not run"))
     out += [f"used a waiver ({clean(w)})" for w in f["waivers"]]
-    if f["reverted"]:
+    if f["reverted"] and f["number"] not in gone:
         out.append("was reverted")
     return out
 
 
+def headline(facts, cfg):
+    own = [f for f in facts if f["kind"] != "sync"]
+    users = sum(f["kind"] in ("feature", "fix") for f in facts)
+    need = [f for f in own if f["kind"] not in cfg["qa_exempt_kinds"]]
+    passed = sum(f["qa"]["state"] == "pass" and not f["qa"]["same_model"] and not f["qa"]["stale"] for f in need)
+    red = sum(any(f["checks"].get(c) != "pass" for c in cfg["required_checks"]) for f in own)
+    return (f"**{len(facts)} changes · {users} for users · QA: {passed}/{len(need)} passed · "
+            f"checks: {'all green' if not red else f'{red} red'}**")
+
+
 def attention(facts, cfg):
-    lines = [f"- {link(f)} {plain_title(f)}: {'; '.join(p)}." for f in facts if (p := problems(f, cfg))]
+    gone = undone(facts)
+    lines = [f"- {link(f)} {plain_title(f)}: {'; '.join(p)}." for f in facts if (p := problems(f, cfg, gone))]
     return ["## Needs your attention", ""] + (lines or [NOTHING])
 
 
@@ -100,7 +122,7 @@ def qa_cell(f, cfg):
 
 def evidence(facts, cfg):
     labels = list(cfg["checks"])
-    shown = [f for f in facts if f["kind"] != "sync" or problems(f, cfg)]
+    shown = [f for f in facts if f["kind"] != "sync"]
     out = ["## Quality evidence", "", "| PR | QA | " + " | ".join(labels) + " |", "|---|---|" + "---|" * len(labels)]
     for f in shown:
         cells = []
@@ -110,8 +132,6 @@ def evidence(facts, cfg):
                 cell += f" {f['mutation']}%"
             cells.append(cell)
         out.append(f"| {link(f)} {plain_title(f)} | {qa_cell(f, cfg)} | " + " | ".join(cells) + " |")
-    if len(shown) < len(facts):
-        out += ["", f"Not listed: {len(facts) - len(shown)} sync PRs with all required checks green."]
     return out
 
 
@@ -124,23 +144,30 @@ def effort(facts, cfg):
         longest = max(times, key=lambda t: t[0])
         out.append(f"- Time from opened to merged: median {duration(statistics.median(t[0] for t in times))}, "
                    f"longest {duration(longest[0])} ({link(longest[1])}).")
+    syncs = kinds["sync"]
+    if syncs:
+        out.append(f"- {syncs} sync{'s' if syncs != 1 else ''} from main (no own changes).")
+    out += [f"- PR #{n} was tried and undone in this release." for n in sorted(undone(facts))]
     return out + [f"- Reverted: {sum(f['reverted'] for f in facts)}."]
 
 
 def watch(facts, cfg):
-    out = []
+    out, gone = [], undone(facts)
     for f in facts:
+        if f["kind"] == "sync":   # main's changes, already shipped
+            continue
         if f["risky_files"]:
-            first = ", ".join(f"`{clean(p)}`" for p in f["risky_files"][:3])
-            more = f" and {len(f['risky_files']) - 3} more" if len(f["risky_files"]) > 3 else ""
-            out.append(f"- {link(f)} changes sensitive files: {first}{more}. Check this part works after deploy.")
+            names = "<br>".join(f"`{clean(p)}`" for p in f["risky_files"])
+            out.append(f"- {link(f)} changes sensitive files "
+                       f"({len(f['risky_files'])}): check it still works after deploy. "
+                       f"<details><summary>Files</summary>{names}</details>")
         if f["waivers"]:
             out.append(f"- {link(f)} used a waiver ({'; '.join(clean(w) for w in f['waivers'])}). A risk was accepted, not removed.")
-        if f["reverted"]:
+        if f["reverted"] and f["number"] not in gone:
             out.append(f"- {link(f)} was reverted. Make sure it is really gone.")
     return ["## After deploy, watch", ""] + (out or ["Nothing special to watch."])
 
 
 def render(facts, cfg):
-    sections = [attention(facts, cfg), changelog(facts, cfg), evidence(facts, cfg), effort(facts, cfg), watch(facts, cfg)]
+    sections = [[headline(facts, cfg)], attention(facts, cfg), changelog(facts, cfg), evidence(facts, cfg), effort(facts, cfg), watch(facts, cfg)]
     return "\n".join("\n".join(s) + "\n" for s in sections)

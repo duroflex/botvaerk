@@ -7,7 +7,9 @@ DEFAULTS = {
     "mutation_regex": r"mutation score[: ]+(\d+)%",           # searched in the title and summary of the check runs
     "revert_labels": ["next:reverted"],
     "waiver_labels": ["risk:accepted"],
-    "waiver_texts": ["Risk register: unchanged because"],
+    "waiver_texts": [],                                       # texts in the PR body or comments that count as an explicit acceptance (none by default)
+    "accepted_risk_files": [],                                # a PR that adds lines to one of these files counts as accepting a risk
+    "sync_head_branches": ["main"],                           # a PR whose head branch is one of these is a sync from it
     "risky_paths": ["deploy/", ".github/", "security/"],      # path prefixes to watch after deploy
     "chore_types": ["chore", "docs", "ci", "test", "build", "style", "refactor"],
     "sync_title_regex": r"^(?:\w+(?:\([^)]*\))?:\s*)?(sync|merge)\b",                   # bot sync PRs: no QA needed, folded into one count
