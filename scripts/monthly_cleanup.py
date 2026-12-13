@@ -56,7 +56,8 @@ def lint_lines(path):
 def render(lines):
     """(full body, body for the issue): the issue body is cut below MAX_BODY with a count."""
     head = ("Written by `scripts/monthly_cleanup.py`: dead paths and stale phrases from context-lint. "
-            "Follow `plugins/botvaerk/skills/factory/references/clean-code.md` in the Botværk plugin.\n\n")
+            "Follow `plugins/botvaerk/skills/factory/references/clean-code.md` in the Botværk plugin.\n"
+            "Also ask of every workflow, script, check, label and doc: who uses it? If nobody, delete or disable it.\n\n")
     if lines is None or isinstance(lines, str):
         full = head + (lines or NOT_CHECKED)
     else:

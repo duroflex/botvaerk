@@ -19,6 +19,7 @@ import sys
 import urllib.error
 import urllib.request
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))  # the flow policy core lives in the toolkit
 STAGES = ["new", "ready", "build", "validate", "deliver", "operate"]
 VERDICT = re.compile(r"^[*_ ]*Verdict:?[*_ ]*(PASS|CONCERNS|FAIL|WAIVED)[*_ ]*(?:[(—-].*)?$", re.M)
 TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
@@ -207,7 +208,26 @@ def merged_prs(api, now):
         return None
 
 
-def render(rows, issues, today, prs=None):
+def flow_section(api, now):
+    """Lines of the flow metrics and policy breaches (toolkit `lib/flow.py`, policy in the `flow` skill), or None when they
+    cannot be built (toolkit not next to this script, API error). The numbers come from the profile section 'Flow policy'."""
+    try:
+        from botvaerk_checks.config import Profile
+        from botvaerk_checks.lib import flow
+        try:
+            import base64
+            text = base64.b64decode(api._call("GET", "contents/.botvaerk/profile.md")["content"]).decode("utf-8", "replace")
+        except urllib.error.HTTPError:
+            text = ""
+        data = flow.fetch(api.paginate, lambda p: api._call("GET", p), now)
+        m = flow.metrics(data["items"], now, flow.policy_from_profile(Profile(text)), data["runner_queue"], data["prs"])
+        return flow.render(m, data["items"], flow.findings(data["items"], m))
+    except (ImportError, urllib.error.URLError, TimeoutError) as e:
+        print(f"::warning::flow metrics left out of the flow report: {getattr(e, 'code', None) or e}")
+        return None
+
+
+def render(rows, issues, today, prs=None, flow=None):
     week = iso_week(today)
     by_stage = {}
     for i in issues:
@@ -228,6 +248,8 @@ def render(rows, issues, today, prs=None):
         a, d, n = net_lines(prs)
         lines += ["", f"Net lines of the {n} PRs merged in the last 7 days: **{a - d:+d}** ({a} added, {d} removed). "
                   "Deleting what a change makes obsolete is the default (`clean-code.md`); a week that only adds is worth a look."]
+    if flow:
+        lines += [""] + flow
     worst = max(rows, key=lambda r: (len(r["skipped"]) / r["of"]) if r["of"] else 0)
     if worst["of"] and worst["skipped"]:
         lines += ["", f"**Biggest gap:** {worst['role']} skipped the {worst['what']} on {len(worst['skipped'])} of {worst['of']} issues. "
@@ -300,7 +322,7 @@ def main(argv=None):
     rows = analyse(issues, by, owners, min_stage, waived)
     now = datetime.datetime.now(datetime.timezone.utc)
     today = now.date()
-    body = render(rows, issues, today, merged_prs(api, now))
+    body = render(rows, issues, today, merged_prs(api, now), flow_section(api, now))
     if a.show or a.dry_run:
         print(body)
     post(api, body, iso_week(today))
