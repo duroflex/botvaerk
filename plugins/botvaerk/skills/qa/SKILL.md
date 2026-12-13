@@ -34,7 +34,7 @@ The labels and tier are deterministic CI. The QA itself needs a Claude session (
 **QA never QA's its own work.** Same thread, or same model, as the one that built it is a FAIL of the gate, even if every criterion passes.
 
 Required fields, parsed by the script (case-insensitive, thread and model separated by `|`):
-- `Built by: <thread> | <model>` in the issue body or the Build plan comment.
+- `Built by: <thread> | <model>` in the issue body, the PR body or the Build plan comment.
 - `QA by: <thread> | <model>` in the QA report. Thread and model must **both** differ from `Built by:`.
 
 ## Steps
