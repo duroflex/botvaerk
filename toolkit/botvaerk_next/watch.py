@@ -213,9 +213,25 @@ def freeze(api, cfg, strict=False):
 FRESH_MINUTES = 10   # a head the bot just landed gets its checks from the queue within about a minute
 
 
+BOT_LOGIN = "github-actions[bot]"
+
+
+def made_by_bot(commit):
+    """The bot's own heads (queue landings, sync merges, reverts) are made with GITHUB_TOKEN: author `github-actions[bot]`
+    (or a `Next-group:` trailer). Their commit date is when they were built (a landing: on next-test, before the checks
+    ran), not when they reached base, and the queue, sync and revert paths dispatch their own checks."""
+    author = (commit.get("author") or {}).get("login") or ((commit.get("commit") or {}).get("author") or {}).get("name") or ""
+    message = (commit.get("commit") or {}).get("message") or ""
+    return author.lower() == BOT_LOGIN or any(line.startswith("Next-group:") for line in message.splitlines())
+
+
 def settled(api, cfg, head):
-    """A head with no bot run at all is older than FRESH_MINUTES: not a landing the queue is about to dispatch on."""
-    age = age_minutes(cfg, ((api.get(f"/repos/{api.repo}/commits/{head}").get("commit") or {}).get("committer") or {}).get("date"))
+    """A head with no bot run at all that a person made (hand merge) and that is older than FRESH_MINUTES. Never a head the
+    bot made itself: its own paths start the checks."""
+    commit = api.get(f"/repos/{api.repo}/commits/{head}")
+    if made_by_bot(commit):
+        return False
+    age = age_minutes(cfg, ((commit.get("commit") or {}).get("committer") or {}).get("date"))
     return age is not None and age > FRESH_MINUTES
 
 
@@ -226,6 +242,9 @@ def run(api, cfg, dry_run):
     action = "report" if st["missing"] else plan.watch_decision(st["state"], st["attempt"], st["failed"], flakes)
     if action == "wait" and st["unchecked"] and (st["seen"] or settled(api, cfg, head)):
         action = "dispatch"   # no bot verdict on this head (a person merged or dispatched): the watch starts the checks itself
+    if action == "wait" and not st["seen"] and not cfg["check_workflows"]:
+        print(f"warning: {head[:7]} on {cfg['base']} has no bot run and the watch job has no check_workflows, so it can never "
+              f"start the checks, sync or report on this head; give the watch job check_workflows", file=sys.stderr)
     row = {"branch": cfg["base"], "head": head, "decision": action, "reasons": st["reasons"] if action != "ok" else []}
     if action == "dispatch" and not dry_run:   # only the missing workflows: the others have a bot run (queued, running or done)
         dispatch(api, {**cfg, "check_workflows": st["unchecked"]}, cfg["base"])

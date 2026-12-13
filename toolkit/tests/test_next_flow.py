@@ -577,10 +577,33 @@ class WatchSyncsMainTest(unittest.TestCase):
             self.assertEqual(watch.main(gh, cfg(), False), 0)
         self.assertFalse(gh.writes())   # no dispatch (the queue does that), no sync
 
+    def test_a_queue_landing_with_an_old_commit_date_is_not_dispatched(self):
+        """The merge commit was built on next-test before the checks ran (old date); it just reached next, green there."""
+        for author, message in (({"login": "github-actions[bot]"}, "Merge pull request #3 from o/b"),
+                                (None, "Merge pull request #3 from o/b\n\nNext-group: 3")):
+            gh = FakeGh(prs=())
+            gh.branches["next"], gh.compare = "landed", {"status": "diverged"}
+            gh.commits["landed"] = {"author": author, "commit": {"message": message, "committer": {"date": "2026-01-01T11:00:00Z"}},
+                                    "parents": [{"sha": "a"}, {"sha": "b"}]}
+            gh.add_run("landed", "next-test/3", True)
+            with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                self.assertEqual(watch.main(gh, cfg(), False), 0)
+            self.assertFalse(gh.writes())
+
+    def test_a_warning_when_no_bot_run_and_no_check_workflows(self):
+        gh = FakeGh(prs=())
+        gh.branches["next"] = "fresh"
+        gh.commits["fresh"] = {"commit": {"message": "Merge pull request #3 from o/b",
+                                          "committer": {"date": "2026-01-01T11:59:00Z"}}, "parents": [{"sha": "a"}, {"sha": "b"}]}
+        err = StringIO()
+        with redirect_stdout(StringIO()), redirect_stderr(err):
+            watch.main(gh, {**cfg(), "check_workflows": []}, False)
+        self.assertIn("no check_workflows", err.getvalue())
+
     def test_an_old_head_with_no_bot_run_gets_checks_then_syncs_once_green(self):
         gh = FakeGh(prs=())
         gh.branches["next"], gh.compare = "old", {"status": "diverged"}
-        gh.commits["old"] = {"commit": {"message": "Merge pull request #3 from o/b",
+        gh.commits["old"] = {"author": {"login": "dad"}, "commit": {"message": "Merge pull request #3 from o/b",
                                         "committer": {"date": "2026-01-01T11:00:00Z"}}, "parents": [{"sha": "a"}, {"sha": "b"}]}
         with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
             watch.main(gh, cfg(), False)
