@@ -1,0 +1,1 @@
+- Botværk no longer runs its own portfolio kanban mover workflow (`.github/workflows/kanban-mover.yml` removed); the generic kanban toolkit and docs stay for projects that want a board.
