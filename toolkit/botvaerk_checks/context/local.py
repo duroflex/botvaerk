@@ -25,6 +25,10 @@ class LocalContext(TrustDefaults):
         self.workflow_runs = []
         self.label_events = []
         self.open_pr_files = {}  # needs GitHub
+        self.pr_file_changes = []  # needs GitHub
+
+    def compare_files(self, base, head):
+        return None  # needs GitHub
 
     def _git(self, *args):
         p = subprocess.run(["git", *args], cwd=self.cwd, capture_output=True, text=True)
