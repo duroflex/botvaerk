@@ -12,7 +12,9 @@ Every issue from `stage:ready` on carries exactly one label.
 | `class:standard` | normal feature or fix | pulled by age order | 14 days |
 | `class:intangible` | hygiene, cleanup, tooling | pulled only when a slot is free, but at least 10% of finished work (the floor, below) so it never starves | 30 days |
 
-**Intangible floor:** at least 10% (`Intangible floor`, percent) of the issues finished (closed as completed, with a class label) in the last 28 days must be `class:intangible`. The hourly flow report enforces it: with at least 5 such issues and a share below the floor it flags it, and the next pull is intangible (when one is ready).
+**Intangible floor:** at least 10% (`Intangible floor`, percent) of the finished work, by size and not by count (issues closed as completed, with a class label, in the last 28 days), must be `class:intangible`. An issue weighs `min(Size cap, max(1, additions + deletions + 10 * changed files + 20 * (complexity - 1)))` of the merged PR that closes it (`Closes #N` in its title or body); complexity is the number of distinct areas (first two path segments) the PR touches plus 5 per file under a merge-bot protected path (1 when the files cannot be read); the cap defaults to 1000, and an issue with no such PR, or whose PR cannot be read, weighs 1. The hourly flow report enforces it: with at least 5 such issues and a size-weighted share below the floor it flags it, and the next pull is intangible (when one is ready).
+
+**Weight band:** from at least 8 weighted finished items in the fetched history (90 days), the band is [p15, p85] of their weights. The report counts items finished in the last 28 days under p15 (bundle candidates) and over p85 (split candidates), and flags a breach when more than 30% of them fall on one side: bundle related small items into one PR, or split large items, until work fits the band.
 
 The target ages are defaults; the profile sets them (`Target age <class>: <days>`). Use the PR cycle-time p85 in the report to tune them.
 
@@ -32,6 +34,7 @@ When an item is blocked, or older than its target age, nobody pulls new work. Th
 - Blocked on another thread: the Flow manager contacts that thread and names the dependency.
 - Blocked on the owner: Flow asks once, in one message with a recommendation, then counts it (below).
 - Over age and not blocked: whoever has the free slot pairs on it; the author does not pull a new item meanwhile.
+- Running longer than the PR cycle-time p85 (and not already over its target age): the report says to split it into smaller items, so one item does not outgrow the usual PR size.
 
 **A blocker needs a reason and an owner.** Reason is the label `blocked:<reason>`, one of:
 
@@ -55,11 +58,12 @@ Age of an open item is the time since its first `stage:build` label event (else 
 Computed weekly over the last 28 days, in the flow report. **Cycle time and throughput are per merged PR (opened to merged); WIP, age and blockers are per issue.** The two are never combined (no Little's law, no flow efficiency). Each number below drives a decision; nothing else is reported.
 - **Cycle time** p50, p85, p95 per merged PR, and **throughput** (merged PRs) per week.
 - **WIP** in flight (Build and Validate), and in Build against the cap.
-- **Intangible share** of finished work against the floor.
+- **Intangible share** of finished work, by size, against the floor.
+- **Weight band** p15-p85 and the small (bundle) and large (split) counts of finished items.
 - **Blocked days per reason**, and the **waiting-on-owner counter** with the age of the oldest. The owner's queue is the first place to look when cycle time grows.
 
 ## What the weekly report flags
-An open issue from `stage:ready` on without exactly one class label (closed issues are never flagged); a blocker without a taxonomy reason, or without an owner line; a Build or Validate item over its target age that is not parked; a parked item without a `Parked:` line; more than one open expedite; the intangible share of finished work below the floor; Build over the cap. A breach in the report is the signal to swarm, not to raise the numbers.
+An open issue from `stage:ready` on without exactly one class label (closed issues are never flagged); a blocker without a taxonomy reason, or without an owner line; a Build or Validate item over its target age that is not parked; a parked item without a `Parked:` line; more than one open expedite; the intangible share of finished work (by size) below the floor; a Build or Validate item that is not parked and has run longer than the PR cycle-time p85 (needs 5 merged PRs in the window); Build over the cap. A breach in the report is the signal to swarm, not to raise the numbers.
 
 ## Lean: keep only what earns its place
 The default is to delete, abstain or disable. Every workflow, script, check, label, doc and rule needs an owner and a value; if it is unused or unneeded, remove it. Adding something means removing something or saying why it is worth its cost. See `factory/references/clean-code.md`; the monthly cleanup issue is where unused things get listed and dropped.

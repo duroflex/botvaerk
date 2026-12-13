@@ -224,8 +224,9 @@ def flow_data(api, now):
             text = base64.b64decode(api._call("GET", "contents/.botvaerk/profile.md")["content"]).decode("utf-8", "replace")
         except urllib.error.HTTPError:
             text = ""
-        data = flow.fetch(api.paginate, lambda p: api._call("GET", p), now)
-        m = flow.metrics(data["items"], now, flow.policy_from_profile(Profile(text)), data["runner_queue"], data["prs"])
+        policy = flow.policy_from_profile(Profile(text))
+        data = flow.fetch(api.paginate, lambda p: api._call("GET", p), now, policy["size_cap"])
+        m = flow.metrics(data["items"], now, policy, data["runner_queue"], data["prs"])
         found = flow.findings(data["items"], m)
         return m, found, flow.render(m, data["items"], found)
     except (ImportError, urllib.error.URLError, TimeoutError) as e:

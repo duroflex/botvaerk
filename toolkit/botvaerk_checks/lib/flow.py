@@ -17,13 +17,14 @@ REASONS = ("waiting-on-owner", "ci-queue", "conflict", "other-thread", "external
 STAGES = ("new", "ready", "build", "validate", "deliver", "operate")
 IN_FLIGHT = ("build", "validate")
 DEFAULTS = {
-    "wip_cap": 3, "runner_queue_limit": 2, "intangible_floor": 10,
+    "wip_cap": 3, "runner_queue_limit": 2, "intangible_floor": 10, "size_cap": 1000,
     "target_age": {"expedite": 1, "defect": 5, "standard": 14, "intangible": 30},
 }
 PARKED = re.compile(r"^\s*Parked:\s*\S", re.M)
 UNBLOCK = re.compile(r"^\s*Unblock owner:\s*@?\w", re.M)
 FETCH_DAYS = 90  # closed issues older than this are not read
 WINDOW_DAYS = 28
+CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)", re.I)
 
 
 def ts(s):
@@ -44,7 +45,7 @@ def percentile(values, p):
 
 def policy_from_profile(profile):
     """Defaults, overridden by `- <name>: <number>` bullets of the profile section 'Flow policy'.
-    Names: WIP cap, Runner queue limit, Intangible floor, Target age <class> (days)."""
+    Names: WIP cap, Runner queue limit, Intangible floor, Size cap, Target age <class> (days)."""
     p = {**DEFAULTS, "target_age": dict(DEFAULTS["target_age"])}
     for b in profile.bullets("Flow policy"):
         m = re.fullmatch(r"([A-Za-z ]+?):\s*(\d+(?:\.\d+)?)(?:\s*days?)?", b)
@@ -118,6 +119,24 @@ def parked(item):
     return "parked" in item["labels"]
 
 
+try:  # the merge bot's protected-path list; without it only the areas count
+    from botvaerk_merge_bot import PROTECTED_PREFIXES
+except ImportError:
+    PROTECTED_PREFIXES = ()
+
+
+def complexity(paths):
+    """Distinct areas (first two path segments) touched, plus 5 per protected-path file. 1 for no files."""
+    areas = {"/".join(p.split("/")[:2]) for p in paths}
+    return max(1, len(areas)) + 5 * sum(1 for p in paths if p.startswith(PROTECTED_PREFIXES))
+
+
+def size_weight(additions, deletions, changed_files, cap, paths=()):
+    """Weight of a finished item: changed lines plus 10 per changed file plus 20 per complexity point beyond the first,
+    at least 1 and at most `cap`."""
+    return min(cap, max(1, additions + deletions + 10 * changed_files + 20 * (complexity(paths) - 1)))
+
+
 def metrics(items, now, policy, runner_queue=None, prs=()):
     lo = now - datetime.timedelta(days=WINDOW_DAYS)
     in_win = [p for p in prs if p.get("merged_at") and ts(p["merged_at"]) >= lo]
@@ -133,8 +152,13 @@ def metrics(items, now, policy, runner_queue=None, prs=()):
                 blocked_by_reason[sp[0] or "no reason"] = blocked_by_reason.get(sp[0] or "no reason", 0.0) + d
     waiting = [min(s for r, s, _ in blocked_spans(i, now) if r == "waiting-on-owner")
                for i in open_items if any(r == "waiting-on-owner" for r, _, _ in blocked_spans(i, now))]
-    done = [item_class(i) for i in items if i["state"] == "closed" and i.get("state_reason") == "completed"
+    done = [(item_class(i), i.get("size", 1)) for i in items if i["state"] == "closed" and i.get("state_reason") == "completed"
             and i.get("closed_at") and ts(i["closed_at"]) >= lo and item_class(i)]
+    sized = [i for i in items if "size" in i and i["state"] == "closed" and i.get("state_reason") == "completed"
+             and i.get("closed_at") and item_class(i)]
+    history = [i["size"] for i in sized]  # the band comes from the whole fetched history, so the window can breach it
+    weights = [i["size"] for i in sized if ts(i["closed_at"]) >= lo]
+    band = (percentile(history, 15), percentile(history, 85)) if len(history) >= 8 else None
     cap = policy["wip_cap"]
     if runner_queue is not None and runner_queue > policy["runner_queue_limit"]:
         cap = max(1, cap - 1)
@@ -145,8 +169,10 @@ def metrics(items, now, policy, runner_queue=None, prs=()):
         "cycle_p50": percentile(win_cyc, 50), "cycle_p85": percentile(win_cyc, 85), "cycle_p95": percentile(win_cyc, 95),
         "throughput_week": len(in_win) / (WINDOW_DAYS / 7),
         "wip_build": len(build), "wip": sum(1 for i in live if stage(i) in IN_FLIGHT), "wip_cap": cap, "runner_queue": runner_queue,
-        "window_classed": len(done),
-        "intangible_share": 100 * done.count("intangible") / len(done) if done else None,
+        "window_classed": len(done), "weighted": len(weights), "band": band,
+        "small_items": sum(1 for w in weights if w < band[0]) if band else None,
+        "large_items": sum(1 for w in weights if w > band[1]) if band else None,
+        "intangible_share": 100 * sum(w for c, w in done if c == "intangible") / sum(w for _, w in done) if done else None,
         "blocked_days_by_reason": blocked_by_reason,
         "waiting_on_owner": len(waiting), "waiting_on_owner_oldest_days": days(now - min(waiting)) if waiting else None,
     }
@@ -176,14 +202,22 @@ def findings(items, m):
             limit, age = policy["target_age"][cls], days(now - started_at(i))
             if age > limit:
                 out.append(f"#{n} ({cls}) is {age:.0f} days old, over its {limit:.0f} days: finish it, unblock it, or park it (label parked + 'Parked: <why>')")
+            elif m["window_done"] >= 5 and m["cycle_p85"] is not None and age > m["cycle_p85"]:
+                out.append(f"#{n} has run {age:.0f} days, over the PR cycle-time p85 of {m['cycle_p85']:.1f} days: split it into smaller items")
     if sum(1 for i in open_items if item_class(i) == "expedite" and not parked(i)) > 1:
         out.append("more than one class:expedite item is open: only one may pre-empt at a time")
     if m["wip_build"] > m["wip_cap"]:
         out.append(f"{m['wip_build']} items in Build, cap is {m['wip_cap']}: stop pulling and help finish")
     share, floor = m["intangible_share"], policy["intangible_floor"]
     if m["window_classed"] >= 5 and share < floor:
-        out.append(f"intangible is {share:.0f}% of the last {m['window_days']} days' finished work, below the {floor}% floor: "
+        out.append(f"intangible is {share:.0f}% of the last {m['window_days']} days' finished work by size, below the {floor}% floor: "
                    "pull an intangible item next")
+    if m["band"]:
+        for key, text in (("small_items", "work is cut too small: bundle related small items into one PR"),
+                          ("large_items", "work is cut too large: split large items until they fit the band")):
+            if m[key] > 0.3 * m["weighted"]:
+                out.append(f"{m[key]} of {m['weighted']} finished items are {'under' if key == 'small_items' else 'over'} the weight band "
+                           f"{m['band'][0]}-{m['band'][1]}: {text}")
     return out
 
 
@@ -208,21 +242,28 @@ def render(m, items, found):
              f"| WIP in flight / in Build / cap | {m['wip']} / {m['wip_build']} / {m['wip_cap']}"
              + (f" (runner queue {m['runner_queue']})" if m["runner_queue"] is not None else "") + " |",
              "| Blocked days by reason | " + (", ".join(f"{r} {d:.1f}" for r, d in sorted(m["blocked_days_by_reason"].items())) or "none") + " |",
-             "| Intangible share of finished work / floor | "
+             "| Intangible share of finished work (by size) / floor | "
              + ("n/a" if m["intangible_share"] is None else f"{m['intangible_share']:.0f}%")
              + f" of {m['window_classed']} / {m['policy']['intangible_floor']}% |",
+             "| Weight band p15-p85 / small (bundle candidates) / large (split candidates) | "
+             + (f"{m['band'][0]}-{m['band'][1]} / {m['small_items']} of {m['weighted']} / {m['large_items']} of {m['weighted']}"
+                if m["band"] else f"n/a (needs 8 weighted finished items, has {m['weighted']})") + " |",
              f"| Waiting on owner | {m['waiting_on_owner']}, oldest {_d(m['waiting_on_owner_oldest_days'])} |", ""]
     lines += ["**Policy breaches:**"] + [f"- {f}" for f in found] if found else ["**Flow policy holds.**"]
     return [defang(ln) for ln in lines]
 
 
-def fetch(pages, get, now):
+def fetch(pages, get, now, size_cap=DEFAULTS["size_cap"]):
     """Items from the REST API. `pages(path)` returns all pages of a repo-relative list path, `get(path)` one JSON value.
     Reads every open issue and the issues closed in the last FETCH_DAYS days (events only for in-flight or blocked or parked items, comments only for open blocked or parked ones: the labels of the list call decide, to spare the API budget),
-    the merged PRs among the same list (no extra calls), and the number of queued Actions runs (None when it cannot be read)."""
+    the merged PRs among the same list (no extra calls; one `pulls/{n}` call per completed, classed issue of the fetched history that a merged PR closes, to size it), and the number of queued Actions runs (None when it cannot be read)."""
     since = (now - datetime.timedelta(days=FETCH_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     raw = pages("issues?state=open") + pages(f"issues?state=closed&since={since}")
-    items, prs = [], []
+    items, prs, closer = [], [], {}
+    for r in raw:  # first pass: which merged PR closes which issue
+        if r.get("pull_request", {}).get("merged_at"):
+            for k in CLOSES.findall(f"{r.get('title') or ''}\n{r.get('body') or ''}"):
+                closer.setdefault(int(k), r["number"])
     for r in raw:
         if "pull_request" in r:
             if r["pull_request"].get("merged_at"):
@@ -238,10 +279,22 @@ def fetch(pages, get, now):
                   for e in (pages(f"issues/{n}/events") if flying or held else [])
                   if e.get("event") in ("labeled", "unlabeled") and e.get("label")]
         texts = [r.get("body") or ""] + ([c.get("body") or "" for c in pages(f"issues/{n}/comments")] if held and r["state"] == "open" else [])
-        items.append({"number": n, "state": r["state"], "state_reason": r.get("state_reason"),
-                      "labels": labels, "created_at": r["created_at"],
-                      "closed_at": r.get("closed_at"),
-                      "texts": texts, "events": events})
+        item = {"number": n, "state": r["state"], "state_reason": r.get("state_reason"),
+                "labels": labels, "created_at": r["created_at"],
+                "closed_at": r.get("closed_at"),
+                "texts": texts, "events": events}
+        if (r["state"] == "closed" and r.get("state_reason") == "completed" and n in closer
+                and any(lb.startswith("class:") for lb in labels)):
+            try:
+                pr = get(f"pulls/{closer[n]}")
+                try:
+                    paths = [f["filename"] for f in pages(f"pulls/{closer[n]}/files")]
+                except Exception:  # size only
+                    paths = []
+                item["size"] = size_weight(pr["additions"], pr["deletions"], pr["changed_files"], size_cap, paths)
+            except Exception:  # best effort: weight stays 1
+                pass
+        items.append(item)
     try:
         queue = (get("actions/runs?status=queued&per_page=1") or {}).get("total_count")
     except Exception:  # best effort: needs actions: read
