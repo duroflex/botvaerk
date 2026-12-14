@@ -80,6 +80,72 @@ class GitHubForgeMergeBotCallsTest(unittest.TestCase):
         self.assertEqual(c.exception.status, 409)
 
 
+class GitHubForgeNextFlowCallsTest(unittest.TestCase):
+    def test_reads_hit_the_right_paths(self):
+        import base64
+        text = base64.b64encode(b"checks\n").decode()
+        f, api = gh(FakeApi().on("GET", "/repos/o/r/git/ref/heads/next", {"object": {"sha": "abc"}})
+                    .on("GET", "/repos/o/r/contents/", {"content": text})
+                    .on("GET", "/repos/o/r/git/trees/", {"tree": []})
+                    .on("GET", "/repos/o/r/git/matching-refs/", [{"ref": "refs/heads/next-test/1"}, {"ref": "refs/heads/next-test/2"}]))
+        self.assertEqual(f.branch_sha("next"), "abc")
+        self.assertEqual(f.file_text(".botvaerk/flakes.txt", "main"), "checks\n")
+        self.assertEqual(f.get_tree("t1"), {"tree": []})
+        self.assertEqual(f.list_branches("next-test/"), ["next-test/1", "next-test/2"])
+        self.assertEqual([c[1] for c in api.calls], [
+            "/repos/o/r/git/ref/heads/next", "/repos/o/r/contents/.botvaerk/flakes.txt?ref=main",
+            "/repos/o/r/git/trees/t1?recursive=1", "/repos/o/r/git/matching-refs/heads/next-test/"])
+
+    def test_a_missing_file_is_none_other_errors_raise(self):
+        f, _ = gh(FakeApi().on("GET", "/repos/o/r/contents/a", ApiError(404, "missing"))
+                  .on("GET", "/repos/o/r/contents/b", ApiError(500, "boom")))
+        self.assertIsNone(f.file_text("a", "main"))
+        with self.assertRaises(ForgeError) as c:
+            f.file_text("b", "main")
+        self.assertEqual(c.exception.status, 500)
+
+    def test_writes(self):
+        f, api = gh(FakeApi().on("POST", "/repos/o/r/", {}).on("PATCH", "/repos/o/r/", {}).on("DELETE", "/repos/o/r/", {})
+                    .on("PUT", "/repos/o/r/", {}))
+        f.create_branch("next-test/1", "abc"); f.delete_branch("next-test/1"); f.move_branch("next", "def")
+        f.move_branch("next", "ghi", force=True); f.merge_branch("next", "main0", "Merge main into next")
+        f.update_pr_branch(7, "abc"); f.close_pr(7); f.create_issue("t", "b"); f.create_issue("t", "b", ["next-red"])
+        f.create_tree("base", [{"path": "a"}]); f.create_commit("m", "tree", ["p"]); f.rerun_failed_jobs(5)
+        f.dispatch_workflow("a b.yml", "next"); f.dispatch_workflow("gate.yml", "x", {"pr": "5"})
+        self.assertEqual(api.writes(), [
+            ("POST", "/repos/o/r/git/refs", {"ref": "refs/heads/next-test/1", "sha": "abc"}),
+            ("DELETE", "/repos/o/r/git/refs/heads/next-test/1", None),
+            ("PATCH", "/repos/o/r/git/refs/heads/next", {"sha": "def", "force": False}),
+            ("PATCH", "/repos/o/r/git/refs/heads/next", {"sha": "ghi", "force": True}),
+            ("POST", "/repos/o/r/merges", {"base": "next", "head": "main0", "commit_message": "Merge main into next"}),
+            ("PUT", "/repos/o/r/pulls/7/update-branch", {"expected_head_sha": "abc"}),
+            ("PATCH", "/repos/o/r/pulls/7", {"state": "closed"}),
+            ("POST", "/repos/o/r/issues", {"title": "t", "body": "b"}),
+            ("POST", "/repos/o/r/issues", {"title": "t", "body": "b", "labels": ["next-red"]}),
+            ("POST", "/repos/o/r/git/trees", {"base_tree": "base", "tree": [{"path": "a"}]}),
+            ("POST", "/repos/o/r/git/commits", {"message": "m", "tree": "tree", "parents": ["p"]}),
+            ("POST", "/repos/o/r/actions/runs/5/rerun-failed-jobs", None),
+            ("POST", "/repos/o/r/actions/workflows/a%20b.yml/dispatches", {"ref": "next"}),
+            ("POST", "/repos/o/r/actions/workflows/gate.yml/dispatches", {"ref": "x", "inputs": {"pr": "5"}})])
+
+    def test_convert_to_draft_uses_the_node_id_and_never_trusts_a_200(self):
+        ok = {"data": {"convertPullRequestToDraft": {"pullRequest": {"isDraft": True}}}}
+        f, api = gh(FakeApi().on("POST", "/graphql", ok))
+        f.convert_to_draft({"number": 5, "node_id": "PR_5"})
+        self.assertEqual(api.calls[0][2]["variables"], {"id": "PR_5"})
+        with self.assertRaises(RuntimeError):
+            f.convert_to_draft({"number": 5})
+        f, _ = gh(FakeApi().on("POST", "/graphql", {"errors": [{"message": "Resource not accessible"}]}))
+        with self.assertRaises(ForgeError) as c:
+            f.convert_to_draft({"number": 5, "node_id": "PR_5"})
+        self.assertIn("Resource not accessible", c.exception.message)
+
+    def test_dry_run_follows_the_client(self):
+        self.assertTrue(GitHubForge(api=HttpApi("t", "o/r", dry_run=True)).dry_run)
+        self.assertFalse(GitHubForge(api=HttpApi("t", "o/r")).dry_run)
+        self.assertFalse(GitHubForge(api=FakeApi()).dry_run)
+
+
 class HttpApiTest(unittest.TestCase):
     class Resp:
         def __init__(self, data):
@@ -180,6 +246,32 @@ class FakeForgeTest(unittest.TestCase):
         self.assertEqual(f.writes, [("remove_label", 1, "merge:ready"), ("close_issue", 2, "completed"),
                                     ("merge_pr", 7, "merge", "abc"), ("dispatch_workflow", "p.yml", "b")])
         self.assertIn(("run_jobs", 5), f.reads)
+
+    def test_next_flow_methods(self):
+        f = FakeForge(branches={"next": "b0"}, texts={("flakes", "main"): "checks\n"}, trees={"t": {"tree": []}},
+                      prs={7: {"number": 7, "state": "open", "draft": False}})
+        self.assertEqual(f.branch_sha("next"), "b0")
+        with self.assertRaises(ForgeError):
+            f.branch_sha("gone")
+        self.assertEqual((f.file_text("flakes", "main"), f.file_text("flakes", "dev")), ("checks\n", None))
+        self.assertEqual(f.get_tree("t"), {"tree": []})
+        f.create_branch("next-test/1", "b1"); f.create_branch("other", "b2")
+        self.assertEqual(f.list_branches("next-test/"), ["next-test/1"])
+        f.move_branch("next", "b3"); f.delete_branch("next-test/1")
+        self.assertEqual((f.branches["next"], "next-test/1" in f.branches), ("b3", False))
+        f.convert_to_draft({"number": 7}); f.close_pr(7)
+        self.assertEqual((f.prs[7]["draft"], f.prs[7]["state"]), (True, "closed"))
+        issue = f.create_issue("t", "b", ["next-red"])
+        self.assertEqual((f.issues[issue["number"]]["title"], f.issues[issue["number"]]["labels"]), ("t", [{"name": "next-red"}]))
+        f.merge_branch("next", "main0", "m"); f.update_pr_branch(7, "abc"); f.rerun_failed_jobs(5)
+        f.create_tree("base", [1]); f.create_commit("m", "tree", ["p"]); f.dispatch_workflow("g.yml", "x", {"pr": "7"})
+        self.assertEqual([w[0] for w in f.writes[-6:]], ["merge_branch", "update_pr_branch", "rerun_failed_jobs",
+                                                          "create_tree", "create_commit", "dispatch_workflow"])
+        self.assertEqual(f.writes[-1], ("dispatch_workflow", "g.yml", "x", {"pr": "7"}))
+
+    def test_dry_run_is_a_plain_flag(self):
+        self.assertFalse(FakeForge().dry_run)
+        self.assertTrue(FakeForge(dry_run=True).dry_run)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 """GitHub adapter of the Forge interface. The only place that knows GitHub REST paths."""
+import base64
 import json
 import urllib.error
 import urllib.parse
@@ -53,6 +54,7 @@ class GitHubForge(Forge):
         """`api` is a GhApi-like object (request/get/paged); tests inject a fake, nothing else touches the network."""
         self.api = api or GhApi(repo)
         self.repo = self.api.repo
+        self.dry_run = getattr(self.api, "dry_run", False)
         self._default_branch = None
 
     def _call(self, fn, *args):
@@ -121,6 +123,73 @@ class GitHubForge(Forge):
         return self._call(self.api.request, "PUT", f"/repos/{self.repo}/pulls/{int(number)}/merge",
                           {"merge_method": method, "sha": sha})
 
-    def dispatch_workflow(self, workflow, ref):
-        return self._call(self.api.request, "POST", f"/repos/{self.repo}/actions/workflows/{workflow}/dispatches",
-                          {"ref": ref})
+    def dispatch_workflow(self, workflow, ref, inputs=None):
+        body = {"ref": ref, **({"inputs": dict(inputs)} if inputs else {})}
+        return self._call(self.api.request, "POST",
+                          f"/repos/{self.repo}/actions/workflows/{urllib.parse.quote(workflow, safe='')}/dispatches", body)
+
+    def branch_sha(self, branch):
+        return self._call(self.api.get, f"/repos/{self.repo}/git/ref/heads/{branch}")["object"]["sha"]
+
+    def create_branch(self, name, sha):
+        return self._call(self.api.request, "POST", f"/repos/{self.repo}/git/refs", {"ref": f"refs/heads/{name}", "sha": sha})
+
+    def delete_branch(self, name):
+        return self._call(self.api.request, "DELETE", f"/repos/{self.repo}/git/refs/heads/{name}")
+
+    def list_branches(self, prefix):
+        refs = self._call(self.api.paged, f"/repos/{self.repo}/git/matching-refs/heads/{prefix}")
+        return [r["ref"].removeprefix("refs/heads/") for r in refs]
+
+    def move_branch(self, branch, sha, force=False):
+        return self._call(self.api.request, "PATCH", f"/repos/{self.repo}/git/refs/heads/{branch}",
+                          {"sha": sha, "force": force})
+
+    def merge_branch(self, base, head, message):
+        return self._call(self.api.request, "POST", f"/repos/{self.repo}/merges",
+                          {"base": base, "head": head, "commit_message": message})
+
+    def update_pr_branch(self, number, expected_sha):
+        return self._call(self.api.request, "PUT", f"/repos/{self.repo}/pulls/{int(number)}/update-branch",
+                          {"expected_head_sha": expected_sha})
+
+    def convert_to_draft(self, pr):
+        if not pr.get("node_id"):
+            raise RuntimeError(f"PR {pr['number']} has no node_id; cannot convert to draft")
+        resp = self._call(self.api.request, "POST", "/graphql", {
+            "query": "mutation($id:ID!){convertPullRequestToDraft(input:{pullRequestId:$id}){pullRequest{isDraft}}}",
+            "variables": {"id": pr["node_id"]}})
+        if resp.get("errors") or not (((resp.get("data") or {}).get("convertPullRequestToDraft") or {})
+                                      .get("pullRequest") or {}).get("isDraft"):
+            # GraphQL answers HTTP 200 with errors: never report "converted" when it was not
+            raise ForgeError(200, str(resp.get("errors") or resp), "convertPullRequestToDraft")
+
+    def close_pr(self, number):
+        return self._call(self.api.request, "PATCH", f"/repos/{self.repo}/pulls/{int(number)}", {"state": "closed"})
+
+    def create_issue(self, title, body, labels=None):
+        return self._call(self.api.request, "POST", f"/repos/{self.repo}/issues",
+                          {"title": title, "body": body, **({"labels": list(labels)} if labels else {})})
+
+    def file_text(self, path, ref):
+        try:
+            item = self._call(self.api.get, f"/repos/{self.repo}/contents/{path}?ref={ref}")
+        except ForgeError as e:
+            if e.status == 404:
+                return None
+            raise
+        return base64.b64decode(item.get("content") or "").decode("utf-8", "replace")
+
+    def get_tree(self, sha):
+        return self._call(self.api.get, f"/repos/{self.repo}/git/trees/{sha}?recursive=1")
+
+    def create_tree(self, base_tree, entries):
+        return self._call(self.api.request, "POST", f"/repos/{self.repo}/git/trees",
+                          {"base_tree": base_tree, "tree": entries})
+
+    def create_commit(self, message, tree, parents):
+        return self._call(self.api.request, "POST", f"/repos/{self.repo}/git/commits",
+                          {"message": message, "tree": tree, "parents": list(parents)})
+
+    def rerun_failed_jobs(self, run_id):
+        return self._call(self.api.request, "POST", f"/repos/{self.repo}/actions/runs/{run_id}/rerun-failed-jobs")

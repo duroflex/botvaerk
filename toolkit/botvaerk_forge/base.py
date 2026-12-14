@@ -13,6 +13,7 @@ class ForgeError(Exception):
 
 class Forge:
     repo = ""   # the repository this forge talks to, as "owner/name"
+    dry_run = False   # True: the client refuses every write locally (GETs only)
 
     def get_pr(self, number):
         raise NotImplementedError
@@ -71,6 +72,59 @@ class Forge:
         """Merge PR `number` with `method` (squash|merge); fails if its head is no longer `sha`."""
         raise NotImplementedError
 
-    def dispatch_workflow(self, workflow, ref):
-        """Start the workflow file `workflow` on branch `ref`."""
+    def dispatch_workflow(self, workflow, ref, inputs=None):
+        """Start the workflow file `workflow` on branch `ref`, with the string `inputs` if given."""
+        raise NotImplementedError
+
+    def branch_sha(self, branch):
+        """Tip commit sha of `branch`."""
+        raise NotImplementedError
+
+    def create_branch(self, name, sha):
+        raise NotImplementedError
+
+    def delete_branch(self, name):
+        raise NotImplementedError
+
+    def list_branches(self, prefix):
+        """Names of the branches whose name starts with `prefix`."""
+        raise NotImplementedError
+
+    def move_branch(self, branch, sha, force=False):
+        """Point `branch` at `sha`; without `force` it fails unless that is a fast-forward."""
+        raise NotImplementedError
+
+    def merge_branch(self, base, head, message):
+        """Merge `head` into branch `base` with a merge commit; fails with 409 on a conflict."""
+        raise NotImplementedError
+
+    def update_pr_branch(self, number, expected_sha):
+        """Merge the base into the head branch of PR `number`; fails if its head is no longer `expected_sha`."""
+        raise NotImplementedError
+
+    def convert_to_draft(self, pr):
+        """Turn the open PR `pr` (a PR dict) into a draft."""
+        raise NotImplementedError
+
+    def close_pr(self, number):
+        raise NotImplementedError
+
+    def create_issue(self, title, body, labels=None):
+        raise NotImplementedError
+
+    def file_text(self, path, ref):
+        """Text of the file `path` at `ref`, or None if it does not exist there."""
+        raise NotImplementedError
+
+    def get_tree(self, sha):
+        """The whole tree `sha`, listed recursively: a dict with `tree` (entries with path, mode, type, sha) and `truncated`."""
+        raise NotImplementedError
+
+    def create_tree(self, base_tree, entries):
+        raise NotImplementedError
+
+    def create_commit(self, message, tree, parents):
+        raise NotImplementedError
+
+    def rerun_failed_jobs(self, run_id):
         raise NotImplementedError

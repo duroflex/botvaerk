@@ -26,9 +26,9 @@ def by_bot(item):
     return user.get("login") == bot.BOT_LOGIN and user.get("type") == "Bot"
 
 
-def find(api, head):
+def find(forge, head):
     """The open issue (never a PR) of this head: label `next-red`, opened by the bot, with the exact title. Else None."""
-    for issue in api.paged(f"/repos/{api.repo}/issues?state=open&labels={LABEL}"):
+    for issue in forge.list_issues("open", LABEL):
         labels = [(x.get("name") if isinstance(x, dict) else x) for x in issue.get("labels") or []]
         if (issue.get("title") == title(head) and LABEL in labels and by_bot(issue)
                 and "pull_request" not in issue):
@@ -36,9 +36,9 @@ def find(api, head):
     return None
 
 
-def bot_texts(api, issue):
+def bot_texts(forge, issue):
     """Issue body (bot-authored, see find) and the comments the bot wrote, oldest first. Other authors are dropped."""
-    comments = api.paged(f"/repos/{api.repo}/issues/{issue['number']}/comments")
+    comments = forge.list_comments(issue["number"])
     return [issue.get("body") or ""] + [c.get("body") or "" for c in comments if by_bot(c)]
 
 
@@ -49,13 +49,13 @@ def digest_marker(text):
     return f"<!-- next-report: {hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]} -->"
 
 
-def revert_failed(api, head):
+def revert_failed(forge, head):
     """True while the open issue of this head records that the bot's revert write failed."""
-    issue = find(api, head)
-    return bool(issue) and any(failed_marker(head) in t for t in texts(api, issue))
+    issue = find(forge, head)
+    return bool(issue) and any(failed_marker(head) in t for t in texts(forge, issue))
 
 
-def report(api, cfg, head, lines, write_failed=False):
+def report(forge, cfg, head, lines, write_failed=False):
     """Open the issue of this head or comment on it (nothing new is written when the latest bot text carries the same hash).
     Returns its number."""
     base = bot.code(cfg["base"])
@@ -63,15 +63,13 @@ def report(api, cfg, head, lines, write_failed=False):
     flag = failed_marker(head) if write_failed else ""
     tail = f"\n\n{flag}" if flag else ""
     mark = digest_marker(text + flag)
-    issue = find(api, head)
+    issue = find(forge, head)
     if issue:
-        if mark in bot_texts(api, issue)[-1]:   # the latest bot text already says exactly this: no new comment
+        if mark in bot_texts(forge, issue)[-1]:   # the latest bot text already says exactly this: no new comment
             return issue["number"]
-        api.request("POST", f"/repos/{api.repo}/issues/{issue['number']}/comments",
-                    {"body": f"{text}{tail}\n\n{mark}{bot.FOOTER}"})
+        forge.add_comment(issue["number"], f"{text}{tail}\n\n{mark}{bot.FOOTER}")
         return issue["number"]
     body = (f"{base} is red or stuck at {bot.code(head[:7])} and the bot cannot repair it by itself:\n\n{text}\n\n"
             f"The bot closes nothing. Fix {base} by hand (or let a PR with the label {bot.code(cfg['unblock_label'])} "
             f"repair it), then close this issue.{tail}\n\n{mark}{bot.FOOTER}")
-    return api.request("POST", f"/repos/{api.repo}/issues",
-                       {"title": title(head), "body": body, "labels": [LABEL]}).get("number")
+    return forge.create_issue(title(head), body, [LABEL]).get("number")

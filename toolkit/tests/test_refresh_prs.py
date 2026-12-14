@@ -7,7 +7,8 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
-from botvaerk_gate.gh_rest import ApiError
+from botvaerk_forge import ForgeError
+from botvaerk_forge.fake import FakeForge
 import botvaerk_refresh_prs as rf
 
 REPO = "o/r"
@@ -19,77 +20,60 @@ def make_pr(n, base="main", sha=None, ref=None, draft=False, repo=REPO, labels=(
                                             "repo": {"full_name": repo}}}
 
 
-class FakeApi:
-    """GitHub in a dict. update-branch moves the head sha (after `lag` polls); dispatch records the run and judges it."""
+class FakeApi(FakeForge):
+    """The forge in a dict. update-branch moves the head sha (after `lag` polls); dispatch records the run and judges it."""
 
     def __init__(self, prs, behind=None, update_errors=None, lag=0, dry_run=False, judge=None):
-        self.repo, self.dry_run = REPO, dry_run
-        self.prs = {p["number"]: p for p in prs}
+        super().__init__(prs={p["number"]: p for p in prs}, repo=REPO, dry_run=dry_run,
+                         files={p["number"]: [{"filename": "a.py", "additions": 50, "deletions": 0}] for p in prs})
         self.behind = behind if behind is not None else {p["number"]: 1 for p in prs}
         self.update_errors = update_errors or {}
-        self.lag, self.polls = lag, {}
-        self.writes, self.runs, self.judge, self.old_runs = [], [], judge, {}
-        self.comments, self.drafted, self.graphql_error = {}, [], False
+        self.lag, self.polls, self.pending = lag, {}, {}
+        self.runs_made, self.judge, self.old_runs = [], judge, {}
+        self.drafted, self.graphql_error = [], False
 
-    def paged(self, path, key=None):
-        if "/issues/" in path and path.endswith("/comments"):
-            return self.comments.get(int(path.split("/issues/")[1].split("/")[0]), [])
-        if path.endswith("/files"):
-            return getattr(self, "files", [{"filename": "a.py", "additions": 50, "deletions": 0}])
-        if "/actions/runs?head_sha=" in path:
-            sha = rf.urllib.parse.unquote(path.split("head_sha=")[1])
-            return [{"path": f".github/workflows/{r['workflow']}"} for r in self.runs if r["sha"] == sha] + self.old_runs.get(sha, [])
-        if path == f"/repos/{REPO}/pulls?state=open":
-            return list(self.prs.values())
-        if "/issues/" in path and path.endswith("/comments"):
-            return self.comments.get(int(path.split("/issues/")[1].split("/")[0]), [])
-        assert path.startswith(f"/repos/{REPO}/pulls?state=open&base="), path
-        base = rf.urllib.parse.unquote(path.split("base=")[1])
-        return [p for p in self.prs.values() if p["base"]["ref"] == base]
+    def check_runs(self, sha):
+        return [{"path": f".github/workflows/{r['workflow']}"} for r in self.runs_made if r["sha"] == sha] \
+            + self.old_runs.get(sha, [])
 
-    def get(self, path):
-        if "/compare/" in path:
-            n = int(rf.urllib.parse.unquote(path.split("...")[1])[3:])
-            return {"behind_by": self.behind[n]}
-        if "/branches/" in path:
-            return {"commit": {"sha": "b" * 40}}
-        n = int(path.rsplit("/", 1)[1])
-        p = self.prs[n]
-        if "mergeable" in p and not getattr(self, "pending", {}):
+    def compare(self, base, head):
+        return {"behind_by": self.behind[int(head[3:])]}
+
+    def branch_sha(self, branch):
+        return "b" * 40
+
+    def get_pr(self, number):
+        p = self.prs[number]
+        if "mergeable" in p and not self.pending:
             return p
-        if getattr(self, "pending", {}).get(n) is not None:
-            self.polls[n] = self.polls.get(n, 0) + 1
-            if self.polls[n] > self.lag:
-                p["head"]["sha"] = self.pending.pop(n)
+        if self.pending.get(number) is not None:
+            self.polls[number] = self.polls.get(number, 0) + 1
+            if self.polls[number] > self.lag:
+                p["head"]["sha"] = self.pending.pop(number)
         return p
 
-    def request(self, method, path, body=None):
-        assert not self.dry_run
-        self.writes.append((method, path, body))
-        if method == "PUT" and path.endswith("/update-branch"):
-            n = int(path.split("/")[-2])
-            if n in self.update_errors:
-                raise self.update_errors[n]
-            assert body == {"expected_head_sha": self.prs[n]["head"]["sha"]}
-            self.pending = getattr(self, "pending", {})
-            self.pending[n] = f"merged{n}"
-            return {}
-        if method == "POST" and "/dispatches" in path:
-            wf = rf.urllib.parse.unquote(path.split("/workflows/")[1].split("/")[0])
-            n = next(k for k, p in self.prs.items() if p["head"]["ref"] == body["ref"])
-            self.runs.append({"workflow": wf, "ref": body["ref"], "sha": self.prs[n]["head"]["sha"],
-                              "conclusion": self.judge(self.prs[n]) if self.judge else "success"})
-        if path == "/graphql":
-            n = int(body["variables"]["id"][3:])
-            if self.graphql_error:
-                return {"errors": [{"message": "Resource not accessible by integration"}]}
-            self.prs[n]["draft"] = True
-            self.drafted.append(n)
-            return {"data": {"convertPullRequestToDraft": {"pullRequest": {"isDraft": True}}}}
-        if method == "DELETE":
-            n = int(path.split("/issues/")[1].split("/")[0])
-            self.prs[n]["labels"] = []
-        return {}
+    def update_pr_branch(self, number, expected_sha):
+        super().update_pr_branch(number, expected_sha)
+        if number in self.update_errors:
+            raise self.update_errors[number]
+        assert expected_sha == self.prs[number]["head"]["sha"]
+        self.pending[number] = f"merged{number}"
+
+    def dispatch_workflow(self, workflow, ref, inputs=None):
+        super().dispatch_workflow(workflow, ref, inputs)
+        n = next(k for k, p in self.prs.items() if p["head"]["ref"] == ref)
+        self.runs_made.append({"workflow": workflow, "ref": ref, "sha": self.prs[n]["head"]["sha"],
+                               "conclusion": self.judge(self.prs[n]) if self.judge else "success"})
+
+    def convert_to_draft(self, pr):
+        if self.graphql_error:
+            raise ForgeError(200, "Resource not accessible by integration", "convertPullRequestToDraft")
+        super().convert_to_draft(pr)
+        self.drafted.append(pr["number"])
+
+    def remove_label(self, number, label):
+        super().remove_label(number, label)
+        self.prs[number]["labels"] = []
 
 
 CFG = {"dispatch_workflows": ["repo-checks.yml"], "max_prs": 20, "sleep": lambda s: None, "update_branch": True}  # bot-merge mode
@@ -104,25 +88,25 @@ class Refresh(unittest.TestCase):
         api = FakeApi([make_pr(5)])
         r = go(api)[5]
         self.assertEqual(r["decision"], "updated")
-        self.assertEqual(api.runs, [{"workflow": "repo-checks.yml", "ref": "claude/feat-5-x", "sha": "merged5",
+        self.assertEqual(api.runs_made, [{"workflow": "repo-checks.yml", "ref": "claude/feat-5-x", "sha": "merged5",
                                      "conclusion": "success"}])
-        self.assertEqual([w[0] for w in api.writes], ["PUT", "POST"])
+        self.assertEqual([w[0] for w in api.writes], ["update_pr_branch", "dispatch_workflow"])
 
     def test_waits_for_the_merge_commit(self):
         api = FakeApi([make_pr(5)], lag=3)
         self.assertEqual(go(api)[5]["decision"], "updated")
-        self.assertEqual(api.runs[0]["sha"], "merged5")
+        self.assertEqual(api.runs_made[0]["sha"], "merged5")
 
     def test_head_never_moves_is_an_error(self):
         api = FakeApi([make_pr(5)], lag=99)
         self.assertEqual(go(api, dict(CFG))[5]["decision"], "error")
-        self.assertEqual(api.runs, [])
+        self.assertEqual(api.runs_made, [])
 
     def test_not_behind_but_checks_never_started_redispatches(self):
         api = FakeApi([make_pr(5)], behind={5: 0})
         self.assertEqual(go(api)[5]["decision"], "redispatched")
-        self.assertEqual([w[0] for w in api.writes], ["POST"])
-        self.assertEqual(api.runs[0]["ref"], "claude/feat-5-x")
+        self.assertEqual([w[0] for w in api.writes], ["dispatch_workflow"])
+        self.assertEqual(api.runs_made[0]["ref"], "claude/feat-5-x")
 
     def test_not_behind_sends_nothing(self):
         api = FakeApi([make_pr(5)], behind={5: 0})
@@ -131,11 +115,11 @@ class Refresh(unittest.TestCase):
         self.assertEqual(api.writes, [])
 
     def test_comment_before_label(self):
-        err = ApiError(422, "merge conflict")
+        err = ForgeError(422, "merge conflict")
         api = FakeApi([make_pr(5)], update_errors={5: err})
         go(api)
-        kinds = [w[1].rsplit("/", 1)[1] for w in api.writes if w[0] == "POST"]  # draft first, then the reason
-        self.assertEqual(kinds, ["labels", "graphql", "comments"])
+        kinds = [w[0] for w in api.writes if w[0] != "update_pr_branch"]  # draft first, then the reason
+        self.assertEqual(kinds, ["add_labels", "convert_to_draft", "add_comment"])
 
     def test_skipped_prs_do_not_use_cap_slots(self):
         api = FakeApi([make_pr(1, draft=True), make_pr(2, repo="x/f"), make_pr(3), make_pr(4)])
@@ -144,45 +128,44 @@ class Refresh(unittest.TestCase):
         self.assertIn("max_prs", out[4]["reasons"][0])
 
     def test_conflict_labels_and_comments_once(self):
-        err = ApiError(422, "merge conflict between base and head")
+        err = ForgeError(422, "merge conflict between base and head")
         api = FakeApi([make_pr(5)], update_errors={5: err})
         self.assertEqual(go(api)[5]["decision"], "conflict")
-        methods = [(w[0], w[1].split("/r/")[-1]) for w in api.writes]
-        self.assertIn(("POST", "issues/5/labels"), methods)
-        comment = next(w for w in api.writes if w[1].endswith("/comments"))[2]["body"]
+        self.assertIn(("add_labels", 5, ["needs:base-merge"]), api.writes)
+        comment = next(w for w in api.writes if w[0] == "add_comment")[2]
         self.assertIn("bbbbbbbbbbbb", comment)
         self.assertIn("needs:base-merge", comment)
         self.assertEqual(api.drafted, [5])  # Ready means ready: a conflicting PR goes to draft
-        self.assertEqual(api.runs, [])
+        self.assertEqual(api.runs_made, [])
         # next push: it is a draft now, so nothing more is sent
         self.assertEqual(go(api)[5]["decision"], "skip")
-        self.assertEqual(len([w for w in api.writes if w[1].endswith("/comments")]), 1)
+        self.assertEqual(len([w for w in api.writes if w[0] == "add_comment"]), 1)
 
     def test_workflow_file_change_is_handled_like_a_conflict(self):
-        err = ApiError(403, "refusing to allow a GitHub App to create or update workflow without workflows permission")
+        err = ForgeError(403, "refusing to allow a GitHub App to create or update workflow without workflows permission")
         api = FakeApi([make_pr(5)], update_errors={5: err})
         self.assertEqual(go(api)[5]["decision"], "conflict")
 
     def test_other_api_error_is_an_error_and_isolated(self):
-        api = FakeApi([make_pr(5), make_pr(6)], update_errors={5: ApiError(500, "boom")})
+        api = FakeApi([make_pr(5), make_pr(6)], update_errors={5: ForgeError(500, "boom")})
         out = go(api)
         self.assertEqual((out[5]["decision"], out[6]["decision"]), ("error", "updated"))
 
     def test_expected_head_sha_race_is_skipped_not_labelled(self):
-        api = FakeApi([make_pr(5)], update_errors={5: ApiError(422, "expected head sha didn't match current head ref")})
+        api = FakeApi([make_pr(5)], update_errors={5: ForgeError(422, "expected head sha didn't match current head ref")})
         self.assertEqual(go(api)[5]["decision"], "raced")
-        self.assertEqual([w[0] for w in api.writes], ["PUT"])
+        self.assertEqual([w[0] for w in api.writes], ["update_pr_branch"])
 
     def test_clean_update_clears_old_conflict_label(self):
         api = FakeApi([make_pr(5, labels=["needs:base-merge"])])
         self.assertEqual(go(api)[5]["decision"], "updated")
-        self.assertIn("DELETE", [w[0] for w in api.writes])
+        self.assertIn("remove_label", [w[0] for w in api.writes])
 
     def test_skips_draft_fork_and_main_head(self):
         api = FakeApi([make_pr(1, draft=True), make_pr(2, repo="x/fork"), make_pr(3, ref="main"), make_pr(4)])
         out = go(api)
         self.assertEqual([out[n]["decision"] for n in (1, 2, 3, 4)], ["skip", "skip", "skip", "updated"])
-        self.assertEqual(len(api.runs), 1)
+        self.assertEqual(len(api.runs_made), 1)
 
     def test_only_prs_on_the_pushed_branch(self):
         api = FakeApi([make_pr(1, base="main"), make_pr(2, base="batch/x")])
@@ -200,13 +183,10 @@ class Refresh(unittest.TestCase):
 
     def test_dispatch_failure_is_reported(self):
         api = FakeApi([make_pr(5)])
-        orig = api.request
 
-        def req(m, p, b=None):
-            if "/dispatches" in p:
-                raise ApiError(422, "Workflow does not have 'workflow_dispatch' trigger")
-            return orig(m, p, b)
-        api.request = req
+        def refuse(workflow, ref, inputs=None):
+            raise ForgeError(422, "Workflow does not have 'workflow_dispatch' trigger")
+        api.dispatch_workflow = refuse
         out = go(api)[5]
         self.assertEqual(out["decision"], "error")
         self.assertIn("repo-checks.yml", out["reasons"][0])
@@ -228,9 +208,9 @@ class Refresh(unittest.TestCase):
         self.assertEqual(judge(api.prs[114]), "success")  # before the refresh nothing shows red
         r = go(api)[114]
         self.assertEqual(r["decision"], "updated")
-        self.assertEqual(len(api.runs), 1)
-        self.assertEqual((api.runs[0]["ref"], api.runs[0]["sha"]), ("claude/feat-110-check-owner", "merged114"))
-        self.assertEqual(api.runs[0]["conclusion"], "failure")
+        self.assertEqual(len(api.runs_made), 1)
+        self.assertEqual((api.runs_made[0]["ref"], api.runs_made[0]["sha"]), ("claude/feat-110-check-owner", "merged114"))
+        self.assertEqual(api.runs_made[0]["conclusion"], "failure")
 
 
 def wrun(i, conclusion="success", status="completed", name="repo checks", wf=1, pr=5, ref="claude/feat-5-x", event="pull_request"):
@@ -264,7 +244,7 @@ class Guard(unittest.TestCase):
         self.assertEqual(r["decision"], "drafted")
         self.assertIn("repo checks", r["reasons"][0])
         self.assertEqual(api.drafted, [5])
-        self.assertIn("converted to draft", [w for w in api.writes if w[1].endswith("/comments")][0][2]["body"])
+        self.assertIn("converted to draft", [w for w in api.writes if w[0] == "add_comment"][0][2])
 
     def test_workflow_that_never_started_is_red(self):  # the PR 133 miss: a run with no jobs and conclusion failure
         self.assertEqual(self.judge(self.api([wrun(1, "startup_failure")]))["decision"], "drafted")
@@ -280,7 +260,7 @@ class Guard(unittest.TestCase):
     def test_conflict_drafts(self):
         api = self.api([wrun(1)], pr=dict(make_pr(5), mergeable=False))
         self.assertEqual(self.judge(api)["decision"], "drafted")
-        self.assertIn("conflicts", api.writes[-1][2]["body"])
+        self.assertIn("conflicts", api.writes[-1][2])
 
     def test_qa_pass_stays_ready_missing_or_fail_drafts(self):
         self.assertEqual(self.judge(self.api([wrun(1)], comments=[QA_PASS]), qa=["validate\u2192deliver"])["decision"], "ok")
@@ -291,28 +271,28 @@ class Guard(unittest.TestCase):
         mark = {"body": "QA: self-check (trivial)"}
         gates = ["validate\u2192deliver"]
         api = self.api([wrun(1)], comments=[mark])
-        api.files = [{"filename": "README.md", "additions": 2, "deletions": 1}]
+        api.files[5] = [{"filename": "README.md", "additions": 2, "deletions": 1}]
         self.assertEqual(self.judge(api, qa=gates)["decision"], "ok")
         api = self.api([wrun(1)], comments=[mark])  # default fixture diff is 50 lines: not trivial
         self.assertEqual(self.judge(api, qa=gates)["decision"], "drafted")
         api = self.api([wrun(1)], comments=[mark])
-        api.files = [{"filename": "toolkit/x.py", "additions": 1, "deletions": 0}]
+        api.files[5] = [{"filename": "toolkit/x.py", "additions": 1, "deletions": 0}]
         self.assertEqual(self.judge(api, qa=gates)["decision"], "drafted")
 
     def test_trivial_guard_rename_and_binary_are_not_trivial(self):
         mark = {"body": "QA: self-check (trivial)"}
         gates = ["validate\u2192deliver"]
         api = self.api([wrun(1)], comments=[mark])
-        api.files = [{"filename": "docs/ci.yml", "previous_filename": ".github/workflows/ci.yml", "additions": 0, "deletions": 0}]
+        api.files[5] = [{"filename": "docs/ci.yml", "previous_filename": ".github/workflows/ci.yml", "additions": 0, "deletions": 0}]
         self.assertEqual(self.judge(api, qa=gates)["decision"], "drafted")
         api = self.api([wrun(1)], comments=[mark])
-        api.files = [{"filename": "logo.png", "additions": 0, "deletions": 0}]
+        api.files[5] = [{"filename": "logo.png", "additions": 0, "deletions": 0}]
         self.assertEqual(self.judge(api, qa=gates)["decision"], "drafted")
 
     def test_guard_protected_paths_come_from_the_project(self):
         mark = {"body": "QA: self-check (trivial)"}
         api = self.api([wrun(1)], comments=[mark])
-        api.files = [{"filename": "scripts/x.py", "additions": 1, "deletions": 0}]
+        api.files[5] = [{"filename": "scripts/x.py", "additions": 1, "deletions": 0}]
         cfg = {"qa_gates": ["validate\u2192deliver"], "protected_paths": ["scripts/*"], "sleep": lambda s: None}
         self.assertEqual(rf.guard(api, EVENT, cfg)[0]["decision"], "drafted")
 
@@ -331,7 +311,7 @@ class Guard(unittest.TestCase):
         api.graphql_error = True
         r = self.judge_raw(api)
         self.assertEqual(r["decision"], "error")
-        self.assertFalse([w for w in api.writes if w[1].endswith("/comments")])
+        self.assertFalse([w for w in api.writes if w[0] == "add_comment"])
 
     def judge_raw(self, api):
         return rf.guard(api, EVENT, {"qa_gates": [], "sleep": lambda s: None})[0]
@@ -339,14 +319,8 @@ class Guard(unittest.TestCase):
     def test_mergeable_unknown_polls_then_decides(self):
         api = self.api([wrun(1)], pr=dict(make_pr(5), mergeable=None))
         seq = iter([None, None, False])
-        orig = api.get
-
-        def get(path):
-            r = orig(path)
-            if path.endswith("/pulls/5"):
-                return dict(r, mergeable=next(seq))
-            return r
-        api.get = get
+        orig = api.get_pr
+        api.get_pr = lambda n: dict(orig(n), mergeable=next(seq))
         self.assertEqual(self.judge_raw(api)["decision"], "drafted")
 
     def test_red_pull_request_run_is_not_hidden_by_green_dispatch_run(self):
@@ -366,7 +340,7 @@ class Guard(unittest.TestCase):
     def test_ready_pr_with_label_gets_it_cleared_when_clean(self):
         api = self.api([wrun(1)], pr=make_pr(5, labels=["needs:base-merge"]))
         self.assertEqual(self.judge_raw(api)["decision"], "ok")
-        self.assertIn("DELETE", [w[0] for w in api.writes])
+        self.assertIn("remove_label", [w[0] for w in api.writes])
 
     def test_dry_run_drafts_nothing(self):
         api = self.api([wrun(1, "failure")])
@@ -382,24 +356,24 @@ class Regression93(unittest.TestCase):
         r = go(api, dict(CFG, update_branch=False))[93]
         self.assertEqual(r["decision"], "conflict")
         self.assertEqual(api.drafted, [93])
-        self.assertFalse([w for w in api.writes if w[0] == "PUT"])
+        self.assertFalse([w for w in api.writes if w[0] == "update_pr_branch"])
 
     def test_default_mode_mergeable_unknown_then_clean_notifies(self):
         api = FakeApi([dict(make_pr(5), mergeable=None)])
         seq = iter([None, True])
-        orig = api.get
-        api.get = lambda path: dict(orig(path), mergeable=next(seq)) if path.endswith("/pulls/5") else orig(path)
+        orig = api.get_pr
+        api.get_pr = lambda n: dict(orig(n), mergeable=next(seq))
         self.assertEqual(go(api, dict(CFG, update_branch=False))[5]["decision"], "notify-owner")
 
     def test_stacked_child_conflicts_after_parent_squash_goes_to_draft(self):
         """#93 sat in Dad's queue conflicting: it was stacked on #91 and 91's squash merge rewrote the history."""
-        err = ApiError(422, "merge conflict between base and head")
+        err = ForgeError(422, "merge conflict between base and head")
         api = FakeApi([make_pr(93, ref="claude/feat-93-child")], update_errors={93: err})
         r = go(api)[93]
         self.assertEqual(r["decision"], "conflict")
         self.assertEqual(api.drafted, [93])
         self.assertTrue(api.prs[93]["draft"])
-        self.assertIn("converted to draft", next(w for w in api.writes if w[1].endswith("/comments"))[2]["body"])
+        self.assertIn("converted to draft", next(w for w in api.writes if w[0] == "add_comment")[2])
 
 
 NOTIFY = dict(CFG, update_branch=False)
@@ -412,15 +386,14 @@ class NotifyOwner(unittest.TestCase):
         api = FakeApi([make_pr(5)])
         r = go(api, NOTIFY)[5]
         self.assertEqual(r["decision"], "notify-owner")
-        self.assertFalse([w for w in api.writes if w[0] == "PUT" or "/dispatches" in w[1]])
-        self.assertEqual(api.runs, [])
+        self.assertFalse([w for w in api.writes if w[0] in ("update_pr_branch", "dispatch_workflow")])
+        self.assertEqual(api.runs_made, [])
 
     def test_comment_and_label_once_per_base_tip(self):
         api = FakeApi([make_pr(5)])
         go(api, NOTIFY)
-        posts = [w for w in api.writes if w[0] == "POST"]
-        self.assertEqual([w[1].rsplit("/", 1)[1] for w in posts], ["labels", "comments"])
-        body = posts[1][2]["body"]
+        self.assertEqual([w[0] for w in api.writes], ["add_labels", "add_comment"])
+        body = api.writes[1][2]
         self.assertIn("<!-- refresh-base:" + "b" * 40 + " -->", body)
         self.assertIn("merge", body)
         api.comments[5] = [{"body": body}]  # next push, same base tip: nothing new
@@ -433,13 +406,13 @@ class NotifyOwner(unittest.TestCase):
         api = FakeApi([make_pr(5)])
         api.comments[5] = [{"body": "<!-- refresh-base:" + "b" * 40 + " --> x"}]
         self.assertEqual(go(api, NOTIFY)[5]["decision"], "notified")
-        self.assertEqual([w[1].rsplit("/", 1)[1] for w in api.writes], ["labels"])
+        self.assertEqual([w[0] for w in api.writes], ["add_labels"])
 
     def test_up_to_date_with_label_clears_it(self):
         api = FakeApi([make_pr(5, labels=["needs:base-merge"])], behind={5: 0})
         api.old_runs["sha5"] = [{"path": ".github/workflows/repo-checks.yml"}]
         self.assertEqual(go(api, NOTIFY)[5]["decision"], "up-to-date")
-        self.assertEqual([w[0] for w in api.writes], ["DELETE"])
+        self.assertEqual([w[0] for w in api.writes], ["remove_label"])
 
     def test_up_to_date_with_all_runs_present_sends_nothing(self):
         api = FakeApi([make_pr(5)], behind={5: 0})
@@ -452,10 +425,10 @@ class NotifyOwner(unittest.TestCase):
         api = FakeApi([make_pr(5)], behind={5: 0})
         r = go(api, dict(NOTIFY, dispatch_workflows=[], dispatch_pr_workflows=["repo-checks.yml", "gate.yml"]))[5]
         self.assertEqual(r["decision"], "redispatched")
-        self.assertFalse([w for w in api.writes if w[0] == "PUT"])
-        posts = [w for w in api.writes if "/dispatches" in w[1]]
+        self.assertFalse([w for w in api.writes if w[0] == "update_pr_branch"])
+        posts = [w for w in api.writes if w[0] == "dispatch_workflow"]
         self.assertEqual(len(posts), 2)
-        self.assertEqual(posts[0][2], {"ref": "claude/feat-5-x", "inputs": {"pr": "5"}})
+        self.assertEqual(posts[0], ("dispatch_workflow", "repo-checks.yml", "claude/feat-5-x", {"pr": "5"}))
 
     def test_workflow_and_script_default_to_no_bot_push(self):
         import os
@@ -526,21 +499,21 @@ class DispatchPrWorkflows(unittest.TestCase):
         api = FakeApi([make_pr(5)])
         cfg = dict(CFG, dispatch_workflows=["plain.yml"], dispatch_pr_workflows=["repo-checks.yml", "gate.yml"])
         self.assertEqual(go(api, cfg)[5]["decision"], "updated")
-        posts = {w[1].split("/workflows/")[1].split("/")[0]: w[2] for w in api.writes if "/dispatches" in w[1]}
-        self.assertEqual(posts["plain.yml"], {"ref": "claude/feat-5-x"})
+        posts = {w[1]: w[2:] for w in api.writes if w[0] == "dispatch_workflow"}
+        self.assertEqual(posts["plain.yml"], ("claude/feat-5-x",))
         for wf in ("repo-checks.yml", "gate.yml"):
-            self.assertEqual(posts[wf], {"ref": "claude/feat-5-x", "inputs": {"pr": "5"}})
+            self.assertEqual(posts[wf], ("claude/feat-5-x", {"pr": "5"}))
 
     def test_each_pr_gets_its_own_number(self):
         api = FakeApi([make_pr(5), make_pr(6)])
         go(api, dict(CFG, dispatch_workflows=[], dispatch_pr_workflows=["gate.yml"]))
-        self.assertEqual(sorted(w[2]["inputs"]["pr"] for w in api.writes if "/dispatches" in w[1]), ["5", "6"])
+        self.assertEqual(sorted(w[3]["pr"] for w in api.writes if w[0] == "dispatch_workflow"), ["5", "6"])
 
     def test_missing_pr_workflow_runs_are_redispatched_with_the_input(self):
         api = FakeApi([make_pr(5)], behind={5: 0})
         r = go(api, dict(CFG, dispatch_workflows=[], dispatch_pr_workflows=["repo-checks.yml"]))[5]
         self.assertEqual(r["decision"], "redispatched")
-        self.assertEqual(api.writes[-1][2], {"ref": "claude/feat-5-x", "inputs": {"pr": "5"}})
+        self.assertEqual(api.writes[-1][3], {"pr": "5"})
 
     def test_flag_and_env(self):
         env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO, "INPUT_BRANCH": "main",
