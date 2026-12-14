@@ -7,7 +7,7 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
-import botvaerk_merge_bot as mb
+from botvaerk_gate.gh_rest import ApiError
 import botvaerk_refresh_prs as rf
 
 REPO = "o/r"
@@ -131,7 +131,7 @@ class Refresh(unittest.TestCase):
         self.assertEqual(api.writes, [])
 
     def test_comment_before_label(self):
-        err = mb.ApiError(422, "merge conflict")
+        err = ApiError(422, "merge conflict")
         api = FakeApi([make_pr(5)], update_errors={5: err})
         go(api)
         kinds = [w[1].rsplit("/", 1)[1] for w in api.writes if w[0] == "POST"]  # draft first, then the reason
@@ -144,7 +144,7 @@ class Refresh(unittest.TestCase):
         self.assertIn("max_prs", out[4]["reasons"][0])
 
     def test_conflict_labels_and_comments_once(self):
-        err = mb.ApiError(422, "merge conflict between base and head")
+        err = ApiError(422, "merge conflict between base and head")
         api = FakeApi([make_pr(5)], update_errors={5: err})
         self.assertEqual(go(api)[5]["decision"], "conflict")
         methods = [(w[0], w[1].split("/r/")[-1]) for w in api.writes]
@@ -159,17 +159,17 @@ class Refresh(unittest.TestCase):
         self.assertEqual(len([w for w in api.writes if w[1].endswith("/comments")]), 1)
 
     def test_workflow_file_change_is_handled_like_a_conflict(self):
-        err = mb.ApiError(403, "refusing to allow a GitHub App to create or update workflow without workflows permission")
+        err = ApiError(403, "refusing to allow a GitHub App to create or update workflow without workflows permission")
         api = FakeApi([make_pr(5)], update_errors={5: err})
         self.assertEqual(go(api)[5]["decision"], "conflict")
 
     def test_other_api_error_is_an_error_and_isolated(self):
-        api = FakeApi([make_pr(5), make_pr(6)], update_errors={5: mb.ApiError(500, "boom")})
+        api = FakeApi([make_pr(5), make_pr(6)], update_errors={5: ApiError(500, "boom")})
         out = go(api)
         self.assertEqual((out[5]["decision"], out[6]["decision"]), ("error", "updated"))
 
     def test_expected_head_sha_race_is_skipped_not_labelled(self):
-        api = FakeApi([make_pr(5)], update_errors={5: mb.ApiError(422, "expected head sha didn't match current head ref")})
+        api = FakeApi([make_pr(5)], update_errors={5: ApiError(422, "expected head sha didn't match current head ref")})
         self.assertEqual(go(api)[5]["decision"], "raced")
         self.assertEqual([w[0] for w in api.writes], ["PUT"])
 
@@ -204,7 +204,7 @@ class Refresh(unittest.TestCase):
 
         def req(m, p, b=None):
             if "/dispatches" in p:
-                raise mb.ApiError(422, "Workflow does not have 'workflow_dispatch' trigger")
+                raise ApiError(422, "Workflow does not have 'workflow_dispatch' trigger")
             return orig(m, p, b)
         api.request = req
         out = go(api)[5]
@@ -393,7 +393,7 @@ class Regression93(unittest.TestCase):
 
     def test_stacked_child_conflicts_after_parent_squash_goes_to_draft(self):
         """#93 sat in Dad's queue conflicting: it was stacked on #91 and 91's squash merge rewrote the history."""
-        err = mb.ApiError(422, "merge conflict between base and head")
+        err = ApiError(422, "merge conflict between base and head")
         api = FakeApi([make_pr(93, ref="claude/feat-93-child")], update_errors={93: err})
         r = go(api)[93]
         self.assertEqual(r["decision"], "conflict")

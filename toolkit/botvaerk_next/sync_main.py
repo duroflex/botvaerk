@@ -9,6 +9,7 @@ import json
 import sys
 
 import botvaerk_merge_bot as bot
+from botvaerk_gate.gh_rest import ApiError
 
 from . import plan, report
 from .common import dispatch, head_sha
@@ -67,7 +68,7 @@ def run(api, cfg, dry_run, check_freeze=True):
         try:
             merger.request("POST", f"/repos/{api.repo}/merges", {
                 "base": cfg["base"], "head": main_sha, "commit_message": f"Merge {default} into {cfg['base']}"})
-        except bot.ApiError as e:
+        except ApiError as e:
             if e.status != 409:
                 raise
             row["decision"] = "conflict"
@@ -79,7 +80,7 @@ def run(api, cfg, dry_run, check_freeze=True):
         else:   # a merge made with the Actions token starts no run: check the new head like every other head
             try:
                 dispatch(api, cfg, cfg["base"])
-            except bot.ApiError as e:
+            except ApiError as e:
                 print(f"warning: synced, but dispatching the checks on {cfg['base']} failed: {bot.code(e)}", file=sys.stderr)
     return row
 

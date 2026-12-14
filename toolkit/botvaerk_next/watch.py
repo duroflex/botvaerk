@@ -11,6 +11,7 @@ import json
 import sys
 
 import botvaerk_merge_bot as bot
+from botvaerk_gate.gh_rest import ApiError
 
 from . import plan, report
 from .common import age_minutes, commit_state, dispatch, head_sha
@@ -23,7 +24,7 @@ def known_flakes(api, cfg):
     default = api.get(f"/repos/{api.repo}")["default_branch"]
     try:
         item = api.get(f"/repos/{api.repo}/contents/{cfg['flake_file']}?ref={default}")
-    except bot.ApiError as e:
+    except ApiError as e:
         if e.status == 404:
             return set()
         raise
@@ -121,14 +122,14 @@ def revert(api, cfg, head, failed):
         new = api.request("POST", f"/repos/{api.repo}/git/commits", {
             "message": revert_message(cfg, head, failed, numbers, chain), "tree": tree, "parents": [head]})
         api.request("PATCH", f"/repos/{api.repo}/git/refs/heads/{cfg['base']}", {"sha": new["sha"], "force": False})
-    except bot.ApiError as e:
+    except ApiError as e:
         if e.status == 422 and head_sha(api, cfg["base"]) != head:
             return [], f"{cfg['base']} moved while the revert was prepared; nothing was changed", "moved"
         return [], f"writing the revert of {prs} failed ({bot.code(e, 200)})", "write"
     names = ", ".join(bot.code(n) for n in failed) or "the required checks"
     try:
         dispatch(api, cfg, cfg["base"])   # the revert commit is checked like every other head
-    except bot.ApiError as e:
+    except ApiError as e:
         print(f"warning: reverted, but dispatching the checks on {cfg['base']} failed: {bot.code(e)}", file=sys.stderr)
     body = (f"The merge bot reverted {prs} on {bot.code(cfg['base'])} because {names} failed on it, also after a "
             f"re-run. The revert is the normal commit `{new['sha'][:7]}`; nothing was force-pushed.\n\n"
@@ -147,7 +148,7 @@ def alert(api, cfg, head, lines, write_failed=False):
         return None
     try:
         return report.report(api, cfg, head, lines, write_failed)
-    except bot.ApiError as e:
+    except ApiError as e:
         print(f"warning: could not open or update the issue about {cfg['base']}: {bot.code(e)}", file=sys.stderr)
         return None
 

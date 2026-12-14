@@ -1,0 +1,1 @@
+Move the merge bot behind the `Forge` interface (#327, ADR 0285): it calls the code host only through `Forge`, its own client moves to `HttpApi` in the GitHub adapter, and its tests run against `FakeForge`. No behaviour change.

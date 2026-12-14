@@ -3,7 +3,7 @@ import re
 from datetime import datetime, timedelta
 
 from botvaerk_checks.lib.gates import OVERALL
-from botvaerk_merge_bot import ApiError
+from botvaerk_gate.gh_rest import ApiError
 
 CLOSES_RE = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", re.I)
 TYPE_RE = re.compile(r"^(\w+)(?:\([^)]*\))?!?:\s*")

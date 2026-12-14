@@ -48,6 +48,8 @@ import urllib.parse
 
 import botvaerk_merge_bot as mb
 from botvaerk_checks.checks import build_ready_means_ready as rmr
+from botvaerk_forge import HttpApi
+from botvaerk_gate.gh_rest import ApiError
 
 LABEL = "needs:base-merge"
 FOOTER = mb.FOOTER
@@ -121,7 +123,7 @@ def clear_conflict(api, pr):
     if any(lb.get("name") == LABEL for lb in pr.get("labels") or []):
         try:
             api.request("DELETE", f"/repos/{api.repo}/issues/{pr['number']}/labels/{q(LABEL)}")
-        except mb.ApiError as e:
+        except ApiError as e:
             if e.status != 404:
                 raise
 
@@ -164,7 +166,7 @@ def dispatch(api, head, workflows, pr_workflows=(), number=None):
     for wf, body in todo:
         try:
             api.request("POST", f"/repos/{api.repo}/actions/workflows/{q(wf)}/dispatches", body)
-        except mb.ApiError as e:
+        except ApiError as e:
             problems.append(f"dispatch of {mb.code(wf)} failed: {mb.code(e)}")
     return problems
 
@@ -207,7 +209,7 @@ def refresh_one(api, pr, base, cfg):
         return notify_owner(api, pr, base, cmp_["behind_by"])
     try:
         api.request("PUT", f"/repos/{api.repo}/pulls/{n}/update-branch", {"expected_head_sha": head["sha"]})
-    except mb.ApiError as e:
+    except ApiError as e:
         if is_race(e):
             return "raced", ["head moved while updating; the next push of the base retries"]
         if is_conflict(e):
@@ -237,7 +239,7 @@ def pr_comments(api, pr):
     if m:
         try:
             out += api.paged(f"/repos/{api.repo}/issues/{m.group(1)}/comments")
-        except mb.ApiError:
+        except ApiError:
             pass
     return out
 
@@ -335,7 +337,7 @@ def main(argv=None):
            "qa_gates": mb.split_list(a.qa_gates), "ignore_workflows": mb.split_list(a.ignore_workflows),
            "protected_paths": mb.split_list(a.protected_paths)}
     try:
-        api = mb.Api(token, repo, a.dry_run)
+        api = HttpApi(token, repo, a.dry_run)
         if a.mode == "guard":
             with open(a.event_path, encoding="utf-8") as f:
                 results = guard(api, json.load(f), cfg)
