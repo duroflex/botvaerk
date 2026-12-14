@@ -28,6 +28,24 @@ class ForgeSeamTest(unittest.TestCase):
             self.assertEqual(r.status, Status.FAIL, src)
             self.assertIn("scripts/new.py", r.findings[0])
 
+    def test_string_forms_fail(self):
+        gh, rest = "g" + "h", "g" + "h_rest"
+        for src in (f"import subprocess\nsubprocess.run('{gh} api x', shell=True)\n",
+                    f"import os\nos.system('{gh} pr list')\n",
+                    f"import os\nos.popen('curl x | {gh} api y')\n",
+                    f"x = f'cd {{d}} && {gh} pr view {{n}}'\n",
+                    f"import importlib\nimportlib.import_module('botvaerk_gate.{rest}')\n",
+                    f"m = __import__('botvaerk_gate.{rest}')\n",
+                    f"import importlib.util\nimportlib.util.spec_from_file_location('m', 'toolkit/botvaerk_gate/{rest}.py')\n"):
+            r = run({"scripts/new.py": src}, allow=[])
+            self.assertEqual(r.status, Status.FAIL, src)
+
+    def test_prose_and_lookalikes_pass(self):
+        gh = "g" + "h"
+        src = (f'"""{gh} is great; run {gh} pr list"""\n# {gh} api x\nx = "ghost"\ny = "high"\nz = "{gh}"\n'
+               "import importlib\nimportlib.import_module('json')\nw = 'ghost writer; ghost town'\n")
+        self.assertEqual(run({"scripts/ok.py": src}, allow=[]).status, Status.PASS)
+
     def test_allowlisted_offender_passes(self):
         self.assertEqual(run({"scripts/old.py": GH_CLI}, allow=["scripts/old.py"]).status, Status.PASS)
 

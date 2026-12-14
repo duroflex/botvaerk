@@ -1,7 +1,8 @@
 """Only `toolkit/botvaerk_forge/` may talk to the code host directly (ADR 0285).
 
 A Python module outside that package FAILS when it imports `gh_rest` (also `botvaerk_gate.gh_rest`), runs the `gh` CLI
-(a list or tuple starting with "gh", or "gh" as a keyword or default value) or has a string containing the GitHub API host.
+(a list or tuple starting with "gh", "gh" as a keyword or default value, or a shell string such as "gh pr list" or
+"x | gh api"), imports it by string (import_module, __import__, spec_from_file_location) or has a string containing the GitHub API host.
 Docstrings, tests (`tests/` folders, `test_*.py`) and workflows are not looked at.
 Today's offenders are listed in `.botvaerk/forge-seam-allowlist.json` (a JSON list of paths). The list only shrinks:
 a path that no longer offends is stale and FAILS until it is removed. Read from the PR head, so a migrating PR removes its own line.
@@ -10,12 +11,29 @@ Stdlib `ast` only; no network.
 import ast
 import json
 import posixpath
+import re
 
 from ..api import Result, Status
 
 FORGE_DIR = "toolkit/botvaerk_forge/"
 ALLOWLIST = ".botvaerk/forge-seam-allowlist.json"
 HOST = "api" + ".github.com"  # built in two parts so this file does not offend itself
+
+
+# a shell string running gh: starts with it, or follows a pipe, && or ;. Built from fragments so this file does not offend itself.
+_GH = "g" + "h"
+SHELL_GH = re.compile(rf"^\s*{_GH}\s+\w|(\||&&|;)\s*{_GH}\s")
+_REST = _GH + "_rest"
+_IMPORT_FUNCS = ("import_module", "__import__")
+
+
+def _callee(call):
+    f = call.func
+    return f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else ""
+
+
+def _str_args(call, n):
+    return [a.value for a in call.args[:n] if isinstance(a, ast.Constant) and isinstance(a.value, str)]
 
 
 def in_scope(path):
@@ -57,9 +75,15 @@ def reasons(source):
             found.add("calls the gh CLI")
         elif isinstance(node, ast.arguments) and any(_is_gh(d) for d in node.defaults + node.kw_defaults if d):
             found.add("calls the gh CLI")
-        elif (isinstance(node, ast.Constant) and isinstance(node.value, str) and HOST in node.value
-              and id(node) not in docs):
-            found.add(f"contains {HOST}")
+        elif isinstance(node, ast.Call) and (
+                (_callee(node) in _IMPORT_FUNCS and any(_REST in a for a in _str_args(node, 1)))
+                or (_callee(node) == "spec_from_file_location" and any(_REST in a for a in _str_args(node, 2)))):
+            found.add(f"imports {_REST} by string")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs:
+            if HOST in node.value:
+                found.add(f"contains {HOST}")
+            if SHELL_GH.search(node.value):
+                found.add("runs gh as a shell string")
     return sorted(found)
 
 
