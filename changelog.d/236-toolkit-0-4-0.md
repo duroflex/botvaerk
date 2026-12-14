@@ -1,1 +1,0 @@
-- Toolkit release 0.4.0: `any.rules-alive` gets the `report_only` param, plus the next-flow, merge-bot and cleanup changes in the entries above (the check `build.base-is-main` is removed, use `build.base-allowed`); this release commit changes no workflow files, so the tag workflow can tag it.

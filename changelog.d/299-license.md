@@ -1,1 +1,0 @@
-- NOTICE names Kristian Varmark as the copyright holder.

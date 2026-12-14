@@ -1,1 +1,0 @@
-- next flow: while the release PR (next -> main) is ready for review (open, not a draft) the queue lands nothing on next (row `frozen`, exit 0, no write); `merge:ready` PRs wait until it is merged or back to draft. The watch revert and the main -> next sync are not paused. Input `freeze_while_release_pr_ready` (default `true`).
