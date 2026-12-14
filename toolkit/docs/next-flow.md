@@ -191,6 +191,11 @@ API, one normal merge commit, never forced.
   or comments on the one still open, only when `main` has moved since its last bot text (a hidden marker holds the sha
   of `main`), so a lasting conflict makes no comment per run. The sync retries on every watch run and every push.
   A person merges `main` into `next` by hand.
+- Workflow files in `main`: GitHub refuses a merge made with `GITHUB_TOKEN` (HTTP 409 "refusing to allow a GitHub App to
+  create or update workflow ... without `workflows` permission") whenever `main` carries changes under `.github/workflows/`.
+  Pass the optional secret `sync_token` to the reusable workflow (see "Sync token" below). Without it, the bot reports that
+  409 as a missing sync token (issue "next: syncing main into next needs a sync token (workflows permission)", nothing
+  changed) instead of a conflict.
 - Pause: `queue` and `sync` share one concurrency group in `next-bot.yml`, so the queue does not run while a sync runs.
   GitHub keeps one pending run per group and a newer pending run replaces it, so a waiting sync can be lost to a
   queue run. That is why every queue run syncs first, and why the watch (own concurrency group, scheduled) syncs too
@@ -202,11 +207,24 @@ API, one normal merge commit, never forced.
   written. Every sync during a long queue run makes the queue start over (a moved `base`). Watch and queue may run at
   once: the sync is a merges-API commit and the queue's ref update is never forced (a moved `base` makes it start over). Give the watch job `check_workflows` so the synced head is checked.
 
+### Sync token (optional secret `sync_token`)
+
+Create a fine-grained personal access token for the one repository with exactly these repository permissions and nothing
+else: **Contents: Read and write** and **Workflows: Read and write** (Metadata read is added by GitHub). Store it as a
+secret of the caller repository and pass it with `secrets: {sync_token: ${{ secrets.NEXT_SYNC_TOKEN }}}` in the `queue`,
+`watch` and `sync` jobs of the caller (see `examples/merge-bot/next-bot-caller.yml`). The bot uses it for one call only,
+`POST /merges` that brings `main` into `next`; compare, freeze checks, dispatches and issues keep `GITHUB_TOKEN`. It is
+merged only when the compare status is ahead/diverged and the head is exactly the sha of `main` read in the same run, never
+while frozen, never for release PRs. A refused or failed call changes nothing and is reported. The token is never printed;
+the script comes from `toolkit_ref`, never from a PR. Rotate it on the usual schedule of a PAT. A merge made with a PAT
+starts a `push` run on `next` (the bot still dispatches the checks as before).
+
 ## Security
 
 - Bot code comes from `toolkit_ref`; the caller runs on `workflow_run` / `workflow_dispatch` on the default branch, never
   `pull_request` or `pull_request_target`.
-- Rights: `contents`, `pull-requests`, `issues`, `actions` write on the per-run `GITHUB_TOKEN`, nothing else.
+- Rights: `contents`, `pull-requests`, `issues`, `actions` write on the per-run `GITHUB_TOKEN`, nothing else. The optional
+  `sync_token` (Contents and Workflows write on this repository) is used only for the merges call of the sync.
 - The merged result runs the head's code in the dispatched checks, as a `pull_request` run would. Protected-path PRs
   are never queued, so the workflow files that run are the ones already on `base`.
 - Every write that moves a ref is non-forced; a lost race is an error, not an overwrite.

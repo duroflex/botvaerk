@@ -4,6 +4,10 @@
 # workflow_run runs the copy of this file on the default branch, so a PR cannot edit the bot that judges it. Never use
 # pull_request or pull_request_target here. The label arrives through merge-request.yml (see merge-bot-caller.yml).
 # Every workflow named in check_workflows needs `on: workflow_dispatch`; tested_checks are job names in them.
+# SYNC TOKEN (optional): when `main` carries changes under .github/workflows/, GitHub refuses the sync merge made with
+# GITHUB_TOKEN (409, `workflows` permission). Create a fine-grained token on THIS repository with Contents: read/write and
+# Workflows: read/write, nothing else, store it as the secret NEXT_SYNC_TOKEN and pass it as below. Only the one merges call
+# of the sync uses it. Without it the bot opens an issue saying the token is missing.
 # WAKE: the checks the bot dispatches fire no workflow_run event for this caller (and the queue skips workflow_run events of
 # `next` on purpose, so its own landings cannot loop). After a landing the queue therefore stops until it is woken: end each
 # check workflow with a `wake` job that dispatches THIS file (workflow_dispatch on the default branch), e.g. the reusable
@@ -27,6 +31,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch != 'next' && !startsWith(github.event.workflow_run.head_branch, 'next-test/'))
     permissions: {contents: write, pull-requests: write, issues: write, actions: write}
     uses: duroflex/botvaerk/.github/workflows/next-bot.yml@<pinned-sha-or-tag>
+    secrets:
+      sync_token: ${{ secrets.NEXT_SYNC_TOKEN }}   # optional, see SYNC TOKEN above
     with:
       action: queue
       toolkit_ref: <same-pinned-sha-or-tag>
@@ -45,6 +51,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'next')
     permissions: {contents: write, pull-requests: write, issues: write, actions: write}
     uses: duroflex/botvaerk/.github/workflows/next-bot.yml@<pinned-sha-or-tag>
+    secrets:
+      sync_token: ${{ secrets.NEXT_SYNC_TOKEN }}   # optional, see SYNC TOKEN above
     with:
       action: watch
       toolkit_ref: <same-pinned-sha-or-tag>
@@ -61,6 +69,8 @@ jobs:
     if: github.event_name == 'push'
     permissions: {contents: write, pull-requests: write, issues: write, actions: write}
     uses: duroflex/botvaerk/.github/workflows/next-bot.yml@<pinned-sha-or-tag>
+    secrets:
+      sync_token: ${{ secrets.NEXT_SYNC_TOKEN }}   # optional, see SYNC TOKEN above
     with:
       action: sync
       toolkit_ref: <same-pinned-sha-or-tag>

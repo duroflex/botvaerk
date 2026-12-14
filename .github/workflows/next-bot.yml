@@ -94,6 +94,12 @@ on:
         type: string
         required: false
         default: ubuntu-latest
+    # Optional. Without it the sync merges main into base with GITHUB_TOKEN, which GitHub refuses (409) whenever main carries
+    # workflow file changes. With it, ONLY the sync's one POST /merges call uses it; every other call keeps GITHUB_TOKEN.
+    secrets:
+      sync_token:
+        description: "queue, watch, sync: fine-grained token on this repository, Contents and Workflows read/write, nothing else. Used only for the merges call that brings the default branch into base."
+        required: false
 
 permissions: {}
 
@@ -127,6 +133,7 @@ jobs:
       - name: Run
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          SYNC_TOKEN: ${{ secrets.sync_token }}
           PYTHONPATH: .botvaerk-toolkit/toolkit
           ACTION: ${{ inputs.action }}
           INPUT_BASE: ${{ inputs.base }}
