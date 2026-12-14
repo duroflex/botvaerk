@@ -25,9 +25,11 @@ Take the first that applies:
 1. **Unblock** a blocked item (yours or a teammate's).
 2. **Land** what is ready (reviewed, green, waiting for merge or release).
 3. **Finish** QA and validation.
-4. **Start new work**, only if Build is under its cap. Order: class (expedite, defect, standard, intangible), then age (oldest first), adjusted by the quota flags: intangible under quota, the next pull is intangible (when one is ready); intangible over quota, the next pull is defect or standard.
+4. **Start new work** whenever Build is under its cap; never leave a slot idle while an item is ready. Idle slots swarm the current goal first, then pull Intangible work. Order: class (expedite, defect, standard, intangible), then age (oldest first), adjusted by the quota flags: intangible under quota, the next pull is intangible (when one is ready); intangible over quota, the next pull is defect or standard.
 
-**WIP cap:** 3 items in `stage:build` (`WIP cap`). It is hard: at the cap nothing new starts. Adaptive: when more than `Runner queue limit` (default 2) workflow runs are queued, the cap drops by one (never below 1), because more parallel branches only lengthen the queue. An open `class:expedite` item in Build raises the cap by one. Parked items do not count.
+**WIP is limited by shared resources, not by workers.** Agent threads are free capacity, so every slot is always filled. The limits are (1) runner queue length, (2) items waiting on the Owner, (3) one portfolio goal in Now. "Stop starting, start finishing" applies to goals and Owner-facing work, not to agent threads. Idle threads swarm the current goal first, then pull Intangible work.
+
+**Build cap:** 3 items in `stage:build` (`WIP cap`). It is a ceiling driven by those shared resources, not a worker-count limit: at the cap nothing new starts, below it a ready item is pulled at once (a slot left empty while items are ready is flagged as idle capacity). Adaptive: when more than `Runner queue limit` (default 2) workflow runs are queued, the cap drops by one (never below 1), because more parallel branches only lengthen the queue. Items waiting on the Owner past the Owner-wait limit are reported, and the Owner-facing pull stops until they are answered. An open `class:expedite` item in Build raises the cap by one. Parked items do not count.
 
 ## Swarming
 When an item is blocked, or older than its target age, nobody pulls new work. The agent that owns the next stage helps first:

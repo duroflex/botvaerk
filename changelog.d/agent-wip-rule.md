@@ -1,0 +1,1 @@
+- Flow policy: WIP is limited by shared resources (runner queue, items waiting on the Owner, one portfolio goal in Now), not by workers; idle agent slots swarm the current goal, then pull Intangible work. The weekly flow report flags idle capacity (a Build slot free while items are ready). Updated `flow-policies.md` and `docs/kanban.md`.

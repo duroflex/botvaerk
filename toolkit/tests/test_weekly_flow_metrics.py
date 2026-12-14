@@ -312,6 +312,21 @@ class FindingsTest(unittest.TestCase):
         self.assertEqual(run(exp).status, "PASS")
         self.assertTrue(any("more than one" in f for f in run(exp + [item(6, labels=("stage:build", "class:expedite"))]).findings))
 
+    def test_idle_capacity_with_ready_item(self):
+        r = run([item(1), item(7, labels=("stage:ready", "class:standard"))])
+        self.assertTrue(any("Build has 1 of 3 slots in use while 1 items are ready" in f for f in r.findings))
+
+    def test_idle_capacity_not_flagged_when_full_parked_blocked_or_empty(self):
+        ready = item(7, labels=("stage:ready", "class:standard"))
+        full = [item(n) for n in range(1, 4)]
+        idle = lambda items, **kw: any("slots in use" in f for f in run(items, **kw).findings)
+        self.assertFalse(idle(full + [ready]))
+        self.assertFalse(idle([item(1), item(7, labels=("stage:ready", "class:standard", "parked"), texts=("Parked: later",))]))
+        self.assertFalse(idle([item(1), item(7, labels=("stage:ready", "class:standard", "blocked:waiting-on-owner"))]))
+        self.assertFalse(idle([item(1)]))
+        self.assertTrue(idle(full[:2] + [ready], queue=0))
+        self.assertFalse(idle(full[:2] + [ready], queue=5))  # queue drops the cap to 2: the slots are full
+
     def test_runner_queue_lowers_cap_and_profile_overrides(self):
         three = [item(n) for n in range(1, 4)]
         self.assertTrue(any("cap is 2" in f for f in run(three, queue=5).findings))

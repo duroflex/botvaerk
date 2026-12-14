@@ -239,6 +239,10 @@ def findings(items, m):
         out.append("more than one class:expedite item is open: only one may pre-empt at a time")
     if m["wip_build"] > m["wip_cap"]:
         out.append(f"{m['wip_build']} items in Build, cap is {m['wip_cap']}: stop pulling and help finish")
+    ready = [i for i in open_items if stage(i) == "ready" and not parked(i) and not any(is_blocked_label(lb) for lb in i["labels"])]
+    if ready and m["wip_build"] < m["wip_cap"]:  # agent threads are free capacity: an open slot with ready work is idle capacity
+        out.append(f"Build has {m['wip_build']} of {m['wip_cap']} slots in use while {len(ready)} items are ready: "
+                   "pull the next item now (swarm the current goal first, then intangible)")
     share, quota, tol = m["intangible_share"], policy["intangible_quota"], policy["quota_tolerance"]
     if m["window_classed"] >= 5:
         if share < quota - tol:
