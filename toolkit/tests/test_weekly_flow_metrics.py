@@ -32,6 +32,125 @@ def run(items, profile="", queue=None, prs=()):
     return SimpleNamespace(status="FAIL" if found else "PASS", findings=tuple(found))
 
 
+def hrs(h):
+    return (NOW - datetime.timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class OwnerWaitTest(unittest.TestCase):
+    def pulls(self, prs, events=(), runs=()):
+        def pages(path):
+            if path == "pulls?state=open":
+                return prs
+            if path.endswith("/events"):
+                return list(events)
+            return []
+        return flow.fetch(pages, lambda p: {"check_runs": list(runs)}, NOW, owners=["Duroflex"])["waiting"]
+
+    def over(self, waiting=(), items=()):
+        m = flow.metrics(list(items), NOW, flow.DEFAULTS, waiting=waiting)
+        return m["waiting_over"], flow.findings(list(items), m)
+
+    def pr(self, **kw):
+        return {"number": 5, "draft": False, "created_at": hrs(30), "requested_reviewers": [{"login": "duroflex"}],
+                "head": {"ref": "x", "sha": "abc"}, "base": {"ref": "next"}, **kw}
+
+    def test_pr_review_requested(self):
+        ev = [{"event": "review_requested", "created_at": hrs(30), "requested_reviewer": {"login": "duroflex"}},
+              {"event": "review_requested", "created_at": hrs(3), "requested_reviewer": {"login": "duroflex"}},
+              {"event": "review_requested", "created_at": hrs(0.5), "requested_reviewer": {"login": "other"}}]
+        w = self.pulls([self.pr()], ev)
+        self.assertEqual(w, [{"number": 5, "kind": "pr", "since": hrs(3)}])
+        o, found = self.over(w)
+        self.assertEqual(o, [{"number": 5, "kind": "pr"}])
+        self.assertEqual(found, ["PR #5 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready"])
+        self.assertEqual(self.over(self.pulls([self.pr()], ev[:1] and [{**ev[1], "created_at": hrs(1)}]))[1], [])
+
+    def test_pr_without_owner_review_is_ignored(self):
+        self.assertEqual(self.pulls([self.pr(requested_reviewers=[{"login": "other"}])]), [])
+
+    def test_release_pr_green_and_red(self):
+        rel = self.pr(draft=True, head={"ref": "next", "sha": "abc"}, base={"ref": "main"}, requested_reviewers=[])
+        ok = [{"status": "completed", "conclusion": "success", "completed_at": hrs(4)},
+              {"status": "completed", "conclusion": "skipped", "completed_at": hrs(3)}]
+        w = self.pulls([rel], runs=ok)
+        self.assertEqual(w, [{"number": 5, "kind": "release", "since": hrs(3)}])
+        self.assertEqual(self.over(w)[1], ["release PR #5 is green and waits for the owner to mark it ready"])
+        self.assertEqual(self.pulls([rel], runs=ok + [{"status": "completed", "conclusion": "failure", "completed_at": hrs(3)}]), [])
+        self.assertEqual(self.pulls([rel], runs=ok + [{"status": "in_progress", "conclusion": None}]), [])
+        self.assertEqual(self.pulls([rel], runs=[]), [])
+        self.assertEqual(self.pulls([{**rel, "head": {"ref": "other", "sha": "a"}}], runs=ok), [])
+
+    def main_pr(self, **kw):
+        return self.pr(**{"base": {"ref": "main"}, "requested_reviewers": [], "user": {"login": "someone", "type": "User"}, **kw})
+
+    def green(self, h):
+        return [{"status": "completed", "conclusion": "success", "completed_at": hrs(h)}]
+
+    def test_base_main_green_non_draft_waits_on_owner(self):
+        w = self.pulls([self.main_pr()], runs=self.green(3))
+        self.assertEqual(w, [{"number": 5, "kind": "pr", "since": hrs(3)}])
+        self.assertEqual(self.over(w)[1], ["PR #5 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready"])
+        ev = [{"event": "ready_for_review", "created_at": hrs(2.5)}]
+        self.assertEqual(self.pulls([self.main_pr()], ev, self.green(4)), [{"number": 5, "kind": "pr", "since": hrs(2.5)}])
+
+    def test_base_main_just_green_is_not_a_breach(self):
+        w = self.pulls([self.main_pr()], runs=self.green(1))
+        self.assertEqual(w, [{"number": 5, "kind": "pr", "since": hrs(1)}])
+        self.assertEqual(self.over(w), ([], []))
+
+    def test_base_main_red_or_pending_checks_do_not_wait(self):
+        self.assertEqual(self.pulls([self.main_pr()], runs=self.green(3) + [{"status": "completed", "conclusion": "failure", "completed_at": hrs(3)}]), [])
+        self.assertEqual(self.pulls([self.main_pr()], runs=self.green(3) + [{"status": "in_progress", "conclusion": None}]), [])
+        self.assertEqual(self.pulls([self.main_pr()], runs=[]), [])
+
+    def test_base_main_bot_author_does_not_wait(self):
+        for u in ({"login": "dependabot[bot]", "type": "Bot"}, {"login": "x[bot]", "type": "User"}):
+            self.assertEqual(self.pulls([self.main_pr(user=u)], runs=self.green(3)), [])
+
+    def test_draft_non_release_and_base_next_do_not_wait(self):
+        self.assertEqual(self.pulls([self.main_pr(draft=True)], runs=self.green(3)), [])
+        self.assertEqual(self.pulls([self.main_pr(base={"ref": "next"})], runs=self.green(3)), [])
+
+    def test_pr_hit_by_two_rules_appears_once(self):
+        w = self.pulls([self.main_pr(requested_reviewers=[{"login": "duroflex"}])], runs=self.green(3))
+        self.assertEqual([x["number"] for x in w], [5])
+
+    def test_ready_for_review_resets_the_wait(self):
+        old = {"event": "review_requested", "created_at": hrs(30), "requested_reviewer": {"login": "duroflex"}}
+        for h, breach in ((1, False), (3, True)):
+            w = self.pulls([self.pr()], [old, {"event": "ready_for_review", "created_at": hrs(h)}])
+            self.assertEqual(w, [{"number": 5, "kind": "pr", "since": hrs(h)}])
+            self.assertEqual(bool(self.over(w)[0]), breach)
+
+    def test_release_pr_checks_just_finished_is_not_a_breach(self):
+        rel = self.pr(draft=True, head={"ref": "next", "sha": "abc"}, base={"ref": "main"}, requested_reviewers=[])
+        w = self.pulls([rel], runs=[{"status": "completed", "conclusion": "success", "completed_at": hrs(1)}])
+        self.assertEqual(w, [{"number": 5, "kind": "release", "since": hrs(1)}])
+        self.assertEqual(self.over(w), ([], []))
+
+    def test_owner_wait_hours_is_fractional(self):
+        p = flow.policy_from_profile(Profile("## Flow policy\n- Owner wait hours: 1.5\n"))
+        self.assertEqual(p["owner_wait_hours"], 1.5)
+        m = flow.metrics([], NOW, p, waiting=[{"number": 5, "kind": "pr", "since": hrs(1.75)}])
+        self.assertEqual(m["waiting_over"], [{"number": 5, "kind": "pr"}])
+
+    def test_api_error_is_swallowed(self):
+        def pages(path):
+            if path == "pulls?state=open":
+                raise OSError("boom")
+            return []
+        self.assertEqual(flow.fetch(pages, lambda p: {}, NOW, owners=["duroflex"])["waiting"], [])
+
+    def test_issue_waiting_on_owner(self):
+        def issue(h):
+            return item(3, labels=("blocked:waiting-on-owner",), age=5,
+                        events=[{"label": "blocked:waiting-on-owner", "action": "labeled", "at": hrs(h)}])
+        o, found = self.over(items=[issue(3)])
+        self.assertEqual(o, [{"number": 3, "kind": "issue"}])
+        self.assertEqual(found, ["issue #3 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready"])
+        self.assertEqual(self.over(items=[issue(1)]), ([], []))
+
+
 class PureTest(unittest.TestCase):
     def test_percentile_nearest_rank(self):
         self.assertEqual([flow.percentile(range(1, 11), p) for p in (50, 85, 95)], [5, 9, 10])
@@ -112,7 +231,8 @@ class FindingsTest(unittest.TestCase):
         self.assertTrue(any("without an owner" in f for f in r.findings))
         ok = run([item(3, labels=("stage:build", "class:standard", "blocked:conflict"), texts=("", "Unblock owner: @dev"))])
         self.assertEqual(ok.status, "PASS")
-        ok = run([item(4, labels=("stage:build", "class:standard", "blocked:waiting-on-owner"))])
+        ok = run([item(4, labels=("stage:build", "class:standard", "blocked:waiting-on-owner"),
+                      events=[{"label": "blocked:waiting-on-owner", "action": "labeled", "at": hrs(1)}])])
         self.assertEqual(ok.status, "PASS")
 
     def test_over_age_unparked_fails_default_threshold(self):
@@ -338,10 +458,50 @@ class RightSizeTest(unittest.TestCase):
         self.assertEqual(self._split([item(7, age=10, labels=("stage:build", "class:standard", "parked"), texts=("Parked: x",))]), [])
         self.assertEqual(self._split([item(7, age=10, labels=("stage:ready", "class:standard"))]), [])  # not in flight
 
+    def test_split_min_age_floor(self):
+        tiny = [pr(0.2)] * 5  # p85 = 0.2 days
+        self.assertEqual(self._split([item(7, age=0.5)], prs=tiny), [])  # hours old: no flag
+        self.assertEqual(len(self._split([item(7, age=2)], prs=tiny)), 1)
+        self.assertEqual(flow.DEFAULTS["split_min_age"], 1)
+
+    def test_split_min_age_from_profile(self):
+        tiny = [pr(0.2)] * 5
+        r = run([item(7, age=0.5)], "## Flow policy\n- Split min age: 0.25 days\n", prs=tiny)
+        self.assertEqual(len([f for f in r.findings if "split it" in f]), 1)
+        r = run([item(7, age=2)], "## Flow policy\n- Split min age: 3\n", prs=tiny)
+        self.assertEqual([f for f in r.findings if "split it" in f], [])
+
     def test_not_double_reported_when_over_target_age(self):
         r = run([item(7, age=20)], prs=self.PRS).findings
         self.assertEqual(len([f for f in r if "#7" in f]), 1)
         self.assertIn("days old, over its 14 days", r[0])
+
+
+class DefaultClassTest(unittest.TestCase):
+    def test_rule_order(self):
+        d = flow.default_class
+        self.assertEqual(d(["class:defect", "area:ci", "bug"]), "defect")
+        self.assertEqual(d(["area:ci", "bug"]), "intangible")
+        for a in ("factory", "ci", "platform", "devsecops", "security"):
+            self.assertEqual(d([f"area:{a}"]), "intangible")
+        self.assertEqual(d(["bug"]), "defect")
+        self.assertEqual(d([]), "standard")
+        self.assertEqual(d([], "intangible"), "intangible")
+        self.assertEqual(d(["class:standard", "class:defect", "bug"]), "defect")  # two class labels: rules apply
+        self.assertEqual(d(["area:docs"]), "standard")
+
+    def test_defaults_used_in_shares(self):
+        its = [item(1, labels=("area:ci",), state="closed", closed_ago=2), item(2, labels=("bug",), state="closed", closed_ago=2),
+               item(3, labels=(), state="closed", closed_ago=2), item(4, labels=("class:expedite",), state="closed", closed_ago=2)]
+        m = flow.metrics(its, NOW, flow.DEFAULTS)
+        self.assertEqual(m["window_classed"], 3)
+        self.assertEqual(m["intangible_share"], 100 / 3)
+        pol = {**flow.DEFAULTS, "default_class": "intangible"}
+        m = flow.metrics(its, NOW, pol)
+        self.assertAlmostEqual(m["intangible_share"], 200 / 3)
+
+    def test_open_unlabelled_ready_still_flagged(self):
+        self.assertTrue(any("no class label" in f for f in run([item(9, labels=("stage:ready",))]).findings))
 
 
 class FetchTest(unittest.TestCase):

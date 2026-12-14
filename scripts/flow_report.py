@@ -213,6 +213,11 @@ def merged_prs(api, now):
         return None
 
 
+def stage_owners(repo):
+    """Who may waive and whom work can wait on: STAGE_BOT_OWNERS, else the repo owner (lower case)."""
+    return {o.strip().lower() for o in os.environ.get("STAGE_BOT_OWNERS", repo.split("/")[0]).split(",") if o.strip()}
+
+
 def flow_data(api, now):
     """(metrics, findings, rendered lines) of the flow policies (toolkit `lib/flow.py`, policy in the `flow` skill), or None when
     they cannot be built (toolkit not next to this script, API error). The numbers come from the profile section 'Flow policy'."""
@@ -225,8 +230,11 @@ def flow_data(api, now):
         except urllib.error.HTTPError:
             text = ""
         policy = flow.policy_from_profile(Profile(text))
-        data = flow.fetch(api.paginate, lambda p: api._call("GET", p), now, policy["size_cap"])
-        m = flow.metrics(data["items"], now, policy, data["runner_queue"], data["prs"])
+        env_class = os.environ.get("FLOW_DEFAULT_CLASS", "").strip()
+        policy["default_class"] = env_class if env_class in flow.CLASSES else "standard"
+        owners = sorted(stage_owners(os.environ.get("GITHUB_REPOSITORY", "")))
+        data = flow.fetch(api.paginate, lambda p: api._call("GET", p), now, policy["size_cap"], owners)
+        m = flow.metrics(data["items"], now, policy, data["runner_queue"], data["prs"], data["waiting"])
         found = flow.findings(data["items"], m)
         return m, found, flow.render(m, data["items"], found)
     except (ImportError, urllib.error.URLError, TimeoutError) as e:
@@ -250,10 +258,8 @@ CLEAR = "clear"
 
 def breach_keys(found, m):
     """The breaches as a sorted list of stable strings. Ages and dates are dropped so a growing age is not a change;
-    a new item, a new kind of breach or a different WIP count is. Waiting-on-owner counts as a breach."""
+    a new item, a new kind of breach or a different WIP count is. Work waiting on the owner for over 2 hours is one finding per item, so it needs no key of its own."""
     keys = {re.sub(r"is \d+ days old, over its \d+ days", "is over its target age", f) for f in found}
-    if m.get("waiting_on_owner"):
-        keys.add(f"{m['waiting_on_owner']} items waiting on the owner")
     return sorted(keys)
 
 
@@ -411,7 +417,7 @@ def main(argv=None):
     if not repo or not token:
         print("::error::GITHUB_REPOSITORY and GITHUB_TOKEN are required")
         return 2
-    owners = {o.strip().lower() for o in os.environ.get("STAGE_BOT_OWNERS", repo.split("/")[0]).split(",") if o.strip()}
+    owners = stage_owners(repo)
     min_stage = os.environ.get("FLOW_REPORT_CLOSE_MIN_STAGE", "deliver")
     if min_stage not in STAGES:
         print(f"::error::FLOW_REPORT_CLOSE_MIN_STAGE must be one of {STAGES}")

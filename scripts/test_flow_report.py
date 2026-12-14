@@ -69,6 +69,30 @@ class Analyse(unittest.TestCase):
         self.assertEqual(skipped(fr.analyse([i], {}, OWNERS, "build"), "Flow manager", what), ([], 1))
 
 
+class FlowDefaultClassEnv(unittest.TestCase):
+    def _policy(self, env):
+        from botvaerk_checks.lib import flow
+        seen = {}
+
+        def call(method, path):
+            raise urllib.error.HTTPError(path, 404, "nf", {}, None)
+        api = unittest.mock.Mock(_call=call, paginate=lambda *a, **k: [])
+        real = flow.metrics
+
+        def spy(items, now, policy, *a):
+            seen.update(policy)
+            return real(items, now, policy, *a)
+        with unittest.mock.patch.dict(os.environ, env), unittest.mock.patch.object(flow, "metrics", spy), \
+                unittest.mock.patch.object(flow, "fetch", return_value={"items": [], "prs": [], "runner_queue": None, "waiting": []}):
+            fr.flow_data(api, datetime.datetime(2026, 12, 14, tzinfo=datetime.timezone.utc))
+        return seen["default_class"]
+
+    def test_env_validated(self):
+        self.assertEqual(self._policy({"FLOW_DEFAULT_CLASS": "intangible"}), "intangible")
+        self.assertEqual(self._policy({"FLOW_DEFAULT_CLASS": "bogus"}), "standard")
+        self.assertEqual(self._policy({"FLOW_DEFAULT_CLASS": ""}), "standard")
+
+
 class GateRules(unittest.TestCase):
     def gates(self, *bodies, login="qa"):
         return fr.gate_events([c(b, login) for b in bodies], OWNERS)
@@ -265,6 +289,35 @@ class Post(unittest.TestCase):
         self.assertEqual(fr.post(api, "b", "2026-W50"), 9)
 
 
+class FlowDataOwners(unittest.TestCase):
+    PR_WAIT = {"number": 7, "kind": "pr", "since": "2026-12-13T00:00:00Z"}
+
+    def _run(self, env):
+        from botvaerk_checks.lib import flow
+        seen = {}
+
+        def fetch(pages, get, now, size_cap, owners):
+            seen["owners"] = owners
+            return {"items": [], "prs": [], "runner_queue": None, "waiting": [self.PR_WAIT]}
+        api = unittest.mock.Mock(_call=lambda m, p: (_ for _ in ()).throw(urllib.error.HTTPError(p, 404, "nf", {}, None)),
+                                 paginate=lambda *a, **k: [])
+        with unittest.mock.patch.dict(os.environ, env, clear=False), unittest.mock.patch.object(flow, "fetch", fetch):
+            for k in ("STAGE_BOT_OWNERS", "GITHUB_REPOSITORY"):
+                if k not in env:
+                    os.environ.pop(k, None)
+            m, found, _ = fr.flow_data(api, datetime.datetime(2026, 12, 14, tzinfo=datetime.timezone.utc))
+        return seen["owners"], found
+
+    def test_owners_reach_fetch_and_wait_is_a_finding(self):
+        owners, found = self._run({"STAGE_BOT_OWNERS": "Dad, Mom"})
+        self.assertEqual(sorted(owners), ["dad", "mom"])
+        self.assertTrue(any("PR #7 waits on the owner for over 2 hours" in f for f in found), found)
+
+    def test_owners_fall_back_to_repo_owner(self):
+        owners, _ = self._run({"GITHUB_REPOSITORY": "Acme/app"})
+        self.assertEqual(list(owners), ["acme"])
+
+
 class FlowSection(unittest.TestCase):
     class A:
         """Fake API: one open Build issue without a class label, no profile file."""
@@ -305,8 +358,12 @@ class Changes(unittest.TestCase):
         b = self.keys(["#5 (standard) is 13 days old, over its 10 days: finish it"])
         self.assertEqual(a, b)
 
-    def test_waiting_on_owner_is_a_breach(self):
-        self.assertEqual(self.keys([], waiting_on_owner=2), ["2 items waiting on the owner"])
+    def test_waiting_on_owner_is_no_count_breach(self):
+        self.assertEqual(self.keys([], waiting_on_owner=2), [])
+
+    def test_owner_wait_breach_key_has_no_age(self):
+        f = "PR #7 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready"
+        self.assertEqual(self.keys([f], waiting_on_owner=1), [f])
 
     def test_first_breach_posts_then_same_set_posts_nothing(self):
         keys = self.keys(["#1 has no class label: x"])

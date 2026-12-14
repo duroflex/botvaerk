@@ -1,0 +1,1 @@
+- The hourly flow check flags any open PR or issue that has waited on the owner for more than 2 hours (review requested or targets main (Dad's merge) with green checks, green release PR, `blocked:waiting-on-owner`).
