@@ -1,1 +1,0 @@
-- The changelog check no longer fails the release PR (`next` -> `main`): like the `main` -> `next` sync, its head may carry `CHANGELOG.md` from the release branch.
