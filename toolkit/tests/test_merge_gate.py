@@ -27,6 +27,13 @@ class QaTest(unittest.TestCase):
     def test_pass(self):
         self.assertEqual(mg.check_qa(BUILT, [comment(report())]), [])
 
+    def test_a_role_tag_line_before_the_header_is_fine(self):
+        self.assertEqual(mg.check_qa(BUILT, [comment("🔍 QA\n" + report())]), [])
+
+    def test_prose_or_a_long_first_line_before_the_header_is_not_a_report(self):
+        self.assertTrue(mg.check_qa(BUILT, [comment("x" * 60 + "\n" + report())]))
+        self.assertTrue(mg.check_qa(BUILT, [comment("a\nb\n" + report())]))
+
     def test_a_strangers_later_pass_does_not_override_a_fail(self):
         for assoc in ("NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", None):
             fail = comment(report("FAIL"), 1, "2026-12-10T10:00:00Z")

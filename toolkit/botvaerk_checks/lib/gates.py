@@ -131,8 +131,16 @@ def parse_built_by(issue, comments, pr_body=None):
     return None
 
 
+# A QA report starts with `### QA report`; one short role-tag line before it (e.g. "🔍 QA", which project rules require) is allowed.
+QA_START = re.compile(r"\A\s*(?:[^\s#][^\n]{0,39}\n\s*)?### qa report\b", re.I)
+
+
+def is_qa_report(body):
+    return bool(QA_START.match(body or ""))
+
+
 def latest_qa_report(comments):
-    reports = [c for c in comments if (c.get("body") or "").lstrip().lower().startswith("### qa report")]
+    reports = [c for c in comments if is_qa_report(c.get("body"))]
     return reports[-1] if reports else None
 
 
@@ -179,7 +187,8 @@ def qa_summary(issue, comments, pr_body=None):
     """Facts about the QA report: dict with verdict (PASS/FAIL/MISSING), independent (True/False/None), errs."""
     rep = latest_qa_report(comments)
     if rep is None:
-        return {"verdict": "MISSING", "independent": None, "errs": ["issue has no '### QA report' comment"]}
+        return {"verdict": "MISSING", "independent": None, "errs": ["no '### QA report' comment (the first line may be one short role-tag such as '🔍 QA'; needs: Overall line, "
+                                                      "per-AC rows, 'QA by:' and 'Built by:' lines)"]}
     body, errs = rep.get("body") or "", []
     found = OVERALL.findall(body)
     value = re.sub(r"[*`_\s]", " ", found[-1]).strip().upper() if found else None
