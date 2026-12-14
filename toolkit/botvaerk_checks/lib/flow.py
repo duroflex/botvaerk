@@ -17,7 +17,8 @@ REASONS = ("waiting-on-owner", "ci-queue", "conflict", "other-thread", "external
 STAGES = ("new", "ready", "build", "validate", "deliver", "operate")
 IN_FLIGHT = ("build", "validate")
 DEFAULTS = {
-    "wip_cap": 3, "owner_wait_hours": 2, "runner_queue_limit": 2, "intangible_quota": 20, "quota_tolerance": 5, "size_cap": 1000, "split_min_age": 1, "default_class": "standard",
+    "wip_cap": None, "wip_cap_short": 5, "wip_cap_medium": 3, "wip_cap_long": 2, "queue_short_below": 5, "queue_long_above": 15,
+    "wait_short_minutes": 1, "wait_long_minutes": 5, "owner_wait_hours": 2, "intangible_quota": 20, "quota_tolerance": 5, "size_cap": 1000, "split_min_age": 1, "default_class": "standard",
     "target_age": {"expedite": 1, "defect": 5, "standard": 14, "intangible": 30},
 }
 PARKED = re.compile(r"^\s*Parked:\s*\S", re.M)
@@ -45,7 +46,7 @@ def percentile(values, p):
 
 def policy_from_profile(profile):
     """Defaults, overridden by `- <name>: <number>` bullets of the profile section 'Flow policy'.
-    Names: WIP cap, Runner queue limit, Intangible quota, Quota tolerance, Size cap, Split min age (days, may be fractional), Target age <class> (days)."""
+    Names: WIP cap short/medium/long, WIP cap (old name: overrides medium), Queue short below, Queue long above, Wait short minutes, Wait long minutes, Intangible quota, Quota tolerance, Size cap, Split min age (days, may be fractional), Target age <class> (days)."""
     p = {**DEFAULTS, "target_age": dict(DEFAULTS["target_age"])}
     for b in profile.bullets("Flow policy"):
         m = re.fullmatch(r"([A-Za-z ]+?):\s*(\d+(?:\.\d+)?)(?:\s*days?)?", b)
@@ -57,7 +58,7 @@ def policy_from_profile(profile):
                 p["target_age"][name[11:]] = num
         elif name.replace(" ", "_") in DEFAULTS and name.replace(" ", "_") != "target_age":
             key = name.replace(" ", "_")
-            p[key] = num if key in ("split_min_age", "owner_wait_hours") else int(num)
+            p[key] = num if key in ("split_min_age", "owner_wait_hours", "wait_short_minutes", "wait_long_minutes") else int(num)
     return p
 
 
@@ -152,7 +153,20 @@ def size_weight(additions, deletions, changed_files, cap, paths=()):
     return min(cap, max(1, additions + deletions + 10 * changed_files + 20 * (complexity(paths) - 1)))
 
 
-def metrics(items, now, policy, runner_queue=None, prs=(), waiting=()):
+def wip_cap(policy, runner_queue=None, waits=None):
+    """Adaptive Build cap from the queued-run count and, when known, the queued runs' waits in minutes. Unknown count: medium.
+    Without waits the count alone decides. (Runner pool down is not read: no cheap signal.)"""
+    medium = policy["wip_cap"] or policy["wip_cap_medium"]
+    if runner_queue is None:
+        return medium
+    if runner_queue > policy["queue_long_above"] or (waits and max(waits) > policy["wait_long_minutes"]):
+        return policy["wip_cap_long"]
+    if runner_queue < policy["queue_short_below"] and (not waits or percentile(waits, 50) < policy["wait_short_minutes"]):
+        return policy["wip_cap_short"]
+    return medium
+
+
+def metrics(items, now, policy, runner_queue=None, prs=(), waiting=(), queue_waits=None):
     lo = now - datetime.timedelta(days=WINDOW_DAYS)
     in_win = [p for p in prs if p.get("merged_at") and ts(p["merged_at"]) >= lo]
     win_cyc = [days(ts(p["merged_at"]) - ts(p["created_at"])) for p in in_win]
@@ -180,9 +194,7 @@ def metrics(items, now, policy, runner_queue=None, prs=(), waiting=()):
     history = [i["size"] for i in sized]  # the band comes from the whole fetched history, so the window can breach it
     weights = [i["size"] for i in sized if ts(i["closed_at"]) >= lo]
     band = (percentile(history, 15), percentile(history, 85)) if len(history) >= 8 else None
-    cap = policy["wip_cap"]
-    if runner_queue is not None and runner_queue > policy["runner_queue_limit"]:
-        cap = max(1, cap - 1)
+    cap = wip_cap(policy, runner_queue, queue_waits)
     if any(item_class(i) == "expedite" for i in build):
         cap += 1
     return {
@@ -336,7 +348,7 @@ def owner_waits(pages, get, owners):
 def fetch(pages, get, now, size_cap=DEFAULTS["size_cap"], owners=()):
     """Items from the REST API. `pages(path)` returns all pages of a repo-relative list path, `get(path)` one JSON value.
     Reads every open issue and the issues closed in the last FETCH_DAYS days (events only for in-flight or blocked or parked items, comments only for open blocked or parked ones: the labels of the list call decide, to spare the API budget),
-    `waiting`: open PRs waiting on one of `owners` (best effort, see `owner_waits`), the merged PRs among the same list (no extra calls; one `pulls/{n}` call per completed, classed issue of the fetched history that a merged PR closes, to size it), and the number of queued Actions runs (None when it cannot be read)."""
+    `waiting`: open PRs waiting on one of `owners` (best effort, see `owner_waits`), the merged PRs among the same list (no extra calls; one `pulls/{n}` call per completed, classed issue of the fetched history that a merged PR closes, to size it), and the queued Actions runs: their count and their waits in minutes (None when they cannot be read; the waits cover the first 100 runs)."""
     since = (now - datetime.timedelta(days=FETCH_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     raw = pages("issues?state=open") + pages(f"issues?state=closed&since={since}")
     items, prs, closer = [], [], {}
@@ -376,7 +388,9 @@ def fetch(pages, get, now, size_cap=DEFAULTS["size_cap"], owners=()):
                 pass
         items.append(item)
     try:
-        queue = (get("actions/runs?status=queued&per_page=1") or {}).get("total_count")
+        runs = get("actions/runs?status=queued&per_page=100") or {}
+        queue = runs.get("total_count")
+        waits = [days(now - ts(r["created_at"])) * 1440 for r in runs.get("workflow_runs") or []] if queue is not None else None
     except Exception:  # best effort: needs actions: read
-        queue = None
-    return {"items": items, "prs": prs, "runner_queue": queue, "waiting": owner_waits(pages, get, owners)}
+        queue, waits = None, None
+    return {"items": items, "prs": prs, "runner_queue": queue, "queue_waits": waits, "waiting": owner_waits(pages, get, owners)}

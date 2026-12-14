@@ -26,8 +26,8 @@ def pr(cycle, merged_ago=3):
     return {"created_at": at(cycle + merged_ago), "merged_at": at(merged_ago)}
 
 
-def run(items, profile="", queue=None, prs=()):
-    m = flow.metrics(items, NOW, flow.policy_from_profile(Profile(profile)), queue, prs)
+def run(items, profile="", queue=None, prs=(), waits=None):
+    m = flow.metrics(items, NOW, flow.policy_from_profile(Profile(profile)), queue, prs, queue_waits=waits)
     found = flow.findings(items, m)
     return SimpleNamespace(status="FAIL" if found else "PASS", findings=tuple(found))
 
@@ -325,13 +325,29 @@ class FindingsTest(unittest.TestCase):
         self.assertFalse(idle([item(1), item(7, labels=("stage:ready", "class:standard", "blocked:waiting-on-owner"))]))
         self.assertFalse(idle([item(1)]))
         self.assertTrue(idle(full[:2] + [ready], queue=0))
-        self.assertFalse(idle(full[:2] + [ready], queue=5))  # queue drops the cap to 2: the slots are full
+        self.assertFalse(idle(full[:2] + [ready], queue=20))  # long queue drops the cap to 2: the slots are full
+
+    def test_adaptive_cap_tiers(self):
+        pol = lambda prof="": flow.policy_from_profile(Profile(prof))
+        cap = lambda q, w=None, prof="": flow.wip_cap(pol(prof), q, w)
+        self.assertEqual(cap(0, [0.2]), 5)  # short
+        self.assertEqual(cap(2), 5)  # no wait data: count alone
+        self.assertEqual(cap(5), 3)  # medium by count
+        self.assertEqual(cap(2, [3.0]), 3)  # medium by wait
+        self.assertEqual(cap(16), 2)  # long by count
+        self.assertEqual(cap(2, [0.5, 9.0]), 2)  # long by oldest wait
+        self.assertEqual(cap(None), 3)  # count unknown
+        self.assertEqual(cap(0, [0.2], "## Flow policy\n- WIP cap short: 6\n- Queue short below: 3\n"), 6)
+        self.assertEqual(cap(3, None, "## Flow policy\n- Queue short below: 3\n"), 3)
 
     def test_runner_queue_lowers_cap_and_profile_overrides(self):
         three = [item(n) for n in range(1, 4)]
-        self.assertTrue(any("cap is 2" in f for f in run(three, queue=5).findings))
-        self.assertEqual(run(three, "## Flow policy\n- WIP cap: 4\n").status, "PASS")
-
+        self.assertTrue(any("cap is 2" in f for f in run(three, queue=20).findings))
+        self.assertEqual(run(three, queue=5).status, "PASS")
+        self.assertEqual(run(three, "## Flow policy\n- WIP cap: 4\n", queue=5).status, "PASS")  # old name overrides medium
+        self.assertTrue(any("cap is 4" not in f and "cap is 2" in f for f in run(three, "## Flow policy\n- WIP cap: 4\n", queue=20).findings))
+        exp = three + [item(5, labels=("stage:build", "class:expedite"))]
+        self.assertEqual(run(exp, queue=5).status, "PASS")  # expedite +1
 
 
 class SizeWeightTest(unittest.TestCase):
@@ -536,8 +552,9 @@ class FetchTest(unittest.TestCase):
             if path == "issues/1/events":
                 return [{"event": "labeled", "label": {"name": "stage:build"}, "created_at": at(2)}, {"event": "closed", "created_at": at(1)}]
             return [{"body": "Parked: x"}]
-        data = flow.fetch(pages, lambda p: {"total_count": 4}, NOW)
+        data = flow.fetch(pages, lambda p: {"total_count": 4, "workflow_runs": [{"created_at": at(0)}]}, NOW)
         self.assertEqual(data["runner_queue"], 4)
+        self.assertEqual(len(data["queue_waits"]), 1)
         self.assertEqual([i["number"] for i in data["items"]], [1])
         self.assertEqual(data["prs"], [{"created_at": at(3), "merged_at": at(2)}])
         self.assertEqual(data["items"][0]["events"], [{"label": "stage:build", "action": "labeled", "at": at(2)}])
