@@ -1,1 +1,0 @@
-- `gh_rest.ApiError` now carries `.where` (the failing `METHOD path`, shown in the message) and `GhApi` takes a `timeout` (default 120 s) per call. Existing callers and defaults are unchanged.

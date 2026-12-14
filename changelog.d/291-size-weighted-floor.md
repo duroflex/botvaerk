@@ -1,2 +1,0 @@
-- Flow report: the intangible floor is measured by size (changed lines plus 10 per file of the closing merged PR, capped at `size_cap`, default 1000; 1 when unknown) instead of by count, and a Build or Validate item that has run past the PR cycle-time p85 is flagged with a split advice.
-- Flow report: an item's weight now also counts complexity (20 per distinct area beyond the first, 5 per protected-path file), and the report shows the p15-p85 weight band with counts of small (bundle) and large (split) finished items, flagging when more than 30% fall on one side.

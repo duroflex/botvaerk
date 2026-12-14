@@ -1,1 +1,0 @@
-- Add a WCAG 2.2 AA accessibility gate: new `a11y` skill, `docs/a11y/` templates (report check script with tests, CI workflow example, manual checklist), and one checklist line each in the factory, qa and reviewer skills.

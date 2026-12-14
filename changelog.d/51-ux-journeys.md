@@ -1,1 +1,0 @@
-- The `ux` skill now covers user journey maps, low-fi wireframes, a design-system-only rule (no raw colours, sizes or fonts), and a task-based usability test in Validate with measurable results; accessibility points to skill `a11y`.
