@@ -1,0 +1,97 @@
+import json
+import unittest
+
+from botvaerk_checks.api import Status
+from botvaerk_checks.checks.build_forge_seam import ALLOWLIST, ForgeSeam, reasons
+from botvaerk_checks.context.fixture import FixtureContext
+
+CLEAN = "import json\nprint('hi')\n"
+GH_IMPORT = "from botvaerk_gate.gh_rest import GhApi\n"
+GH_CLI = "import subprocess\nsubprocess.run(['gh', 'api', 'x'])\n"
+HOST = "BASE = 'https://" + "api" + ".github.com/'\n"
+
+
+def run(files, allow=None):
+    files = dict(files)
+    if allow is not None:
+        files[ALLOWLIST] = json.dumps(allow)
+    return ForgeSeam().run(FixtureContext({"tree": list(files), "files": files}))
+
+
+class ForgeSeamTest(unittest.TestCase):
+    def test_clean_repo_passes(self):
+        self.assertEqual(run({"scripts/a.py": CLEAN}).status, Status.PASS)
+
+    def test_new_offender_fails_for_each_kind(self):
+        for src in (GH_IMPORT, "import gh_rest\n", "from . import gh_rest\n", GH_CLI, HOST, "def f(gh='gh'): pass\n"):
+            r = run({"scripts/new.py": src}, allow=[])
+            self.assertEqual(r.status, Status.FAIL, src)
+            self.assertIn("scripts/new.py", r.findings[0])
+
+    def test_allowlisted_offender_passes(self):
+        self.assertEqual(run({"scripts/old.py": GH_CLI}, allow=["scripts/old.py"]).status, Status.PASS)
+
+    def test_stale_entry_fails(self):
+        r = run({"scripts/old.py": CLEAN}, allow=["scripts/old.py"])
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("remove the line", r.findings[0])
+
+    def test_entry_for_missing_file_is_stale(self):
+        self.assertEqual(run({"scripts/a.py": CLEAN}, allow=["scripts/gone.py"]).status, Status.FAIL)
+
+    def test_forge_package_is_exempt_and_cannot_be_listed(self):
+        files = {"toolkit/botvaerk_forge/github.py": GH_CLI + HOST + GH_IMPORT}
+        self.assertEqual(run(files, allow=[]).status, Status.PASS)
+        self.assertEqual(run(files, allow=["toolkit/botvaerk_forge/github.py"]).status, Status.FAIL)
+
+    def test_tests_docstrings_and_comments_are_ignored(self):
+        files = {"toolkit/tests/test_x.py": GH_CLI, "scripts/test_y.py": GH_CLI,
+                 "scripts/doc.py": '"""Run `gh pr merge` against ' + "api" + '.github.com."""\n# gh_rest\nx = 1\n',
+                 "scripts/cmd.py": "args = ['gh']\nprint(['git', 'gh'])\n"}
+        self.assertEqual(run(files, allow=[]).status, Status.PASS)
+
+    def test_non_python_files_are_ignored(self):
+        self.assertEqual(run({".github/workflows/x.yml": "gh api repos/o/r"}, allow=[]).status, Status.PASS)
+
+    def test_missing_allowlist_is_empty(self):
+        self.assertEqual(run({"scripts/a.py": GH_CLI}).status, Status.FAIL)
+
+    def test_bad_allowlist_fails(self):
+        for bad in ("{nope", '{"a": 1}', "[1]"):
+            r = ForgeSeam().run(FixtureContext({"tree": [ALLOWLIST], "files": {ALLOWLIST: bad}}))
+            self.assertEqual(r.status, Status.FAIL, bad)
+
+    def test_duplicate_entry_fails(self):
+        r = run({"scripts/old.py": GH_CLI}, allow=["scripts/old.py", "scripts/old.py"])
+        self.assertEqual(r.status, Status.FAIL)
+
+    def test_skip_without_tree(self):
+        self.assertEqual(ForgeSeam().run(FixtureContext()).status, Status.SKIP)
+
+    def test_unparseable_file_is_not_an_offender(self):
+        self.assertEqual(reasons("def ("), [])
+
+
+class RepoAllowlistTest(unittest.TestCase):
+    def test_repo_passes_its_own_check(self):
+        import os
+        import subprocess
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        tree = subprocess.run(["git", "ls-files"], cwd=root, capture_output=True, text=True).stdout.split()
+        if not tree:
+            self.skipTest("not a git checkout")
+
+        def read(p):
+            try:
+                with open(os.path.join(root, p), encoding="utf-8") as f:
+                    return f.read()
+            except OSError:
+                return None
+        ctx = FixtureContext({"tree": tree})
+        ctx.read = read
+        r = ForgeSeam().run(ctx)
+        self.assertEqual(r.status, Status.PASS, r.findings)
+
+
+if __name__ == "__main__":
+    unittest.main()

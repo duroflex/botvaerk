@@ -1,0 +1,1 @@
+- New check `build.forge-seam` (ADR 0285): a Python module outside `toolkit/botvaerk_forge/` fails when it imports `gh_rest`, runs the `gh` CLI or contains the GitHub API host. Today's offenders are listed in `.botvaerk/forge-seam-allowlist.json`; the list only shrinks, because an entry that no longer offends fails the check until it is removed (#329).
