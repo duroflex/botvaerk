@@ -11,6 +11,8 @@ import json
 import sys
 
 import botvaerk_merge_bot as bot
+from botvaerk_forge import GitHubForge
+from botvaerk_gate.gh_rest import ApiError
 
 from . import plan
 from . import sync_main
@@ -29,11 +31,11 @@ def queue(api, cfg, dry_run):
     ready, rows = [], []
     for p in plan.queue_order(listed):
         pr = api.get(f"/repos/{api.repo}/pulls/{p['number']}")
-        decision, reasons = bot.evaluate(api, pr, pr_cfg)
+        decision, reasons = bot.evaluate(GitHubForge(api=api), pr, pr_cfg)
         if pr.get("_sync_exempt"):   # a sync PR is not a feature PR and is never tested-merged
             decision, reasons = "refuse", ["a main sync PR is not merged by the tested-merge queue"]
         if decision == "refuse" and not dry_run:
-            bot.refuse(api, pr, reasons)
+            bot.refuse(GitHubForge(api=api), pr, reasons)
         if decision == "merge":
             ready.append(pr)
         else:
@@ -84,7 +86,7 @@ def test_group(api, cfg, group):
             try:
                 made = api.request("POST", f"/repos/{api.repo}/merges", {
                     "base": name, "head": pr["head"]["sha"], "commit_message": merge_message(pr, numbers)})
-            except bot.ApiError as e:
+            except ApiError as e:
                 if e.status != 409:
                     raise
                 return plan.RED, [f"#{pr['number']} conflicts with {bot.code(cfg['base'])} (merged on top of the queue)"], []
@@ -139,7 +141,7 @@ def land(api, cfg, group, tested_base, tip):
               "protected_paths": cfg["protected_paths"], "accept_dispatch_runs": True, "sleep": cfg["sleep"]}
     for pr in group:
         fresh = api.get(f"/repos/{api.repo}/pulls/{pr['number']}")
-        decision, _ = bot.evaluate(api, fresh, pr_cfg)
+        decision, _ = bot.evaluate(GitHubForge(api=api), fresh, pr_cfg)
         if decision != "merge" or fresh["head"]["sha"] != pr["head"]["sha"] or fresh.get("_sync_exempt"):
             return []
     release = release_pr(api, cfg)   # the last look before the ref write: a group can wait minutes for its checks
@@ -147,7 +149,7 @@ def land(api, cfg, group, tested_base, tip):
         raise ReleaseFrozen(release)
     try:
         api.request("PATCH", f"/repos/{api.repo}/git/refs/heads/{cfg['base']}", {"sha": tip, "force": False})
-    except bot.ApiError as e:
+    except ApiError as e:
         if e.status != 422:
             raise
         if head_sha(api, cfg["base"]) != tested_base:   # "not a fast forward" because base really moved
@@ -189,13 +191,13 @@ def process(api, cfg, group, rows):
         if landed:   # a merge made with the Actions token starts no push run: the bot dispatches the watched checks
             try:
                 dispatch(api, cfg, cfg["base"])
-            except bot.ApiError as e:
+            except ApiError as e:
                 print(f"warning: merged, but dispatching the checks on {cfg['base']} failed: {bot.code(e)}", file=sys.stderr)
         return False
     halves = plan.split(group)
     if not halves:
         pr = group[0]
-        bot.refuse(api, pr, [f"the merged result with {bot.code(cfg['base'])} failed its checks:"] + reasons)
+        bot.refuse(GitHubForge(api=api), pr, [f"the merged result with {bot.code(cfg['base'])} failed its checks:"] + reasons)
         rows.append({"pr": pr["number"], "decision": "refuse", "reasons": reasons})
         return False
     return any(process(api, cfg, half, rows) for half in halves)

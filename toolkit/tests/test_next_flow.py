@@ -10,6 +10,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 
 import botvaerk_merge_bot as bot
+from botvaerk_gate.gh_rest import ApiError
 from botvaerk_next import common, plan, sync_main, tested_merge, watch
 
 REPO = "o/r"
@@ -69,7 +70,7 @@ class FakeGh:
         self.calls.append((method, path, body))
         p = path.split("?")[0].replace(f"/repos/{REPO}", "")
         if method != "GET" and p in self.fail:
-            raise bot.ApiError(self.fail[p], "refused")
+            raise ApiError(self.fail[p], "refused")
         if (method, p) == ("GET", ""):
             return {"default_branch": "main"}
         if method == "GET" and p == "/pulls":
@@ -108,10 +109,10 @@ class FakeGh:
             return {}
         if (method, p) == ("POST", "/merges") and body["head"] == "main0":
             if self.workflows_409:
-                raise bot.ApiError(409, "refusing to allow a GitHub App to create or update workflow "
+                raise ApiError(409, "refusing to allow a GitHub App to create or update workflow "
                                         "`.github/workflows/x.yml` without `workflows` permission")
             if self.sync_conflict:
-                raise bot.ApiError(409, "Merge conflict")
+                raise ApiError(409, "Merge conflict")
             self.branches[body["base"]] = "sync1"
             return {"sha": "sync1"}
         if (method, p) == ("GET", "/issues"):
@@ -130,7 +131,7 @@ class FakeGh:
         if (method, p) == ("POST", "/merges"):
             n = int(body["head"][1:])
             if n in self.conflict:
-                raise bot.ApiError(409, "conflict")
+                raise ApiError(409, "conflict")
             tip = self.sha("t")
             self.branches[body["base"]] = tip
             self.contains[body["base"]].add(n)
@@ -156,7 +157,7 @@ class FakeGh:
             return {}
         if re.fullmatch(r"/contents/.+", p):
             if not self.flakes:
-                raise bot.ApiError(404, "missing")
+                raise ApiError(404, "missing")
             return {"content": base64.b64encode(self.flakes.encode()).decode()}
         if m := re.fullmatch(r"/commits/(\w+)", p):
             return dict(self.commits[m[1]], sha=m[1]) if m[1] in self.commits else {"commit": {"message": "x", "tree": {"sha": "t-" + m[1]}}, "parents": []}
@@ -171,7 +172,7 @@ class FakeGh:
         if method == "PATCH" and p.startswith("/git/refs/heads/"):
             ref, sha = p.removeprefix("/git/refs/heads/"), body["sha"]
             if self.always_422 or body["force"] or (sha in self.tipbase and self.tipbase[sha] != self.branches[ref]):
-                raise bot.ApiError(422, "Update is not a fast forward")
+                raise ApiError(422, "Update is not a fast forward")
             self.branches[ref] = sha
             if sha in self.contains:
                 self.contains[ref] = set(self.contains[sha])
@@ -183,7 +184,7 @@ class FakeGh:
             return {}
         if p.startswith("/compare/"):
             return self.compare
-        raise bot.ApiError(404, f"no fake route for {method} {path}")
+        raise ApiError(404, f"no fake route for {method} {path}")
 
 
 def only_issue(test, gh):
@@ -755,7 +756,7 @@ class SyncTokenTest(unittest.TestCase):
         broken = FakeGh(prs=())
         broken.fail = {"/merges": 500}
         c["sync_api"] = broken
-        with self.assertRaises(bot.ApiError):
+        with self.assertRaises(ApiError):
             sync_main.run(gh, c, False)
         self.assertFalse(gh.writes())
 
@@ -939,7 +940,7 @@ class RevertWriteFailureTest(unittest.TestCase):
         def moved(method, path, body=None):
             if method == "PATCH":
                 gh.branches["next"] = "other"
-                raise bot.ApiError(422, "not a fast forward")
+                raise ApiError(422, "not a fast forward")
             return request(method, path, body)
         gh.request = moved
         row, code = self.watch(gh)

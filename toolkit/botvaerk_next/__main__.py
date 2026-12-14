@@ -8,6 +8,7 @@ import os
 import sys
 
 import botvaerk_merge_bot as bot
+from botvaerk_forge import HttpApi
 
 from . import sync_main, tested_merge, watch
 from .common import load_cfg
@@ -32,8 +33,8 @@ def main(argv=None):
         return 2
     sync_token = os.environ.get("SYNC_TOKEN", "").strip()   # optional; used only for the merges call of the sync, never printed
     if sync_token and a.action in SYNC_ACTIONS:
-        cfg["sync_api"] = bot.Api(sync_token, repo, a.dry_run)
-    return ACTIONS[a.action](bot.Api(token, repo, a.dry_run), cfg, a.dry_run)
+        cfg["sync_api"] = HttpApi(sync_token, repo, a.dry_run)
+    return ACTIONS[a.action](HttpApi(token, repo, a.dry_run), cfg, a.dry_run)
 
 
 if __name__ == "__main__":
