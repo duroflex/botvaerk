@@ -2,6 +2,17 @@
 
 <!-- Unreleased changes are not listed here. Each PR adds one fragment in changelog.d/; see changelog.d/README.md. Fragments are assembled into a version section at release. -->
 
+## 0.13.0
+- Add ADR 0285 (accepted): a forge seam so Botværk is not tied to GitHub (#285).
+- The changelog check no longer fails the release PR (`next` -> `main`): like the `main` -> `next` sync, its head may carry `CHANGELOG.md` from the release branch.
+- Fewer false reds: the QA report may start with one short role-tag line (e.g. "🔍 QA") before `### QA report` in the merge gate, stage gate and release report, and the "no QA report" message lists what a report needs; `build.mutation` passes ("n/a: no mutable code") when the report says `mutants: 0` and `total_candidates: 0` (data-only edits) and still fails when candidates exist but no mutants ran.
+- Follow-up to the QA gate fix: `build.mutation` only treats `total_candidates` as zero when it is the integer 0 (not `false`, `0.0`), and the release report matches `### QA report` case-insensitively like the gates.
+- Next bot: new optional secret `sync_token` of `next-bot.yml` (fine-grained token on the repository, Contents and Workflows read/write, nothing else). When set, only the sync's `POST /merges` (main into base) uses it, so a `main` that carries workflow changes no longer fails with HTTP 409 for the missing `workflows` permission; every other call keeps `GITHUB_TOKEN`. Without it nothing changes, except that this 409 is reported as a missing sync token (own issue text) instead of a conflict. Example caller and `toolkit/docs/next-flow.md` updated.
+- Add the forge seam (#285): `toolkit/botvaerk_forge` with a `Forge` interface, a `GitHubForge` adapter and a `FakeForge` for tests. No behaviour change; modules move behind it later.
+- Move the merge bot behind the `Forge` interface (#327, ADR 0285): it calls the code host only through `Forge`, its own client moves to `HttpApi` in the GitHub adapter, and its tests run against `FakeForge`. No behaviour change.
+- Move the refresh-open-PRs and next flow (queue, watch, sync) behind the `Forge` interface (#328, ADR 0285); tests run against `FakeForge`. No behaviour change.
+- New check `build.forge-seam` (ADR 0285): a Python module outside `toolkit/botvaerk_forge/` fails when it imports `gh_rest`, runs the `gh` CLI or contains the GitHub API host. Today's offenders are listed in `.botvaerk/forge-seam-allowlist.json`; the list only shrinks, because an entry that no longer offends fails the check until it is removed (#329).
+
 ## 0.12.0
 - Token cost rules: a finished thread is resolved and new work starts a fresh one; wait for CI by PR subscription or the new `scripts/wait_for_checks.py` instead of polling; QA model sized by tier (trivial, light, deep) and picked up by `qa:needed` label; QA report lint checklist.
 - New check build.base-allowed: the PR base must be allowed for its head via `allowed_bases` rules (integration branches `batch/*`, `rc/*`), claude/* never onto claude/*; build.base-is-main stays as an alias; the guard hook accepts globs in protected_branches and blocks the merge forms it can see (gh, API, curl, wget, also wrapped in bash -c, eval, timeout, xargs) and more push bypasses; the platform and the merge bot remain the real guard.
