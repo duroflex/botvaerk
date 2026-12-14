@@ -289,6 +289,35 @@ class Post(unittest.TestCase):
         self.assertEqual(fr.post(api, "b", "2026-W50"), 9)
 
 
+class FlowDataOwners(unittest.TestCase):
+    PR_WAIT = {"number": 7, "kind": "pr", "since": "2026-12-13T00:00:00Z"}
+
+    def _run(self, env):
+        from botvaerk_checks.lib import flow
+        seen = {}
+
+        def fetch(pages, get, now, size_cap, owners):
+            seen["owners"] = owners
+            return {"items": [], "prs": [], "runner_queue": None, "waiting": [self.PR_WAIT]}
+        api = unittest.mock.Mock(_call=lambda m, p: (_ for _ in ()).throw(urllib.error.HTTPError(p, 404, "nf", {}, None)),
+                                 paginate=lambda *a, **k: [])
+        with unittest.mock.patch.dict(os.environ, env, clear=False), unittest.mock.patch.object(flow, "fetch", fetch):
+            for k in ("STAGE_BOT_OWNERS", "GITHUB_REPOSITORY"):
+                if k not in env:
+                    os.environ.pop(k, None)
+            m, found, _ = fr.flow_data(api, datetime.datetime(2026, 12, 14, tzinfo=datetime.timezone.utc))
+        return seen["owners"], found
+
+    def test_owners_reach_fetch_and_wait_is_a_finding(self):
+        owners, found = self._run({"STAGE_BOT_OWNERS": "Dad, Mom"})
+        self.assertEqual(sorted(owners), ["dad", "mom"])
+        self.assertTrue(any("PR #7 waits on the owner for over 2 hours" in f for f in found), found)
+
+    def test_owners_fall_back_to_repo_owner(self):
+        owners, _ = self._run({"GITHUB_REPOSITORY": "Acme/app"})
+        self.assertEqual(list(owners), ["acme"])
+
+
 class FlowSection(unittest.TestCase):
     class A:
         """Fake API: one open Build issue without a class label, no profile file."""
