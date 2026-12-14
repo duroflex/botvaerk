@@ -1,1 +1,0 @@
-- New engine check `build.next-mergeable` (param `integration_branch`, run by `merge-gate.yml`): a PR to the default branch FAILs when it renames or deletes a file the integration branch changed (the sync's merges API does not follow renames and would answer 409, blocking the queue) and WARNs when it edits one (#248).

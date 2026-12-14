@@ -1,1 +1,0 @@
-- Flow policy: class `fixed-date` (and `due:` labels) is replaced by `defect` (target age 5 days, pulled right after expedite, no pre-emption). New `Intangible floor` policy (default 10%): the flow report flags it when intangible is below the floor of the last 28 days' finished work (at least 5 classed items), replacing the 'every 5th pull' rule.

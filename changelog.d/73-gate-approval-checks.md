@@ -1,1 +1,0 @@
-- Gate checks (`toolkit/`): `any.gate-comment`, `any.owner-approval` and `deliver.owner-yes` check gate comments, the independent checker and the owner's yes.
