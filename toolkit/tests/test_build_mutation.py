@@ -322,6 +322,12 @@ class ReportRunnerTest(unittest.TestCase):
         self.assertEqual(r.status, Status.PASS)
         self.assertIn("no mutable code", r.evidence)
 
+    def test_non_int_zero_candidates_do_not_count(self):
+        for v in (False, 0.0, "0"):
+            with self.subTest(v=v):
+                self.write(mutants=0, killed=0, total_candidates=v)
+                self.fails("no mutants were generated")
+
     def test_zero_mutants_with_candidates_still_fails(self):
         self.write(mutants=0, killed=0, total_candidates=3)
         self.fails("no mutants were generated")
