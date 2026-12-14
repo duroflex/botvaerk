@@ -1,8 +1,10 @@
 """Offline flow tests of the `next` bot (queue, watch, sync from main) against a small stateful fake of the GitHub REST API."""
 import base64
 import json
+import os
 import re
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
@@ -37,7 +39,7 @@ class FakeGh:
                         "head": {"sha": f"h{n}", "ref": f"claude/feat-{n}-x", "repo": {"full_name": REPO}}} for n in prs}
         self.bad, self.conflict, self.runs, self.calls, self.n = set(bad), set(conflict), {}, [], 0
         self.flakes, self.attempt, self.commits, self.compare = "", 1, {}, {"status": "identical"}
-        self.sync_conflict, self.issues = False, []
+        self.sync_conflict, self.issues, self.workflows_409 = False, [], False
         self.origin, self.tipbase, self.messages, self.auto_merged = {}, {}, [], True
         self.pending, self.always_422, self.trees, self.fail = {}, False, {}, {}   # fail: write path -> HTTP status
 
@@ -105,6 +107,9 @@ class FakeGh:
             self.origin[name] = body["sha"]
             return {}
         if (method, p) == ("POST", "/merges") and body["head"] == "main0":
+            if self.workflows_409:
+                raise bot.ApiError(409, "refusing to allow a GitHub App to create or update workflow "
+                                        "`.github/workflows/x.yml` without `workflows` permission")
             if self.sync_conflict:
                 raise bot.ApiError(409, "Merge conflict")
             self.branches[body["base"]] = "sync1"
@@ -677,6 +682,107 @@ class SyncMainTest(unittest.TestCase):
         gh, row = self.sync(None)
         self.assertEqual(row["decision"], "report")
         self.assertFalse(gh.writes())
+
+
+class SyncTokenTest(unittest.TestCase):
+    """The optional sync token (cfg["sync_api"]) is used for the merges call only."""
+
+    def run_sync(self, token, status="diverged", workflows_409=False, conflict=False):
+        gh = FakeGh(prs=())
+        gh.compare, gh.workflows_409, gh.sync_conflict = {"status": status}, workflows_409, conflict
+        c = cfg()
+        merger = None
+        if token:
+            merger = FakeGh(prs=())
+            merger.workflows_409, merger.sync_conflict = False, False
+            c["sync_api"] = merger
+        with redirect_stdout(StringIO()):
+            return gh, merger, sync_main.run(gh, c, False)
+
+    def test_the_token_client_makes_only_the_merges_call(self):
+        gh, merger, row = self.run_sync(True, workflows_409=True)   # the Actions token would be refused
+        self.assertEqual(row["decision"], "merge")
+        self.assertEqual([c[:2] for c in merger.calls], [("POST", "/repos/o/r/merges")])
+        self.assertEqual(merger.calls[0][2], {"base": "next", "head": "main0", "commit_message": "Merge main into next"})
+        self.assertNotIn("/merges", [c[1].replace("/repos/o/r", "") for c in gh.calls])
+        self.assertIn(("POST", "/repos/o/r/actions/workflows/checks.yml/dispatches"), [c[:2] for c in gh.writes()])
+
+    def test_without_the_token_nothing_changes(self):
+        gh, _, row = self.run_sync(False)
+        self.assertEqual(row["decision"], "merge")
+        self.assertEqual(gh.writes()[0][:2], ("POST", "/repos/o/r/merges"))
+
+    def test_a_workflows_permission_409_without_a_token_says_the_token_is_missing(self):
+        gh, _, row = self.run_sync(False, workflows_409=True)
+        self.assertEqual((row["decision"], row["issue"]), ("conflict", 77))
+        self.assertIn("sync_token", row["reasons"][0])
+        self.assertNotIn("conflicts with", row["reasons"][0])
+        self.assertEqual(gh.branches["next"], "base0")
+        self.assertEqual(gh.issues[0]["title"], sync_main.TOKEN_ISSUE_TITLE.format(base="next"))
+        self.assertIn("sync_token", gh.issues[0]["body"])
+
+    def test_a_real_conflict_is_still_a_conflict_with_or_without_a_token(self):
+        gh, _, row = self.run_sync(False, conflict=True)
+        self.assertIn("conflicts with", row["reasons"][0])
+        self.assertEqual(gh.issues[0]["title"], sync_main.ISSUE_TITLE.format(base="next"))
+        gh = FakeGh(prs=())
+        gh.compare = {"status": "diverged"}
+        c = cfg()
+        refusing = FakeGh(prs=())
+        refusing.sync_conflict = True
+        c["sync_api"] = refusing
+        with redirect_stdout(StringIO()):
+            row = sync_main.run(gh, c, False)
+        self.assertIn("conflicts with", row["reasons"][0])
+        self.assertEqual(gh.branches["next"], "base0")
+
+    def test_a_workflows_409_even_with_a_token_is_not_called_a_missing_token(self):
+        gh = FakeGh(prs=())
+        gh.compare = {"status": "diverged"}
+        c = cfg()
+        refusing = FakeGh(prs=())
+        refusing.workflows_409 = True   # the token itself lacks the scope
+        c["sync_api"] = refusing
+        with redirect_stdout(StringIO()):
+            row = sync_main.run(gh, c, False)
+        self.assertEqual(row["decision"], "conflict")
+        self.assertNotIn("set the sync_token", row["reasons"][0])
+
+    def test_other_errors_are_not_swallowed_and_change_nothing(self):
+        gh = FakeGh(prs=())
+        gh.compare = {"status": "diverged"}
+        c = cfg()
+        broken = FakeGh(prs=())
+        broken.fail = {"/merges": 500}
+        c["sync_api"] = broken
+        with self.assertRaises(bot.ApiError):
+            sync_main.run(gh, c, False)
+        self.assertFalse(gh.writes())
+
+    def test_a_frozen_base_waits_and_the_token_is_not_used(self):
+        gh = FakeGh(prs=())
+        gh.compare = {"status": "diverged"}
+        c = cfg()
+        merger = FakeGh(prs=())
+        c["sync_api"] = merger
+        with mock.patch.object(sync_main, "freeze", return_value={"reason": "next is red"}):
+            row = sync_main.run(gh, c, False)
+        self.assertEqual(row["decision"], "wait")
+        self.assertFalse(merger.calls)
+        self.assertFalse(gh.writes())
+
+    def test_main_wires_the_token_only_into_cfg(self):
+        from botvaerk_next import __main__ as entry
+        seen = {}
+        with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "gh", "GITHUB_REPOSITORY": "o/r", "SYNC_TOKEN": "pat", "INPUT_BASE": "next"}), \
+                mock.patch.dict(entry.ACTIONS, {"sync": lambda api, c, dry: seen.update(api=api, cfg=c) or 0}):
+            self.assertEqual(entry.main(["sync", "--dry-run"]), 0)
+        self.assertEqual((seen["api"].token, seen["cfg"]["sync_api"].token), ("gh", "pat"))
+        with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "gh", "GITHUB_REPOSITORY": "o/r", "INPUT_BASE": "next"}), \
+                mock.patch.dict(entry.ACTIONS, {"sync": lambda api, c, dry: seen.update(cfg=c) or 0}):
+            os.environ.pop("SYNC_TOKEN", None)
+            entry.main(["sync"])
+        self.assertNotIn("sync_api", seen["cfg"])
 
 
 def sync_msg(parents):
