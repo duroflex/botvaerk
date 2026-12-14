@@ -80,6 +80,25 @@ class OwnerWaitTest(unittest.TestCase):
         self.assertEqual(self.pulls([rel], runs=[]), [])
         self.assertEqual(self.pulls([{**rel, "head": {"ref": "other", "sha": "a"}}], runs=ok), [])
 
+    def test_ready_for_review_resets_the_wait(self):
+        old = {"event": "review_requested", "created_at": hrs(30), "requested_reviewer": {"login": "duroflex"}}
+        for h, breach in ((1, False), (3, True)):
+            w = self.pulls([self.pr()], [old, {"event": "ready_for_review", "created_at": hrs(h)}])
+            self.assertEqual(w, [{"number": 5, "kind": "pr", "since": hrs(h)}])
+            self.assertEqual(bool(self.over(w)[0]), breach)
+
+    def test_release_pr_checks_just_finished_is_not_a_breach(self):
+        rel = self.pr(draft=True, head={"ref": "next", "sha": "abc"}, base={"ref": "main"}, requested_reviewers=[])
+        w = self.pulls([rel], runs=[{"status": "completed", "conclusion": "success", "completed_at": hrs(1)}])
+        self.assertEqual(w, [{"number": 5, "kind": "release", "since": hrs(1)}])
+        self.assertEqual(self.over(w), ([], []))
+
+    def test_owner_wait_hours_is_fractional(self):
+        p = flow.policy_from_profile(Profile("## Flow policy\n- Owner wait hours: 1.5\n"))
+        self.assertEqual(p["owner_wait_hours"], 1.5)
+        m = flow.metrics([], NOW, p, waiting=[{"number": 5, "kind": "pr", "since": hrs(1.75)}])
+        self.assertEqual(m["waiting_over"], [{"number": 5, "kind": "pr"}])
+
     def test_api_error_is_swallowed(self):
         def pages(path):
             if path == "pulls?state=open":

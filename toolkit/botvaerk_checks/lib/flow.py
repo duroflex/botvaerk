@@ -57,7 +57,7 @@ def policy_from_profile(profile):
                 p["target_age"][name[11:]] = num
         elif name.replace(" ", "_") in DEFAULTS and name.replace(" ", "_") != "target_age":
             key = name.replace(" ", "_")
-            p[key] = num if key == "split_min_age" else int(num)
+            p[key] = num if key in ("split_min_age", "owner_wait_hours") else int(num)
     return p
 
 
@@ -233,7 +233,7 @@ def findings(items, m):
         if w["kind"] == "release":
             out.append(f"release PR #{n} is green and waits for the owner to mark it ready")
         else:
-            out.append(f"{'PR' if w['kind'] == 'pr' else 'issue'} #{n} waits on the owner for over {hours} hours: "
+            out.append(f"{'PR' if w['kind'] == 'pr' else 'issue'} #{n} waits on the owner for over {hours:g} hours: "
                        "review it, or tell the owner why it is not ready")
     if sum(1 for i in open_items if item_class(i) == "expedite" and not parked(i)) > 1:
         out.append("more than one class:expedite item is open: only one may pre-empt at a time")
