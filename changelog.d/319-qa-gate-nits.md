@@ -1,0 +1,1 @@
+- Follow-up to the QA gate fix: `build.mutation` only treats `total_candidates` as zero when it is the integer 0 (not `false`, `0.0`), and the release report matches `### QA report` case-insensitively like the gates.
