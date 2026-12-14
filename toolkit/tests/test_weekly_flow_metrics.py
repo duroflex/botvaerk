@@ -32,6 +32,71 @@ def run(items, profile="", queue=None, prs=()):
     return SimpleNamespace(status="FAIL" if found else "PASS", findings=tuple(found))
 
 
+def hrs(h):
+    return (NOW - datetime.timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class OwnerWaitTest(unittest.TestCase):
+    def pulls(self, prs, events=(), runs=()):
+        def pages(path):
+            if path == "pulls?state=open":
+                return prs
+            if path.endswith("/events"):
+                return list(events)
+            return []
+        return flow.fetch(pages, lambda p: {"check_runs": list(runs)}, NOW, owners=["Duroflex"])["waiting"]
+
+    def over(self, waiting=(), items=()):
+        m = flow.metrics(list(items), NOW, flow.DEFAULTS, waiting=waiting)
+        return m["waiting_over"], flow.findings(list(items), m)
+
+    def pr(self, **kw):
+        return {"number": 5, "draft": False, "created_at": hrs(30), "requested_reviewers": [{"login": "duroflex"}],
+                "head": {"ref": "x", "sha": "abc"}, "base": {"ref": "next"}, **kw}
+
+    def test_pr_review_requested(self):
+        ev = [{"event": "review_requested", "created_at": hrs(30), "requested_reviewer": {"login": "duroflex"}},
+              {"event": "review_requested", "created_at": hrs(3), "requested_reviewer": {"login": "duroflex"}},
+              {"event": "review_requested", "created_at": hrs(0.5), "requested_reviewer": {"login": "other"}}]
+        w = self.pulls([self.pr()], ev)
+        self.assertEqual(w, [{"number": 5, "kind": "pr", "since": hrs(3)}])
+        o, found = self.over(w)
+        self.assertEqual(o, [{"number": 5, "kind": "pr"}])
+        self.assertEqual(found, ["PR #5 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready"])
+        self.assertEqual(self.over(self.pulls([self.pr()], ev[:1] and [{**ev[1], "created_at": hrs(1)}]))[1], [])
+
+    def test_pr_without_owner_review_is_ignored(self):
+        self.assertEqual(self.pulls([self.pr(requested_reviewers=[{"login": "other"}])]), [])
+
+    def test_release_pr_green_and_red(self):
+        rel = self.pr(draft=True, head={"ref": "next", "sha": "abc"}, base={"ref": "main"}, requested_reviewers=[])
+        ok = [{"status": "completed", "conclusion": "success", "completed_at": hrs(4)},
+              {"status": "completed", "conclusion": "skipped", "completed_at": hrs(3)}]
+        w = self.pulls([rel], runs=ok)
+        self.assertEqual(w, [{"number": 5, "kind": "release", "since": hrs(3)}])
+        self.assertEqual(self.over(w)[1], ["release PR #5 is green and waits for the owner to mark it ready"])
+        self.assertEqual(self.pulls([rel], runs=ok + [{"status": "completed", "conclusion": "failure", "completed_at": hrs(3)}]), [])
+        self.assertEqual(self.pulls([rel], runs=ok + [{"status": "in_progress", "conclusion": None}]), [])
+        self.assertEqual(self.pulls([rel], runs=[]), [])
+        self.assertEqual(self.pulls([{**rel, "head": {"ref": "other", "sha": "a"}}], runs=ok), [])
+
+    def test_api_error_is_swallowed(self):
+        def pages(path):
+            if path == "pulls?state=open":
+                raise OSError("boom")
+            return []
+        self.assertEqual(flow.fetch(pages, lambda p: {}, NOW, owners=["duroflex"])["waiting"], [])
+
+    def test_issue_waiting_on_owner(self):
+        def issue(h):
+            return item(3, labels=("blocked:waiting-on-owner",), age=5,
+                        events=[{"label": "blocked:waiting-on-owner", "action": "labeled", "at": hrs(h)}])
+        o, found = self.over(items=[issue(3)])
+        self.assertEqual(o, [{"number": 3, "kind": "issue"}])
+        self.assertEqual(found, ["issue #3 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready"])
+        self.assertEqual(self.over(items=[issue(1)]), ([], []))
+
+
 class PureTest(unittest.TestCase):
     def test_percentile_nearest_rank(self):
         self.assertEqual([flow.percentile(range(1, 11), p) for p in (50, 85, 95)], [5, 9, 10])
@@ -112,7 +177,8 @@ class FindingsTest(unittest.TestCase):
         self.assertTrue(any("without an owner" in f for f in r.findings))
         ok = run([item(3, labels=("stage:build", "class:standard", "blocked:conflict"), texts=("", "Unblock owner: @dev"))])
         self.assertEqual(ok.status, "PASS")
-        ok = run([item(4, labels=("stage:build", "class:standard", "blocked:waiting-on-owner"))])
+        ok = run([item(4, labels=("stage:build", "class:standard", "blocked:waiting-on-owner"),
+                      events=[{"label": "blocked:waiting-on-owner", "action": "labeled", "at": hrs(1)}])])
         self.assertEqual(ok.status, "PASS")
 
     def test_over_age_unparked_fails_default_threshold(self):

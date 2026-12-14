@@ -83,7 +83,7 @@ class FlowDefaultClassEnv(unittest.TestCase):
             seen.update(policy)
             return real(items, now, policy, *a)
         with unittest.mock.patch.dict(os.environ, env), unittest.mock.patch.object(flow, "metrics", spy), \
-                unittest.mock.patch.object(flow, "fetch", return_value={"items": [], "prs": [], "runner_queue": None}):
+                unittest.mock.patch.object(flow, "fetch", return_value={"items": [], "prs": [], "runner_queue": None, "waiting": []}):
             fr.flow_data(api, datetime.datetime(2026, 12, 14, tzinfo=datetime.timezone.utc))
         return seen["default_class"]
 
@@ -329,8 +329,12 @@ class Changes(unittest.TestCase):
         b = self.keys(["#5 (standard) is 13 days old, over its 10 days: finish it"])
         self.assertEqual(a, b)
 
-    def test_waiting_on_owner_is_a_breach(self):
-        self.assertEqual(self.keys([], waiting_on_owner=2), ["2 items waiting on the owner"])
+    def test_waiting_on_owner_is_no_count_breach(self):
+        self.assertEqual(self.keys([], waiting_on_owner=2), [])
+
+    def test_owner_wait_breach_key_has_no_age(self):
+        f = "PR #7 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready"
+        self.assertEqual(self.keys([f], waiting_on_owner=1), [f])
 
     def test_first_breach_posts_then_same_set_posts_nothing(self):
         keys = self.keys(["#1 has no class label: x"])

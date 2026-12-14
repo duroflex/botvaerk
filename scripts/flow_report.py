@@ -227,8 +227,9 @@ def flow_data(api, now):
         policy = flow.policy_from_profile(Profile(text))
         env_class = os.environ.get("FLOW_DEFAULT_CLASS", "").strip()
         policy["default_class"] = env_class if env_class in flow.CLASSES else "standard"
-        data = flow.fetch(api.paginate, lambda p: api._call("GET", p), now, policy["size_cap"])
-        m = flow.metrics(data["items"], now, policy, data["runner_queue"], data["prs"])
+        owners = [o.strip() for o in os.environ.get("STAGE_BOT_OWNERS", "").split(",") if o.strip()]
+        data = flow.fetch(api.paginate, lambda p: api._call("GET", p), now, policy["size_cap"], owners)
+        m = flow.metrics(data["items"], now, policy, data["runner_queue"], data["prs"], data["waiting"])
         found = flow.findings(data["items"], m)
         return m, found, flow.render(m, data["items"], found)
     except (ImportError, urllib.error.URLError, TimeoutError) as e:
@@ -252,10 +253,8 @@ CLEAR = "clear"
 
 def breach_keys(found, m):
     """The breaches as a sorted list of stable strings. Ages and dates are dropped so a growing age is not a change;
-    a new item, a new kind of breach or a different WIP count is. Waiting-on-owner counts as a breach."""
+    a new item, a new kind of breach or a different WIP count is. Work waiting on the owner for over 2 hours is one finding per item, so it needs no key of its own."""
     keys = {re.sub(r"is \d+ days old, over its \d+ days", "is over its target age", f) for f in found}
-    if m.get("waiting_on_owner"):
-        keys.add(f"{m['waiting_on_owner']} items waiting on the owner")
     return sorted(keys)
 
 
