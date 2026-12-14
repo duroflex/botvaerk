@@ -16,7 +16,7 @@ FAMILY_RE = re.compile(r"(fable|opus|sonnet|haiku)", re.I)
 VERSION_AFTER_RE = re.compile(r"(?:fable|opus|sonnet|haiku)[\s_-]*v?(\d{1,2}(?:[._-]\d{1,2})?)(?!\d)", re.I)
 VERSION_BEFORE_RE = re.compile(r"(?<!\d)(\d{1,2}(?:[._-]\d{1,2})?)[\s_-]*(?:fable|opus|sonnet|haiku)", re.I)
 PUSH_GRACE = timedelta(minutes=2)   # a check run can start a little after the push (runner queue), so QA posted just before it is fine
-QA_HEADER_RE = re.compile(r"^### QA report\b", re.M)
+QA_HEADER_RE = re.compile(r"\A\s*(?:[^\s#][^\n]{0,39}\n\s*)?### QA report\b")  # same rule as gates.is_qa_report
 REVERTS_SHA_RE = re.compile(r"this reverts commit\s+([0-9a-f]{7,40})", re.I)
 HEX_RE = re.compile(r"(?<![0-9a-z])[0-9a-f]{7,40}(?![0-9a-z])", re.I)   # a (short) commit SHA written anywhere in text
 VERDICT_WORD_RE = re.compile(r"^(PASS|FAIL)(?=$|[\s(,.;:/-])")
