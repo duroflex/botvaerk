@@ -290,24 +290,39 @@ def render(m, items, found):
 GREEN = ("success", "neutral", "skipped")
 
 
+def _green_runs(p, get):
+    """The check-runs on the PR head when there is at least one and all are completed green, else []."""
+    runs = (get(f"commits/{p['head']['sha']}/check-runs?per_page=100") or {}).get("check_runs") or []
+    return runs if runs and all(r.get("status") == "completed" and r.get("conclusion") in GREEN for r in runs) else []
+
+
 def owner_waits(pages, get, owners):
-    """[{number, kind: pr|release, since}] of open PRs that wait on an owner: a non-draft PR with a review requested from one
-    (since the latest request or ready-for-review event), or the draft next-to-main release PR whose checks are all green
-    (since the last check completed). Best effort: any API error leaves the rest out."""
+    """[{number, kind: pr|release, since}] of open PRs that wait on an owner, one entry per PR: a non-draft PR with a review requested
+    from one (since the latest request or ready-for-review event); or a non-draft PR from a non-bot author that targets main (only the
+    owner merges main) with all checks green (since it was both ready and green); or the draft next-to-main release PR whose checks
+    are all green (since the last check completed). Best effort: any API error leaves the rest out."""
     owners, out = {o.lower() for o in owners}, []
     try:
         for p in pages("pulls?state=open"):
             n = p["number"]
             if not p.get("draft"):
-                if not owners & {(r.get("login") or "").lower() for r in p.get("requested_reviewers") or []}:
+                if owners & {(r.get("login") or "").lower() for r in p.get("requested_reviewers") or []}:
+                    at = [e["created_at"] for e in pages(f"issues/{n}/events")
+                          if e.get("event") == "ready_for_review"
+                          or (e.get("event") == "review_requested" and ((e.get("requested_reviewer") or {}).get("login") or "").lower() in owners)]
+                    out.append({"number": n, "kind": "pr", "since": max(at) if at else p["created_at"]})
                     continue
-                at = [e["created_at"] for e in pages(f"issues/{n}/events")
-                      if e.get("event") == "ready_for_review"
-                      or (e.get("event") == "review_requested" and ((e.get("requested_reviewer") or {}).get("login") or "").lower() in owners)]
-                out.append({"number": n, "kind": "pr", "since": max(at) if at else p["created_at"]})
+                user = p.get("user") or {}
+                if p["base"]["ref"] != "main" or user.get("type") == "Bot" or (user.get("login") or "").lower().endswith("[bot]"):
+                    continue
+                runs = _green_runs(p, get)
+                if runs:
+                    ready = [e["created_at"] for e in pages(f"issues/{n}/events") if e.get("event") == "ready_for_review"]
+                    out.append({"number": n, "kind": "pr",
+                                "since": max([max(ready) if ready else p["created_at"]] + [r["completed_at"] for r in runs])})
             elif p["head"]["ref"] == "next" and p["base"]["ref"] == "main":
-                runs = (get(f"commits/{p['head']['sha']}/check-runs?per_page=100") or {}).get("check_runs") or []
-                if runs and all(r.get("status") == "completed" and r.get("conclusion") in GREEN for r in runs):
+                runs = _green_runs(p, get)
+                if runs:
                     out.append({"number": n, "kind": "release", "since": max(r["completed_at"] for r in runs)})
     except Exception:  # best effort
         pass

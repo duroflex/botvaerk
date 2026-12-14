@@ -80,6 +80,41 @@ class OwnerWaitTest(unittest.TestCase):
         self.assertEqual(self.pulls([rel], runs=[]), [])
         self.assertEqual(self.pulls([{**rel, "head": {"ref": "other", "sha": "a"}}], runs=ok), [])
 
+    def main_pr(self, **kw):
+        return self.pr(**{"base": {"ref": "main"}, "requested_reviewers": [], "user": {"login": "someone", "type": "User"}, **kw})
+
+    def green(self, h):
+        return [{"status": "completed", "conclusion": "success", "completed_at": hrs(h)}]
+
+    def test_base_main_green_non_draft_waits_on_owner(self):
+        w = self.pulls([self.main_pr()], runs=self.green(3))
+        self.assertEqual(w, [{"number": 5, "kind": "pr", "since": hrs(3)}])
+        self.assertEqual(self.over(w)[1], ["PR #5 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready"])
+        ev = [{"event": "ready_for_review", "created_at": hrs(2.5)}]
+        self.assertEqual(self.pulls([self.main_pr()], ev, self.green(4)), [{"number": 5, "kind": "pr", "since": hrs(2.5)}])
+
+    def test_base_main_just_green_is_not_a_breach(self):
+        w = self.pulls([self.main_pr()], runs=self.green(1))
+        self.assertEqual(w, [{"number": 5, "kind": "pr", "since": hrs(1)}])
+        self.assertEqual(self.over(w), ([], []))
+
+    def test_base_main_red_or_pending_checks_do_not_wait(self):
+        self.assertEqual(self.pulls([self.main_pr()], runs=self.green(3) + [{"status": "completed", "conclusion": "failure", "completed_at": hrs(3)}]), [])
+        self.assertEqual(self.pulls([self.main_pr()], runs=self.green(3) + [{"status": "in_progress", "conclusion": None}]), [])
+        self.assertEqual(self.pulls([self.main_pr()], runs=[]), [])
+
+    def test_base_main_bot_author_does_not_wait(self):
+        for u in ({"login": "dependabot[bot]", "type": "Bot"}, {"login": "x[bot]", "type": "User"}):
+            self.assertEqual(self.pulls([self.main_pr(user=u)], runs=self.green(3)), [])
+
+    def test_draft_non_release_and_base_next_do_not_wait(self):
+        self.assertEqual(self.pulls([self.main_pr(draft=True)], runs=self.green(3)), [])
+        self.assertEqual(self.pulls([self.main_pr(base={"ref": "next"})], runs=self.green(3)), [])
+
+    def test_pr_hit_by_two_rules_appears_once(self):
+        w = self.pulls([self.main_pr(requested_reviewers=[{"login": "duroflex"}])], runs=self.green(3))
+        self.assertEqual([x["number"] for x in w], [5])
+
     def test_ready_for_review_resets_the_wait(self):
         old = {"event": "review_requested", "created_at": hrs(30), "requested_reviewer": {"login": "duroflex"}}
         for h, breach in ((1, False), (3, True)):
