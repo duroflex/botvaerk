@@ -316,6 +316,16 @@ class ReportRunnerTest(unittest.TestCase):
         self.write(mutants=0, killed=0)
         self.fails("no mutants were generated")
 
+    def test_zero_candidates_means_nothing_to_mutate_and_passes(self):
+        self.write(mutants=0, killed=0, total_candidates=0)
+        r = self.run_with()
+        self.assertEqual(r.status, Status.PASS)
+        self.assertIn("no mutable code", r.evidence)
+
+    def test_zero_mutants_with_candidates_still_fails(self):
+        self.write(mutants=0, killed=0, total_candidates=3)
+        self.fails("no mutants were generated")
+
     def test_report_runner_direct(self):
         with self.assertRaises(ToolMissing):
             report_runner(ctx([]), ["a.py"], {})

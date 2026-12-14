@@ -38,6 +38,11 @@ class ValidateQaReportTest(unittest.TestCase):
     def test_pass(self):
         self.assertEqual(run().status, Status.PASS)
 
+    def test_role_tag_line_before_header_still_counts(self):
+        from botvaerk_checks.lib.gates import is_qa_report
+        self.assertTrue(is_qa_report("🔍 QA\n### QA report (#7)\nOverall: PASS"))
+        self.assertFalse(is_qa_report("text\nmore\n### QA report"))
+
     def test_fail_no_report(self):
         r = run(None)
         self.assertEqual(r.status, Status.FAIL)
