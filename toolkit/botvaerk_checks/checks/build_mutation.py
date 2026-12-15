@@ -174,7 +174,7 @@ class Mutation:
             mutants, killed, *rest = self._runner(ctx, files, params)
         except ToolMissing as e:
             return Result(self.id, Status.FAIL, (str(e),), f"{len(files)} changed Python files")
-        if mutants == 0 and rest and rest[0] == 0:  # the tool looked and found nothing a mutant could change (data-only edit)
+        if mutants == 0 and rest and type(rest[0]) is int and rest[0] == 0:  # the tool looked and found nothing a mutant could change (data-only edit)
             return Result(self.id, Status.PASS, evidence=f"n/a: no mutable code on the changed lines (tool found 0 candidates, {len(files)} files)")
         if mutants == 0:
             return Result(self.id, Status.FAIL, ("no mutants were generated for the changed lines and the report does not say 0 candidates (total_candidates); the tool did not run on them (or waive with a reason)",),

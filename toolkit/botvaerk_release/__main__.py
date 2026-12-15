@@ -6,7 +6,8 @@ import os
 import subprocess
 import sys
 
-import botvaerk_merge_bot as bot
+from botvaerk_forge import HttpApi
+from botvaerk_gate.gh_rest import ApiError
 
 from . import gather, load_config, render
 
@@ -39,8 +40,8 @@ def main(argv=None):
         print("error: set GITHUB_TOKEN (or sign in with gh)", file=sys.stderr)
         return 2
     try:
-        print(render(gather(bot.Api(tok, a.repo, dry_run=True), numbers, cfg), cfg))
-    except bot.ApiError as e:
+        print(render(gather(HttpApi(tok, a.repo, dry_run=True), numbers, cfg), cfg))
+    except ApiError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     return 0
