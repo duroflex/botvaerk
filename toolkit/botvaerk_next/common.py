@@ -66,7 +66,7 @@ def workflow_file(run):
     return (run.get("path") or "").split("@")[0].rsplit("/", 1)[-1]
 
 
-def commit_state(api, sha, branch, required, check_workflows=()):
+def commit_state(forge, sha, branch, required, check_workflows=()):
     """State of the required job names on one commit, read from the workflow_dispatch runs the bot itself dispatched on `branch`
     (a dispatch by a person or a local script is ignored, see botvaerk_merge_bot.in_scope).
 
@@ -81,15 +81,15 @@ def commit_state(api, sha, branch, required, check_workflows=()):
     required job, a typo in tested_checks, a caller without check_workflows) has nothing to re-run and proves no PR broke
     anything: `missing` is True, the watch only reports it (never re-runs, never reverts) and `reasons` says why.
     "checks_since" is the oldest start of a bot run of a check workflow (None while there is none)."""
-    runs = [r for r in api.paged(f"/repos/{api.repo}/actions/runs?head_sha={sha}", "workflow_runs")
+    runs = [r for r in forge.check_runs(sha)
             if r.get("event") == "workflow_dispatch"]   # never a pull_request run (e.g. of a next -> main PR)
-    in_scope = [r for r in runs if bot.in_scope(r, api.repo, None, branch, True)]
-    latest = bot.latest_runs(runs, api.repo, None, branch, True)
+    in_scope = [r for r in runs if bot.in_scope(r, forge.repo, None, branch, True)]
+    latest = bot.latest_runs(runs, forge.repo, None, branch, True)
     replaced = [r for r in latest if bot.superseded(r, in_scope)]
     latest = [r for r in latest if r not in replaced]
     jobs = []
     for r in latest:
-        jobs += api.paged(f"/repos/{api.repo}/actions/runs/{r['id']}/jobs", "jobs")
+        jobs += forge.run_jobs(r["id"])
     done = bool(latest) and not replaced and all(r.get("status") == "completed" for r in latest)
     failures, waits = bot.check_status(jobs, required, done)
     failed = sorted({j["name"] for j in jobs if j.get("name") in required and j.get("status") == "completed"
@@ -119,11 +119,7 @@ def commit_state(api, sha, branch, required, check_workflows=()):
             "failed_runs": failed_runs}
 
 
-def dispatch(api, cfg, ref):
+def dispatch(forge, cfg, ref):
     """Start the check workflows on `ref` (a push or merge made with the Actions token starts no run by itself)."""
     for wf in cfg["check_workflows"]:
-        api.request("POST", f"/repos/{api.repo}/actions/workflows/{wf}/dispatches", {"ref": ref})
-
-
-def head_sha(api, branch):
-    return api.get(f"/repos/{api.repo}/git/ref/heads/{branch}")["object"]["sha"]
+        forge.dispatch_workflow(wf, ref)

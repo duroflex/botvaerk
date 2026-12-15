@@ -5,7 +5,7 @@ Run by the reusable workflow merge-gate.yml from the PINNED toolkit, with the co
 the PR head, so a PR cannot change the rules that judge it. The workflow first runs the engine's own
 `build.base-allowed` check (rules from the base checkout); this script adds:
 
-  claude/* -> next (base exactly `next`, only with --require-qa): independent QA. A comment on the PR must start with `### QA report`
+  claude/* -> next (base exactly `next`, only with --require-qa): independent QA. A comment on the PR must start with `### QA report` (one short role-tag line before it is fine)
      and carry `QA by: <thread> | <model>` and a verdict line `Overall: PASS` (the QA template) or `Verdict: PASS` (alias), every verdict line exactly PASS; the QA model must differ from the model
      on the `Built by: <thread> | <model>` line (PR body or a comment). Only the LATEST report counts; only comments whose author_association is OWNER, MEMBER or
      COLLABORATOR count, for reports and for `Built by:` comments alike (the PR body is the PR author's). The template
@@ -25,9 +25,10 @@ import os
 import re
 import sys
 
+from botvaerk_checks.lib.gates import is_qa_report
+
 from .gh_rest import ApiError, GhApi
 
-QA_HEAD = "### qa report"
 VERDICT = re.compile(r"^[ \t>*\-]*\**(Overall|Verdict):\**[ \t]*(.*?)[ \t]*$", re.I | re.M)
 QA_BY = re.compile(r"^[ \t>*\-]*\**QA by:\**[ \t]*(.+?)[ \t]*\|[ \t]*(.+?)[ \t]*$", re.I | re.M)
 BUILT_BY = re.compile(r"^[ \t>*\-]*\**Built by:\**[ \t]*(.+?)[ \t]*\|[ \t]*(.+?)[ \t]*$", re.I | re.M)
@@ -76,7 +77,7 @@ def trusted(comment):
 
 
 def latest_qa_report(comments):
-    reports = [c for c in comments if trusted(c) and (c.get("body") or "").lstrip().lower().startswith(QA_HEAD)]
+    reports = [c for c in comments if trusted(c) and is_qa_report(c.get("body"))]
     reports.sort(key=lambda c: (c.get("created_at") or "", c.get("id") or 0))
     return reports[-1] if reports else None
 
@@ -85,7 +86,7 @@ def check_qa(pr_body, comments):
     """[problem] for the independent QA stopgap; [] = pass."""
     rep = latest_qa_report(comments)
     if rep is None:
-        return ["no PR comment starting '### QA report' (post the QA report from the separate QA thread)"]
+        return ["no PR comment starting '### QA report' (one short role-tag line like '🔍 QA' may come first; post the QA report from the separate QA thread)"]
     body = rep.get("body") or ""
     errs = []
     found = [(k.capitalize(), v.strip()) for k, v in VERDICT.findall(body)]

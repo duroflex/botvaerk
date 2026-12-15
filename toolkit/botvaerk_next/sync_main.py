@@ -9,9 +9,10 @@ import json
 import sys
 
 import botvaerk_merge_bot as bot
+from botvaerk_forge import ForgeError
 
 from . import plan, report
-from .common import dispatch, head_sha
+from .common import dispatch
 from .watch import freeze
 
 ISSUE_TITLE = "next: syncing main into {base} needs a person (merge conflict)"
@@ -29,7 +30,7 @@ def conflict_marker(main_sha):
     return f"<!-- next-sync-conflict: {main_sha} -->"
 
 
-def report_conflict(api, cfg, default, main_sha, detail, missing_token=False):
+def report_conflict(forge, cfg, default, main_sha, detail, missing_token=False):
     """Open one issue per base branch, or comment on the one that is still open, but only when `default` moved since the
     latest bot text of the issue (it carries a hidden marker with the sha of main it reported): the watch retries every
     run and must not comment every time. Returns its number."""
@@ -43,50 +44,49 @@ def report_conflict(api, cfg, default, main_sha, detail, missing_token=False):
             f"Nothing was changed. {todo} "
             f"The sync retries on every watch run and on the next push to the default branch; this issue gets a new comment "
             f"only when {bot.code(default)} has moved.\n\n{conflict_marker(main_sha)}")
-    for issue in api.paged(f"/repos/{api.repo}/issues?state=open"):
+    for issue in forge.list_issues("open"):
         if issue.get("title") == title and "pull_request" not in issue:
-            if conflict_marker(main_sha) in report.bot_texts(api, issue)[-1]:   # same main: nothing new to say
+            if conflict_marker(main_sha) in report.bot_texts(forge, issue)[-1]:   # same main: nothing new to say
                 return issue["number"]
-            api.request("POST", f"/repos/{api.repo}/issues/{issue['number']}/comments", {"body": body})
+            forge.add_comment(issue["number"], body)
             return issue["number"]
-    return api.request("POST", f"/repos/{api.repo}/issues", {"title": title, "body": body}).get("number")
+    return forge.create_issue(title, body).get("number")
 
 
-def run(api, cfg, dry_run, check_freeze=True):
-    if check_freeze and (frozen := freeze(api, cfg)):   # never move a head that is red or not yet verified
+def run(forge, cfg, dry_run, check_freeze=True):
+    if check_freeze and (frozen := freeze(forge, cfg)):   # never move a head that is red or not yet verified
         return {"branch": cfg["base"], "decision": "wait", "reasons": [frozen["reason"]]}
-    default = api.get(f"/repos/{api.repo}")["default_branch"]
-    main_sha = head_sha(api, default)
-    cmp = api.get(f"/repos/{api.repo}/compare/{cfg['base']}...{main_sha}")
+    default = forge.default_branch()
+    main_sha = forge.branch_sha(default)
+    cmp = forge.compare(cfg["base"], main_sha)
     action = plan.sync_decision(cmp.get("status"))
     row = {"branch": cfg["base"], "from": main_sha, "decision": action, "reasons": []}
     if action == "report":
         row["reasons"] = [f"unexpected compare status {cmp.get('status')!r} for {cfg['base']}...{default}; nothing was changed"]
     elif action == "merge" and not dry_run:
-        merger = cfg.get("sync_api") or api   # the optional sync token is used for this one call and nothing else
+        merger = cfg.get("sync_forge") or forge   # the optional sync token is used for this one call and nothing else
         try:
-            merger.request("POST", f"/repos/{api.repo}/merges", {
-                "base": cfg["base"], "head": main_sha, "commit_message": f"Merge {default} into {cfg['base']}"})
-        except bot.ApiError as e:
+            merger.merge_branch(cfg["base"], main_sha, f"Merge {default} into {cfg['base']}")
+        except ForgeError as e:
             if e.status != 409:
                 raise
             row["decision"] = "conflict"
-            missing = not cfg.get("sync_api") and needs_workflows_permission(e)
+            missing = not cfg.get("sync_forge") and needs_workflows_permission(e)
             row["reasons"] = ([f"{default} changes workflow files and the Actions token may not merge them: set the sync_token "
                                "secret (token with Contents and Workflows write); nothing was changed"] if missing else
                               [f"{default} conflicts with {cfg['base']}; nothing was changed"])
-            row["issue"] = report_conflict(api, cfg, default, main_sha, str(e), missing)
+            row["issue"] = report_conflict(forge, cfg, default, main_sha, str(e), missing)
         else:   # a merge made with the Actions token starts no run: check the new head like every other head
             try:
-                dispatch(api, cfg, cfg["base"])
-            except bot.ApiError as e:
+                dispatch(forge, cfg, cfg["base"])
+            except ForgeError as e:
                 print(f"warning: synced, but dispatching the checks on {cfg['base']} failed: {bot.code(e)}", file=sys.stderr)
     return row
 
 
-def main(api, cfg, dry_run):
+def main(forge, cfg, dry_run):
     try:
-        row = run(api, cfg, dry_run)
+        row = run(forge, cfg, dry_run)
     except Exception as e:
         print(f"error: {type(e).__name__}: {e}", file=sys.stderr)
         return 1

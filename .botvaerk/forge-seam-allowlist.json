@@ -1,0 +1,15 @@
+[
+  "scripts/botvaerk_gh.py",
+  "scripts/flow_report.py",
+  "scripts/learning_signals.py",
+  "scripts/pr_state.py",
+  "scripts/toolkit_tag.py",
+  "scripts/wait_for_checks.py",
+  "toolkit/botvaerk_checks/context/github.py",
+  "toolkit/botvaerk_checks/root.py",
+  "toolkit/botvaerk_gate/gh_rest.py",
+  "toolkit/botvaerk_gate/merge_gate.py",
+  "toolkit/botvaerk_kanban/__main__.py",
+  "toolkit/botvaerk_release/__main__.py",
+  "toolkit/botvaerk_release/collect.py"
+]

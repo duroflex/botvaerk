@@ -13,7 +13,8 @@ trusted config params report_path (absolute). The environment is NOT consulted: 
 resolved through symlinks and refused when it, or its target, lies in the checkout, the trusted root or the data root. A report
 committed in the PR is refused. The report must say
 {"scope": "changed-lines", "head_sha": "<sha of the PR head>", "files": [every changed non-test .py file it covered],
-"mutants": N, "killed": K}; a report for another sha, or that misses a changed file, fails.
+"mutants": N, "killed": K}; optional "total_candidates": C. mutants 0 passes ("n/a: no mutable code") only when total_candidates is 0
+(the tool looked and found nothing to mutate, as in a data-only edit); a report for another sha, or that misses a changed file, fails.
 What this does NOT stop: PR code that runs in the same job as the mutation tool can still write a forged report; the binding to
 the head sha, the files list and the separate job make that a deliberate act, not an accident. The tool is injectable.
 Params: enabled (true), threshold (whole number 1..100, default 80), exclude_globs (list of text; each must name a test
@@ -131,7 +132,7 @@ def report_runner(ctx, files, params):
         raise ToolMissing(f"the report does not cover changed files: {', '.join(missing)}; run the mutation tool on all changed code")
     if not all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in (mutants, killed)) or killed > mutants:
         raise ToolMissing(f"{path} has impossible counts (mutants {mutants!r}, killed {killed!r})")
-    return mutants, killed
+    return mutants, killed, data.get("total_candidates")
 
 
 def _is_code(ctx, path):
@@ -170,11 +171,13 @@ class Mutation:
             note = f" ({len(deleted)} deleted)" if deleted else ""
             return Result(self.id, Status.PASS, evidence="n/a: no changed code" + note)
         try:
-            mutants, killed = self._runner(ctx, files, params)
+            mutants, killed, *rest = self._runner(ctx, files, params)
         except ToolMissing as e:
             return Result(self.id, Status.FAIL, (str(e),), f"{len(files)} changed Python files")
+        if mutants == 0 and rest and type(rest[0]) is int and rest[0] == 0:  # the tool looked and found nothing a mutant could change (data-only edit)
+            return Result(self.id, Status.PASS, evidence=f"n/a: no mutable code on the changed lines (tool found 0 candidates, {len(files)} files)")
         if mutants == 0:
-            return Result(self.id, Status.FAIL, ("no mutants were generated for the changed lines; the tool did not run on them (or waive with a reason)",),
+            return Result(self.id, Status.FAIL, ("no mutants were generated for the changed lines and the report does not say 0 candidates (total_candidates); the tool did not run on them (or waive with a reason)",),
                           f"{len(files)} changed Python files")
         score = 100 * killed / mutants
         evidence = f"{killed}/{mutants} mutants killed = {score:.1f}%, threshold {threshold}%, {len(files)} files"
