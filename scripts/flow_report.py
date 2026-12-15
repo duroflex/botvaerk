@@ -234,7 +234,7 @@ def flow_data(api, now):
         policy["default_class"] = env_class if env_class in flow.CLASSES else "standard"
         owners = sorted(stage_owners(os.environ.get("GITHUB_REPOSITORY", "")))
         data = flow.fetch(api.paginate, lambda p: api._call("GET", p), now, policy["size_cap"], owners)
-        m = flow.metrics(data["items"], now, policy, data["runner_queue"], data["prs"], data["waiting"])
+        m = flow.metrics(data["items"], now, policy, data["runner_queue"], data["prs"], data["waiting"], data.get("queue_waits"))
         found = flow.findings(data["items"], m)
         return m, found, flow.render(m, data["items"], found)
     except (ImportError, urllib.error.URLError, TimeoutError) as e:
