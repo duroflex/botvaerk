@@ -278,7 +278,7 @@ Caller (trunk repo):
       protected_required_checks: merge-bot-env-only
 ```
 
-Behaviour change: every `claude/*` landing into a QA base now needs the latest trusted QA report to name the PR's current head on a `Reviewed head: <sha>` line (7-40 hex, a prefix of the head). A push after QA, or a report without the line, needs a new QA; `lint-qa-report` flags a missing or malformed line before you post.
+Behaviour change: every `claude/*` landing into a QA base now needs the latest trusted QA report to name the PR's current head on a `Reviewed head: <sha>` line (7-40 hex, a prefix of the head). A push after QA, or a report without the line, needs a new QA; `lint-qa-report` flags a missing or malformed line before you post. One stale head is still accepted: when every commit after the reviewed one that is not already on the base branch is a merge whose second parent is on the base branch, and the PR's own diff is unchanged (`base...reviewed` and `base...head` give the same added and removed lines per file, the idea of `git patch-id --stable`), the QA survives, so a base merge by `needs:base-merge` does not cost a new QA. The gate and the merge bot check this through the REST compare API (no clone) and fail closed on any API error or a truncated compare (250 commits or 300 files). Any other commit, or a merge that changes the PR's own diff (a conflict resolution), needs a new QA. The merge bot still test-merges before landing.
 
 The merge gate requires the independent QA report only for `claude/*` PRs into the bases listed in `merge_gate.qa_bases`
 of `.botvaerk/config.json`, read from the BASE branch (a PR cannot change its own rules; default `["next"]`). A trunk

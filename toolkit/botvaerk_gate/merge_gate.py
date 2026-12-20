@@ -129,12 +129,78 @@ def stale_problem(body, head_sha):
     return None
 
 
-def check_qa(pr_body, comments, head_sha=None):
+COMPARE_COMMIT_LIMIT = 250   # GitHub lists at most 250 commits and 300 files per compare; at the limit the list may be cut
+COMPARE_FILE_LIMIT = 300
+
+
+def _compare(api, spec):
+    """(commits, files, status) of `GET compare/<spec>`, all pages. Raises ApiError (or ValueError) on a cut list."""
+    repo = getattr(api, "repo", "") or "{repo}"
+    commits, files, page = [], [], 1
+    while True:
+        d = api.get(f"/repos/{repo}/compare/{spec}?per_page=100&page={page}")
+        c, f = d.get("commits"), d.get("files") or []
+        if not isinstance(c, list) or not isinstance(f, list):
+            raise ValueError("unexpected compare answer")
+        commits += c
+        files += f
+        if len(c) < 100 and len(f) < 100:
+            break
+        page += 1
+        if page > 10:
+            raise ValueError("compare too large")
+    total = d.get("total_commits")
+    if len(commits) >= COMPARE_COMMIT_LIMIT or len(files) >= COMPARE_FILE_LIMIT or (isinstance(total, int) and total > len(commits)):
+        raise ValueError("compare list is truncated")
+    return commits, files, d.get("status")
+
+
+def _diff_key(files):
+    """What `git patch-id --stable` sees of a diff: per file its name, status and the +/- lines (not hunk numbers or context)."""
+    key = {}
+    for f in files:
+        patch = f.get("patch")
+        if patch is None and (f.get("changes") or 0) > 0:
+            raise ValueError(f"no patch for {f.get('filename')} (binary or too large)")
+        lines = tuple(l for l in (patch or "").split("\n") if l[:1] in "+-")
+        key[f["filename"]] = (f.get("status"), f.get("previous_filename"), lines)
+    return key
+
+
+def base_merge_only(api, base, reviewed, head):
+    """None when every commit after `reviewed` that is not on `base` is a merge whose second parent is on `base` and the PR's own
+    diff (`base...reviewed` vs `base...head`) is unchanged; else the reason it is not. Any API problem is a reason (closed).
+    Uses the REST compare API only, so no checkout of the PR is needed."""
+    try:
+        after, _, status = _compare(api, f"{reviewed}...{head}")
+        if status != "ahead":
+            return f"reviewed commit {reviewed[:7]} is not an ancestor of the head"
+        on_pr_head, files_head, _ = _compare(api, f"{base}...{head}")
+        on_pr_rev, files_rev, _ = _compare(api, f"{base}...{reviewed}")
+        own = {c["sha"] for c in on_pr_head}
+        for c in after:
+            if c["sha"] not in own:
+                continue   # already on the base branch (brought in by a base merge)
+            parents = [p["sha"] for p in c.get("parents") or []]
+            if len(parents) != 2:
+                return f"{c['sha'][:7]} after the reviewed commit is not a merge of {base}"
+            if parents[1] in own:
+                return f"merge {c['sha'][:7]} merges something that is not on {base}"
+        if _diff_key(files_rev) != _diff_key(files_head):
+            return "a merge after the reviewed commit changed the PR's own diff"
+    except Exception as e:   # closed on anything, including another client's error class
+        return f"could not compare the reviewed commit with the head ({e})"
+    return None
+
+
+def check_qa(pr_body, comments, head_sha=None, api=None, base=None):
     """[problem] for the independent QA stopgap; [] = pass.
 
     With `head_sha` (the PR's current head, passed by the merge gate and the merge bot) the latest report must also carry
     `Reviewed head: <sha>` that is a prefix (7+ hex characters) of it, so a push after QA needs a new QA.
-    Without it (offline lint of a report file) that one rule is skipped."""
+    Without it (offline lint of a report file) that one rule is skipped.
+    With `api` and `base` a stale `Reviewed head:` is still accepted when only merges of `base` came after it and the PR's own
+    diff is unchanged (`base_merge_only`); any other difference, or an API error, keeps the "re-run QA" reason."""
     rep = latest_qa_report(comments)
     if rep is None:
         return ["no PR comment starting '### QA report' (post the QA report from the separate QA thread)"]
@@ -160,6 +226,13 @@ def check_qa(pr_body, comments, head_sha=None):
         errs.append(f"QA model '{qa.group(2)}' is the build model '{built.group(2)}': QA must run on another model")
     if head_sha is not None:
         problem = stale_problem(body, head_sha)
+        seen = reviewed_sha(body)
+        if problem and seen and api is not None and base:   # a well-formed but stale sha
+            why = base_merge_only(api, base, seen, head_sha.strip().lower())
+            if why is None:
+                problem = None
+            else:
+                problem += f" ({why})"
         if problem:
             errs.append(problem)
     return errs
@@ -170,13 +243,13 @@ def reviewed_format_problem(body):
     return stale_problem(body, None)
 
 
-def evaluate(head, base, pr_body, comments, require_qa=True, qa_bases=DEFAULT_QA_BASES, head_sha=None):
+def evaluate(head, base, pr_body, comments, require_qa=True, qa_bases=DEFAULT_QA_BASES, head_sha=None, api=None):
     """[(gate, [problems])]. Only gates that apply to this head/base pair are listed."""
     gates = []
     if isinstance(qa_bases, str):
         qa_bases = (qa_bases,)
     if require_qa and fnmatch.fnmatchcase(head, "claude/*") and base in qa_bases:
-        gates.append(("independent-qa", check_qa(pr_body, comments, head_sha)))
+        gates.append(("independent-qa", check_qa(pr_body, comments, head_sha, api, base)))
     return gates
 
 
@@ -200,7 +273,7 @@ def run(api, pr_number, out=print, require_qa=True, qa_bases=DEFAULT_QA_BASES):
     except (ApiError, KeyError, TypeError) as e:
         out(f"FAILED: could not read PR #{pr_number} ({e}); failing closed")
         return 1
-    gates = evaluate(head, base, body, comments, require_qa, qa_bases, head_sha)
+    gates = evaluate(head, base, body, comments, require_qa, qa_bases, head_sha, api)
     lines = [f"PR #{pr_number}: {head} -> {base}"] + render(gates)
     out("\n".join(lines))
     return 1 if any(errs for _, errs in gates) else 0

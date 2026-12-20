@@ -9,7 +9,7 @@ import unittest
 
 from botvaerk_gate import merge_gate as mg
 
-from .fake_gh import FakeApi
+from .fake_gh import ApiError, FakeApi
 
 
 def comment(body, n=1, at="2026-12-10T10:00:00Z", assoc="OWNER"):
@@ -311,3 +311,96 @@ class MainTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def sha(n):
+    return f"{n:x}".ljust(40, "0")
+
+
+def fcommit(n, *parents):
+    return {"sha": sha(n), "parents": [{"sha": sha(p)} for p in parents]}
+
+
+def pfile(name, *lines, hunk="@@ -1,2 +1,3 @@"):
+    return {"filename": name, "status": "modified", "changes": len(lines), "patch": "\n".join([hunk, " ctx", *lines])}
+
+
+class BaseMergeTest(unittest.TestCase):
+    """History: base B1<-B2 (main moved); PR: R (reviewed) on B1; M = merge of B2 into R (head)."""
+    R, M, B1, B2, X = 0xa1, 0xa2, 0xb1, 0xb2, 0xa3
+    REV = sha(0xa1)[:7]
+
+    def api(self, after=None, pr_head=None, pr_rev=None, files_rev=None, files_head=None, status="ahead", total=None):
+        after = [fcommit(self.M, self.R, self.B2), fcommit(self.B2, self.B1)] if after is None else after
+        pr_rev = [fcommit(self.R, self.B1)] if pr_rev is None else pr_rev
+        pr_head = pr_rev + [fcommit(self.M, self.R, self.B2)] if pr_head is None else pr_head
+        mine = [pfile("a.txt", "+hello")]
+        files_rev = mine if files_rev is None else files_rev
+        files_head = mine if files_head is None else files_head
+        a = FakeApi()
+        a.on("GET", f"/repos/o/r/compare/{self.REV}...{sha(self.M)}", {"status": status, "commits": after, "files": [], "total_commits": total or len(after)})
+        a.on("GET", f"/repos/o/r/compare/main...{sha(self.M)}", {"status": "ahead", "commits": pr_head, "files": files_head})
+        a.on("GET", f"/repos/o/r/compare/main...{self.REV}", {"status": "ahead", "commits": pr_rev, "files": files_rev})
+        return a
+
+    def check(self, api):
+        c = [comment(report(extra=f"Reviewed head: {self.REV}\n"))]
+        return mg.check_qa(BUILT, c, sha(self.M), api, "main")
+
+    def test_base_merge_only_passes(self):
+        self.assertEqual(self.check(self.api()), [])
+
+    def test_hunk_offsets_from_the_base_move_do_not_matter(self):
+        a = self.api(files_head=[pfile("a.txt", "+hello", hunk="@@ -40,2 +41,3 @@")])
+        self.assertEqual(self.check(a), [])
+
+    def test_without_api_or_base_stays_stale(self):
+        c = [comment(report(extra=f"Reviewed head: {self.REV}\n"))]
+        self.assertEqual(mg.check_qa(BUILT, c, sha(self.M)), [f"QA report reviewed {self.REV}, PR head is {sha(self.M)[:7]}: re-run QA"])
+
+    def test_extra_non_merge_commit_fails(self):
+        x = fcommit(self.X, self.R)
+        m = fcommit(self.M, self.X, self.B2)
+        a = self.api(after=[x, m, fcommit(self.B2, self.B1)], pr_head=[fcommit(self.R, self.B1), x, m])
+        errs = self.check(a)
+        self.assertEqual(len(errs), 1)
+        self.assertIn("re-run QA", errs[0])
+        self.assertIn("not a merge", errs[0])
+
+    def test_merge_changing_the_pr_diff_fails(self):
+        for head_files in ([pfile("a.txt", "+hello", "+conflict fix")], [pfile("a.txt", "+hello"), pfile("b.txt", "+new")], [pfile("a.txt", "+bye")]):
+            errs = self.check(self.api(files_head=head_files))
+            self.assertEqual(len(errs), 1)
+            self.assertIn("re-run QA", errs[0])
+            self.assertIn("changed the PR's own diff", errs[0])
+
+    def test_second_parent_not_on_base_fails(self):
+        side = fcommit(0xc1, self.B1)   # a branch commit that is not on main
+        m = fcommit(self.M, self.R, 0xc1)
+        a = self.api(after=[m, side], pr_head=[fcommit(self.R, self.B1), m, side])
+        errs = self.check(a)
+        self.assertEqual(len(errs), 1)
+        self.assertIn("not on main", errs[0])
+
+    def test_api_error_and_truncation_fail_closed(self):
+        self.assertTrue(self.check(FakeApi()))
+        a = self.api()
+        a.first("GET", f"/repos/o/r/compare/main...{self.REV}", ApiError(500, "boom"))
+        self.assertTrue(self.check(a))
+        self.assertTrue(self.check(self.api(total=300)))
+        self.assertTrue(self.check(self.api(after=[fcommit(i + 1000, 1) for i in range(250)])))
+        big = [pfile(f"f{i}.txt", "+x") for i in range(300)]
+        self.assertTrue(self.check(self.api(files_rev=big, files_head=big)))
+        nopatch = [{"filename": "img.png", "status": "modified", "changes": 0}]
+        self.assertEqual(self.check(self.api(files_rev=nopatch, files_head=nopatch)), [])
+        nopatch[0]["changes"] = 4
+        self.assertTrue(self.check(self.api(files_rev=nopatch, files_head=nopatch)))
+
+    def test_not_ahead_fails(self):
+        self.assertTrue(self.check(self.api(status="diverged")))
+
+    def test_run_uses_it(self):
+        a = self.api()
+        a.on("GET", "repos/{repo}/pulls/5", {"head": {"ref": "claude/feat-1-x", "sha": sha(self.M)}, "base": {"ref": "main"}, "body": BUILT})
+        a.on("GET", "repos/{repo}/issues/5/comments", [comment(report(extra=f"Reviewed head: {self.REV}\n"))])
+        self.assertEqual(mg.run(a, 5, lambda _: None, qa_bases=("main",)), 0)
