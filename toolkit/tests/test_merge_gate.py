@@ -335,3 +335,39 @@ class MultiBuilderTest(unittest.TestCase):
         rep = comment(report(extra="Built by: x | Gemini\n"))
         found = mg.find_all_built("Built by: <thread> | <model>\nBuilt by: a | Opus 5.5\n", [rep], rep)
         self.assertEqual([m.group(2) for m in found], ["Opus 5.5"])
+
+
+class FencedBuiltTest(unittest.TestCase):
+    """A fenced example `Built by:` line is documentation, not a builder: it must not change who QA must differ from."""
+    BODY = "Built by: thread-build | Opus 5.5\n\n```\nBuilt by: Example | Sonnet 5.5\n```\n~~~\nBuilt by: Other | Haiku 4.5\n~~~\n"
+
+    def test_find_all_built_ignores_fenced_lines(self):
+        rep = comment(report())
+        found = mg.find_all_built(self.BODY, [rep], rep)
+        self.assertEqual([m.group(2) for m in found], ["Opus 5.5"])
+        found = mg.find_all_built("", [comment("```\nBuilt by: a | Sonnet 5.5\n```\nBuilt by: b | Opus 5.5\n", 2), rep], rep)
+        self.assertEqual([m.group(2) for m in found], ["Opus 5.5"])
+
+    def test_find_built_ignores_fenced_lines(self):
+        rep = comment(report())
+        m = mg.find_built("```\nBuilt by: a | Sonnet 5.5\n```\nBuilt by: b | Opus 5.5\n", [rep], rep)
+        self.assertEqual(m.group(2), "Opus 5.5")
+
+    def test_protected_landing_rejects_haiku_qa_with_fenced_sonnet_example(self):
+        import botvaerk_merge_bot as bot
+        from botvaerk_gate import qa_model
+        sha = "abcdef1234567"
+        rep = comment(report(qa="thread-qa | Haiku 4.5", extra=f"Reviewed head: {sha}\n"))
+
+        class Api:
+            repo = "o/r"
+
+            def paged(self, path):
+                return [rep]
+
+        pr = {"number": 1, "body": self.BODY, "head": {"sha": sha}}
+        fails, _ = bot.protected_landing(Api(), pr, {}, {}, True)
+        self.assertTrue(any("too weak" in f and "builder was Opus" in f for f in fails), fails)
+        # the same builders and QA through validate.qa-tier's rule agree
+        self.assertIsNotNone(qa_model.deep_qa_problem("Haiku 4.5", ["Opus 5.5"]))
+        self.assertIsNone(qa_model.deep_qa_problem("Sonnet 5.5", ["Opus 5.5"]))
