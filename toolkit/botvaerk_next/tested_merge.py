@@ -133,6 +133,13 @@ def wait_merged(api, cfg, number, seconds=60, step=5):
     return pr
 
 
+def close_issues(api, cfg, pr):
+    """A ref update closes no issues named in the PR body (GitHub processes closing keywords only on a PR merge into the
+    default branch), so a trunk landing closes them here. Only warns on failure: the PR is already landed."""
+    if cfg["trunk"]:
+        bot.close_linked_issues(api, pr, cfg["base"])
+
+
 def land(api, cfg, group, tested_base, tip):
     """Advance base to the tested tip: the landed commit is exactly the one the checks ran on. Every PR is re-checked
     first and if one fails nothing lands (the group was tested as a whole; the next run starts over). The ref update
@@ -164,6 +171,7 @@ def land(api, cfg, group, tested_base, tip):
         n = pr["number"]
         fresh = wait_merged(api, cfg, n)
         if fresh.get("merged"):
+            close_issues(api, cfg, fresh)
             continue
         if fresh["head"]["sha"] != pr["head"]["sha"]:   # pushed to after the landing: never close newer work
             body = (f"{bot.code(cfg['base'])} was advanced to {bot.code(tip[:7])} with the head this PR had when it was "
@@ -174,6 +182,7 @@ def land(api, cfg, group, tested_base, tip):
             "body": f"Merged into {bot.code(cfg['base'])} by the merge bot in {bot.code(tip[:7])}, the commit the "
                     "checks ran on. GitHub did not mark the PR as merged, so the bot closes it." + bot.FOOTER})
         api.request("PATCH", f"/repos/{api.repo}/pulls/{n}", {"state": "closed"})
+        close_issues(api, cfg, fresh)
     return [pr["number"] for pr in group]
 
 
