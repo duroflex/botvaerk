@@ -4,6 +4,8 @@ Params: risky_globs (replaces the risky path globs), deep_lines (default 400). A
 diff must come from an Opus-family model (FAIL otherwise); an Opus QA on a light diff is a WARN (waste).
 Exception: when the 'Built by:' model is Opus-family, a deep diff takes a Sonnet-family QA (independence wins, validate.qa-report
 forbids QA on the build model); Haiku and Opus QA still FAIL there.
+With several 'Built by:' lines (a mixed-model build, avoid it) the QA family must not be any builder family and must be the strongest of
+opus, sonnet, haiku that is not a builder family (Fable is accepted anywhere); the PASS then names the trade-off.
 """
 from ..api import Result, Status
 from botvaerk_gate import qa_model
@@ -27,13 +29,14 @@ class ValidateQaTier:
         qa = gates.QA_BY.search((rep or {}).get("body") or "")
         if qa:
             opus = qa_model.family(qa.group(2)) == "opus"
-            built = gates.parse_built_by(ctx.issue, ctx.comments, ctx.pr.get("body"))
+            built = [b[1] for b in gates.parse_all_built_by(ctx.issue, ctx.comments, ctx.pr.get("body"))]
             if t == "deep":
-                problem = qa_model.deep_qa_problem(qa.group(2), built[1] if built else None)
+                problem = qa_model.deep_qa_problem(qa.group(2), built)
                 if problem:
                     return Result(self.id, Status.FAIL, (problem,), evidence)
-                if built and qa_model.family(built[1]) == "opus":
-                    return Result(self.id, Status.PASS, (), evidence + "; builder was Opus, so an independent Sonnet QA is accepted")
+                note = qa_model.deep_qa_note(qa.group(2), built)
+                if note:
+                    return Result(self.id, Status.PASS, (), evidence + "; " + note)
             if t == "light" and opus:
                 return Result(self.id, Status.WARN, (f"light diff: QA on Opus is more than needed; Haiku or Sonnet is enough",), evidence)
         return Result(self.id, Status.PASS, (), evidence)

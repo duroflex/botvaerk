@@ -25,6 +25,8 @@ The tier is derived by script (engine check `validate.qa-tier`, function `lib/qa
 
 Independence still holds: `QA by:` differs from `Built by:` in thread and model. So: Sonnet builds a light change, QA on Haiku. A deep change needs Opus QA; if it was built on Opus, a separate Sonnet QA passes `validate.qa-tier` instead (Haiku and Opus QA fail there). Never QA a deep change on a lower model to save cost.
 
+Process rule: avoid mixed-model builds. If the orchestrating thread must edit, a builder subagent applies the change instead. Never rewrite or hide a `Built by:` line to pass a gate. When several models did build, list every one as its own `Built by:` line: QA must differ from all of them in thread and model, and on a deep diff `validate.qa-tier` then accepts the strongest family that did not build (builders Opus and Sonnet: Haiku or Fable), with a finding that names the weaker-than-ideal trade-off.
+
 ## Trigger
 The Build thread only makes the PR ready (CI green); it does not ask a coordinator for QA and does not run it. A workflow (`.github/workflows/qa-queue.yml`) labels a ready, non-trivial PR with no passing independent QA report `qa:needed` plus `qa:tier-light` or `qa:tier-deep`, and `qa:done` once it has one. The `validate.qa-report` engine check (with `ready.test-plan` and `build.ci-green`) fails the PR until the report exists and is independent.
 
