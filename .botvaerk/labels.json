@@ -1,5 +1,4 @@
 [
-  {"name": "area:", "prefix": true, "reader": "toolkit/botvaerk_checks/checks/build_pr_area.py"},
   {"name": "stage:", "prefix": true, "reader": "toolkit/botvaerk_checks/lib/flow.py"},
   {"name": "class:expedite", "prefix": false, "reader": "toolkit/botvaerk_checks/lib/flow.py"},
   {"name": "class:defect", "prefix": false, "reader": "toolkit/botvaerk_checks/lib/flow.py"},
