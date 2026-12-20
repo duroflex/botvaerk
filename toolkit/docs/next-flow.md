@@ -252,12 +252,80 @@ To switch: set `base: main` and `trunk: true` in the caller and point `tested_ch
 run on `main`. In the caller, keep the loop-protection `if:` skipping `main-test/*`, and make the wake job also accept
 `ref_name == 'main'` (not only `main-test/*`): without that, a revert or a landing on `main` does not wake the bot.
 
-Owner step (what we know and do not know): the push to `main` is the non-forced ref update described above, and a branch
-ruleset on `main` will refuse it unless the identity that pushes is a bypass actor. A push made with the workflow's
-`GITHUB_TOKEN` cannot, as far as we know, be given a bypass on a personal (user-owned) repository: the GitHub Actions app is not
-available as a bypass actor there. On a personal repo, pass a GitHub App installation token (for example the
-`voresborn-bot` app) as the bot token and add that app as the ruleset's bypass actor. We have not tried this against a live
-`main` ruleset; the tests only cover the fake API. Try it on a scratch repo first.
+### Push with a GitHub App token (`push_environment`)
+
+A push made with the workflow's `GITHUB_TOKEN` cannot, as far as we know, be given a ruleset bypass on a personal (user-owned)
+repository: the GitHub Actions app is not available as a bypass actor there. So the bot can mint a 1-hour installation token of
+a small GitHub App itself and use it for the writes to the base branch. Opt in with three optional additions; empty = every
+call uses `GITHUB_TOKEN` exactly as before.
+
+| Name | Kind | Meaning |
+|---|---|---|
+| `push_environment` | input | Name of the environment (e.g. `merge-bot`) that holds the App secrets. The job in `next-bot.yml` declares it. |
+| `push_app_id`, `push_app_private_key` | secrets | App ID and PEM private key. The caller passes them **by name**. |
+| `bot_login` | input | Login of the App's bot user (`<slug>[bot]`, default `github-actions[bot]`). |
+
+What uses the App token: the ref update that lands on the base branch (the fast-forward to the tested tip) and the watch's revert
+commit and ref update. What does not: test branches (`<base>-test/<n>`), merges of PR heads onto them, dispatches of the check
+workflows (they must stay actor `github-actions[bot]`, see `botvaerk_merge_bot.in_scope`), comments, labels, issues. If your
+ruleset also covers the test branches, they would need the bypass too; they do not today.
+
+Set up (owner, once):
+
+1. Create a GitHub App, for example `my-merge`: repository permissions **Contents: write** and **Workflows: write**, nothing else
+   (Metadata read is implicit). No webhook. Install it on this repository only. Note the App ID and generate a private key.
+2. Add the App as a **bypass actor** of the branch ruleset on `main` (Settings, Rules, Rulesets, Bypass list). "For pull requests only" is not enough for a
+   direct ref update, so choose "Always".
+3. Create the environment, e.g. `merge-bot` (Settings, Environments). Under "Deployment branches and tags" choose "Selected branches and tags"
+   and add only `main`. Add the secrets `PUSH_APP_ID` and `PUSH_APP_PRIVATE_KEY` to **the environment**, not to the repository: only a job running on `main` can read them. Keep no repository secrets with these names.
+4. In the caller (jobs `queue` and `watch`) pass the secrets by name and set the inputs:
+
+```yaml
+    uses: duroflex/botvaerk/.github/workflows/next-bot.yml@<pinned-sha-or-tag>
+    secrets:
+      push_app_id: ${{ secrets.PUSH_APP_ID }}                    # the value comes from the environment secret
+      push_app_private_key: ${{ secrets.PUSH_APP_PRIVATE_KEY }}
+    with:
+      push_environment: merge-bot
+      bot_login: my-merge[bot]
+```
+
+How the secrets reach the job (GitHub docs, "Reuse workflows": [How to use secrets in reusable workflows](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows)):
+a calling job cannot use `environment:`, so the environment is declared on the job **inside** the reusable workflow; the caller must still pass the secret
+by name, and passing a secret that exists only in the environment is allowed. A secret that is not passed resolves to an empty string without an error; the
+bot then stops with exit 2 ("push_environment is set but ... empty") and never falls back to `GITHUB_TOKEN`. `secrets: inherit` is not needed and, per the docs,
+is not described as adding environment secrets; do not rely on it. The deployment branch policy is checked against the ref of the run
+(the caller's: `workflow_run` and `workflow_dispatch` of the bot run on the default branch), so a run on another branch gets no secrets.
+
+How the token is minted (`toolkit/botvaerk_next/mint_app_token.py`, standard library and the `openssl` binary, no third-party action): an RS256
+JWT (issued 60 s back, valid 9 minutes) is signed with `openssl dgst -sha256 -sign` from a 0600 temporary file, `GET /repos/{owner}/{repo}/installation`
+finds the installation, `POST /app/installations/{id}/access_tokens` asks for a token narrowed to this one repository and to `contents: write` +
+`workflows: write` (valid 1 hour, longer than the job's queue timeout). The token is masked with `::add-mask::` before use, lives only in the process
+and is never printed; neither is the key. A failed mint stops the run (exit 2). The key is removed from the process environment right after it is read, so the `openssl` child does not inherit it.
+The bot mints only when `push_environment` is set: secrets passed with an empty `push_environment` stop the run (exit 2), because a key in a repository secret is readable by any branch's workflow.
+
+Loop guard. Pushes with an App token, unlike `GITHUB_TOKEN` pushes, start workflow runs (push triggers on `main`, and through them `workflow_run`
+events for the caller). Note that App-token pushes also start the `on: push` workflows on the base (CI, deploy), which a `GITHUB_TOKEN` push never did, so CI may run twice per landing (the push-triggered run and the checks the bot dispatches); the push-triggered runs do not count for the bot (their actor is not `github-actions[bot]`). Three things stop an endless queue:
+
+- When `push_environment` is set and `bot_login` is not `github-actions[bot]`, the job of `next-bot.yml` is skipped when the event is a `push` or `workflow_run` caused
+  by `bot_login` (`github.actor`). The bot's own landing or revert on `main` never wakes it. The checks the bot dispatches run as `github-actions[bot]`,
+  so the normal wake chain (checks finish, wake job dispatches the caller) is not cut. The caller's `push: branches: [main]` job is then skipped for the bot's own pushes too.
+- The landing is idempotent: after it the PRs are merged (or closed) and the label is gone, so a woken queue finds nothing to land. The revert is a single normal
+  commit made once per red head (re-run once, then revert), and the revert commit gets its own checks.
+- Keep the caller's existing `if:` that skips `workflow_run` events of `main-test/*`.
+
+`made_by_bot` (the watch's test for "this head is the bot's own, its paths dispatch their own checks") accepts the author `github-actions[bot]`, a
+`Next-group:` trailer, and `bot_login`. The revert commit is created with the App token, so its author is the App's bot user; landings are commits the
+queue merged with `GITHUB_TOKEN` onto the test branch, so they stay `github-actions[bot]`. Set `bot_login` to the App's exact bot login, or the watch treats
+the App's revert as a person's merge once it is older than ten minutes.
+
+Verified by tests (offline only): JWT claims and signature against a throwaway key, request paths and the narrowed permissions, that only the base ref
+update and the revert use the App client, fail-closed behaviour, `made_by_bot` for both identities, and the presence of the guard in the workflow text.
+
+Not verified, needs one real run (issue #341, AC3 stays open): that a job with an empty `environment:` expression attaches no environment; that the environment secrets
+reach the called job as described above; that a direct ref update with the App token passes the live `main` ruleset (bypass actor "Always");
+the exact author login GitHub records for a commit made with the installation token (check `bot_login` on the first revert); and that the guard
+leaves no real wake path cut. Try it on a scratch repo first.
 
 ## Not verified by tests
 
