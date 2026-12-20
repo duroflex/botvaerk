@@ -116,6 +116,17 @@ class Refusals(unittest.TestCase):
             self.assertEqual(d, "refuse", base)
             self.assertIn("never merged", r[0])
 
+    def test_allow_trunk_accepts_main_but_never_release_nor_by_default(self):
+        cfg = dict(CFG, target_branches=["main", "release"], allow_trunk=True)
+        d, _ = decide(FakeApi(pr=make_pr(base={"ref": "main", "repo": {"full_name": REPO}}), default="main"), cfg)
+        self.assertEqual(d, "merge")
+        d, r = decide(FakeApi(pr=make_pr(base={"ref": "release", "repo": {"full_name": REPO}}), default="main"), cfg)
+        self.assertEqual(d, "refuse")
+        self.assertIn("never merged", r[0])
+        d, _ = decide(FakeApi(pr=make_pr(base={"ref": "main", "repo": {"full_name": REPO}}), default="main"),
+                      dict(cfg, allow_trunk=False))
+        self.assertEqual(d, "refuse")
+
     def test_missing_check(self):
         d, r = decide(FakeApi(runs=[]))
         self.assertEqual(d, "wait")

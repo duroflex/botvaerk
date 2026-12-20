@@ -24,7 +24,6 @@ def load_cfg(env=None):
         "flake_file": env.get("INPUT_FLAKE_FILE", "").strip(),
         "revert_label": env.get("INPUT_REVERT_LABEL", "next:reverted").strip(),
         "unblock_label": env.get("INPUT_UNBLOCK_LABEL", "next:unblock").strip(),
-        "test_prefix": "next-test/",
         "sleep": time.sleep, "clock": time.monotonic, "now": lambda: datetime.now(timezone.utc),
     }
     for key, default in (("group_size", 1), ("timeout_minutes", 45), ("poll_seconds", 30),
@@ -40,8 +39,14 @@ def load_cfg(env=None):
     if raw not in ("", "true", "false"):
         raise ValueError(f"freeze_while_release_pr_ready must be true or false, got {raw!r}")
     cfg["freeze_while_release_pr_ready"] = raw != "false"   # default on
-    if not BRANCH_RE.fullmatch(cfg["base"]) or cfg["base"] in bot.HARD_BLOCKED:
-        raise ValueError("base must be an integration branch name (never main or release)")
+    raw = env.get("INPUT_TRUNK", "").strip().lower()
+    if raw not in ("", "true", "false"):
+        raise ValueError(f"trunk must be true or false, got {raw!r}")
+    cfg["trunk"] = raw == "true"   # default off: base is an integration branch, never main
+    blocked = ("release",) if cfg["trunk"] else bot.HARD_BLOCKED
+    if not BRANCH_RE.fullmatch(cfg["base"]) or cfg["base"] in blocked:
+        raise ValueError("base must be an integration branch name (never release, and main only with trunk: true)")
+    cfg["test_prefix"] = f"{cfg['base']}-test/"
     for wf in cfg["check_workflows"]:
         if not WORKFLOW_RE.fullmatch(wf):
             raise ValueError(f"check_workflows: {wf!r} is not a workflow file name like checks.yml")

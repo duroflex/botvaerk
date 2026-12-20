@@ -142,7 +142,7 @@ class FakeGh:
             self.branches.pop(p.removeprefix("/git/refs/heads/"), None)
             return {}
         if method == "GET" and p.startswith("/git/matching-refs/heads/"):
-            return [{"ref": f"refs/heads/{b}"} for b in self.branches if b.startswith("next-test/")]
+            return [{"ref": f"refs/heads/{b}"} for b in self.branches if b.startswith(p.removeprefix("/git/matching-refs/heads/"))]
         if (method, p) == ("POST", "/actions/workflows/checks.yml/dispatches"):
             sha = self.branches[body["ref"]]
             self.add_run(sha, body["ref"], not (self.contains.get(sha, set()) & self.bad))
@@ -210,6 +210,51 @@ class ConfigTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 common.load_cfg({**ENV, key: value})
         self.assertEqual(common.load_cfg(ENV)["group_size"], 1)
+
+
+class TrunkTest(unittest.TestCase):
+    def trunk_gh(self, **kw):
+        gh = FakeGh(**kw)
+        gh.branches = {"main": "base0"}
+        for pr in gh.prs.values():
+            pr["base"]["ref"] = "main"
+        gh.compare = {"status": "diverged"}   # would be synced on `next`
+        return gh
+
+    def test_trunk_input_is_validated_and_main_needs_it(self):
+        self.assertFalse(cfg()["trunk"])
+        self.assertEqual(cfg(base="main", trunk="true")["test_prefix"], "main-test/")
+        self.assertEqual(cfg()["test_prefix"], "next-test/")
+        for env in ({"INPUT_BASE": "main"}, {"INPUT_BASE": "main", "INPUT_TRUNK": "false"},
+                    {"INPUT_BASE": "release", "INPUT_TRUNK": "true"}, {"INPUT_BASE": "main", "INPUT_TRUNK": "yes"}):
+            with self.assertRaises(ValueError):
+                common.load_cfg({**ENV, **env})
+
+    def test_the_queue_lands_on_main_without_sync_and_through_main_test(self):
+        gh = self.trunk_gh(prs=(3,))
+        rows = run_queue(gh, base="main", trunk="true")
+        self.assertEqual([r["decision"] for r in rows], ["merged"])
+        self.assertNotIn("/repos/o/r/merges", [c[1] for c in gh.writes("POST")][:1])   # no main sync first
+        self.assertTrue(any(c[1] == "/repos/o/r/git/refs" and c[2]["ref"] == "refs/heads/main-test/3" for c in gh.writes("POST")))
+        self.assertTrue(any(c[0] == "PATCH" and c[1].endswith("/git/refs/heads/main") for c in gh.writes()))
+        self.assertNotIn("main-test/3", gh.branches)
+
+    def test_trunk_skips_the_release_pr_freeze(self):
+        gh = self.trunk_gh(prs=(3,))
+        self.assertIsNone(tested_merge.release_pr(gh, cfg(base="main", trunk="true")))
+        self.assertEqual([c for c in gh.calls if "head=" in c[1]], [])
+
+    def test_sync_does_nothing_in_trunk_mode(self):
+        gh = self.trunk_gh(prs=())
+        self.assertEqual(sync_main.run(gh, cfg(base="main", trunk="true"), False)["decision"], "skip")
+        self.assertEqual(watch.sync_row(gh, cfg(base="main", trunk="true"), False), None)
+        self.assertFalse(gh.writes())
+
+    def test_stale_main_test_branches_are_removed(self):
+        gh = self.trunk_gh(prs=())
+        gh.branches["main-test/old"] = "x"
+        run_queue(gh, base="main", trunk="true")
+        self.assertNotIn("main-test/old", gh.branches)
 
 
 class QueueTest(unittest.TestCase):

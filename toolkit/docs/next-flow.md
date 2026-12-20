@@ -237,6 +237,21 @@ counts as "base moved" only if `next` really changed since the bot read it; othe
 exits non-zero. After landing, the bot polls up to about 60 s for GitHub to mark each PR merged and only then falls back
 to commenting; it closes a PR itself only if the PR head still equals the tested head.
 
+## Trunk mode (Release Flow)
+
+Input `trunk: true` (default `false`) switches a project from the `next` integration branch to trunk-based work: `base`
+may then be the default branch (`main`); `release` is still refused, and without `trunk` so is `main`. What changes:
+
+- Test branches are `<base>-test/<numbers>` (`main-test/...`); `next` keeps `next-test/`.
+- The queue skips the sync of `main` into `base` (the sync action and the watch's sync do nothing) and the release PR freeze.
+- `botvaerk_merge_bot.evaluate` accepts the trunk as a target only for the queue (cfg flag `allow_trunk`); the standalone
+  merge bot never does. PRs that touch protected paths are still refused (the owner merges those).
+- The red-base watch is unchanged: re-run once, then revert the last landing with a normal commit.
+
+To switch: set `base: main` and `trunk: true` in the caller, point `tested_checks`/`check_workflows` at the checks that run
+on `main`, and adjust the loop-protection `if:` of the caller and the wake job to also skip/accept `main-test/*`. Owner
+step: the bot token (`GITHUB_TOKEN`) needs a ruleset bypass to push to `main` (the non-forced ref update described above).
+
 ## Not verified by tests
 
 Real GitHub behaviour is covered only through a fake API: that pushes and merges by `GITHUB_TOKEN` start no checks (the

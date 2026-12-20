@@ -1,6 +1,6 @@
 """Tested-merge queue: land `merge:ready` PRs on the integration branch only after their merged result passed.
 
-For each group of PRs (oldest first) the bot builds the temporary branch `next-test/<numbers>` = current base + the PR
+For each group of PRs (oldest first) the bot builds the temporary branch `<base>-test/<numbers>` (`next-test/` for `next`) = current base + the PR
 heads (merge commits, no force push), dispatches the check workflows on it and reads the required jobs. Green: every PR
 lands as exactly that tested tip (the base ref is advanced to it, never forced). Red: the group is split into halves; a single red PR is refused with a comment.
 The label is only a request: every PR goes through `botvaerk_merge_bot.evaluate` (same-repo, not draft, mergeable, no
@@ -23,7 +23,8 @@ MOVED = "moved"   # the base branch moved while the group was tested: nothing is
 def queue(api, cfg, dry_run):
     """(PRs ready to test, oldest first; result rows for the PRs that were refused or are not ready yet)."""
     pr_cfg = {"target_branches": [cfg["base"]], "required_checks": cfg["pr_checks"],
-              "protected_paths": cfg["protected_paths"], "accept_dispatch_runs": True, "sleep": cfg["sleep"]}
+              "protected_paths": cfg["protected_paths"], "accept_dispatch_runs": True, "sleep": cfg["sleep"],
+              "allow_trunk": cfg["trunk"]}
     listed = [p for p in api.paged(f"/repos/{api.repo}/pulls?state=open&base={cfg['base']}")
               if bot.LABEL in {lb["name"] for lb in p.get("labels") or []}]
     ready, rows = [], []
@@ -47,7 +48,7 @@ FROZEN = "frozen"   # decision of a queue run that lands nothing because the rel
 def release_pr(api, cfg):
     """The open, non-draft release PR (head = base, same repo, base = the default branch), or None. One GET.
     `freeze_while_release_pr_ready: false` skips the look-up. The PR object carries the default branch itself."""
-    if not cfg["freeze_while_release_pr_ready"]:
+    if cfg["trunk"] or not cfg["freeze_while_release_pr_ready"]:   # trunk mode: no release PR, nothing to freeze for
         return None
     owner = api.repo.split("/")[0]
     for pr in api.get(f"/repos/{api.repo}/pulls?state=open&head={owner}:{cfg['base']}"):
@@ -136,7 +137,8 @@ def land(api, cfg, group, tested_base, tip):
     is not forced and fails when base moved since `tested_base` (MOVED). Then every PR that GitHub did not mark as
     merged by itself is commented and closed. Returns the PR numbers landed, or MOVED."""
     pr_cfg = {"target_branches": [cfg["base"]], "required_checks": cfg["pr_checks"],
-              "protected_paths": cfg["protected_paths"], "accept_dispatch_runs": True, "sleep": cfg["sleep"]}
+              "protected_paths": cfg["protected_paths"], "accept_dispatch_runs": True, "sleep": cfg["sleep"],
+              "allow_trunk": cfg["trunk"]}
     for pr in group:
         fresh = api.get(f"/repos/{api.repo}/pulls/{pr['number']}")
         decision, _ = bot.evaluate(api, fresh, pr_cfg)
@@ -216,7 +218,7 @@ def run(api, cfg, dry_run):
     """One pass over the queue. Returns result rows (one per PR decided, or one `wait` row while base is frozen)."""
     release = release_pr(api, cfg)   # one GET, before anything is tested or landed
     frozen = freeze(api, cfg)   # red or still being checked: land nothing, sync nothing (see watch.freeze)
-    if not frozen:   # first: a waiting sync run can be replaced by a newer queue run
+    if not frozen and not cfg["trunk"]:   # trunk: nothing to sync. First: a waiting sync run can be replaced by a newer queue run
         synced = sync_main.run(api, cfg, dry_run, check_freeze=False)
         if synced["decision"] in ("report", "conflict"):
             return [synced]   # base cannot take main: land nothing on top of it

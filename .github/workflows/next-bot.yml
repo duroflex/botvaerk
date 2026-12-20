@@ -89,6 +89,11 @@ on:
         type: string
         required: false
         default: "true"
+      trunk:
+        description: "queue, watch, sync: trunk mode (true or false). base may be the default branch; the queue skips the sync of main and the release PR freeze, and tests on `<base>-test/<n>`. The bot token needs a ruleset bypass to push there."
+        type: string
+        required: false
+        default: "false"
       runs_on:
         description: "Runner label, e.g. a self-hosted runner scale set name. Default: GitHub-hosted ubuntu-latest."
         type: string
@@ -145,6 +150,7 @@ jobs:
           INPUT_POLL_SECONDS: ${{ inputs.poll_seconds }}
           INPUT_FREEZE_TIMEOUT_MINUTES: ${{ inputs.freeze_timeout_minutes }}
           INPUT_FREEZE_WHILE_RELEASE_PR_READY: ${{ inputs.freeze_while_release_pr_ready }}
+          INPUT_TRUNK: ${{ inputs.trunk }}
           INPUT_PROTECTED_PATHS: ${{ inputs.protected_paths }}
           INPUT_FLAKE_FILE: ${{ inputs.flake_file }}
           INPUT_REVERT_LABEL: ${{ inputs.revert_label }}

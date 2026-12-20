@@ -53,6 +53,8 @@ def report_conflict(api, cfg, default, main_sha, detail, missing_token=False):
 
 
 def run(api, cfg, dry_run, check_freeze=True):
+    if cfg["trunk"]:   # trunk mode: base is the default branch itself, there is nothing to sync
+        return {"branch": cfg["base"], "decision": "skip", "reasons": ["trunk mode: nothing to sync"]}
     if check_freeze and (frozen := freeze(api, cfg)):   # never move a head that is red or not yet verified
         return {"branch": cfg["base"], "decision": "wait", "reasons": [frozen["reason"]]}
     default = api.get(f"/repos/{api.repo}")["default_branch"]
