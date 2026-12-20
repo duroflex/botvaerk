@@ -285,6 +285,8 @@ def sync_row(api, cfg, dry_run, row=None):
     (`tested_merge.land`: PATCH with force false, 422 and a moved base = MOVED, nothing lands, the next run starts
     over). A conflict behaves as in the sync action: nothing changed, issue opened or commented, row `conflict`."""
     from . import sync_main   # sync_main imports freeze from this module
+    if cfg["trunk"]:   # trunk mode: base is the default branch, nothing to sync
+        return None
     if row and (row["decision"] in WROTE or row.get("pr")):   # the next watch run syncs, on a head with a clean verdict
         return None
     if freeze(api, cfg, strict=True):   # strict: a head with no bot run yet (a fresh landing) is not verified green

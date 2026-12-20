@@ -370,13 +370,18 @@ def repo_info(api):
 
 def targets_base(base, cfg):
     """True when the bot may merge into this base by its names alone (no API read): matches a target glob, is not
-    main/release. The default branch is checked separately in base_reasons."""
-    return base not in HARD_BLOCKED and any(fnmatch.fnmatchcase(base, g) for g in cfg["target_branches"])
+    main/release. The default branch is checked separately in base_reasons. `allow_trunk` (only the tested-merge queue of a
+    trunk-mode project sets it) lifts the block for `main`; `release` stays blocked."""
+    blocked = ("release",) if cfg.get("allow_trunk") else HARD_BLOCKED
+    return base not in blocked and any(fnmatch.fnmatchcase(base, g) for g in cfg["target_branches"])
 
 
 def base_reasons(api, base, cfg):
     default_branch = repo_info(api).get("default_branch")
-    if base in HARD_BLOCKED or base == default_branch:
+    if cfg.get("allow_trunk"):   # trunk mode: the queue lands on the default branch itself; release is never a target
+        if base == "release":
+            return [f"base branch {code(base)} is never merged by the bot (release)"]
+    elif base in HARD_BLOCKED or base == default_branch:
         return [f"base branch {code(base)} is never merged by the bot (main, release and the default branch)"]
     if not any(fnmatch.fnmatchcase(base, g) for g in cfg["target_branches"]):
         return [f"base branch {code(base)} does not match target_branches"]

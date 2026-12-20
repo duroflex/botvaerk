@@ -237,6 +237,28 @@ counts as "base moved" only if `next` really changed since the bot read it; othe
 exits non-zero. After landing, the bot polls up to about 60 s for GitHub to mark each PR merged and only then falls back
 to commenting; it closes a PR itself only if the PR head still equals the tested head.
 
+## Trunk mode (Release Flow)
+
+Input `trunk: true` (default `false`) switches a project from the `next` integration branch to trunk-based work: `base`
+may then be the default branch (`main`); `release` is still refused, and without `trunk` so is `main`. What changes:
+
+- Test branches are `<base>-test/<numbers>` (`main-test/...`) in trunk mode only; without `trunk` the prefix stays `next-test/`, whatever the base.
+- The queue skips the sync of `main` into `base` (the sync action and the watch's sync do nothing) and the release PR freeze.
+- `botvaerk_merge_bot.evaluate` accepts the trunk as a target only for the queue (cfg flag `allow_trunk`); the standalone
+  merge bot never does. PRs that touch protected paths are still refused (the owner merges those).
+- The red-base watch is unchanged: re-run once, then revert the last landing with a normal commit.
+
+To switch: set `base: main` and `trunk: true` in the caller and point `tested_checks`/`check_workflows` at the checks that
+run on `main`. In the caller, keep the loop-protection `if:` skipping `main-test/*`, and make the wake job also accept
+`ref_name == 'main'` (not only `main-test/*`): without that, a revert or a landing on `main` does not wake the bot.
+
+Owner step (what we know and do not know): the push to `main` is the non-forced ref update described above, and a branch
+ruleset on `main` will refuse it unless the identity that pushes is a bypass actor. A push made with the workflow's
+`GITHUB_TOKEN` cannot, as far as we know, be given a bypass on a personal (user-owned) repository: the GitHub Actions app is not
+available as a bypass actor there. On a personal repo, pass a GitHub App installation token (for example the
+`voresborn-bot` app) as the bot token and add that app as the ruleset's bypass actor. We have not tried this against a live
+`main` ruleset; the tests only cover the fake API. Try it on a scratch repo first.
+
 ## Not verified by tests
 
 Real GitHub behaviour is covered only through a fake API: that pushes and merges by `GITHUB_TOKEN` start no checks (the

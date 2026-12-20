@@ -25,10 +25,10 @@ on:
 permissions: {}
 
 jobs:
-  # A gate or label event or a dispatch (the wake) runs the queue. workflow_run events on next and next-test/* are
+  # A gate or label event or a dispatch (the wake) runs the queue. workflow_run events on next, next-test/* and (trunk mode) main-test/* are
   # skipped: the queue's own tests and landings must not wake it again (that is the loop protection).
   queue:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch != 'next' && !startsWith(github.event.workflow_run.head_branch, 'next-test/'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch != 'next' && !startsWith(github.event.workflow_run.head_branch, 'next-test/') && !startsWith(github.event.workflow_run.head_branch, 'main-test/'))
     permissions: {contents: write, pull-requests: write, issues: write, actions: write}
     uses: duroflex/botvaerk/.github/workflows/next-bot.yml@<pinned-sha-or-tag>
     secrets:
