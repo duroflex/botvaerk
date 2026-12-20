@@ -120,16 +120,57 @@ class GatesTest(unittest.TestCase):
                 self.assertEqual(mg.evaluate(h, b, "", []), [])
 
 
+class FreshTest(unittest.TestCase):
+    HEAD = "abc1234def5678abc1234def5678abc1234def56"
+
+    def rep(self, line):
+        return [comment(report(extra=line))]
+
+    def test_match_prefix_and_full(self):
+        for seen in ("abc1234", "ABC1234DEF", self.HEAD, "`abc1234`"):
+            self.assertEqual(mg.check_qa(BUILT, self.rep(f"Reviewed head: {seen}\n"), self.HEAD), [], seen)
+
+    def test_mismatch_names_both(self):
+        errs = mg.check_qa(BUILT, self.rep("Reviewed head: 1111111\n"), self.HEAD)
+        self.assertEqual(errs, ["QA report reviewed 1111111, PR head is abc1234: re-run QA"])
+
+    def test_missing_line(self):
+        errs = mg.check_qa(BUILT, [comment(report())], self.HEAD)
+        self.assertTrue(any("no 'Reviewed head" in e and "re-run QA" in e for e in errs))
+
+    def test_short_or_invalid_sha(self):
+        for seen in ("abc123", "abc", "xyz1234", "<sha>", "main"):
+            self.assertTrue(mg.check_qa(BUILT, self.rep(f"Reviewed head: {seen}\n"), self.HEAD), seen)
+
+    def test_latest_report_counts(self):
+        old = comment(report(extra=f"Reviewed head: {self.HEAD[:7]}\n"), 1, "2026-12-10T10:00:00Z")
+        new = comment(report(extra="Reviewed head: 2222222\n"), 2, "2026-12-10T11:00:00Z")
+        self.assertTrue(mg.check_qa(BUILT, [old, new], self.HEAD))
+
+    def test_without_head_sha_not_checked(self):
+        self.assertEqual(mg.check_qa(BUILT, [comment(report())]), [])
+
+    def test_evaluate_and_run_pass_the_head(self):
+        c = self.rep("Reviewed head: 1111111\n")
+        self.assertTrue(mg.evaluate("claude/feat-1-x", "next", BUILT, c, head_sha=self.HEAD)[0][1])
+        a = FakeApi()
+        a.on("GET", "repos/{repo}/pulls/5", {"head": {"ref": "claude/feat-1-x", "sha": self.HEAD}, "base": {"ref": "next"}, "body": BUILT})
+        a.on("GET", "repos/{repo}/issues/5/comments", c)
+        self.assertEqual(mg.run(a, 5, lambda _: None), 1)
+        a.first("GET", "repos/{repo}/issues/5/comments", self.rep("Reviewed head: abc1234\n"))
+        self.assertEqual(mg.run(a, 5, lambda _: None), 0)
+
+
 class RunTest(unittest.TestCase):
     def pr_api(self, head, base, comments=(), body=BUILT):
         a = FakeApi()
-        a.on("GET", "repos/{repo}/pulls/5", {"head": {"ref": head}, "base": {"ref": base}, "body": body})
+        a.on("GET", "repos/{repo}/pulls/5", {"head": {"ref": head, "sha": "abc1234" * 5}, "base": {"ref": base}, "body": body})
         a.on("GET", "repos/{repo}/issues/5/comments", list(comments))
         return a
 
     def test_exit_codes(self):
         out = []
-        self.assertEqual(mg.run(self.pr_api("claude/feat-1-x", "next", [comment(report())]), 5, out.append), 0)
+        self.assertEqual(mg.run(self.pr_api("claude/feat-1-x", "next", [comment(report(extra="Reviewed head: abc1234\n"))]), 5, out.append), 0)
         self.assertEqual(mg.run(self.pr_api("claude/feat-1-x", "next", []), 5, out.append), 1)
         self.assertEqual(mg.run(self.pr_api("next", "main"), 5, out.append), 0)
         self.assertIn("[FAIL] independent-qa", out[1])
@@ -168,7 +209,7 @@ class QaBasesTest(unittest.TestCase):
 
     def test_cli_qa_base_repeatable_and_validated(self):
         a = FakeApi()
-        a.on("GET", "repos/{repo}/pulls/5", {"head": {"ref": "claude/feat-1-x"}, "base": {"ref": "main"}, "body": ""})
+        a.on("GET", "repos/{repo}/pulls/5", {"head": {"ref": "claude/feat-1-x", "sha": "abc1234"}, "base": {"ref": "main"}, "body": ""})
         a.on("GET", "repos/{repo}/issues/5/comments", [])
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(mg.main(["--pr", "5"], api=a), 0)
@@ -261,7 +302,7 @@ class ExportTrustedRootTest(unittest.TestCase):
 class MainTest(unittest.TestCase):
     def test_main_runs_the_gate_and_honours_no_require_qa(self):
         a = FakeApi()
-        a.on("GET", "repos/{repo}/pulls/5", {"head": {"ref": "claude/feat-1-x"}, "base": {"ref": "next"}, "body": ""})
+        a.on("GET", "repos/{repo}/pulls/5", {"head": {"ref": "claude/feat-1-x", "sha": "abc1234"}, "base": {"ref": "next"}, "body": ""})
         a.on("GET", "repos/{repo}/issues/5/comments", [])
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(mg.main(["--pr", "5"], api=a), 1)

@@ -23,7 +23,9 @@ MOVED = "moved"   # the base branch moved while the group was tested: nothing is
 def queue(api, cfg, dry_run):
     """(PRs ready to test, oldest first; result rows for the PRs that were refused or are not ready yet)."""
     pr_cfg = {"target_branches": [cfg["base"]], "required_checks": cfg["pr_checks"],
-              "protected_paths": cfg["protected_paths"], "accept_dispatch_runs": True, "sleep": cfg["sleep"],
+              "protected_paths": cfg["protected_paths"],
+              "land_protected": cfg.get("land_protected", False),
+              "protected_required_checks": cfg.get("protected_required_checks", []), "accept_dispatch_runs": True, "sleep": cfg["sleep"],
               "allow_trunk": cfg["trunk"]}
     listed = [p for p in api.paged(f"/repos/{api.repo}/pulls?state=open&base={cfg['base']}")
               if bot.LABEL in {lb["name"] for lb in p.get("labels") or []}]
@@ -137,7 +139,9 @@ def land(api, cfg, group, tested_base, tip):
     is not forced and fails when base moved since `tested_base` (MOVED). Then every PR that GitHub did not mark as
     merged by itself is commented and closed. Returns the PR numbers landed, or MOVED."""
     pr_cfg = {"target_branches": [cfg["base"]], "required_checks": cfg["pr_checks"],
-              "protected_paths": cfg["protected_paths"], "accept_dispatch_runs": True, "sleep": cfg["sleep"],
+              "protected_paths": cfg["protected_paths"],
+              "land_protected": cfg.get("land_protected", False),
+              "protected_required_checks": cfg.get("protected_required_checks", []), "accept_dispatch_runs": True, "sleep": cfg["sleep"],
               "allow_trunk": cfg["trunk"]}
     for pr in group:
         fresh = api.get(f"/repos/{api.repo}/pulls/{pr['number']}")

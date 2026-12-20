@@ -3,6 +3,7 @@ import re
 from datetime import datetime, timedelta
 
 from botvaerk_checks.lib.gates import OVERALL
+from botvaerk_gate.merge_gate import reviewed_sha
 from botvaerk_merge_bot import ApiError
 
 CLOSES_RE = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", re.I)
@@ -11,7 +12,6 @@ BUILT_RE = re.compile(r"^Built by:\s*(.+?)\s*\|\s*(.+?)\s*$", re.I | re.M)
 QA_BY_RE = re.compile(r"^QA by:\s*(.+?)\s*\|\s*(.+?)\s*$", re.I | re.M)
 # same shape as the stage gate's OVERALL (bullets, quotes and bold allowed), for `Verdict:` as well as `Overall:` (the plugin QA template)
 VERDICT_RE = re.compile(OVERALL.pattern.replace("Overall:", "(?:Overall|Verdict):"), re.I | re.M)
-REVIEWED_RE = re.compile(r"^Reviewed head:\s*([0-9a-f]{7,40})", re.I | re.M)
 FAMILY_RE = re.compile(r"(fable|opus|sonnet|haiku)", re.I)
 VERSION_AFTER_RE = re.compile(r"(?:fable|opus|sonnet|haiku)[\s_-]*v?(\d{1,2}(?:[._-]\d{1,2})?)(?!\d)", re.I)
 VERSION_BEFORE_RE = re.compile(r"(?<!\d)(\d{1,2}(?:[._-]\d{1,2})?)[\s_-]*(?:fable|opus|sonnet|haiku)", re.I)
@@ -148,7 +148,7 @@ def qa_facts(comments, body, head_sha, cfg, commits=(), runs=()):
            "no_qa_by": False, "no_reviewed_head": False, "stale": False, "older_than_change": False, "created_at": None}
     if not reports:
         return out
-    by, verdict, seen = QA_BY_RE.search(text), verdict_of(text), REVIEWED_RE.search(text)
+    by, verdict, seen = QA_BY_RE.search(text), verdict_of(text), reviewed_sha(text)
     out.update(state=verdict.lower() if verdict else "noverdict",   # a report with no usable verdict line
                by=by.group(1) if by else None, model=by.group(2) if by else None, no_qa_by=not by,
                created_at=reports[-1].get("created_at"))
@@ -157,7 +157,7 @@ def qa_facts(comments, body, head_sha, cfg, commits=(), runs=()):
     out["unknown_independence"] = bool(by) and same is None
     out["no_reviewed_head"] = not seen
     if seen:
-        out["stale"] = bool(head_sha) and qa_is_stale(seen.group(1).lower(), head_sha, list(commits))
+        out["stale"] = bool(head_sha) and qa_is_stale(seen, head_sha, list(commits))
     else:
         out["older_than_change"] = qa_older_than_change(parse_time(out["created_at"]), head_sha, list(commits), runs)
     return out

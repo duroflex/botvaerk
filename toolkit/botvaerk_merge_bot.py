@@ -420,6 +420,32 @@ def pure_sync(api, pr, cfg):
     return True, ""
 
 
+def protected_landing(api, pr, cfg, jobs, runs_done):
+    """(failures, waits) for a PR on protected paths when `land_protected` is on: a fresh deep-tier QA PASS plus extra checks.
+
+    Labels are not consulted (they add no trust). Every protected path counts as deep, so the QA model must satisfy the
+    deep-tier rule of `validate.qa-tier` (botvaerk_gate.qa_model); `Built by` is read exactly as the merge gate reads it."""
+    from botvaerk_gate import merge_gate as mg, qa_model   # lazy: only this opt-in path needs the gate's QA parser
+    fails, waits = [], []
+    comments = api.paged(f"/repos/{api.repo}/issues/{pr['number']}/comments")
+    problems = mg.check_qa(pr.get("body"), comments, (pr.get("head") or {}).get("sha") or "")
+    if problems:
+        fails += ["protected-path PR: " + p for p in problems]
+    else:
+        rep = mg.latest_qa_report(comments)
+        qa = mg.QA_BY.search(rep.get("body") or "").group(2)
+        built = mg.find_built(pr.get("body"), comments, rep)
+        problem = qa_model.deep_qa_problem(qa, built.group(2) if built else None)
+        if problem:
+            fails.append("protected-path PR: " + problem)
+    extra = cfg.get("protected_required_checks") or []
+    if extra:
+        f, w = check_status(jobs, extra, runs_done)
+        fails += ["protected-path PR: " + x for x in f]
+        waits += w
+    return fails, waits
+
+
 def evaluate(api, pr, cfg):
     """Return (decision, reasons) for one PR dict; reads only. Decisions: merge, refuse, wait, skip.
 
@@ -458,6 +484,7 @@ def evaluate(api, pr, cfg):
             return "wait", ["a workflow run for the head commit is still queued or running"]
 
     failures, waits = [], []
+    jobs, runs_done = [], False
     failures += base_reasons(api, pr["base"]["ref"], cfg)
 
     if not cfg["required_checks"]:
@@ -495,6 +522,10 @@ def evaluate(api, pr, cfg):
                       if p and p.startswith(prefixes)})
     if touched and pure_sync(api, pr, cfg)[0]:
         pr["_sync_exempt"] = True   # merge() re-verifies pure_sync on the fresh PR before merging
+    elif touched and cfg.get("land_protected"):
+        f, w = protected_landing(api, pr, cfg, jobs, runs_done)
+        failures += f
+        waits += w
     elif touched:
         failures.append("PR touches files that decide how PRs are judged: " + ", ".join(code(t) for t in touched[:10]))
 
@@ -688,6 +719,9 @@ def main(argv=None):
     ap.add_argument("--target-branches", default=env("INPUT_TARGET_BRANCHES", ""))
     ap.add_argument("--required-checks", default=env("INPUT_REQUIRED_CHECKS", ""))
     ap.add_argument("--protected-paths", default=env("INPUT_PROTECTED_PATHS", ""))
+    ap.add_argument("--land-protected", default=env("INPUT_LAND_PROTECTED", ""),
+                    help="true to land protected-path PRs that have deep-tier QA PASS and the --protected-required-checks green (default false)")
+    ap.add_argument("--protected-required-checks", default=env("INPUT_PROTECTED_REQUIRED_CHECKS", ""))
     ap.add_argument("--post-merge-workflow", default=env("INPUT_POST_MERGE_WORKFLOW", ""))
     ap.add_argument("--merge-methods", default=env("INPUT_MERGE_METHODS", ""))
     ap.add_argument("--accept-dispatch-runs", default=env("INPUT_ACCEPT_DISPATCH_RUNS", ""),
@@ -708,6 +742,8 @@ def main(argv=None):
         event = json.load(f)
     cfg = {"target_branches": split_list(a.target_branches), "required_checks": split_list(a.required_checks),
            "protected_paths": split_list(a.protected_paths),
+           "land_protected": a.land_protected.strip().lower() in ("true", "1", "yes"),
+           "protected_required_checks": split_list(a.protected_required_checks),
            "post_merge_workflow": a.post_merge_workflow.strip(), "merge_methods": merge_methods,
            "accept_dispatch_runs": a.accept_dispatch_runs.strip().lower() in ("true", "1", "yes")}
     try:

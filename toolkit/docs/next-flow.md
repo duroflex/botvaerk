@@ -245,12 +245,40 @@ may then be the default branch (`main`); `release` is still refused, and without
 - Test branches are `<base>-test/<numbers>` (`main-test/...`) in trunk mode only; without `trunk` the prefix stays `next-test/`, whatever the base.
 - The queue skips the sync of `main` into `base` (the sync action and the watch's sync do nothing) and the release PR freeze.
 - `botvaerk_merge_bot.evaluate` accepts the trunk as a target only for the queue (cfg flag `allow_trunk`); the standalone
-  merge bot never does. PRs that touch protected paths are still refused (the owner merges those).
+  merge bot never does. PRs that touch protected paths are still refused (the owner merges those) unless `land_protected` is on (below).
 - The red-base watch is unchanged: re-run once, then revert the last landing with a normal commit.
 
 To switch: set `base: main` and `trunk: true` in the caller and point `tested_checks`/`check_workflows` at the checks that
 run on `main`. In the caller, keep the loop-protection `if:` skipping `main-test/*`, and make the wake job also accept
 `ref_name == 'main'` (not only `main-test/*`): without that, a revert or a landing on `main` does not wake the bot.
+
+### Landing protected-path PRs (`land_protected`, opt-in)
+
+By default the bot refuses every PR that touches `.github/workflows/`, `.github/actions/`, CODEOWNERS, `.botvaerk/`,
+`toolkit/` or the extra `protected_paths`. A trunk repo whose owner does not want to merge those by hand can set
+`land_protected: "true"`. A protected-path PR is then landable only when ALL hold; otherwise it is refused with the reason:
+
+- the latest QA report (same parser and trust rules as the merge gate: PASS, trusted author, independent model, and
+  `Reviewed head:` a prefix of the PR's current head) is of the deep tier, the same rule as `validate.qa-tier` (shared code in
+  `botvaerk_gate/qa_model.py`): an Opus-family QA, or a Sonnet-family QA when `Built by:` is Opus; Haiku never, Opus QA on an Opus build
+  never. The family is the first word of the model name, so `haiku (not opus)` is Haiku. `Built by:` is read as the merge gate reads
+  it (PR body, then trusted comments other than the report; the report's own claim is ignored). Every protected path counts as deep,
+  and PR labels are not consulted (they add no trust); a push after the QA makes the report stale and needs a new QA;
+- every check named in `protected_required_checks` (comma- or newline-separated job names) is green on the head, in addition
+  to `pr_checks`.
+
+Nothing else is relaxed: forks, drafts, conflicts and the normal checks apply as before, and a main-sync PR keeps its own path.
+Caller (trunk repo):
+
+```yaml
+    with:
+      base: main
+      trunk: true
+      land_protected: "true"
+      protected_required_checks: merge-bot-env-only
+```
+
+Behaviour change: every `claude/*` landing into a QA base now needs the latest trusted QA report to name the PR's current head on a `Reviewed head: <sha>` line (7-40 hex, a prefix of the head). A push after QA, or a report without the line, needs a new QA; `lint-qa-report` flags a missing or malformed line before you post.
 
 The merge gate requires the independent QA report only for `claude/*` PRs into the bases listed in `merge_gate.qa_bases`
 of `.botvaerk/config.json`, read from the BASE branch (a PR cannot change its own rules; default `["next"]`). A trunk
