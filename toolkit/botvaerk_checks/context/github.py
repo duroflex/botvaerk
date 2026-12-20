@@ -145,9 +145,13 @@ class GitHubContext(TrustDefaults):
         return list(dict.fromkeys(names))
 
     @functools.cached_property
+    def _pr_files(self):
+        return self._pages(f"repos/{self.repo}/pulls/{self.number}/files")
+
+    @functools.cached_property
     def changed_files(self):
         out = []
-        for f in self._pages(f"repos/{self.repo}/pulls/{self.number}/files"):
+        for f in self._pr_files:
             out.append(f["filename"])
             if f.get("previous_filename"):  # a rename touches both paths
                 out.append(f["previous_filename"])
@@ -157,7 +161,7 @@ class GitHubContext(TrustDefaults):
     def pr_file_changes(self):
         """The PR's files as GitHub lists them: {filename, status, previous_filename?} (status added/modified/removed/renamed...)."""
         return [{k: f[k] for k in ("filename", "status", "previous_filename") if f.get(k)}
-                for f in self._pages(f"repos/{self.repo}/pulls/{self.number}/files")]
+                for f in self._pr_files]
 
     def compare_files(self, base, head):
         """Files changed on `head` since it last took `base` (compare base...head, paged), or None when it cannot be read."""
@@ -192,7 +196,9 @@ class GitHubContext(TrustDefaults):
     def diff_stat(self):
         r = self._pr_raw
         return {"additions": r.get("additions", 0), "deletions": r.get("deletions", 0),
-                "files": r.get("changed_files", 0)}
+                "files": r.get("changed_files", 0),
+                "per_file": {f["filename"]: {"additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
+                             for f in self._pr_files}}
 
     @functools.cached_property
     def open_pr_files(self):
