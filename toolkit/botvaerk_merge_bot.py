@@ -435,8 +435,8 @@ def protected_landing(api, pr, cfg, jobs, runs_done):
     else:
         rep = mg.latest_qa_report(comments)
         qa = mg.QA_BY.search(rep.get("body") or "").group(2)
-        built = mg.find_built(pr.get("body"), comments, rep)
-        problem = qa_model.deep_qa_problem(qa, built.group(2) if built else None)
+        built = mg.find_all_built(pr.get("body"), comments, rep)
+        problem = qa_model.deep_qa_problem(qa, [b.group(2) for b in built])
         if problem:
             fails.append("protected-path PR: " + problem)
     extra = cfg.get("protected_required_checks") or []

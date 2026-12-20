@@ -261,7 +261,9 @@ By default the bot refuses every PR that touches `.github/workflows/`, `.github/
 - the latest QA report (same parser and trust rules as the merge gate: PASS, trusted author, independent model, and
   `Reviewed head:` a prefix of the PR's current head) is of the deep tier, the same rule as `validate.qa-tier` (shared code in
   `botvaerk_gate/qa_model.py`): an Opus-family QA, or a Sonnet-family QA when `Built by:` is Opus; Haiku never, Opus QA on an Opus build
-  never. The family is the first word of the model name, so `haiku (not opus)` is Haiku. `Built by:` is read as the merge gate reads
+  never. With several `Built by:` lines every one is read: the QA family must not be a builder family and must be the strongest of Opus, Sonnet, Haiku that did not build (Fable is accepted anywhere).
+  Process rule: avoid mixed-model builds. If the orchestrating thread must edit, a builder subagent applies the change instead. Never rewrite or hide a `Built by:` line to pass a gate. If several models did build, list each as its own `Built by:` line: QA must differ from all of them in thread and model, and on a deep diff the QA model must be the strongest of Opus, Sonnet and Haiku that did not build (builders Opus and Sonnet: Haiku or Fable), with a finding that names the weaker-than-ideal trade-off.
+  The family is the first word of the model name, so `haiku (not opus)` is Haiku. `Built by:` is read as the merge gate reads
   it (PR body, then trusted comments other than the report; the report's own claim is ignored). Every protected path counts as deep,
   and PR labels are not consulted (they add no trust); a push after the QA makes the report stale and needs a new QA;
 - every check named in `protected_required_checks` (comma- or newline-separated job names) is green on the head, in addition

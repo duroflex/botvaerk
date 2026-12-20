@@ -309,10 +309,6 @@ class MainTest(unittest.TestCase):
             self.assertEqual(mg.main(["--pr", "5", "--no-require-qa"], api=a), 0)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 def sha(n):
     return f"{n:x}".ljust(40, "0")
 
@@ -547,3 +543,67 @@ class BaseMergeTest(unittest.TestCase):
         a.on("GET", "repos/{repo}/pulls/5", {"head": {"ref": "claude/feat-1-x", "sha": sha(self.M)}, "base": {"ref": "main"}, "body": BUILT})
         a.on("GET", "repos/{repo}/issues/5/comments", [comment(report(extra=f"Reviewed head: {self.REV}\n"))])
         self.assertEqual(mg.run(a, 5, lambda _: None, qa_bases=("main",)), 0)
+
+
+class MultiBuilderTest(unittest.TestCase):
+    TWO = "Built by: thread-build | Sonnet 5.5\nBuilt by: thread-adr | Opus 5.5\n"
+
+    def errs(self, qa, extra_comments=()):
+        return mg.check_qa(self.TWO, [comment(report(qa=qa))] + list(extra_comments))
+
+    def test_qa_on_either_builder_model_fails(self):
+        for qa in ("t | Sonnet 5.5", "t | Opus 5.5"):
+            with self.subTest(qa=qa):
+                self.assertTrue(any("build model" in e for e in self.errs(qa)))
+
+    def test_qa_on_a_third_model_passes(self):
+        self.assertEqual(self.errs("t | Haiku 4.5"), [])
+
+    def test_a_trusted_comment_adds_a_builder(self):
+        extra = [comment("Built by: other | Haiku 4.5", 2, "2026-12-10T09:00:00Z")]
+        self.assertTrue(self.errs("t | Haiku 4.5", extra))
+
+    def test_find_all_built_skips_placeholders_and_the_report(self):
+        rep = comment(report(extra="Built by: x | Gemini\n"))
+        found = mg.find_all_built("Built by: <thread> | <model>\nBuilt by: a | Opus 5.5\n", [rep], rep)
+        self.assertEqual([m.group(2) for m in found], ["Opus 5.5"])
+
+
+class FencedBuiltTest(unittest.TestCase):
+    """A fenced example `Built by:` line is documentation, not a builder: it must not change who QA must differ from."""
+    BODY = "Built by: thread-build | Opus 5.5\n\n```\nBuilt by: Example | Sonnet 5.5\n```\n~~~\nBuilt by: Other | Haiku 4.5\n~~~\n"
+
+    def test_find_all_built_ignores_fenced_lines(self):
+        rep = comment(report())
+        found = mg.find_all_built(self.BODY, [rep], rep)
+        self.assertEqual([m.group(2) for m in found], ["Opus 5.5"])
+        found = mg.find_all_built("", [comment("```\nBuilt by: a | Sonnet 5.5\n```\nBuilt by: b | Opus 5.5\n", 2), rep], rep)
+        self.assertEqual([m.group(2) for m in found], ["Opus 5.5"])
+
+    def test_find_built_ignores_fenced_lines(self):
+        rep = comment(report())
+        m = mg.find_built("```\nBuilt by: a | Sonnet 5.5\n```\nBuilt by: b | Opus 5.5\n", [rep], rep)
+        self.assertEqual(m.group(2), "Opus 5.5")
+
+    def test_protected_landing_rejects_haiku_qa_with_fenced_sonnet_example(self):
+        import botvaerk_merge_bot as bot
+        from botvaerk_gate import qa_model
+        sha = "abcdef1234567"
+        rep = comment(report(qa="thread-qa | Haiku 4.5", extra=f"Reviewed head: {sha}\n"))
+
+        class Api:
+            repo = "o/r"
+
+            def paged(self, path):
+                return [rep]
+
+        pr = {"number": 1, "body": self.BODY, "head": {"sha": sha}}
+        fails, _ = bot.protected_landing(Api(), pr, {}, {}, True)
+        self.assertTrue(any("too weak" in f and "builder was Opus" in f for f in fails), fails)
+        # the same builders and QA through validate.qa-tier's rule agree
+        self.assertIsNotNone(qa_model.deep_qa_problem("Haiku 4.5", ["Opus 5.5"]))
+        self.assertIsNone(qa_model.deep_qa_problem("Sonnet 5.5", ["Opus 5.5"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
