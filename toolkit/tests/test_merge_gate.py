@@ -149,6 +149,51 @@ class SwitchesTest(unittest.TestCase):
             self.assertEqual(mg.evaluate(h, b, BUILT, []), [], (h, b))
 
 
+class QaBasesTest(unittest.TestCase):
+    def test_default_is_next_only(self):
+        self.assertEqual([g for g, _ in mg.evaluate("claude/feat-1-x", "next", BUILT, [])], ["independent-qa"])
+        self.assertEqual(mg.evaluate("claude/feat-1-x", "main", BUILT, []), [])
+
+    def test_trunk_base_needs_qa_when_listed(self):
+        gates = mg.evaluate("claude/feat-1-x", "main", BUILT, [], qa_bases=("main",))
+        self.assertEqual([g for g, _ in gates], ["independent-qa"])
+        self.assertTrue(gates[0][1])  # no report: problems
+        ok = mg.evaluate("claude/feat-1-x", "main", BUILT, [comment(report())], qa_bases=("main",))
+        self.assertEqual(ok, [("independent-qa", [])])
+
+    def test_listed_bases_only_and_other_heads_untouched(self):
+        self.assertEqual(mg.evaluate("claude/feat-1-x", "next", BUILT, [], qa_bases=("main",)), [])
+        self.assertEqual(mg.evaluate("next", "main", BUILT, [], qa_bases=("main",)), [])
+        self.assertEqual(mg.evaluate("claude/feat-1-x", "main", BUILT, [], require_qa=False, qa_bases=("main",)), [])
+
+    def test_cli_qa_base_repeatable_and_validated(self):
+        a = FakeApi()
+        a.on("GET", "repos/{repo}/pulls/5", {"head": {"ref": "claude/feat-1-x"}, "base": {"ref": "main"}, "body": ""})
+        a.on("GET", "repos/{repo}/issues/5/comments", [])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(mg.main(["--pr", "5"], api=a), 0)
+            self.assertEqual(mg.main(["--pr", "5", "--qa-base", "main"], api=a), 1)
+            self.assertEqual(mg.main(["--pr", "5", "--qa-base", "next", "--qa-base", "main"], api=a), 1)
+        for bad in ("a b", "../x", "-x", "main;id", "a..b", "$(x)", "", "x/"):
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(mg.main(["--pr", "5", f"--qa-base={bad}"], api=a), 2, bad)
+        for good in ("main", "next", "release/1.2", "trunk_1"):
+            self.assertTrue(mg.valid_base(good), good)
+        for bad in ("a//b", "a/.b", "/a", "a/", "a.lock", "a.lock/b", "a."):
+            self.assertFalse(mg.valid_base(bad), bad)
+
+    def test_a_plain_string_is_one_base_not_a_substring_match(self):
+        self.assertEqual(mg.evaluate("claude/feat-1-x", "ma", BUILT, [], qa_bases="main"), [])
+        self.assertEqual([g for g, _ in mg.evaluate("claude/feat-1-x", "main", BUILT, [], qa_bases="main")], ["independent-qa"])
+
+    def test_export_always_drops_merge_gate_key(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "c.json")
+            with open(p, "w") as f:
+                json.dump({"owner": "o", "merge_gate": {"qa_bases": ["main"]}}, f)
+            self.assertEqual(mg.export_trusted_root(p, d), {"owner": "o"})
+
+
 class ExportTrustedRootTest(unittest.TestCase):
     CFG = {"owner": "o", "release_sources": {"x": 1}, "params": {"build.base-allowed": {"allowed_bases": []}}}
 

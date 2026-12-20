@@ -5,14 +5,15 @@ Run by the reusable workflow merge-gate.yml from the PINNED toolkit, with the co
 the PR head, so a PR cannot change the rules that judge it. The workflow first runs the engine's own
 `build.base-allowed` check (rules from the base checkout); this script adds:
 
-  claude/* -> next (base exactly `next`, only with --require-qa): independent QA. A comment on the PR must start with `### QA report`
+  claude/* -> a QA base (default `next`; set with --qa-base, repeatable; the workflow takes it from `merge_gate.qa_bases` in the base config, a trunk project sets ["main"];
+     only with --require-qa): independent QA. A comment on the PR must start with `### QA report`
      and carry `QA by: <thread> | <model>` and a verdict line `Overall: PASS` (the QA template) or `Verdict: PASS` (alias), every verdict line exactly PASS; the QA model must differ from the model
      on the `Built by: <thread> | <model>` line (PR body or a comment). Only the LATEST report counts; only comments whose author_association is OWNER, MEMBER or
      COLLABORATOR count, for reports and for `Built by:` comments alike (the PR body is the PR author's). The template
      placeholder `PASS | FAIL` does not pass. Limit: when every agent posts as the same GitHub login this proves a
      report exists and names another model, not who wrote it.
 
-Usage: python3 -m botvaerk_gate.merge_gate --pr N [--repo OWNER/NAME] [--require-qa | --no-require-qa]
+Usage: python3 -m botvaerk_gate.merge_gate --pr N [--repo OWNER/NAME] [--require-qa | --no-require-qa] [--qa-base BASE ...]
        python3 -m botvaerk_gate.merge_gate --export-trusted-root DIR [--config PATH] [--drop-key KEY ...]
          (writes DIR/.botvaerk/config.json for the check engine, without the keys the engine's loader does not know)
 Env: GH_TOKEN, GH_REPO (used by gh).
@@ -34,6 +35,15 @@ BUILT_BY = re.compile(r"^[ \t>*\-]*\**Built by:\**[ \t]*(.+?)[ \t]*\|[ \t]*(.+?)
 
 
 KEY_RE = re.compile(r"[A-Za-z0-9_.-]+")
+DEFAULT_QA_BASES = ("next",)
+# a safe branch name: no leading '-' or '.', no '..', only letters, digits and _ . / -
+BASE_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*")
+
+
+def valid_base(name):
+    name = name or ""
+    return (bool(BASE_RE.fullmatch(name)) and ".." not in name and "//" not in name and "/." not in name
+            and not name.endswith(("/", ".", ".lock")) and ".lock/" not in name)
 
 
 def export_trusted_root(config_path, dest, drop_keys=()):
@@ -45,7 +55,8 @@ def export_trusted_root(config_path, dest, drop_keys=()):
         data = json.load(f)
     if not isinstance(data, dict):
         raise ValueError(f"{config_path} must be a JSON object")
-    data = {k: v for k, v in data.items() if k not in set(drop_keys)}
+    # `merge_gate` is read by the workflow itself (qa_bases), never by the engine
+    data = {k: v for k, v in data.items() if k not in set(drop_keys) | {"merge_gate"}}
     os.makedirs(os.path.join(dest, ".botvaerk"), exist_ok=True)
     with open(os.path.join(dest, ".botvaerk", "config.json"), "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
@@ -114,10 +125,12 @@ def check_qa(pr_body, comments):
     return errs
 
 
-def evaluate(head, base, pr_body, comments, require_qa=True):
+def evaluate(head, base, pr_body, comments, require_qa=True, qa_bases=DEFAULT_QA_BASES):
     """[(gate, [problems])]. Only gates that apply to this head/base pair are listed."""
     gates = []
-    if require_qa and fnmatch.fnmatchcase(head, "claude/*") and base == "next":
+    if isinstance(qa_bases, str):
+        qa_bases = (qa_bases,)
+    if require_qa and fnmatch.fnmatchcase(head, "claude/*") and base in qa_bases:
         gates.append(("independent-qa", check_qa(pr_body, comments)))
     return gates
 
@@ -132,7 +145,7 @@ def render(gates):
     return out
 
 
-def run(api, pr_number, out=print, require_qa=True):
+def run(api, pr_number, out=print, require_qa=True, qa_bases=DEFAULT_QA_BASES):
     """Returns the exit code. Any read problem is a FAIL (closed)."""
     try:
         pr = api.get(f"repos/{{repo}}/pulls/{pr_number}")
@@ -142,7 +155,7 @@ def run(api, pr_number, out=print, require_qa=True):
     except (ApiError, KeyError, TypeError) as e:
         out(f"FAILED: could not read PR #{pr_number} ({e}); failing closed")
         return 1
-    gates = evaluate(head, base, body, comments, require_qa)
+    gates = evaluate(head, base, body, comments, require_qa, qa_bases)
     lines = [f"PR #{pr_number}: {head} -> {base}"] + render(gates)
     out("\n".join(lines))
     return 1 if any(errs for _, errs in gates) else 0
@@ -153,7 +166,9 @@ def main(argv=None, api=None):
     p.add_argument("--pr", type=int)
     p.add_argument("--repo", default="")
     p.add_argument("--require-qa", action=argparse.BooleanOptionalAction, default=True,
-                   help="independent QA report for claude/* -> next (default on)")
+                   help="independent QA report for claude/* -> a QA base (default on)")
+    p.add_argument("--qa-base", action="append", default=None, metavar="BASE",
+                   help="base branch that needs the QA report; repeatable (default: next; trunk projects: main)")
     p.add_argument("--export-trusted-root", metavar="DIR")
     p.add_argument("--config", default=".botvaerk/config.json", help="with --export-trusted-root")
     p.add_argument("--drop-key", action="append", default=[], help="with --export-trusted-root; repeatable")
@@ -174,13 +189,18 @@ def main(argv=None, api=None):
         return 0
     if not a.pr:
         p.error("--pr is required")
+    qa_bases = tuple(a.qa_base) if a.qa_base else DEFAULT_QA_BASES
+    bad = [b for b in qa_bases if not valid_base(b)]
+    if bad:
+        print(f"bad --qa-base {bad}", file=sys.stderr)
+        return 2
     api = api or GhApi(a.repo or None)
     lines = []
 
     def out(s):
         lines.append(s)
         print(s)
-    code = run(api, a.pr, out, a.require_qa)
+    code = run(api, a.pr, out, a.require_qa, qa_bases)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as f:
