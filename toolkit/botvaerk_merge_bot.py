@@ -428,7 +428,8 @@ def protected_landing(api, pr, cfg, jobs, runs_done):
     from botvaerk_gate import merge_gate as mg, qa_model   # lazy: only this opt-in path needs the gate's QA parser
     fails, waits = [], []
     comments = api.paged(f"/repos/{api.repo}/issues/{pr['number']}/comments")
-    problems = mg.check_qa(pr.get("body"), comments, (pr.get("head") or {}).get("sha") or "")
+    problems = mg.check_qa(pr.get("body"), comments, (pr.get("head") or {}).get("sha") or "",
+                          api, (pr.get("base") or {}).get("ref"), pr.get("number"))
     if problems:
         fails += ["protected-path PR: " + p for p in problems]
     else:
