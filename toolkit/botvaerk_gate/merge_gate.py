@@ -5,7 +5,7 @@ Run by the reusable workflow merge-gate.yml from the PINNED toolkit, with the co
 the PR head, so a PR cannot change the rules that judge it. The workflow first runs the engine's own
 `build.base-allowed` check (rules from the base checkout); this script adds:
 
-  claude/* -> a QA base (default `next`; set with --qa-base, repeatable, e.g. `--qa-base main` for a trunk project;
+  claude/* -> a QA base (default `next`; set with --qa-base, repeatable; the workflow takes it from `merge_gate.qa_bases` in the base config, a trunk project sets ["main"];
      only with --require-qa): independent QA. A comment on the PR must start with `### QA report`
      and carry `QA by: <thread> | <model>` and a verdict line `Overall: PASS` (the QA template) or `Verdict: PASS` (alias), every verdict line exactly PASS; the QA model must differ from the model
      on the `Built by: <thread> | <model>` line (PR body or a comment). Only the LATEST report counts; only comments whose author_association is OWNER, MEMBER or
@@ -41,7 +41,9 @@ BASE_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*")
 
 
 def valid_base(name):
-    return bool(BASE_RE.fullmatch(name or "")) and ".." not in name and not name.endswith(("/", ".", ".lock"))
+    name = name or ""
+    return (bool(BASE_RE.fullmatch(name)) and ".." not in name and "//" not in name and "/." not in name
+            and not name.endswith(("/", ".", ".lock")) and ".lock/" not in name)
 
 
 def export_trusted_root(config_path, dest, drop_keys=()):
@@ -53,7 +55,8 @@ def export_trusted_root(config_path, dest, drop_keys=()):
         data = json.load(f)
     if not isinstance(data, dict):
         raise ValueError(f"{config_path} must be a JSON object")
-    data = {k: v for k, v in data.items() if k not in set(drop_keys)}
+    # `merge_gate` is read by the workflow itself (qa_bases), never by the engine
+    data = {k: v for k, v in data.items() if k not in set(drop_keys) | {"merge_gate"}}
     os.makedirs(os.path.join(dest, ".botvaerk"), exist_ok=True)
     with open(os.path.join(dest, ".botvaerk", "config.json"), "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
@@ -125,6 +128,8 @@ def check_qa(pr_body, comments):
 def evaluate(head, base, pr_body, comments, require_qa=True, qa_bases=DEFAULT_QA_BASES):
     """[(gate, [problems])]. Only gates that apply to this head/base pair are listed."""
     gates = []
+    if isinstance(qa_bases, str):
+        qa_bases = (qa_bases,)
     if require_qa and fnmatch.fnmatchcase(head, "claude/*") and base in qa_bases:
         gates.append(("independent-qa", check_qa(pr_body, comments)))
     return gates

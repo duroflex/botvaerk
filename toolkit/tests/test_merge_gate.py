@@ -179,6 +179,19 @@ class QaBasesTest(unittest.TestCase):
                 self.assertEqual(mg.main(["--pr", "5", f"--qa-base={bad}"], api=a), 2, bad)
         for good in ("main", "next", "release/1.2", "trunk_1"):
             self.assertTrue(mg.valid_base(good), good)
+        for bad in ("a//b", "a/.b", "/a", "a/", "a.lock", "a.lock/b", "a."):
+            self.assertFalse(mg.valid_base(bad), bad)
+
+    def test_a_plain_string_is_one_base_not_a_substring_match(self):
+        self.assertEqual(mg.evaluate("claude/feat-1-x", "ma", BUILT, [], qa_bases="main"), [])
+        self.assertEqual([g for g, _ in mg.evaluate("claude/feat-1-x", "main", BUILT, [], qa_bases="main")], ["independent-qa"])
+
+    def test_export_always_drops_merge_gate_key(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "c.json")
+            with open(p, "w") as f:
+                json.dump({"owner": "o", "merge_gate": {"qa_bases": ["main"]}}, f)
+            self.assertEqual(mg.export_trusted_root(p, d), {"owner": "o"})
 
 
 class ExportTrustedRootTest(unittest.TestCase):

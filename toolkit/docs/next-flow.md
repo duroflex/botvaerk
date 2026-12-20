@@ -252,21 +252,17 @@ To switch: set `base: main` and `trunk: true` in the caller and point `tested_ch
 run on `main`. In the caller, keep the loop-protection `if:` skipping `main-test/*`, and make the wake job also accept
 `ref_name == 'main'` (not only `main-test/*`): without that, a revert or a landing on `main` does not wake the bot.
 
-The merge gate requires the independent QA report only for the bases in its `qa_bases` input (default `next`). A trunk
-caller must pass `qa_bases: main` to the reusable `merge-gate.yml`, or a `claude/*` PR can land on `main` without QA:
+The merge gate requires the independent QA report only for `claude/*` PRs into the bases listed in `merge_gate.qa_bases`
+of `.botvaerk/config.json`, read from the BASE branch (a PR cannot change its own rules; default `["next"]`). A trunk
+repo must set it, or a `claude/*` PR can land on `main` without QA:
 
-```yaml
-jobs:
-  gate:
-    permissions: {contents: read, pull-requests: read}
-    uses: duroflex/botvaerk/.github/workflows/merge-gate.yml@<sha>
-    with:
-      pr: ${{ inputs.pr || github.event.pull_request.number }}
-      toolkit_ref: <sha>
-      qa_bases: main
+```json
+{ "merge_gate": { "qa_bases": ["main"] } }
 ```
 
-(CLI: `--qa-base main`, repeatable; names are validated as safe ref names.)
+The workflow passes `--qa-base` to the toolkit only for a non-default value and fails closed (with an error) if the
+pinned `toolkit_ref` is too old to know it. The key is not given to the check engine. A malformed value
+(not a non-empty list of branch names) fails the gate. CLI: `--qa-base main`, repeatable; names are validated as safe ref names.
 
 ### Push with a GitHub App token (`push_environment`)
 
