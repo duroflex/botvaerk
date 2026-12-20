@@ -96,13 +96,42 @@ REVIEWED = re.compile(r"^[ \t>*\-]*\**Reviewed head:\**[ \t]*`?([^\s`]*)", re.I 
 HEX_SHA = re.compile(r"[0-9a-f]{7,40}")
 
 
+def strip_fences(text):
+    """Drop fenced code blocks (an unclosed fence runs to the end), so a quoted example `Built by:` line never counts.
+    Same rule as `strip_fences` in botvaerk_checks/lib/gates.py; copied because this module stays standard-library only."""
+    out, fence = [], None
+    for line in (text or "").splitlines():
+        m = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if fence is None:
+            if m:
+                fence = m.group(1)
+            else:
+                out.append(line)
+        elif m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not line.strip()[len(m.group(1)):].strip():
+            fence = None
+    return "\n".join(out)
+
+
 def find_built(pr_body, comments, rep):
     """The first real `Built by:` match: the PR body, then trusted comments other than the report `rep` (never the report itself)."""
     for text in [pr_body or ""] + [c.get("body") or "" for c in comments if c is not rep and trusted(c)]:
-        m = BUILT_BY.search(text)
+        m = BUILT_BY.search(strip_fences(text))
         if m and not placeholder(m.group(1)) and not placeholder(m.group(2)):
             return m
     return None
+
+
+def find_all_built(pr_body, comments, rep):
+    """Every real `Built by:` match (regex matches, deduplicated by thread and model): the PR body, then trusted comments other
+    than the report `rep` (never the report itself). Several lines in one text all count; lines inside fenced code blocks do not."""
+    out, seen = [], set()
+    for text in [pr_body or ""] + [c.get("body") or "" for c in comments if c is not rep and trusted(c)]:
+        for m in BUILT_BY.finditer(strip_fences(text)):
+            key = (m.group(1).strip(), m.group(2).strip())
+            if not placeholder(key[0]) and not placeholder(key[1]) and key not in seen:
+                seen.add(key)
+                out.append(m)
+    return out
 
 
 def reviewed_sha(body):
@@ -152,12 +181,14 @@ def check_qa(pr_body, comments, head_sha=None):
     if not qa or placeholder(qa.group(1)) or placeholder(qa.group(2)):
         errs.append("the latest QA report has no real 'QA by: <thread> | <model>' line")
         return errs
-    built = find_built(pr_body, comments, rep)
+    built = find_all_built(pr_body, comments, rep)
     if not built:
         errs.append("no 'Built by: <thread> | <model>' line in the PR body or another PR comment, "
                     "so QA independence cannot be checked")
-    elif same_model(qa.group(2), built.group(2)):
-        errs.append(f"QA model '{qa.group(2)}' is the build model '{built.group(2)}': QA must run on another model")
+    else:
+        for b in built:
+            if same_model(qa.group(2), b.group(2)):
+                errs.append(f"QA model '{qa.group(2)}' is the build model '{b.group(2)}': QA must run on another model")
     if head_sha is not None:
         problem = stale_problem(body, head_sha)
         if problem:
