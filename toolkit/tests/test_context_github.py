@@ -27,6 +27,7 @@ def fake(extra=None, calls=None):
         f"repos/{R}/issues/5/events": [{"event": "labeled", "label": {"name": "gate:waived"}, "actor": {"login": "own"}},
                                        {"event": "closed"}],
         f"repos/{R}/issues/7/events": [],
+        f"repos/{R}/pulls/5/commits": [{"sha": "c1", "commit": {"author": {"date": "2026-12-01T10:00:00Z"}}}],
         f"repos/{R}/pulls/5/files": [{"filename": "a.py"}, {"filename": "b.py"}],
         f"repos/{R}/commits/abc/check-runs": {"check_runs": [RUN]},
         f"repos/{R}/actions/runs?head_sha=abc": {"workflow_runs": [{"id": 9, "workflow_id": 1, "check_suite_id": 3}]},
@@ -61,8 +62,10 @@ class GitHubContextTest(unittest.TestCase):
         self.assertEqual(c.check_runs, [RUN])
         self.assertEqual(c.workflow_runs, [{"id": 9, "workflow_id": 1, "check_suite_id": 3}])
         self.assertEqual(c.changed_files, ["a.py", "b.py"])
-        self.assertEqual(c.diff_stat, {"additions": 3, "deletions": 1, "files": 2})
-        self.assertEqual(c.label_events, [{"label": "gate:waived", "actor": "own", "action": "labeled"}])
+        self.assertEqual(c.diff_stat, {"additions": 3, "deletions": 1, "files": 2,
+                                         "per_file": {"a.py": {"additions": 0, "deletions": 0}, "b.py": {"additions": 0, "deletions": 0}}})
+        self.assertEqual(c.label_events, [{"label": "gate:waived", "actor": "own", "action": "labeled", "number": 5}])
+        self.assertEqual(c.commits, [{"sha": "c1", "author_date": "2026-12-01T10:00:00Z"}])
         self.assertEqual(c.read("f.txt"), "hello")
         self.assertIsNone(c.read("nope"))
         self.assertEqual(c.labels, ["a", "l"])

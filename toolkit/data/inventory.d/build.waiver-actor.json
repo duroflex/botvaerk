@@ -1,0 +1,9 @@
+{
+  "check": "build.waiver-actor",
+  "id": "build.waiver-actor",
+  "kind": "D",
+  "planned": false,
+  "stage": "build",
+  "stamp": null,
+  "step": "Waiver labels (gate:waived*) on the PR or issue were set by an owner, read from the issue events"
+}
