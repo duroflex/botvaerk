@@ -10,9 +10,13 @@ def report(model):
     return [{"body": f"### QA report\nQA by: qa-thread | {model}\nOverall: PASS"}]
 
 
-def run(files, lines, comments=(), config=None):
+def run(files, lines, comments=(), config=None, issue=None):
     return ValidateQaTier().run(FixtureContext({"pr": {"additions": lines, "deletions": 0}, "changed_files": files,
-                                                "comments": list(comments), "config": config}))
+                                                "comments": list(comments), "config": config, "issue": issue}))
+
+
+DEEP = ["docs/adr/0001-x.md"]
+OPUS_ISSUE = {"number": 1, "body": "Built by: build-thread | Claude Opus 4"}
 
 
 class TierTest(unittest.TestCase):
@@ -57,3 +61,28 @@ class QaTierCheckTest(unittest.TestCase):
     def test_deep_for_plugin_hooks(self):
         r = run(["plugins/botvaerk/hooks/guard.py"], 5)
         self.assertIn("tier=deep", r.evidence)
+
+
+class OpusBuilderTest(unittest.TestCase):
+    def test_ac1_sonnet_qa_passes_on_opus_built_deep(self):
+        r = run(DEEP, 5, report("Claude Sonnet 4"), issue=OPUS_ISSUE)
+        self.assertEqual(r.status, Status.PASS)
+        self.assertIn("builder was Opus", r.evidence)
+
+    def test_ac2_haiku_and_opus_qa_fail_on_opus_built_deep(self):
+        for model in ("Claude Haiku 4", "Claude Opus 4"):
+            r = run(DEEP, 5, report(model), issue=OPUS_ISSUE)
+            self.assertEqual(r.status, Status.FAIL, model)
+        self.assertIn("Sonnet", run(DEEP, 5, report("Opus"), issue=OPUS_ISSUE).findings[0])
+
+    def test_ac3_unchanged_when_builder_not_opus_or_unknown(self):
+        sonnet_issue = {"number": 1, "body": "Built by: build-thread | Claude Sonnet 4"}
+        for issue in (sonnet_issue, None, {"number": 1, "body": "no builder"}):
+            self.assertEqual(run(DEEP, 5, report("Sonnet"), issue=issue).status, Status.FAIL)
+            self.assertEqual(run(DEEP, 5, report("Opus"), issue=issue).status, Status.PASS)
+        self.assertEqual(run(["a.md"], 50, report("Opus"), issue=sonnet_issue).status, Status.WARN)
+
+    def test_builder_from_pr_body(self):
+        ctx = FixtureContext({"pr": {"additions": 5, "deletions": 0, "body": "Built by: b | Opus"}, "changed_files": DEEP,
+                              "comments": report("Sonnet")})
+        self.assertEqual(ValidateQaTier().run(ctx).status, Status.PASS)
