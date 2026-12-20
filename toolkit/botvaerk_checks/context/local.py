@@ -27,6 +27,12 @@ class LocalContext(TrustDefaults):
         self.open_pr_files = {}  # needs GitHub
         self.pr_file_changes = []  # needs GitHub
 
+    @functools.cached_property
+    def commits(self):
+        """[{sha, author_date}] of `git log BASE..HEAD` (commits not on base); [] when there are none."""
+        out = self._git("log", "--format=%H%x09%aI", f"{self.base}..HEAD")
+        return [{"sha": s, "author_date": d} for s, d in (l.split("\t", 1) for l in out.splitlines() if "\t" in l)]
+
     def compare_files(self, base, head):
         return None  # needs GitHub
 

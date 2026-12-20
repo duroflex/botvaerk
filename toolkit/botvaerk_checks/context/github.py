@@ -178,6 +178,12 @@ class GitHubContext(TrustDefaults):
         return None if status is None else status in ("behind", "identical")
 
     @functools.cached_property
+    def commits(self):
+        """[{sha, author_date}] of the PR's commits (GitHub lists only those not on base; at most 250)."""
+        return [{"sha": c.get("sha", ""), "author_date": ((c.get("commit") or {}).get("author") or {}).get("date", "")}
+                for c in self._pages(f"repos/{self.repo}/pulls/{self.number}/commits")]
+
+    @functools.cached_property
     def tree(self):
         """Tracked files at the PR head (git tree API); empty if the tree is unavailable or truncated."""
         try:
@@ -221,7 +227,7 @@ class GitHubContext(TrustDefaults):
                 if e.get("event") in ("labeled", "unlabeled"):
                     out.append({"label": (e.get("label") or {}).get("name", ""),
                                 "actor": (e.get("actor") or {}).get("login", ""),
-                                "action": e["event"], "_at": e.get("created_at", "")})
+                                "action": e["event"], "number": n, "_at": e.get("created_at", "")})
         out.sort(key=lambda x: x["_at"])  # chronological across PR and issue
         for x in out:
             del x["_at"]
