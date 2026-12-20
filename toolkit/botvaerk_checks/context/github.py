@@ -145,9 +145,13 @@ class GitHubContext(TrustDefaults):
         return list(dict.fromkeys(names))
 
     @functools.cached_property
+    def _pr_files(self):
+        return self._pages(f"repos/{self.repo}/pulls/{self.number}/files")
+
+    @functools.cached_property
     def changed_files(self):
         out = []
-        for f in self._pages(f"repos/{self.repo}/pulls/{self.number}/files"):
+        for f in self._pr_files:
             out.append(f["filename"])
             if f.get("previous_filename"):  # a rename touches both paths
                 out.append(f["previous_filename"])
@@ -157,7 +161,7 @@ class GitHubContext(TrustDefaults):
     def pr_file_changes(self):
         """The PR's files as GitHub lists them: {filename, status, previous_filename?} (status added/modified/removed/renamed...)."""
         return [{k: f[k] for k in ("filename", "status", "previous_filename") if f.get(k)}
-                for f in self._pages(f"repos/{self.repo}/pulls/{self.number}/files")]
+                for f in self._pr_files]
 
     def compare_files(self, base, head):
         """Files changed on `head` since it last took `base` (compare base...head, paged), or None when it cannot be read."""
@@ -178,6 +182,12 @@ class GitHubContext(TrustDefaults):
         return None if status is None else status in ("behind", "identical")
 
     @functools.cached_property
+    def commits(self):
+        """[{sha, author_date}] of the PR's commits (GitHub lists only those not on base; at most 250)."""
+        return [{"sha": c.get("sha", ""), "author_date": ((c.get("commit") or {}).get("author") or {}).get("date", "")}
+                for c in self._pages(f"repos/{self.repo}/pulls/{self.number}/commits")]
+
+    @functools.cached_property
     def tree(self):
         """Tracked files at the PR head (git tree API); empty if the tree is unavailable or truncated."""
         try:
@@ -192,7 +202,9 @@ class GitHubContext(TrustDefaults):
     def diff_stat(self):
         r = self._pr_raw
         return {"additions": r.get("additions", 0), "deletions": r.get("deletions", 0),
-                "files": r.get("changed_files", 0)}
+                "files": r.get("changed_files", 0),
+                "per_file": {f["filename"]: {"additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
+                             for f in self._pr_files}}
 
     @functools.cached_property
     def open_pr_files(self):
@@ -221,7 +233,7 @@ class GitHubContext(TrustDefaults):
                 if e.get("event") in ("labeled", "unlabeled"):
                     out.append({"label": (e.get("label") or {}).get("name", ""),
                                 "actor": (e.get("actor") or {}).get("login", ""),
-                                "action": e["event"], "_at": e.get("created_at", "")})
+                                "action": e["event"], "number": n, "_at": e.get("created_at", "")})
         out.sort(key=lambda x: x["_at"])  # chronological across PR and issue
         for x in out:
             del x["_at"]

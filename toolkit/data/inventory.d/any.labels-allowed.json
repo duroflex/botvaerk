@@ -1,0 +1,9 @@
+{
+  "id": "any.labels-allowed",
+  "stage": "any",
+  "kind": "D",
+  "check": "any.labels-allowed",
+  "stamp": null,
+  "planned": false,
+  "step": "PR and issue carry only labels on .botvaerk/labels.json"
+}
