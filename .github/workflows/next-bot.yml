@@ -117,10 +117,10 @@ on:
         description: "queue, watch, sync: fine-grained token on this repository, Contents and Workflows read/write, nothing else. Used only for the merges call that brings the default branch into base."
         required: false
       push_app_id:
-        description: "With push_environment: App ID. The caller passes it by name (`push_app_id: ${{ secrets.NAME }}`); the value comes from the environment secret of the same name, because the job below declares the environment."
+        description: "With push_environment: App ID. The caller passes it by name (`push_app_id: ${{ secrets.NAME }}`); the value comes from the environment secret PUSH_APP_ID, because the job below declares the environment. Keep no repository secret with that name."
         required: false
       push_app_private_key:
-        description: "With push_environment: the App's private key (PEM). Passed by name like push_app_id; never printed."
+        description: "With push_environment: the App's private key (PEM). Passed by name like push_app_id (environment secret PUSH_APP_PRIVATE_KEY, no repository secret of that name); never printed."
         required: false
 
 permissions: {}

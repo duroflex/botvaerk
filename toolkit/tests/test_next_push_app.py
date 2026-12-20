@@ -94,6 +94,15 @@ class MintTest(unittest.TestCase):
                 self.assertEqual(mint.main(env, out, send=self.sender([])), "ghs_tok")
         self.assertEqual(out.getvalue().strip(), "::add-mask::ghs_tok")
         self.assertNotIn("PRIVATE KEY", out.getvalue() + err.getvalue())
+        self.assertNotIn("PUSH_APP_PRIVATE_KEY", env)   # removed from the environment right after reading
+
+    def test_key_is_not_in_the_environment_the_signer_runs_in(self):
+        seen = {}
+        env = {"PUSH_APP_ID": "9", "PUSH_APP_PRIVATE_KEY": FAKE_PEM, "GITHUB_REPOSITORY": "o/r"}
+        with mock.patch.object(mint, "mint", side_effect=lambda *a, **k: seen.update(env=dict(env), key=a[1]) or "t"):
+            mint.main(env, StringIO())
+        self.assertNotIn("PUSH_APP_PRIVATE_KEY", seen["env"])
+        self.assertEqual(seen["key"], FAKE_PEM)
 
     def test_main_failure_returns_a_non_string(self):
         with redirect_stderr(StringIO()):
@@ -164,6 +173,12 @@ class MainWiringTest(unittest.TestCase):
     def test_environment_without_secrets_fails_closed(self):
         code, seen = self.run_main({"INPUT_PUSH_ENVIRONMENT": "merge-bot"})
         self.assertEqual((code, seen), (2, {}))
+
+    def test_secrets_without_an_environment_fail_closed_and_never_mint(self):
+        with mock.patch.object(entry.mint_app_token, "main") as minter:
+            code, seen = self.run_main({"INPUT_PUSH_ENVIRONMENT": "", "PUSH_APP_ID": "1", "PUSH_APP_PRIVATE_KEY": "k"})
+        self.assertEqual((code, seen), (2, {}))
+        minter.assert_not_called()
 
     def test_failed_mint_fails_closed(self):
         code, seen = self.run_main({"INPUT_PUSH_ENVIRONMENT": "e", "PUSH_APP_ID": "1", "PUSH_APP_PRIVATE_KEY": "k"}, minted=2)

@@ -35,7 +35,11 @@ def main(argv=None):
     if sync_token and a.action in SYNC_ACTIONS:
         cfg["sync_api"] = bot.Api(sync_token, repo, a.dry_run)
     push_env, app_id, app_key = (os.environ.get(k, "").strip() for k in ("INPUT_PUSH_ENVIRONMENT", "PUSH_APP_ID", "PUSH_APP_PRIVATE_KEY"))
-    if push_env or app_id or app_key:
+    if (app_id or app_key) and not push_env:   # mint only inside an environment: a repository secret is readable by any branch's workflow
+        print("error: push_app_id / push_app_private_key were passed but push_environment is empty: the App key must live in an "
+              "environment (deployment branch policy: the default branch only), not in a repository secret; set push_environment", file=sys.stderr)
+        return 2
+    if push_env:
         if not (app_id and app_key):   # opted in but the secrets did not arrive: never fall back to the weaker token silently
             print("error: push_environment is set but push_app_id / push_app_private_key are empty: the caller must pass both "
                   "secrets by name (`push_app_id: ${{ secrets.NAME }}`), the environment of the job supplies the values", file=sys.stderr)

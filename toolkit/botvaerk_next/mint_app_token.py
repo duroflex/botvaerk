@@ -89,8 +89,9 @@ def mint(app_id, key, repo, now=None, send=http, sign=None):
 def main(env=None, out=None, send=http):
     env = os.environ if env is None else env
     out = sys.stdout if out is None else out
+    app_key = env.pop("PUSH_APP_PRIVATE_KEY", "")   # out of the process environment now, so the openssl child cannot inherit it
     try:
-        token = mint(env.get("PUSH_APP_ID", "").strip(), env.get("PUSH_APP_PRIVATE_KEY", ""), env.get("GITHUB_REPOSITORY", ""), send=send)
+        token = mint(env.get("PUSH_APP_ID", "").strip(), app_key, env.get("GITHUB_REPOSITORY", ""), send=send)
     except MintError as e:
         print(f"error: could not mint the App token: {e}", file=sys.stderr)
         return 2

@@ -274,17 +274,17 @@ Set up (owner, once):
 
 1. Create a GitHub App, for example `my-merge`: repository permissions **Contents: write** and **Workflows: write**, nothing else
    (Metadata read is implicit). No webhook. Install it on this repository only. Note the App ID and generate a private key.
-2. Add the App as a **bypass actor** of the branch ruleset on `main` (Settings, Rules, Rulesets, Bypass list; role "Always" or "For pull requests only"
-   is not enough for a direct ref update, use "Always").
+2. Add the App as a **bypass actor** of the branch ruleset on `main` (Settings, Rules, Rulesets, Bypass list). "For pull requests only" is not enough for a
+   direct ref update, so choose "Always".
 3. Create the environment, e.g. `merge-bot` (Settings, Environments). Under "Deployment branches and tags" choose "Selected branches and tags"
-   and add only `main`. Add the secrets `MERGE_APP_ID` and `MERGE_APP_PRIVATE_KEY` to **the environment**, not to the repository: only a job running on `main` can read them.
+   and add only `main`. Add the secrets `PUSH_APP_ID` and `PUSH_APP_PRIVATE_KEY` to **the environment**, not to the repository: only a job running on `main` can read them. Keep no repository secrets with these names.
 4. In the caller (jobs `queue` and `watch`) pass the secrets by name and set the inputs:
 
 ```yaml
     uses: duroflex/botvaerk/.github/workflows/next-bot.yml@<pinned-sha-or-tag>
     secrets:
-      push_app_id: ${{ secrets.MERGE_APP_ID }}                    # the value comes from the environment secret
-      push_app_private_key: ${{ secrets.MERGE_APP_PRIVATE_KEY }}
+      push_app_id: ${{ secrets.PUSH_APP_ID }}                    # the value comes from the environment secret
+      push_app_private_key: ${{ secrets.PUSH_APP_PRIVATE_KEY }}
     with:
       push_environment: merge-bot
       bot_login: my-merge[bot]
@@ -301,10 +301,11 @@ How the token is minted (`toolkit/botvaerk_next/mint_app_token.py`, standard lib
 JWT (issued 60 s back, valid 9 minutes) is signed with `openssl dgst -sha256 -sign` from a 0600 temporary file, `GET /repos/{owner}/{repo}/installation`
 finds the installation, `POST /app/installations/{id}/access_tokens` asks for a token narrowed to this one repository and to `contents: write` +
 `workflows: write` (valid 1 hour, longer than the job's queue timeout). The token is masked with `::add-mask::` before use, lives only in the process
-and is never printed; neither is the key. A failed mint stops the run (exit 2).
+and is never printed; neither is the key. A failed mint stops the run (exit 2). The key is removed from the process environment right after it is read, so the `openssl` child does not inherit it.
+The bot mints only when `push_environment` is set: secrets passed with an empty `push_environment` stop the run (exit 2), because a key in a repository secret is readable by any branch's workflow.
 
 Loop guard. Pushes with an App token, unlike `GITHUB_TOKEN` pushes, start workflow runs (push triggers on `main`, and through them `workflow_run`
-events for the caller). Three things stop an endless queue:
+events for the caller). Note that App-token pushes also start the `on: push` workflows on the base (CI, deploy), which a `GITHUB_TOKEN` push never did, so CI may run twice per landing (the push-triggered run and the checks the bot dispatches); the push-triggered runs do not count for the bot (their actor is not `github-actions[bot]`). Three things stop an endless queue:
 
 - When `push_environment` is set and `bot_login` is not `github-actions[bot]`, the job of `next-bot.yml` is skipped when the event is a `push` or `workflow_run` caused
   by `bot_login` (`github.actor`). The bot's own landing or revert on `main` never wakes it. The checks the bot dispatches run as `github-actions[bot]`,
