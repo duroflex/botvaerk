@@ -5,7 +5,8 @@
 #      Then `build.next-mergeable` (same trusted config): a PR to the default branch must not rename or delete a file that
 #      the integration branch changed (the sync's merges API 409). It does nothing unless the config sets the param
 #      `integration_branch`.
-#   2. claude/* -> next (input require_qa, default on): an independent QA report comment.
+#   2. claude/* -> a QA base (input require_qa, default on; input qa_bases, default `next`, trunk callers pass `main`):
+#      an independent QA report comment.
 # Trust: the caller triggers it on `pull_request` (never pull_request_target); this job only reads, takes the config
 # from the BASE commit and the scripts from the toolkit ref the caller pins. Callers pin this file and toolkit_ref
 # to the same commit SHA. The job is named `merge-gate`; in a caller it is reported as `<caller job id> / merge-gate`.
@@ -35,6 +36,11 @@ on:
         type: boolean
         required: false
         default: true
+      qa_bases:
+        description: Space separated base branches whose claude/* PRs need the QA report. Default next; a trunk project (PRs straight into main) passes main.
+        type: string
+        required: false
+        default: next
 
 permissions: {}
 
@@ -113,13 +119,16 @@ jobs:
           python3 -m botvaerk_checks run --event pr --only build.next-mergeable \
             --context github --repo "$REPO" --pr "$PR" --trusted-root "$RUNNER_TEMP/trusted"
 
-      - name: Independent QA (claude -> next)
+      - name: Independent QA (claude -> QA bases)
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           REQUIRE_QA: ${{ inputs.require_qa }}
+          QA_BASES: ${{ inputs.qa_bases }}
           PYTHONPATH: .botvaerk-toolkit/toolkit
         run: |
           qa=--require-qa
           [ "$REQUIRE_QA" = "true" ] || qa=--no-require-qa
-          python3 -m botvaerk_gate.merge_gate --pr "$PR" "$qa"
+          bases=()
+          for b in ${QA_BASES:-next}; do bases+=(--qa-base "$b"); done   # the script validates each name
+          python3 -m botvaerk_gate.merge_gate --pr "$PR" "$qa" "${bases[@]}"

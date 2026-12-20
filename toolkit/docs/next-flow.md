@@ -252,6 +252,22 @@ To switch: set `base: main` and `trunk: true` in the caller and point `tested_ch
 run on `main`. In the caller, keep the loop-protection `if:` skipping `main-test/*`, and make the wake job also accept
 `ref_name == 'main'` (not only `main-test/*`): without that, a revert or a landing on `main` does not wake the bot.
 
+The merge gate requires the independent QA report only for the bases in its `qa_bases` input (default `next`). A trunk
+caller must pass `qa_bases: main` to the reusable `merge-gate.yml`, or a `claude/*` PR can land on `main` without QA:
+
+```yaml
+jobs:
+  gate:
+    permissions: {contents: read, pull-requests: read}
+    uses: duroflex/botvaerk/.github/workflows/merge-gate.yml@<sha>
+    with:
+      pr: ${{ inputs.pr || github.event.pull_request.number }}
+      toolkit_ref: <sha>
+      qa_bases: main
+```
+
+(CLI: `--qa-base main`, repeatable; names are validated as safe ref names.)
+
 ### Push with a GitHub App token (`push_environment`)
 
 A push made with the workflow's `GITHUB_TOKEN` cannot, as far as we know, be given a ruleset bypass on a personal (user-owned)

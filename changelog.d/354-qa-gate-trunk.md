@@ -1,0 +1,1 @@
+- The merge gate's independent-QA rule now applies to a configurable set of bases (#354): `--qa-base` (repeatable) and the `qa_bases` input of `merge-gate.yml` (space separated, default `next`, so current callers are unchanged). Trunk callers pass `qa_bases: main`, so a `claude/*` PR cannot land on `main` without a QA report.
