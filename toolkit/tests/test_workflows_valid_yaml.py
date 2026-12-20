@@ -13,6 +13,9 @@ except ImportError:  # pragma: no cover
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 FILES = sorted(glob.glob(os.path.join(ROOT, ".github", "workflows", "*.y*ml"))
                + glob.glob(os.path.join(ROOT, "examples", "*", "*-caller.yml")))
+# every workflow file, including the examples that are not *-caller.yml (merge-request.yml, next-wake-job.yml)
+INTERFACE_FILES = sorted(glob.glob(os.path.join(ROOT, ".github", "workflows", "*.y*ml"))
+                         + glob.glob(os.path.join(ROOT, "examples", "merge-bot", "*.y*ml")))
 
 
 def load_no_dupes(fh):
@@ -66,7 +69,7 @@ class WorkflowsParse(unittest.TestCase):
         "Unrecognized named-value: 'secrets'"."""
         if yaml is None:
             self.skipTest("PyYAML not installed")
-        for f in FILES:
+        for f in INTERFACE_FILES:
             with self.subTest(file=os.path.relpath(f, ROOT)):
                 with open(f, encoding="utf-8") as fh:
                     doc = load_no_dupes(fh)
