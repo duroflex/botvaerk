@@ -13,7 +13,7 @@ import sys
 import botvaerk_merge_bot as bot
 
 from . import plan, report
-from .common import age_minutes, commit_state, dispatch, head_sha
+from .common import age_minutes, commit_state, dispatch, head_sha, pusher
 
 
 def known_flakes(api, cfg):
@@ -118,9 +118,10 @@ def revert(api, cfg, head, failed):
     try:
         if isinstance(tree, dict):
             tree = api.request("POST", f"/repos/{api.repo}/git/trees", tree)["sha"]
-        new = api.request("POST", f"/repos/{api.repo}/git/commits", {
+        push = pusher(api, cfg)   # the App token (if any) also authors the revert commit: see made_by_bot
+        new = push.request("POST", f"/repos/{api.repo}/git/commits", {
             "message": revert_message(cfg, head, failed, numbers, chain), "tree": tree, "parents": [head]})
-        api.request("PATCH", f"/repos/{api.repo}/git/refs/heads/{cfg['base']}", {"sha": new["sha"], "force": False})
+        push.request("PATCH", f"/repos/{api.repo}/git/refs/heads/{cfg['base']}", {"sha": new["sha"], "force": False})
     except bot.ApiError as e:
         if e.status == 422 and head_sha(api, cfg["base"]) != head:
             return [], f"{cfg['base']} moved while the revert was prepared; nothing was changed", "moved"
@@ -216,20 +217,22 @@ FRESH_MINUTES = 10   # a head the bot just landed gets its checks from the queue
 BOT_LOGIN = "github-actions[bot]"
 
 
-def made_by_bot(commit):
+def made_by_bot(commit, bot_login=None):
     """The bot's own heads (queue landings, sync merges, reverts) are made with GITHUB_TOKEN: author `github-actions[bot]`
-    (or a `Next-group:` trailer). Their commit date is when they were built (a landing: on next-test, before the checks
+    (or a `Next-group:` trailer). With a push App (`push_environment`) the revert commit's author is the App's bot, so
+    `bot_login` (e.g. `my-merge-app[bot]`) is accepted too; github-actions[bot] always is. Their commit date is when they were built (a landing: on next-test, before the checks
     ran), not when they reached base, and the queue, sync and revert paths dispatch their own checks."""
     author = (commit.get("author") or {}).get("login") or ((commit.get("commit") or {}).get("author") or {}).get("name") or ""
     message = (commit.get("commit") or {}).get("message") or ""
-    return author.lower() == BOT_LOGIN or any(line.startswith("Next-group:") for line in message.splitlines())
+    logins = {BOT_LOGIN, (bot_login or "").strip().lower()} - {""}
+    return author.lower() in logins or any(line.startswith("Next-group:") for line in message.splitlines())
 
 
 def settled(api, cfg, head):
     """A head with no bot run at all that a person made (hand merge) and that is older than FRESH_MINUTES. Never a head the
     bot made itself: its own paths start the checks."""
     commit = api.get(f"/repos/{api.repo}/commits/{head}")
-    if made_by_bot(commit):
+    if made_by_bot(commit, cfg.get("bot_login")):
         return False
     age = age_minutes(cfg, ((commit.get("commit") or {}).get("committer") or {}).get("date"))
     return age is not None and age > FRESH_MINUTES

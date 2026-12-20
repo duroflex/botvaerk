@@ -12,6 +12,15 @@ WORKFLOW_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.ya?ml")   # fullmatch: a 
 BRANCH_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9._-]+)*")
 
 
+DEFAULT_BOT_LOGIN = "github-actions[bot]"
+
+
+def pusher(api, cfg):
+    """The client for writes to the base branch (ref updates and the revert commit): the App token's when the caller opted in
+    (`push_environment`), else the normal one. Every other call keeps the Actions token."""
+    return cfg.get("push_api") or api
+
+
 def load_cfg(env=None):
     """Config from INPUT_* variables (the reusable workflow's inputs). ValueError names the first bad input."""
     env = os.environ if env is None else env
@@ -24,6 +33,7 @@ def load_cfg(env=None):
         "flake_file": env.get("INPUT_FLAKE_FILE", "").strip(),
         "revert_label": env.get("INPUT_REVERT_LABEL", "next:reverted").strip(),
         "unblock_label": env.get("INPUT_UNBLOCK_LABEL", "next:unblock").strip(),
+        "bot_login": env.get("INPUT_BOT_LOGIN", "").strip() or DEFAULT_BOT_LOGIN,   # identity of the bot's own pushes (App: `<slug>[bot]`)
         "sleep": time.sleep, "clock": time.monotonic, "now": lambda: datetime.now(timezone.utc),
     }
     for key, default in (("group_size", 1), ("timeout_minutes", 45), ("poll_seconds", 30),

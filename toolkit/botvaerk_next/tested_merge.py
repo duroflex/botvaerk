@@ -14,7 +14,7 @@ import botvaerk_merge_bot as bot
 
 from . import plan
 from . import sync_main
-from .common import commit_state, dispatch, head_sha
+from .common import commit_state, dispatch, head_sha, pusher
 from .watch import freeze
 
 MOVED = "moved"   # the base branch moved while the group was tested: nothing is landed, the next run starts over
@@ -148,7 +148,7 @@ def land(api, cfg, group, tested_base, tip):
     if release:
         raise ReleaseFrozen(release)
     try:
-        api.request("PATCH", f"/repos/{api.repo}/git/refs/heads/{cfg['base']}", {"sha": tip, "force": False})
+        pusher(api, cfg).request("PATCH", f"/repos/{api.repo}/git/refs/heads/{cfg['base']}", {"sha": tip, "force": False})
     except bot.ApiError as e:
         if e.status != 422:
             raise
