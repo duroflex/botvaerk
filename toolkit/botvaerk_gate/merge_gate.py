@@ -105,6 +105,19 @@ def find_built(pr_body, comments, rep):
     return None
 
 
+def find_all_built(pr_body, comments, rep):
+    """Every real `Built by:` match (regex matches, deduplicated by thread and model): the PR body, then trusted comments other
+    than the report `rep` (never the report itself). Several lines in one text all count."""
+    out, seen = [], set()
+    for text in [pr_body or ""] + [c.get("body") or "" for c in comments if c is not rep and trusted(c)]:
+        for m in BUILT_BY.finditer(text):
+            key = (m.group(1).strip(), m.group(2).strip())
+            if not placeholder(key[0]) and not placeholder(key[1]) and key not in seen:
+                seen.add(key)
+                out.append(m)
+    return out
+
+
 def reviewed_sha(body):
     """The report's `Reviewed head:` value (lowercase) when it is 7-40 hex characters, else None. The one parser the gate, lint and release report share."""
     m = REVIEWED.search(body or "")
@@ -152,12 +165,14 @@ def check_qa(pr_body, comments, head_sha=None):
     if not qa or placeholder(qa.group(1)) or placeholder(qa.group(2)):
         errs.append("the latest QA report has no real 'QA by: <thread> | <model>' line")
         return errs
-    built = find_built(pr_body, comments, rep)
+    built = find_all_built(pr_body, comments, rep)
     if not built:
         errs.append("no 'Built by: <thread> | <model>' line in the PR body or another PR comment, "
                     "so QA independence cannot be checked")
-    elif same_model(qa.group(2), built.group(2)):
-        errs.append(f"QA model '{qa.group(2)}' is the build model '{built.group(2)}': QA must run on another model")
+    else:
+        for b in built:
+            if same_model(qa.group(2), b.group(2)):
+                errs.append(f"QA model '{qa.group(2)}' is the build model '{b.group(2)}': QA must run on another model")
     if head_sha is not None:
         problem = stale_problem(body, head_sha)
         if problem:

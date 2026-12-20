@@ -311,3 +311,27 @@ class MainTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MultiBuilderTest(unittest.TestCase):
+    TWO = "Built by: thread-build | Sonnet 5.5\nBuilt by: thread-adr | Opus 5.5\n"
+
+    def errs(self, qa, extra_comments=()):
+        return mg.check_qa(self.TWO, [comment(report(qa=qa))] + list(extra_comments))
+
+    def test_qa_on_either_builder_model_fails(self):
+        for qa in ("t | Sonnet 5.5", "t | Opus 5.5"):
+            with self.subTest(qa=qa):
+                self.assertTrue(any("build model" in e for e in self.errs(qa)))
+
+    def test_qa_on_a_third_model_passes(self):
+        self.assertEqual(self.errs("t | Haiku 4.5"), [])
+
+    def test_a_trusted_comment_adds_a_builder(self):
+        extra = [comment("Built by: other | Haiku 4.5", 2, "2026-12-10T09:00:00Z")]
+        self.assertTrue(self.errs("t | Haiku 4.5", extra))
+
+    def test_find_all_built_skips_placeholders_and_the_report(self):
+        rep = comment(report(extra="Built by: x | Gemini\n"))
+        found = mg.find_all_built("Built by: <thread> | <model>\nBuilt by: a | Opus 5.5\n", [rep], rep)
+        self.assertEqual([m.group(2) for m in found], ["Opus 5.5"])

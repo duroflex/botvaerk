@@ -5,5 +5,5 @@
   "check": "validate.qa-report",
   "stamp": null,
   "planned": false,
-  "step": "QA report: verdict and evidence per AC, QA by differs from Built by"
+  "step": "QA report: verdict and evidence per AC, QA by differs from every Built by (thread and model)"
 }
