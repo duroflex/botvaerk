@@ -245,12 +245,35 @@ may then be the default branch (`main`); `release` is still refused, and without
 - Test branches are `<base>-test/<numbers>` (`main-test/...`) in trunk mode only; without `trunk` the prefix stays `next-test/`, whatever the base.
 - The queue skips the sync of `main` into `base` (the sync action and the watch's sync do nothing) and the release PR freeze.
 - `botvaerk_merge_bot.evaluate` accepts the trunk as a target only for the queue (cfg flag `allow_trunk`); the standalone
-  merge bot never does. PRs that touch protected paths are still refused (the owner merges those).
+  merge bot never does. PRs that touch protected paths are still refused (the owner merges those) unless `land_protected` is on (below).
 - The red-base watch is unchanged: re-run once, then revert the last landing with a normal commit.
 
 To switch: set `base: main` and `trunk: true` in the caller and point `tested_checks`/`check_workflows` at the checks that
 run on `main`. In the caller, keep the loop-protection `if:` skipping `main-test/*`, and make the wake job also accept
 `ref_name == 'main'` (not only `main-test/*`): without that, a revert or a landing on `main` does not wake the bot.
+
+### Landing protected-path PRs (`land_protected`, opt-in)
+
+By default the bot refuses every PR that touches `.github/workflows/`, `.github/actions/`, CODEOWNERS, `.botvaerk/`,
+`toolkit/` or the extra `protected_paths`. A trunk repo whose owner does not want to merge those by hand can set
+`land_protected: "true"`. A protected-path PR is then landable only when ALL hold; otherwise it is refused with the reason:
+
+- it has the labels `qa:tier-deep` and `qa:done` (set by the qa-queue workflow);
+- the latest QA report (same parser and trust rules as the merge gate: PASS, trusted author, independent model) is from an
+  Opus-family model, or from a Sonnet when `Built by:` is Opus (the `validate.qa-tier` rule);
+- every check named in `protected_required_checks` (comma- or newline-separated job names) is green on the head, in addition
+  to `pr_checks`.
+
+Nothing else is relaxed: forks, drafts, conflicts and the normal checks apply as before, and a main-sync PR keeps its own path.
+Caller (trunk repo):
+
+```yaml
+    with:
+      base: main
+      trunk: true
+      land_protected: "true"
+      protected_required_checks: merge-bot-env-only
+```
 
 The merge gate requires the independent QA report only for `claude/*` PRs into the bases listed in `merge_gate.qa_bases`
 of `.botvaerk/config.json`, read from the BASE branch (a PR cannot change its own rules; default `["next"]`). A trunk

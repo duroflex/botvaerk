@@ -70,6 +70,16 @@ on:
         type: string
         required: false
         default: ""
+      land_protected:
+        description: "true = the bot also lands PRs on protected paths when they have the labels qa:tier-deep and qa:done, a QA PASS from an Opus-family model (Sonnet when Built by is Opus) and every protected_required_checks check is green. Default false: such PRs are refused."
+        type: string
+        required: false
+        default: "false"
+      protected_required_checks:
+        description: "Comma- or newline-separated check (job) names (like pr_checks) that must also be green on a protected-path PR head, on top of pr_checks (only with land_protected)."
+        type: string
+        required: false
+        default: ""
       flake_file:
         description: "watch: path in the default branch of a list of known-flaky job names (one per line, # comments). Empty = none."
         type: string
@@ -180,6 +190,8 @@ jobs:
           INPUT_PUSH_ENVIRONMENT: ${{ inputs.push_environment }}
           INPUT_BOT_LOGIN: ${{ inputs.bot_login }}
           INPUT_PROTECTED_PATHS: ${{ inputs.protected_paths }}
+          INPUT_LAND_PROTECTED: ${{ inputs.land_protected }}
+          INPUT_PROTECTED_REQUIRED_CHECKS: ${{ inputs.protected_required_checks }}
           INPUT_FLAKE_FILE: ${{ inputs.flake_file }}
           INPUT_REVERT_LABEL: ${{ inputs.revert_label }}
           INPUT_UNBLOCK_LABEL: ${{ inputs.unblock_label }}

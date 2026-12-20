@@ -420,6 +420,37 @@ def pure_sync(api, pr, cfg):
     return True, ""
 
 
+def protected_landing(api, pr, cfg, labels, jobs, runs_done):
+    """(failures, waits) for a PR on protected paths when `land_protected` is on: deep-tier QA PASS plus extra checks."""
+    from botvaerk_gate import merge_gate as mg   # lazy: only this opt-in path needs the gate's QA parser
+    fails, waits = [], []
+    missing = [l for l in ("qa:tier-deep", "qa:done") if l not in labels]
+    if missing:
+        fails.append("a protected-path PR needs deep-tier QA: label(s) missing: " + ", ".join(code(l) for l in missing))
+    comments = api.paged(f"/repos/{api.repo}/issues/{pr['number']}/comments")
+    problems = mg.check_qa(pr.get("body"), comments)
+    if problems:
+        fails += ["protected-path PR: " + p for p in problems]
+    else:
+        qa_model = mg.QA_BY.search(mg.latest_qa_report(comments).get("body") or "").group(2)
+        built = None
+        for text in [pr.get("body") or ""] + [c.get("body") or "" for c in comments if mg.trusted(c)]:
+            m = mg.BUILT_BY.search(text)
+            if m and not mg.placeholder(m.group(2)):
+                built = m.group(2)
+                break
+        opus = "opus" in qa_model.lower()
+        sonnet_ok = "sonnet" in qa_model.lower() and bool(built) and "opus" in built.lower()
+        if not (opus or sonnet_ok):
+            fails.append(f"protected-path PR: QA model {code(qa_model)} is not Opus-family (Sonnet only when Built by is Opus)")
+    extra = cfg.get("protected_required_checks") or []
+    if extra:
+        f, w = check_status(jobs, extra, runs_done)
+        fails += ["protected-path PR: " + x for x in f]
+        waits += w
+    return fails, waits
+
+
 def evaluate(api, pr, cfg):
     """Return (decision, reasons) for one PR dict; reads only. Decisions: merge, refuse, wait, skip.
 
@@ -458,6 +489,7 @@ def evaluate(api, pr, cfg):
             return "wait", ["a workflow run for the head commit is still queued or running"]
 
     failures, waits = [], []
+    jobs, runs_done = [], False
     failures += base_reasons(api, pr["base"]["ref"], cfg)
 
     if not cfg["required_checks"]:
@@ -495,6 +527,10 @@ def evaluate(api, pr, cfg):
                       if p and p.startswith(prefixes)})
     if touched and pure_sync(api, pr, cfg)[0]:
         pr["_sync_exempt"] = True   # merge() re-verifies pure_sync on the fresh PR before merging
+    elif touched and cfg.get("land_protected"):
+        f, w = protected_landing(api, pr, cfg, labels, jobs, runs_done)
+        failures += f
+        waits += w
     elif touched:
         failures.append("PR touches files that decide how PRs are judged: " + ", ".join(code(t) for t in touched[:10]))
 
@@ -688,6 +724,9 @@ def main(argv=None):
     ap.add_argument("--target-branches", default=env("INPUT_TARGET_BRANCHES", ""))
     ap.add_argument("--required-checks", default=env("INPUT_REQUIRED_CHECKS", ""))
     ap.add_argument("--protected-paths", default=env("INPUT_PROTECTED_PATHS", ""))
+    ap.add_argument("--land-protected", default=env("INPUT_LAND_PROTECTED", ""),
+                    help="true to land protected-path PRs that have deep-tier QA PASS and the --protected-required-checks green (default false)")
+    ap.add_argument("--protected-required-checks", default=env("INPUT_PROTECTED_REQUIRED_CHECKS", ""))
     ap.add_argument("--post-merge-workflow", default=env("INPUT_POST_MERGE_WORKFLOW", ""))
     ap.add_argument("--merge-methods", default=env("INPUT_MERGE_METHODS", ""))
     ap.add_argument("--accept-dispatch-runs", default=env("INPUT_ACCEPT_DISPATCH_RUNS", ""),
@@ -708,6 +747,8 @@ def main(argv=None):
         event = json.load(f)
     cfg = {"target_branches": split_list(a.target_branches), "required_checks": split_list(a.required_checks),
            "protected_paths": split_list(a.protected_paths),
+           "land_protected": a.land_protected.strip().lower() in ("true", "1", "yes"),
+           "protected_required_checks": split_list(a.protected_required_checks),
            "post_merge_workflow": a.post_merge_workflow.strip(), "merge_methods": merge_methods,
            "accept_dispatch_runs": a.accept_dispatch_runs.strip().lower() in ("true", "1", "yes")}
     try:

@@ -30,6 +30,8 @@ def load_cfg(env=None):
         "tested_checks": bot.split_list(env.get("INPUT_TESTED_CHECKS")),
         "check_workflows": bot.split_list(env.get("INPUT_CHECK_WORKFLOWS")),
         "protected_paths": bot.split_list(env.get("INPUT_PROTECTED_PATHS")),
+        "land_protected": env.get("INPUT_LAND_PROTECTED", "").strip().lower() in ("true", "1", "yes"),
+        "protected_required_checks": bot.split_list(env.get("INPUT_PROTECTED_REQUIRED_CHECKS")),
         "flake_file": env.get("INPUT_FLAKE_FILE", "").strip(),
         "revert_label": env.get("INPUT_REVERT_LABEL", "next:reverted").strip(),
         "unblock_label": env.get("INPUT_UNBLOCK_LABEL", "next:unblock").strip(),
