@@ -330,17 +330,28 @@ class BaseMergeTest(unittest.TestCase):
     R, M, B1, B2, X = 0xa1, 0xa2, 0xb1, 0xb2, 0xa3
     REV = sha(0xa1)[:7]
 
-    def api(self, after=None, pr_head=None, pr_rev=None, files_rev=None, files_head=None, status="ahead", total=None):
+    BLOB, MODE = "1" * 40, "100644"
+
+    def api(self, after=None, pr_head=None, pr_rev=None, files_rev=None, files_head=None, tree_rev=None, tree_head=None,
+            status="ahead", total=None):
         after = [fcommit(self.M, self.R, self.B2), fcommit(self.B2, self.B1)] if after is None else after
         pr_rev = [fcommit(self.R, self.B1)] if pr_rev is None else pr_rev
         pr_head = pr_rev + [fcommit(self.M, self.R, self.B2)] if pr_head is None else pr_head
-        mine = [pfile("a.txt", "+hello")]
+        mine = [{"filename": "a.txt", "status": "modified", "changes": 1}]
         files_rev = mine if files_rev is None else files_rev
         files_head = mine if files_head is None else files_head
+        tree = {"a.txt": (self.BLOB, self.MODE), "other.txt": ("9" * 40, self.MODE)}
+        tree_rev = tree if tree_rev is None else tree_rev
+        tree_head = tree if tree_head is None else tree_head
         a = FakeApi()
-        a.on("GET", f"/repos/o/r/compare/{self.REV}...{sha(self.M)}", {"status": status, "commits": after, "files": [], "total_commits": total or len(after)})
-        a.on("GET", f"/repos/o/r/compare/main...{sha(self.M)}", {"status": "ahead", "commits": pr_head, "files": files_head})
-        a.on("GET", f"/repos/o/r/compare/main...{self.REV}", {"status": "ahead", "commits": pr_rev, "files": files_rev})
+        a.on("GET", "/repos/o/r/git/ref/heads/main", {"ref": "refs/heads/main", "object": {"type": "commit", "sha": sha(self.B2)}})
+        a.on("GET", f"/repos/o/r/compare/{self.REV}...{sha(self.M)}", {"status": status, "commits": after, "files": [], "total_commits": total or len(after),
+                                                                        "base_commit": {"sha": sha(self.R)}})
+        a.on("GET", f"/repos/o/r/compare/{sha(self.B2)}...{sha(self.M)}", {"status": "ahead", "commits": pr_head, "files": files_head})
+        a.on("GET", f"/repos/o/r/compare/{sha(self.B2)}...{sha(self.R)}", {"status": "ahead", "commits": pr_rev, "files": files_rev})
+        for c, t in ((self.R, tree_rev), (self.M, tree_head)):
+            a.on("GET", f"/repos/o/r/git/trees/{sha(c)}?recursive=1",
+                 {"truncated": False, "tree": [{"path": p, "sha": v[0], "mode": v[1], "type": "blob"} for p, v in t.items()]})
         return a
 
     def check(self, api):
@@ -351,7 +362,7 @@ class BaseMergeTest(unittest.TestCase):
         self.assertEqual(self.check(self.api()), [])
 
     def test_hunk_offsets_from_the_base_move_do_not_matter(self):
-        a = self.api(files_head=[pfile("a.txt", "+hello", hunk="@@ -40,2 +41,3 @@")])
+        a = self.api(files_head=[{"filename": "a.txt", "status": "modified", "changes": 1, "patch": "@@ -40,2 +41,3 @@\n+x"}])
         self.assertEqual(self.check(a), [])
 
     def test_without_api_or_base_stays_stale(self):
@@ -367,12 +378,66 @@ class BaseMergeTest(unittest.TestCase):
         self.assertIn("re-run QA", errs[0])
         self.assertIn("not a merge", errs[0])
 
-    def test_merge_changing_the_pr_diff_fails(self):
-        for head_files in ([pfile("a.txt", "+hello", "+conflict fix")], [pfile("a.txt", "+hello"), pfile("b.txt", "+new")], [pfile("a.txt", "+bye")]):
-            errs = self.check(self.api(files_head=head_files))
-            self.assertEqual(len(errs), 1)
-            self.assertIn("re-run QA", errs[0])
-            self.assertIn("changed the PR's own diff", errs[0])
+    def assertRefused(self, api, text="re-run QA"):
+        errs = self.check(api)
+        self.assertEqual(len(errs), 1)
+        self.assertIn(text, errs[0])
+        return errs[0]
+
+    def test_merge_changing_the_pr_files_or_content_fails(self):
+        mod = {"filename": "a.txt", "status": "modified", "changes": 1}
+        self.assertRefused(self.api(files_head=[mod, {"filename": "b.txt", "status": "added", "changes": 1}]), "which files")
+        self.assertRefused(self.api(files_head=[dict(mod, status="added")]), "which files")
+        self.assertRefused(self.api(tree_head={"a.txt": ("2" * 40, self.MODE)}), "content or mode of a.txt")
+
+    def test_bypass_moved_added_line_between_functions(self):
+        # same +/- lines, different place: the blob differs (the old line-based key let this pass)
+        rev = [{"filename": "auth.py", "status": "modified", "changes": 1, "patch": "@@ -10,3 +10,4 @@ def delete_user(u):\n+    require_admin()"}]
+        head = [{"filename": "auth.py", "status": "modified", "changes": 1, "patch": "@@ -40,3 +40,4 @@ def list_users():\n+    require_admin()"}]
+        a = self.api(files_rev=rev, files_head=head, tree_rev={"auth.py": ("a" * 40, self.MODE)}, tree_head={"auth.py": ("b" * 40, self.MODE)})
+        self.assertRefused(a, "auth.py")
+
+    def test_bypass_other_copy_of_a_removed_line_removed(self):
+        rev = [{"filename": "gate.py", "status": "modified", "changes": 1, "patch": "@@ -5,3 +5,2 @@ def log():\n-    check_signature()"}]
+        head = [{"filename": "gate.py", "status": "modified", "changes": 1, "patch": "@@ -80,3 +80,2 @@ def land():\n-    check_signature()"}]
+        a = self.api(files_rev=rev, files_head=head, tree_rev={"gate.py": ("a" * 40, self.MODE)}, tree_head={"gate.py": ("b" * 40, self.MODE)})
+        self.assertRefused(a, "gate.py")
+
+    def test_bypass_binary_swap(self):
+        f = [{"filename": "tool.whl", "status": "added", "changes": 0}]   # real compare: binary, changes 0, no patch
+        a = self.api(files_rev=f, files_head=f, tree_rev={"tool.whl": ("1" * 40, self.MODE)}, tree_head={"tool.whl": ("2" * 40, self.MODE)})
+        self.assertRefused(a, "tool.whl")
+        same = self.api(files_rev=f, files_head=f, tree_rev={"tool.whl": ("1" * 40, self.MODE)}, tree_head={"tool.whl": ("1" * 40, self.MODE)})
+        self.assertEqual(self.check(same), [])   # identical blob: fine, patch or not
+
+    def test_bypass_mode_and_symlink_change(self):
+        f = [{"filename": "run.sh", "status": "modified", "changes": 1}]
+        for mode in ("100755", "120000"):
+            a = self.api(files_rev=f, files_head=f, tree_rev={"run.sh": ("1" * 40, "100644")}, tree_head={"run.sh": ("1" * 40, mode)})
+            self.assertRefused(a, "run.sh")
+
+    def test_removed_file_must_stay_absent_and_rename_source_counts(self):
+        rm = [{"filename": "old.txt", "status": "removed", "changes": 3}]
+        self.assertEqual(self.check(self.api(files_rev=rm, files_head=rm, tree_rev={}, tree_head={})), [])
+        back = {"old.txt": ("1" * 40, self.MODE)}
+        self.assertRefused(self.api(files_rev=rm, files_head=rm, tree_rev=back, tree_head=back), "removed")
+        ren = [{"filename": "b.txt", "previous_filename": "a.txt", "status": "renamed", "changes": 0}]
+        self.assertRefused(self.api(files_rev=ren, files_head=ren, tree_rev={"b.txt": ("1" * 40, self.MODE)},
+                                    tree_head={"b.txt": ("1" * 40, self.MODE), "a.txt": ("3" * 40, self.MODE)}), "a.txt")
+        ren2 = [dict(ren[0], filename="c.txt")]
+        self.assertRefused(self.api(files_rev=ren, files_head=ren2, tree_rev={}, tree_head={}), "which files")
+
+    def test_tag_cannot_shadow_the_base_name(self):
+        a = self.api()
+        self.assertEqual(self.check(a), [])
+        paths = [c[1] for c in a.calls]
+        self.assertIn(f"/repos/o/r/git/ref/heads/main", paths)
+        self.assertFalse([p for p in paths if "compare/main" in p or "...main" in p], paths)
+        self.assertTrue(all(sha(self.B2) in p for p in paths if "compare/" in p and "...%s" % sha(self.M) in p and self.REV not in p))
+        # a base that cannot be resolved to a commit sha fails closed (no bare-name fallback)
+        a = self.api()
+        a.first("GET", "/repos/o/r/git/ref/heads/main", ApiError(404, "no such branch"))
+        self.assertRefused(a)
 
     def test_second_parent_not_on_base_fails(self):
         side = fcommit(0xc1, self.B1)   # a branch commit that is not on main
@@ -385,16 +450,18 @@ class BaseMergeTest(unittest.TestCase):
     def test_api_error_and_truncation_fail_closed(self):
         self.assertTrue(self.check(FakeApi()))
         a = self.api()
-        a.first("GET", f"/repos/o/r/compare/main...{self.REV}", ApiError(500, "boom"))
+        a.first("GET", f"/repos/o/r/compare/{sha(self.B2)}...{sha(self.R)}", ApiError(500, "boom"))
         self.assertTrue(self.check(a))
         self.assertTrue(self.check(self.api(total=300)))
         self.assertTrue(self.check(self.api(after=[fcommit(i + 1000, 1) for i in range(250)])))
         big = [pfile(f"f{i}.txt", "+x") for i in range(300)]
         self.assertTrue(self.check(self.api(files_rev=big, files_head=big)))
-        nopatch = [{"filename": "img.png", "status": "modified", "changes": 0}]
-        self.assertEqual(self.check(self.api(files_rev=nopatch, files_head=nopatch)), [])
-        nopatch[0]["changes"] = 4
-        self.assertTrue(self.check(self.api(files_rev=nopatch, files_head=nopatch)))
+        cut = self.api()
+        cut.first("GET", f"/repos/o/r/git/trees/{sha(self.M)}", {"truncated": True, "tree": []})
+        self.assertTrue(self.check(cut))
+        bad = self.api()
+        bad.first("GET", "/repos/o/r/git/trees/", {"truncated": False})
+        self.assertTrue(self.check(bad))
 
     def test_not_ahead_fails(self):
         self.assertTrue(self.check(self.api(status="diverged")))

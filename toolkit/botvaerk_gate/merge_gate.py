@@ -25,6 +25,7 @@ import json
 import os
 import re
 import sys
+import urllib.parse
 
 from .gh_rest import ApiError, GhApi
 
@@ -94,6 +95,7 @@ def latest_qa_report(comments):
 
 REVIEWED = re.compile(r"^[ \t>*\-]*\**Reviewed head:\**[ \t]*`?([^\s`]*)", re.I | re.M)
 HEX_SHA = re.compile(r"[0-9a-f]{7,40}")
+FULL_SHA = re.compile(r"[0-9a-f]{40}")
 
 
 def find_built(pr_body, comments, rep):
@@ -134,14 +136,16 @@ COMPARE_FILE_LIMIT = 300
 
 
 def _compare(api, spec):
-    """(commits, files, status) of `GET compare/<spec>`, all pages. Raises ApiError (or ValueError) on a cut list."""
+    """(commits, files, status, base commit sha) of `GET compare/<spec>`, all pages. Raises on a cut list."""
     repo = getattr(api, "repo", "") or "{repo}"
-    commits, files, page = [], [], 1
+    commits, files, page, base_sha = [], [], 1, None
     while True:
         d = api.get(f"/repos/{repo}/compare/{spec}?per_page=100&page={page}")
         c, f = d.get("commits"), d.get("files") or []
         if not isinstance(c, list) or not isinstance(f, list):
             raise ValueError("unexpected compare answer")
+        if page == 1:
+            base_sha = (d.get("base_commit") or {}).get("sha")
         commits += c
         files += f
         if len(c) < 100 and len(f) < 100:
@@ -152,31 +156,47 @@ def _compare(api, spec):
     total = d.get("total_commits")
     if len(commits) >= COMPARE_COMMIT_LIMIT or len(files) >= COMPARE_FILE_LIMIT or (isinstance(total, int) and total > len(commits)):
         raise ValueError("compare list is truncated")
-    return commits, files, d.get("status")
+    return commits, files, d.get("status"), base_sha
 
 
-def _diff_key(files):
-    """What `git patch-id --stable` sees of a diff: per file its name, status and the +/- lines (not hunk numbers or context)."""
-    key = {}
+def _paths(files):
+    """{filename: (status, previous_filename)} of a compare's files; every path a file touches (also a rename source) is a key."""
+    out = {}
     for f in files:
-        patch = f.get("patch")
-        if patch is None and (f.get("changes") or 0) > 0:
-            raise ValueError(f"no patch for {f.get('filename')} (binary or too large)")
-        lines = tuple(l for l in (patch or "").split("\n") if l[:1] in "+-")
-        key[f["filename"]] = (f.get("status"), f.get("previous_filename"), lines)
-    return key
+        out[f["filename"]] = (f.get("status"), f.get("previous_filename"))
+        if f.get("previous_filename"):
+            out.setdefault(f["previous_filename"], ("renamed-from", None))
+    return out
+
+
+def _tree(api, commit_sha):
+    """{path: (blob sha, mode, type)} of the whole tree of a commit. Raises when GitHub cut the list."""
+    repo = getattr(api, "repo", "") or "{repo}"
+    d = api.get(f"/repos/{repo}/git/trees/{commit_sha}?recursive=1")
+    if d.get("truncated") or not isinstance(d.get("tree"), list):
+        raise ValueError("tree list is truncated")
+    return {e["path"]: (e.get("sha"), e.get("mode"), e.get("type")) for e in d["tree"]}
 
 
 def base_merge_only(api, base, reviewed, head):
     """None when every commit after `reviewed` that is not on `base` is a merge whose second parent is on `base` and the PR's own
-    diff (`base...reviewed` vs `base...head`) is unchanged; else the reason it is not. Any API problem is a reason (closed).
-    Uses the REST compare API only, so no checkout of the PR is needed."""
+    files are byte-for-byte unchanged (same paths and statuses against the base, and for each such path the same blob and mode
+    at `reviewed` and `head`); else the reason it is not. Any API problem is a reason (closed).
+    `base` is resolved once to a commit sha (`git/ref/heads/<base>`, so a tag of the same name cannot shadow it) and that sha is
+    used in every compare. REST only, so no checkout of the PR is needed."""
     try:
-        after, _, status = _compare(api, f"{reviewed}...{head}")
+        repo = getattr(api, "repo", "") or "{repo}"
+        ref = api.get(f"/repos/{repo}/git/ref/heads/{urllib.parse.quote(base, safe='/')}")
+        base_sha = (ref.get("object") or {}).get("sha") or ""
+        if ref.get("object", {}).get("type", "commit") != "commit" or not FULL_SHA.fullmatch(base_sha):
+            return f"could not resolve {base} to a commit"
+        after, _, status, reviewed_full = _compare(api, f"{reviewed}...{head}")
         if status != "ahead":
             return f"reviewed commit {reviewed[:7]} is not an ancestor of the head"
-        on_pr_head, files_head, _ = _compare(api, f"{base}...{head}")
-        on_pr_rev, files_rev, _ = _compare(api, f"{base}...{reviewed}")
+        if not reviewed_full or not FULL_SHA.fullmatch(reviewed_full):
+            return "could not resolve the reviewed commit"
+        on_pr_head, files_head, _, _ = _compare(api, f"{base_sha}...{head}")
+        _, files_rev, _, _ = _compare(api, f"{base_sha}...{reviewed_full}")
         own = {c["sha"] for c in on_pr_head}
         for c in after:
             if c["sha"] not in own:
@@ -186,8 +206,15 @@ def base_merge_only(api, base, reviewed, head):
                 return f"{c['sha'][:7]} after the reviewed commit is not a merge of {base}"
             if parents[1] in own:
                 return f"merge {c['sha'][:7]} merges something that is not on {base}"
-        if _diff_key(files_rev) != _diff_key(files_head):
-            return "a merge after the reviewed commit changed the PR's own diff"
+        p_rev, p_head = _paths(files_rev), _paths(files_head)
+        if p_rev != p_head:
+            return "a merge after the reviewed commit changed which files the PR touches"
+        t_rev, t_head = _tree(api, reviewed_full), _tree(api, head)
+        for path in sorted(p_head):
+            if p_head[path][0] == "removed" and (path in t_rev or path in t_head):
+                return f"{path} is removed by the PR but present again"
+            if t_rev.get(path) != t_head.get(path):
+                return f"a merge after the reviewed commit changed the content or mode of {path}"
     except Exception as e:   # closed on anything, including another client's error class
         return f"could not compare the reviewed commit with the head ({e})"
     return None
