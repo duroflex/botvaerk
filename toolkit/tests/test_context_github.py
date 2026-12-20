@@ -62,7 +62,8 @@ class GitHubContextTest(unittest.TestCase):
         self.assertEqual(c.check_runs, [RUN])
         self.assertEqual(c.workflow_runs, [{"id": 9, "workflow_id": 1, "check_suite_id": 3}])
         self.assertEqual(c.changed_files, ["a.py", "b.py"])
-        self.assertEqual(c.diff_stat, {"additions": 3, "deletions": 1, "files": 2})
+        self.assertEqual(c.diff_stat, {"additions": 3, "deletions": 1, "files": 2,
+                                         "per_file": {"a.py": {"additions": 0, "deletions": 0}, "b.py": {"additions": 0, "deletions": 0}}})
         self.assertEqual(c.label_events, [{"label": "gate:waived", "actor": "own", "action": "labeled", "number": 5}])
         self.assertEqual(c.commits, [{"sha": "c1", "author_date": "2026-12-01T10:00:00Z"}])
         self.assertEqual(c.read("f.txt"), "hello")

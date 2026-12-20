@@ -81,7 +81,8 @@ class LocalContext(TrustDefaults):
     @functools.cached_property
     def diff_stat(self):
         return {"additions": sum(a for a, _, _ in self._numstat),
-                "deletions": sum(d for _, d, _ in self._numstat), "files": len(self._numstat)}
+                "deletions": sum(d for _, d, _ in self._numstat), "files": len(self._numstat),
+                "per_file": {p: {"additions": a, "deletions": d} for a, d, p in self._numstat}}
 
     def read(self, path):
         try:

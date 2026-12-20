@@ -1,0 +1,9 @@
+{
+  "id": "build.codeowners-complete",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.codeowners-complete",
+  "stamp": null,
+  "planned": false,
+  "step": "Every changed file has a CODEOWNERS owner"
+}

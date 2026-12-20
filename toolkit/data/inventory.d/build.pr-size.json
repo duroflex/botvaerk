@@ -5,5 +5,5 @@
   "check": "build.pr-size",
   "stamp": null,
   "planned": false,
-  "step": "PR under 400 changed lines, generated paths excluded"
+  "step": "PR under 400 changed lines and 15 files, generated paths excluded"
 }

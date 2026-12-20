@@ -1,9 +1,16 @@
-"""The PR carries the same 'area:' label as the linked issue."""
+"""The PR stays in one area, unless its body has an `Area override: <reason>` line.
+
+An area is the CODEOWNERS rule that owns a file. Comment headers `# area: <name>` in CODEOWNERS name the area of
+the rules below them (until the next header), so several rules can form one area; a rule outside any header is its
+own area, named by its pattern. Files without an owner are left to build.codeowners-complete. The labels `area:*`
+are no longer read. SKIPs without a CODEOWNERS file.
+"""
+import re
+
 from ..api import Result, Status
+from ..lib import codeowners as co
 
-
-def areas(labels):
-    return {l for l in labels or [] if l.startswith("area:")}
+OVERRIDE = re.compile(r"^[ \t]*Area override:[ \t]*(\S.*?)[ \t]*$", re.IGNORECASE | re.MULTILINE)
 
 
 class PrArea:
@@ -11,23 +18,27 @@ class PrArea:
     stage = "build"
     owner = "flow"
     events = frozenset({"pr", "local"})
-    requires = frozenset({"pr", "issue"})
+    requires = frozenset({"pr", "changed_files"})
 
     def run(self, ctx):
         if not ctx.pr:
             return Result(self.id, Status.SKIP, ("no pull request in context",))
-        if not ctx.issue:
-            return Result(self.id, Status.SKIP, ("no linked issue in context",))
-        want = areas(ctx.issue.get("labels"))
-        if not want:
-            return Result(self.id, Status.SKIP, (f"issue #{ctx.issue.get('number')} has no area label",))
-        have = areas(ctx.pr.get("labels"))
-        if len(have) > 1:
-            return Result(self.id, Status.FAIL, (f"the PR carries several area labels ({', '.join(sorted(have))}); keep exactly one",), f"PR labels {sorted(have)}")
-        if want <= have:
-            return Result(self.id, Status.PASS, evidence=f"labels {sorted(have)}")
-        missing = ", ".join(sorted(want - have))
-        return Result(self.id, Status.FAIL, (f"add the label {missing} to the PR to match issue #{ctx.issue.get('number')}",), f"PR labels {sorted(have)}")
+        path, text = co.locate(ctx.read)
+        if path is None:
+            return Result(self.id, Status.SKIP, ("no CODEOWNERS file, so there are no areas",))
+        rules = co.parse(text)
+        areas = {}
+        for f in co.touched_paths(getattr(ctx, "pr_file_changes", None), ctx.changed_files):
+            rule = co.owning_rule(rules, f)
+            if rule:
+                areas.setdefault(rule.area or rule.pattern, []).append(f)
+        if len(areas) <= 1:
+            return Result(self.id, Status.PASS, evidence=f"areas {sorted(areas)}")
+        listing = "; ".join(f"{a}: {', '.join(fs[:5])}{' ...' if len(fs) > 5 else ''}" for a, fs in sorted(areas.items()))
+        override = OVERRIDE.search(ctx.pr.get("body") or "")
+        if override:
+            return Result(self.id, Status.PASS, evidence=f"areas {sorted(areas)}, override: {override.group(1)}")
+        return Result(self.id, Status.FAIL, (f"the PR spans {len(areas)} areas ({listing}); split it per area, or add a line 'Area override: <reason>' to the PR body",), f"areas {sorted(areas)}")
 
 
 CHECKS = [PrArea()]
