@@ -23,7 +23,7 @@ The tier is derived by script (engine check `validate.qa-tier`, function `lib/qa
 | light | docs, small, low risk | separate thread on Haiku or Sonnet |
 | deep | workflows, tokens or secrets, security, gate and check scripts, ADRs, protected paths, over 400 changed lines | separate thread on Opus |
 
-Independence still holds: `QA by:` differs from `Built by:` in thread and model. So: Sonnet builds a light change, QA on Haiku. A deep change needs Opus QA, so it must not be built on Opus; build it on Sonnet (QA Opus). Never QA a deep change on a lower model to save cost.
+Independence still holds: `QA by:` differs from `Built by:` in thread and model. So: Sonnet builds a light change, QA on Haiku. A deep change needs Opus QA; if it was built on Opus, a separate Sonnet QA passes `validate.qa-tier` instead (Haiku and Opus QA fail there). Never QA a deep change on a lower model to save cost.
 
 ## Trigger
 The Build thread only makes the PR ready (CI green); it does not ask a coordinator for QA and does not run it. A workflow (`.github/workflows/qa-queue.yml`) labels a ready, non-trivial PR with no passing independent QA report `qa:needed` plus `qa:tier-light` or `qa:tier-deep`, and `qa:done` once it has one. The `validate.qa-report` engine check (with `ready.test-plan` and `build.ci-green`) fails the PR until the report exists and is independent.

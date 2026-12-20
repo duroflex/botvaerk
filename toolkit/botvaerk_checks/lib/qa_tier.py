@@ -1,4 +1,4 @@
-"""How much QA a diff needs, decided by script: trivial (self-check), light (Haiku or Sonnet) or deep (Opus)."""
+"""How much QA a diff needs, decided by script: trivial (self-check), light (Haiku or Sonnet) or deep (Opus; Sonnet if the builder was Opus)."""
 from fnmatch import fnmatchcase
 
 from ..checks.build_protected_path_pure import DEFAULT as PROTECTED
@@ -7,7 +7,7 @@ from ..checks.build_ready_means_ready import is_trivial
 RISKY = [".github/workflows/*", ".github/actions/*", "*token*", "*secret*", "*credential*", "*permission*",
          "plugins/*/hooks/*", "toolkit/*gate*", "toolkit/*check*", "scripts/*gate*", "scripts/*check*", "docs/adr/*", "*/security/*", "security/*", *PROTECTED]
 DEEP_LINES = 400
-EVIDENCE = "tier={}; QA model should be: trivial=self-check, light=Haiku or Sonnet, deep=Opus"
+EVIDENCE = "tier={}; QA model should be: trivial=self-check, light=Haiku or Sonnet, deep=Opus (Sonnet if the builder was Opus)"
 
 
 def tier(files, lines, params=None):
