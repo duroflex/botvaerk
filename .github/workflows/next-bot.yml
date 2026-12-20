@@ -22,7 +22,7 @@ on:
         type: string
         required: true
       base:
-        description: Name of the integration branch, e.g. next. Never main or release.
+        description: "Name of the integration branch, e.g. next. Never release; main only with trunk: true."
         type: string
         required: true
       toolkit_ref:

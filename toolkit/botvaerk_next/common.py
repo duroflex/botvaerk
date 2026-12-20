@@ -46,7 +46,9 @@ def load_cfg(env=None):
     blocked = ("release",) if cfg["trunk"] else bot.HARD_BLOCKED
     if not BRANCH_RE.fullmatch(cfg["base"]) or cfg["base"] in blocked:
         raise ValueError("base must be an integration branch name (never release, and main only with trunk: true)")
-    cfg["test_prefix"] = f"{cfg['base']}-test/"
+    if ".." in cfg["base"] or cfg["base"].endswith(".lock"):   # not a valid git ref name; never build a ref path from it
+        raise ValueError("base must not contain '..' or end in '.lock'")
+    cfg["test_prefix"] = f"{cfg['base']}-test/" if cfg["trunk"] else "next-test/"   # non-trunk: unchanged, whatever the base
     for wf in cfg["check_workflows"]:
         if not WORKFLOW_RE.fullmatch(wf):
             raise ValueError(f"check_workflows: {wf!r} is not a workflow file name like checks.yml")

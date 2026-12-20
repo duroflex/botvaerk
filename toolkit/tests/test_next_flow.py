@@ -42,6 +42,7 @@ class FakeGh:
         self.sync_conflict, self.issues, self.workflows_409 = False, [], False
         self.origin, self.tipbase, self.messages, self.auto_merged = {}, {}, [], True
         self.pending, self.always_422, self.trees, self.fail = {}, False, {}, {}   # fail: write path -> HTTP status
+        self.files = {}   # PR number -> changed file names (default: src/a.py)
 
     def writes(self, method=None):
         return [c for c in self.calls if c[0] != "GET" and (method is None or c[0] == method)]
@@ -85,8 +86,8 @@ class FakeGh:
                     self.prs[n].update(state="closed", merged=True)
                     del self.pending[n]
             return dict(self.prs[n])
-        if method == "GET" and re.fullmatch(r"/pulls/\d+/files", p):
-            return [{"filename": "src/a.py"}]
+        if method == "GET" and (m := re.fullmatch(r"/pulls/(\d+)/files", p)):
+            return [{"filename": f} for f in self.files.get(int(m[1]), ["src/a.py"])]
         if method == "GET" and p == "/actions/runs":
             sha = path.split("head_sha=")[1].split("&")[0]
             if sha.startswith("h"):   # PR heads: the gate passed
@@ -234,10 +235,83 @@ class TrunkTest(unittest.TestCase):
         gh = self.trunk_gh(prs=(3,))
         rows = run_queue(gh, base="main", trunk="true")
         self.assertEqual([r["decision"] for r in rows], ["merged"])
-        self.assertNotIn("/repos/o/r/merges", [c[1] for c in gh.writes("POST")][:1])   # no main sync first
+        self.assertEqual([c for c in gh.calls if c[1].endswith("/merges") and c[2]["base"] == "main"], [])   # no main sync, in any call
+        self.assertEqual([c[2]["base"] for c in gh.calls if c[1].endswith("/merges")], ["main-test/3"])   # only the test merge
         self.assertTrue(any(c[1] == "/repos/o/r/git/refs" and c[2]["ref"] == "refs/heads/main-test/3" for c in gh.writes("POST")))
         self.assertTrue(any(c[0] == "PATCH" and c[1].endswith("/git/refs/heads/main") for c in gh.writes()))
         self.assertNotIn("main-test/3", gh.branches)
+
+    def test_the_test_prefix_is_next_test_without_trunk_whatever_the_base(self):
+        self.assertEqual(cfg(base="staging")["test_prefix"], "next-test/")
+        self.assertEqual(cfg(base="staging", trunk="true")["test_prefix"], "staging-test/")
+
+    def test_a_base_that_is_not_a_safe_ref_name_is_refused(self):
+        for base in ("a/../b", "main-test/../x", "x.lock", "a/b.lock"):
+            for trunk in ("false", "true"):
+                with self.assertRaises(ValueError, msg=base):
+                    common.load_cfg({**ENV, "INPUT_BASE": base, "INPUT_TRUNK": trunk})
+
+    def test_a_protected_path_pr_is_refused_by_evaluate_and_in_a_queue_run_and_main_is_untouched(self):
+        for path in (".github/workflows/x.yml", "toolkit/botvaerk_merge_bot.py", ".botvaerk/config.json"):
+            gh = self.trunk_gh(prs=(3,))
+            gh.files = {3: ["src/a.py", path]}
+            decision, reasons = bot.evaluate(gh, gh.prs[3], {"target_branches": ["main"], "required_checks": ["gate"],
+                                                             "protected_paths": [], "accept_dispatch_runs": True,
+                                                             "sleep": lambda s: None, "allow_trunk": True})
+            self.assertEqual(decision, "refuse", path)
+            self.assertTrue(any("decide how PRs are judged" in r for r in reasons), reasons)
+            gh = self.trunk_gh(prs=(3,))
+            gh.files = {3: [path]}
+            rows = run_queue(gh, base="main", trunk="true")
+            self.assertEqual([r["decision"] for r in rows], ["refuse"], path)
+            self.assertEqual([c for c in gh.writes() if c[0] == "PATCH" and c[1].endswith("/heads/main")], [])
+            self.assertEqual([c for c in gh.writes("POST") if c[1].endswith("/merges")], [])
+            self.assertEqual(gh.branches["main"], "base0")
+
+    def test_the_default_branch_stays_refused_without_allow_trunk(self):
+        gh = self.trunk_gh(prs=(3,))
+        decision, _ = bot.evaluate(gh, gh.prs[3], {"target_branches": ["main"], "required_checks": ["gate"],
+                                                   "protected_paths": [], "accept_dispatch_runs": True, "sleep": lambda s: None})
+        self.assertEqual(decision, "refuse")
+
+    def red_main(self, attempt=1):
+        gh = self.trunk_gh(prs=())
+        gh.branches["main"] = "m1"
+        gh.add_run("m1", "main", False, attempt)
+        gh.commits = {"m1": {"commit": {"message": "Merge pull request #41 from o/claude/feat-41-x"},
+                             "parents": [{"sha": "p1"}, {"sha": "p2"}]},
+                      "p1": {"commit": {"message": "x", "tree": {"sha": "tree-before"}}, "parents": []}}
+        return gh
+
+    def watch_main(self, gh):
+        with redirect_stdout(StringIO()):
+            return watch.run(gh, cfg(base="main", trunk="true"), False)
+
+    def test_the_watch_on_main_reruns_once_then_reverts_with_a_normal_commit(self):
+        gh = self.red_main(attempt=1)
+        self.assertEqual(self.watch_main(gh)["decision"], "rerun")
+        self.assertEqual([c[1] for c in gh.writes()], ["/repos/o/r/actions/runs/" + gh.runs["m1"][0][0]["id"] + "/rerun-failed-jobs"])
+        gh = self.red_main(attempt=2)
+        row = self.watch_main(gh)
+        self.assertEqual((row["decision"], row["pr"]), ("revert", 41))
+        commit = next(c for c in gh.calls if c[0] == "POST" and c[1].endswith("/git/commits"))
+        self.assertEqual((commit[2]["tree"], commit[2]["parents"]), ("tree-before", ["m1"]))
+        ref = next(c for c in gh.calls if c[0] == "PATCH")
+        self.assertTrue(ref[1].endswith("/git/refs/heads/main"))
+        self.assertEqual(ref[2], {"sha": "revert1", "force": False})
+        posts = gh.writes("POST")
+        self.assertIn("/repos/o/r/issues/41/comments", [c[1] for c in posts])
+        self.assertIn({"labels": ["next:reverted"]}, [c[2] for c in posts])
+        self.assertTrue(any(c[1].endswith("/dispatches") for c in posts))
+        self.assertEqual([c for c in gh.calls if c[1].endswith("/merges")], [])
+
+    def test_an_owner_squash_commit_on_main_is_reported_not_reverted(self):
+        gh = self.red_main(attempt=2)
+        gh.commits["m1"] = {"commit": {"message": "Fix the thing (#41)"}, "parents": [{"sha": "p1"}]}
+        row = self.watch_main(gh)
+        self.assertEqual(row["decision"], "report")
+        self.assertEqual([c for c in gh.writes() if c[0] == "PATCH" or c[1].endswith("/git/commits")], [])
+        self.assertEqual(gh.branches["main"], "m1")
 
     def test_trunk_skips_the_release_pr_freeze(self):
         gh = self.trunk_gh(prs=(3,))
