@@ -71,7 +71,7 @@ on:
         required: false
         default: ""
       land_protected:
-        description: "true = the bot also lands PRs on protected paths when they have the labels qa:tier-deep and qa:done, a QA PASS from an Opus-family model (Sonnet when Built by is Opus) and every protected_required_checks check is green. Default false: such PRs are refused."
+        description: "true = the bot also lands PRs on protected paths when the latest trusted QA report is a deep-tier PASS (Opus-family QA, Sonnet when Built by is Opus) of the current head (`Reviewed head:`) and every protected_required_checks check is green; labels are not consulted. Default false: such PRs are refused."
         type: string
         required: false
         default: "false"

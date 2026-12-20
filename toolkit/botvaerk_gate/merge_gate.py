@@ -105,15 +105,25 @@ def find_built(pr_body, comments, rep):
     return None
 
 
+def reviewed_sha(body):
+    """The report's `Reviewed head:` value (lowercase) when it is 7-40 hex characters, else None. The one parser the gate, lint and release report share."""
+    m = REVIEWED.search(body or "")
+    seen = (m.group(1) if m else "").strip().lower()
+    return seen if HEX_SHA.fullmatch(seen) else None
+
+
 def stale_problem(body, head_sha):
-    """Reason when the report's `Reviewed head:` is not a prefix (7+ hex) of `head_sha`, else None."""
+    """Reason when the report's `Reviewed head:` is not a prefix (7+ hex) of `head_sha`, else None.
+    With `head_sha=None` only the format is checked (offline lint)."""
     m = REVIEWED.search(body or "")
     seen = (m.group(1) if m else "").strip().lower()
     head = (head_sha or "").strip().lower()
     if not seen:
-        return f"the latest QA report has no 'Reviewed head: <sha>' line, PR head is {head[:7]}: re-run QA"
+        return "the latest QA report has no 'Reviewed head: <sha>' line" + (f", PR head is {head[:7]}" if head else "") + ": re-run QA"
     if not HEX_SHA.fullmatch(seen):
         return f"the latest QA report's 'Reviewed head: {seen[:40]}' is not a commit sha of 7 or more hex characters: re-run QA"
+    if head_sha is None:
+        return None
     if not head.startswith(seen):
         return f"QA report reviewed {seen[:7]}, PR head is {head[:7]}: re-run QA"
     return None
@@ -153,6 +163,11 @@ def check_qa(pr_body, comments, head_sha=None):
         if problem:
             errs.append(problem)
     return errs
+
+
+def reviewed_format_problem(body):
+    """Format-only `Reviewed head:` finding for the offline lint (no head available), else None."""
+    return stale_problem(body, None)
 
 
 def evaluate(head, base, pr_body, comments, require_qa=True, qa_bases=DEFAULT_QA_BASES, head_sha=None):

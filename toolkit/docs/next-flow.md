@@ -278,6 +278,8 @@ Caller (trunk repo):
       protected_required_checks: merge-bot-env-only
 ```
 
+Behaviour change: every `claude/*` landing into a QA base now needs the latest trusted QA report to name the PR's current head on a `Reviewed head: <sha>` line (7-40 hex, a prefix of the head). A push after QA, or a report without the line, needs a new QA; `lint-qa-report` flags a missing or malformed line before you post.
+
 The merge gate requires the independent QA report only for `claude/*` PRs into the bases listed in `merge_gate.qa_bases`
 of `.botvaerk/config.json`, read from the BASE branch (a PR cannot change its own rules; default `["next"]`). A trunk
 repo must set it, or a `claude/*` PR can land on `main` without QA:

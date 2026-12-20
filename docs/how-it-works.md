@@ -95,7 +95,7 @@ A project lists its agreed rules in `.botvaerk/rules.json`. The `any.rules-alive
 
 ## Independent QA
 
-The model that wrote the code is the worst judge of it. In Validate, QA runs in a separate agent or thread, on a different model where the project has more than one. The QA report carries `Built by:` and `QA by:` lines and a verdict per acceptance criterion with observed output. The merge gate and the `validate.qa-report` check read the report and compare the names on those two lines, and the next bot will not land a `claude/*` PR on `next` without a passing report (on by default). This proves that the report names a different model, not who wrote it.
+The model that wrote the code is the worst judge of it. In Validate, QA runs in a separate agent or thread, on a different model where the project has more than one. The QA report carries `Built by:` and `QA by:` lines and a verdict per acceptance criterion with observed output. The merge gate and the `validate.qa-report` check read the report and compare the names on those two lines, and the next bot will not land a `claude/*` PR on `next` without a passing report (on by default). This proves that the report names a different model, not who wrote it. The report must also carry `Reviewed head: <sha>` naming the PR's current head, so a push after QA needs a new QA (`lint-qa-report` flags a missing line).
 
 ## From many small PRs to one release PR
 
