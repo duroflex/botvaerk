@@ -136,9 +136,9 @@ COMPARE_FILE_LIMIT = 300
 
 
 def _compare(api, spec):
-    """(commits, files, status, base commit sha) of `GET compare/<spec>`, all pages. Raises on a cut list."""
+    """(commits, files, status, base commit sha, merge-base commit sha) of `GET compare/<spec>`, all pages. Raises on a cut list."""
     repo = getattr(api, "repo", "") or "{repo}"
-    commits, files, page, base_sha = [], [], 1, None
+    commits, files, page, base_sha, merge_base = [], [], 1, None, None
     while True:
         d = api.get(f"/repos/{repo}/compare/{spec}?per_page=100&page={page}")
         c, f = d.get("commits"), d.get("files") or []
@@ -146,6 +146,7 @@ def _compare(api, spec):
             raise ValueError("unexpected compare answer")
         if page == 1:
             base_sha = (d.get("base_commit") or {}).get("sha")
+            merge_base = (d.get("merge_base_commit") or {}).get("sha")
         commits += c
         files += f
         if len(c) < 100 and len(f) < 100:
@@ -156,7 +157,7 @@ def _compare(api, spec):
     total = d.get("total_commits")
     if len(commits) >= COMPARE_COMMIT_LIMIT or len(files) >= COMPARE_FILE_LIMIT or (isinstance(total, int) and total > len(commits)):
         raise ValueError("compare list is truncated")
-    return commits, files, d.get("status"), base_sha
+    return commits, files, d.get("status"), base_sha, merge_base
 
 
 def _paths(files):
@@ -178,25 +179,56 @@ def _tree(api, commit_sha):
     return {e["path"]: (e.get("sha"), e.get("mode"), e.get("type")) for e in d["tree"]}
 
 
-def base_merge_only(api, base, reviewed, head):
+def _resolve_reviewed(api, pr_number, prefix):
+    """The full sha of the one commit of PR `pr_number` whose sha starts with `prefix` (7-40 hex). Resolved only against the PR's
+    own commit list, never as a ref or a short name the API would look up (a branch or tag of that name cannot shadow it).
+    Raises when the PR has 250 or more commits (the API's cap), or when no commit or several commits match."""
+    repo = getattr(api, "repo", "") or "{repo}"
+    if not isinstance(pr_number, int) or isinstance(pr_number, bool) or pr_number <= 0:
+        raise ValueError("no PR number to list the PR's commits")
+    shas, page = [], 1
+    while True:
+        d = api.get(f"/repos/{repo}/pulls/{pr_number}/commits?per_page=100&page={page}")
+        if not isinstance(d, list):
+            raise ValueError("unexpected commit list")
+        shas += [str((c or {}).get("sha") or "").lower() for c in d]
+        if len(d) < 100:
+            break
+        page += 1
+        if page > 3:
+            raise ValueError("PR has too many commits")
+    if len(shas) >= COMPARE_COMMIT_LIMIT:
+        raise ValueError("PR commit list is truncated")
+    hits = {x for x in shas if FULL_SHA.fullmatch(x) and x.startswith(prefix.lower())}
+    if len(hits) != 1:
+        raise ValueError(f"{prefix} matches {len(hits)} commits of the PR, not exactly one")
+    return hits.pop()
+
+
+def base_merge_only(api, base, reviewed, head, pr_number=None):
     """None when every commit after `reviewed` that is not on `base` is a merge whose second parent is on `base` and the PR's own
-    files are byte-for-byte unchanged (same paths and statuses against the base, and for each such path the same blob and mode
-    at `reviewed` and `head`); else the reason it is not. Any API problem is a reason (closed).
+    files are byte-for-byte unchanged (same paths and statuses against the base; for each such path the same blob and mode
+    at `reviewed` and `head`, and the same blob and mode at the old and the new merge-base, so the base did not change it and a
+    merge cannot have thrown a base change away); else the reason it is not. Any API problem is a reason (closed).
+    `reviewed` (a 7-40 hex prefix) is resolved only against the PR's own commits to a full sha, used everywhere after that.
     `base` is resolved once to a commit sha (`git/ref/heads/<base>`, so a tag of the same name cannot shadow it) and that sha is
     used in every compare. REST only, so no checkout of the PR is needed."""
     try:
         repo = getattr(api, "repo", "") or "{repo}"
+        reviewed_full = _resolve_reviewed(api, pr_number, reviewed)
+        if not FULL_SHA.fullmatch(head or ""):
+            return "could not resolve the head to a commit"
         ref = api.get(f"/repos/{repo}/git/ref/heads/{urllib.parse.quote(base, safe='/')}")
         base_sha = (ref.get("object") or {}).get("sha") or ""
         if ref.get("object", {}).get("type", "commit") != "commit" or not FULL_SHA.fullmatch(base_sha):
             return f"could not resolve {base} to a commit"
-        after, _, status, reviewed_full = _compare(api, f"{reviewed}...{head}")
+        after, _, status, _, _ = _compare(api, f"{reviewed_full}...{head}")
         if status != "ahead":
             return f"reviewed commit {reviewed[:7]} is not an ancestor of the head"
-        if not reviewed_full or not FULL_SHA.fullmatch(reviewed_full):
-            return "could not resolve the reviewed commit"
-        on_pr_head, files_head, _, _ = _compare(api, f"{base_sha}...{head}")
-        _, files_rev, _, _ = _compare(api, f"{base_sha}...{reviewed_full}")
+        on_pr_head, files_head, _, _, mb_head = _compare(api, f"{base_sha}...{head}")
+        _, files_rev, _, _, mb_rev = _compare(api, f"{base_sha}...{reviewed_full}")
+        if not (mb_head and mb_rev and FULL_SHA.fullmatch(mb_head) and FULL_SHA.fullmatch(mb_rev)):
+            return "could not resolve the merge-base of the base and the PR"
         own = {c["sha"] for c in on_pr_head}
         for c in after:
             if c["sha"] not in own:
@@ -215,18 +247,23 @@ def base_merge_only(api, base, reviewed, head):
                 return f"{path} is removed by the PR but present again"
             if t_rev.get(path) != t_head.get(path):
                 return f"a merge after the reviewed commit changed the content or mode of {path}"
+        if mb_rev != mb_head:   # the base moved: it must not have touched any file the PR touches
+            m_old, m_new = _tree(api, mb_rev), _tree(api, mb_head)
+            for path in sorted(p_head):
+                if m_old.get(path) != m_new.get(path):
+                    return f"base changed {path} since QA: re-run QA"
     except Exception as e:   # closed on anything, including another client's error class
         return f"could not compare the reviewed commit with the head ({e})"
     return None
 
 
-def check_qa(pr_body, comments, head_sha=None, api=None, base=None):
+def check_qa(pr_body, comments, head_sha=None, api=None, base=None, pr_number=None):
     """[problem] for the independent QA stopgap; [] = pass.
 
     With `head_sha` (the PR's current head, passed by the merge gate and the merge bot) the latest report must also carry
     `Reviewed head: <sha>` that is a prefix (7+ hex characters) of it, so a push after QA needs a new QA.
     Without it (offline lint of a report file) that one rule is skipped.
-    With `api` and `base` a stale `Reviewed head:` is still accepted when only merges of `base` came after it and the PR's own
+    With `api`, `base` and `pr_number` a stale `Reviewed head:` is still accepted when only merges of `base` came after it and the PR's own
     diff is unchanged (`base_merge_only`); any other difference, or an API error, keeps the "re-run QA" reason."""
     rep = latest_qa_report(comments)
     if rep is None:
@@ -255,7 +292,7 @@ def check_qa(pr_body, comments, head_sha=None, api=None, base=None):
         problem = stale_problem(body, head_sha)
         seen = reviewed_sha(body)
         if problem and seen and api is not None and base:   # a well-formed but stale sha
-            why = base_merge_only(api, base, seen, head_sha.strip().lower())
+            why = base_merge_only(api, base, seen, head_sha.strip().lower(), pr_number)
             if why is None:
                 problem = None
             else:
@@ -270,13 +307,13 @@ def reviewed_format_problem(body):
     return stale_problem(body, None)
 
 
-def evaluate(head, base, pr_body, comments, require_qa=True, qa_bases=DEFAULT_QA_BASES, head_sha=None, api=None):
+def evaluate(head, base, pr_body, comments, require_qa=True, qa_bases=DEFAULT_QA_BASES, head_sha=None, api=None, pr_number=None):
     """[(gate, [problems])]. Only gates that apply to this head/base pair are listed."""
     gates = []
     if isinstance(qa_bases, str):
         qa_bases = (qa_bases,)
     if require_qa and fnmatch.fnmatchcase(head, "claude/*") and base in qa_bases:
-        gates.append(("independent-qa", check_qa(pr_body, comments, head_sha, api, base)))
+        gates.append(("independent-qa", check_qa(pr_body, comments, head_sha, api, base, pr_number)))
     return gates
 
 
@@ -300,7 +337,7 @@ def run(api, pr_number, out=print, require_qa=True, qa_bases=DEFAULT_QA_BASES):
     except (ApiError, KeyError, TypeError) as e:
         out(f"FAILED: could not read PR #{pr_number} ({e}); failing closed")
         return 1
-    gates = evaluate(head, base, body, comments, require_qa, qa_bases, head_sha, api)
+    gates = evaluate(head, base, body, comments, require_qa, qa_bases, head_sha, api, pr_number)
     lines = [f"PR #{pr_number}: {head} -> {base}"] + render(gates)
     out("\n".join(lines))
     return 1 if any(errs for _, errs in gates) else 0

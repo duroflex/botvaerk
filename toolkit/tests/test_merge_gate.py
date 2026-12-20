@@ -333,7 +333,7 @@ class BaseMergeTest(unittest.TestCase):
     BLOB, MODE = "1" * 40, "100644"
 
     def api(self, after=None, pr_head=None, pr_rev=None, files_rev=None, files_head=None, tree_rev=None, tree_head=None,
-            status="ahead", total=None):
+            status="ahead", total=None, mb_rev=None, mb_head=None, mtree_old=None, mtree_new=None, pr_commits=None):
         after = [fcommit(self.M, self.R, self.B2), fcommit(self.B2, self.B1)] if after is None else after
         pr_rev = [fcommit(self.R, self.B1)] if pr_rev is None else pr_rev
         pr_head = pr_rev + [fcommit(self.M, self.R, self.B2)] if pr_head is None else pr_head
@@ -343,20 +343,28 @@ class BaseMergeTest(unittest.TestCase):
         tree = {"a.txt": (self.BLOB, self.MODE), "other.txt": ("9" * 40, self.MODE)}
         tree_rev = tree if tree_rev is None else tree_rev
         tree_head = tree if tree_head is None else tree_head
+        mb_rev = sha(self.B1) if mb_rev is None else mb_rev
+        mb_head = sha(self.B2) if mb_head is None else mb_head
+        mtree_old = tree if mtree_old is None else mtree_old
+        mtree_new = tree if mtree_new is None else mtree_new
         a = FakeApi()
+        for n in (5, 7):
+            a.on("GET", f"/repos/o/r/pulls/{n}/commits", [{"sha": c["sha"]} for c in pr_head] if pr_commits is None else pr_commits)
         a.on("GET", "/repos/o/r/git/ref/heads/main", {"ref": "refs/heads/main", "object": {"type": "commit", "sha": sha(self.B2)}})
-        a.on("GET", f"/repos/o/r/compare/{self.REV}...{sha(self.M)}", {"status": status, "commits": after, "files": [], "total_commits": total or len(after),
+        a.on("GET", f"/repos/o/r/compare/{sha(self.R)}...{sha(self.M)}", {"status": status, "commits": after, "files": [], "total_commits": total or len(after),
                                                                         "base_commit": {"sha": sha(self.R)}})
-        a.on("GET", f"/repos/o/r/compare/{sha(self.B2)}...{sha(self.M)}", {"status": "ahead", "commits": pr_head, "files": files_head})
-        a.on("GET", f"/repos/o/r/compare/{sha(self.B2)}...{sha(self.R)}", {"status": "ahead", "commits": pr_rev, "files": files_rev})
-        for c, t in ((self.R, tree_rev), (self.M, tree_head)):
+        a.on("GET", f"/repos/o/r/compare/{sha(self.B2)}...{sha(self.M)}", {"status": "ahead", "commits": pr_head, "files": files_head,
+                                                                        "merge_base_commit": {"sha": mb_head}})
+        a.on("GET", f"/repos/o/r/compare/{sha(self.B2)}...{sha(self.R)}", {"status": "ahead", "commits": pr_rev, "files": files_rev,
+                                                                        "merge_base_commit": {"sha": mb_rev}})
+        for c, t in ((self.B1, mtree_old), (self.B2, mtree_new), (self.R, tree_rev), (self.M, tree_head)):
             a.on("GET", f"/repos/o/r/git/trees/{sha(c)}?recursive=1",
                  {"truncated": False, "tree": [{"path": p, "sha": v[0], "mode": v[1], "type": "blob"} for p, v in t.items()]})
         return a
 
     def check(self, api):
         c = [comment(report(extra=f"Reviewed head: {self.REV}\n"))]
-        return mg.check_qa(BUILT, c, sha(self.M), api, "main")
+        return mg.check_qa(BUILT, c, sha(self.M), api, "main", 7)
 
     def test_base_merge_only_passes(self):
         self.assertEqual(self.check(self.api()), [])
@@ -438,6 +446,74 @@ class BaseMergeTest(unittest.TestCase):
         a = self.api()
         a.first("GET", "/repos/o/r/git/ref/heads/main", ApiError(404, "no such branch"))
         self.assertRefused(a)
+
+    def test_bypass_ours_merge_discards_a_base_change_to_a_pr_file(self):
+        # base edited a.txt between the old and the new merge-base; the merge kept the reviewed a.txt, so reviewed == head blob
+        mine = {"a.txt": (self.BLOB, self.MODE)}
+        a = self.api(mtree_old={"a.txt": ("a" * 40, self.MODE)}, mtree_new={"a.txt": ("b" * 40, self.MODE)}, tree_rev=mine, tree_head=mine)
+        self.assertIn("base changed a.txt since QA: re-run QA", self.assertRefused(a, "base changed a.txt"))
+        # mode change, and a base that added or removed the file, count too
+        self.assertRefused(self.api(mtree_old={"a.txt": ("a" * 40, "100644")}, mtree_new={"a.txt": ("a" * 40, "100755")}), "base changed a.txt")
+        self.assertRefused(self.api(mtree_old={}, mtree_new={"a.txt": ("a" * 40, self.MODE)}), "base changed a.txt")
+        self.assertRefused(self.api(mtree_old={"a.txt": ("a" * 40, self.MODE)}, mtree_new={}), "base changed a.txt")
+
+    def test_base_changing_other_files_is_fine_and_same_merge_base_needs_no_trees(self):
+        old = {"a.txt": ("a" * 40, self.MODE), "z.txt": ("1" * 40, self.MODE)}
+        new = {"a.txt": ("a" * 40, self.MODE), "z.txt": ("2" * 40, self.MODE)}
+        self.assertEqual(self.check(self.api(mtree_old=old, mtree_new=new)), [])
+        a = self.api(mb_rev=sha(self.B2))
+        self.assertEqual(self.check(a), [])
+        self.assertFalse([c for c in a.calls if f"trees/{sha(self.B2)}" in c[1] or f"trees/{sha(self.B1)}" in c[1]])
+
+    def test_merge_base_trees_fail_closed(self):
+        a = self.api()
+        a.first("GET", f"/repos/o/r/git/trees/{sha(self.B1)}?recursive=1", {"truncated": True, "tree": []})
+        self.assertRefused(a, "truncated")
+        self.assertRefused(self.api(mb_head=""), "merge-base")
+        a = self.api()
+        a.first("GET", f"/repos/o/r/git/trees/{sha(self.B2)}?recursive=1", ApiError(500, "boom"))
+        self.assertRefused(a)
+
+    def test_rename_source_is_checked_at_the_merge_bases(self):
+        ren = [{"filename": "b.txt", "previous_filename": "a.txt", "status": "renamed", "changes": 0}]
+        t = {"b.txt": ("1" * 40, self.MODE)}
+        a = self.api(files_rev=ren, files_head=ren, tree_rev=t, tree_head=t,
+                     mtree_old={"a.txt": ("1" * 40, self.MODE)}, mtree_new={"a.txt": ("2" * 40, self.MODE)})
+        self.assertRefused(a, "base changed a.txt")
+
+    def test_short_prefix_resolved_only_against_the_pr_commits(self):
+        a = self.api()
+        self.assertEqual(self.check(a), [])
+        paths = [c[1] for c in a.calls]
+        self.assertTrue([p for p in paths if "/pulls/7/commits" in p])
+        self.assertFalse([p for p in paths if self.REV in p and sha(self.R) not in p], paths)   # the raw prefix reaches no API
+        self.assertIn(f"/repos/o/r/compare/{sha(self.R)}...{sha(self.M)}?per_page=100&page=1", paths)
+        # prefix of no PR commit (shadow branch pointing at an unreviewed commit) is refused
+        self.assertRefused(self.api(pr_commits=[{"sha": sha(self.M)}, {"sha": sha(self.X)}]), "matches 0 commits")
+        # two PR commits with the same prefix: ambiguous, refused
+        twin = sha(self.R)[:7] + "f" * 33
+        self.assertRefused(self.api(pr_commits=[{"sha": sha(self.R)}, {"sha": twin}, {"sha": sha(self.M)}]), "matches 2 commits")
+        # case-insensitive match is accepted
+        self.assertEqual(self.check(self.api(pr_commits=[{"sha": sha(self.R).upper()}, {"sha": sha(self.M)}])), [])
+
+    def test_pr_commit_list_limits_and_missing_pr_number_fail_closed(self):
+        big = [{"sha": sha(0x1000 + i)} for i in range(250)] + [{"sha": sha(self.R)}]
+        pages = {1: big[:100], 2: big[100:200], 3: big[200:]}
+        a = self.api()
+        a.first("GET", "/repos/o/r/pulls/7/commits", lambda path, body: pages[int(path.rsplit("page=", 1)[1])])
+        self.assertRefused(a, "PR commit list is truncated")
+        c = [comment(report(extra=f"Reviewed head: {self.REV}\n"))]
+        errs = mg.check_qa(BUILT, c, sha(self.M), self.api(), "main")   # no PR number
+        self.assertEqual(len(errs), 1)
+        self.assertIn("PR number", errs[0])
+
+    def test_run_threads_the_pr_number(self):
+        a = self.api()
+        a.first("GET", "repos/o/r/pulls/7", {"head": {"ref": "claude/feat-1-x", "sha": sha(self.M)}, "base": {"ref": "main"}, "body": BUILT})
+        a.first("GET", "repos/o/r/issues/7/comments", [comment(report(extra=f"Reviewed head: {self.REV}\n"))])
+        out = []
+        self.assertEqual(mg.run(a, 7, out.append, True, ("main",)), 0, out)
+        self.assertTrue(a.made("GET", "/repos/o/r/pulls/7/commits"))
 
     def test_second_parent_not_on_base_fails(self):
         side = fcommit(0xc1, self.B1)   # a branch commit that is not on main
