@@ -2,7 +2,8 @@
 
 Looks for `.github/CODEOWNERS`, `CODEOWNERS`, `docs/CODEOWNERS` (GitHub's order, first found wins) and applies
 last-match-wins. A file whose last matching rule has no owner counts as unowned. Deleted files and the old
-names of renames are ignored. No CODEOWNERS at all fails: list this check only in projects that use CODEOWNERS.
+names of renames are ignored. No CODEOWNERS at all fails. Runs on the `pr` event only, never in the local git guard (a project
+with partial CODEOWNERS would fail every push); CI opts in with `--only build.codeowners-complete`.
 """
 from ..api import Result, Status
 from ..lib import codeowners as co
@@ -12,7 +13,7 @@ class CodeownersComplete:
     id = "build.codeowners-complete"
     stage = "build"
     owner = "developer"
-    events = frozenset({"pr", "local"})
+    events = frozenset({"pr"})
     requires = frozenset({"changed_files"})
 
     def run(self, ctx):

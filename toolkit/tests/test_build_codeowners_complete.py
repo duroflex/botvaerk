@@ -48,5 +48,8 @@ class CodeownersCompleteTest(unittest.TestCase):
         r = run([f"u{i:02}.txt" for i in range(25)])
         self.assertIn("and 5 more", r.findings[0])
 
+    def test_pr_event_only(self):
+        self.assertEqual(CodeownersComplete.events, frozenset({"pr"}))
+
     def test_skip_no_files(self):
         self.assertEqual(run([]).status, Status.SKIP)
