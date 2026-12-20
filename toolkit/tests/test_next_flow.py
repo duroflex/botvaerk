@@ -331,6 +331,85 @@ class TrunkTest(unittest.TestCase):
         self.assertNotIn("main-test/old", gh.branches)
 
 
+class TrunkCloseIssuesTest(unittest.TestCase):
+    """A ref update closes no issues by itself: the trunk queue closes the ones the landed PR names."""
+
+    def gh(self, body="Closes #9", head_moves=False, **kw):
+        gh = FakeGh(prs=(3,))
+        gh.branches = {"main": "base0"}
+        gh.prs[3]["base"]["ref"] = "main"
+        gh.prs[3]["body"] = body
+        gh.issue_state = {9: {"state": "open"}, 10: {"state": "closed"}, 11: {"state": "open", "pull_request": {"url": "x"}}}
+        gh.head_moves = head_moves
+        real = gh.request
+
+        def request(method, path, b=None):
+            p = path.replace(f"/repos/{REPO}", "")
+            if method == "GET" and (m := re.fullmatch(r"/issues/(\d+)", p)):
+                gh.calls.append((method, path, b))
+                if int(m[1]) not in gh.issue_state:
+                    raise bot.ApiError(404, "not found")
+                return gh.issue_state[int(m[1])]
+            if method == "PATCH" and re.fullmatch(r"/issues/\d+", p):
+                if gh.fail.get(p):
+                    gh.calls.append((method, path, b))
+                    raise bot.ApiError(gh.fail[p], "refused")
+                gh.issue_state[int(p.rsplit("/", 1)[1])]["state"] = b["state"]
+            out = real(method, path, b)
+            if gh.head_moves and method == "PATCH" and "/git/refs/heads/" in p:
+                gh.prs[3].update(merged=False, state="open", head={**gh.prs[3]["head"], "sha": "moved"})
+            return out
+        gh.request = request
+        return gh
+
+    def run_trunk(self, gh):
+        return run_queue(gh, base="main", trunk="true")
+
+    def test_ac1_the_named_issue_is_closed_as_completed_with_a_comment_linking_the_pr(self):
+        gh = self.gh()
+        self.assertEqual([r["decision"] for r in self.run_trunk(gh)], ["merged"])
+        self.assertEqual(gh.issue_state[9]["state"], "closed")
+        patch = next(c for c in gh.writes("PATCH") if c[1].endswith("/issues/9"))
+        self.assertEqual(patch[2], {"state": "closed", "state_reason": "completed"})
+        comment = next(c for c in gh.writes("POST") if c[1].endswith("/issues/9/comments"))
+        self.assertIn("https://github.com/o/r/pull/3", comment[2]["body"])
+
+    def test_ac1_a_pr_closed_by_the_bot_because_github_did_not_mark_it_merged_closes_its_issues_too(self):
+        gh = self.gh()
+        gh.auto_merged = False
+        self.run_trunk(gh)
+        self.assertEqual(gh.issue_state[9]["state"], "closed")
+
+    def test_without_trunk_nothing_is_closed(self):
+        gh = self.gh()
+        gh.branches, gh.prs[3]["base"]["ref"] = {"next": "base0", "main": "main0"}, "next"
+        run_queue(gh)
+        self.assertEqual(gh.issue_state[9]["state"], "open")
+
+    def test_ac2_closed_pr_and_missing_issues_are_skipped_and_land_still_returns_the_prs(self):
+        gh = self.gh(body="Closes #10\nFixes #11\nResolves #12\nCloses #9")
+        self.assertEqual([r["decision"] for r in self.run_trunk(gh)], ["merged"])
+        written = [c[1] for c in gh.writes() if "/issues/" in c[1]]
+        self.assertTrue(all(w.endswith("/issues/9") or w.endswith("/issues/9/comments") for w in written), written)
+        self.assertEqual(gh.issue_state[9]["state"], "closed")
+
+    def test_ac3_a_pr_left_open_because_its_head_moved_closes_nothing(self):
+        gh = self.gh(head_moves=True)
+        gh.auto_merged = False
+        self.run_trunk(gh)
+        self.assertEqual(gh.issue_state[9]["state"], "open")
+        self.assertFalse([c for c in gh.writes() if c[1].endswith("/issues/9") or c[1].endswith("/issues/9/comments")])
+
+    def test_ac4_a_close_failure_only_warns_and_the_pr_is_still_merged(self):
+        gh = self.gh()
+        gh.fail["/issues/9"] = 500
+        err = StringIO()
+        with redirect_stderr(err), redirect_stdout(StringIO()):
+            rows = tested_merge.run(gh, cfg(base="main", trunk="true"), False)
+        self.assertEqual([r["decision"] for r in rows], ["merged"])
+        self.assertIn("closing issue #9 failed", err.getvalue())
+
+
 class QueueTest(unittest.TestCase):
     def merged(self, rows):
         return [r["pr"] for r in rows if r["decision"] == "merged"]
