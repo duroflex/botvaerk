@@ -3,6 +3,7 @@ import json
 import os
 import tempfile
 import unittest
+import urllib.error
 
 import labels_prune as lp
 
@@ -60,6 +61,19 @@ class PruneTest(unittest.TestCase):
             out = io.StringIO()
             self.assertEqual(lp.main(["--file", f], env={}, out=out, api=FakeApi()), 2)
             self.assertIn("no reader", out.getvalue())
+
+    def test_api_error_exits_3_with_one_line_error(self):
+        class Boom(FakeApi):
+            def paginate(self, path, key=None):
+                raise urllib.error.HTTPError("https://api.github.com/x", 403, "Forbidden", {}, None)
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "l.json")
+            with open(f, "w") as h:
+                json.dump(LIST, h)
+            out = io.StringIO()
+            self.assertEqual(lp.main(["--file", f, "--repo", "o/r"], env={}, out=out, api=Boom()), 3)
+            self.assertEqual(len(out.getvalue().strip().splitlines()), 1)
+            self.assertIn("403", out.getvalue())
 
 
 if __name__ == "__main__":

@@ -4,11 +4,12 @@
   --dry-run (default)  list every repo label not on the list, with its open issue/PR count; deletes nothing
   --apply              delete them
   --check              exit 1 if any exist (deletes nothing)
-Environment: GITHUB_REPOSITORY (or --repo), GITHUB_TOKEN (or GH_TOKEN). Exit 2 on a missing or invalid list.
+Environment: GITHUB_REPOSITORY (or --repo), GITHUB_TOKEN (or GH_TOKEN). Exit 2 on a missing or invalid list, 3 on a GitHub API error.
 """
 import argparse
 import os
 import sys
+import urllib.error
 import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -43,11 +44,18 @@ def main(argv=None, env=os.environ, out=sys.stdout, api=None):
         print("\n".join(f"::error::{e}" for e in errors), file=out)
         return 2
     api = api or Api(a.repo, env.get("GITHUB_TOKEN") or env.get("GH_TOKEN"), dry_run=not a.apply)
-    found = unlisted(api, entries)
-    for name, n in found:
-        print(f"{'delete' if a.apply else 'not allowed'}: {name} ({n} open)", file=out)
-        if a.apply:
-            api.delete(f"labels/{urllib.parse.quote(name, safe='')}")
+    try:
+        found = unlisted(api, entries)
+        for name, n in found:
+            print(f"{'delete' if a.apply else 'not allowed'}: {name} ({n} open)", file=out)
+            if a.apply:
+                api.delete(f"labels/{urllib.parse.quote(name, safe='')}")
+    except urllib.error.HTTPError as e:
+        print(f"::error::GitHub API error {e.code} {e.reason}: {e.url}", file=out)
+        return 3
+    except urllib.error.URLError as e:
+        print(f"::error::GitHub API unreachable: {e.reason}", file=out)
+        return 3
     print(f"{len(found)} label(s) not on the list", file=out)
     return 1 if a.check and found else 0
 
