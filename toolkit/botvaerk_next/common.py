@@ -85,13 +85,22 @@ def workflow_file(run):
     return (run.get("path") or "").split("@")[0].rsplit("/", 1)[-1]
 
 
+def rerunnable(run, run_jobs, required):
+    """A run that is done, has a failed required job and was never re-run: its failed jobs can be re-run at once, while other
+    runs on the head still go on (a run still queued or running, or one already re-run, is never picked)."""
+    return (run.get("status") == "completed" and (run.get("run_attempt") or 1) < 2 and any(
+        j.get("name") in required and j.get("status") == "completed" and j.get("conclusion") != "success" for j in run_jobs))
+
+
 def commit_state(api, sha, branch, required, check_workflows=()):
     """State of the required job names on one commit, read from the workflow_dispatch runs the bot itself dispatched on `branch`
     (a dispatch by a person or a local script is ignored, see botvaerk_merge_bot.in_scope).
 
     Returns {"state": green|wait|red, "failed": [job names], "seen": any run of the bot on this commit, "attempt": highest run attempt, "failed_runs": [run ids],
+    "rerun_now": [run ids of finished, never re-run runs with a failed required job, whatever else is still running],
     "since": oldest start of those runs, "pending_since": oldest start of those still queued or running, "reasons": [...],
-    "unchecked": [check workflow files], see below}. A failure only counts once nothing is still running.
+    "unchecked": [check workflow files], see below}. A failure only counts as red (a revert) once nothing is
+    still running; a first failure is re-run at once (`rerun_now`), so a re-run in flight is never reverted.
 
     No bot verdict: when `check_workflows` is given and a required job is missing because the bot has dispatched none of
     the workflows that carry it on this commit (a person merged or dispatched them: not the bot's run), that is not red but
@@ -106,9 +115,12 @@ def commit_state(api, sha, branch, required, check_workflows=()):
     latest = bot.latest_runs(runs, api.repo, None, branch, True)
     replaced = [r for r in latest if bot.superseded(r, in_scope)]
     latest = [r for r in latest if r not in replaced]
-    jobs = []
-    for r in latest:
-        jobs += api.paged(f"/repos/{api.repo}/actions/runs/{r['id']}/jobs", "jobs")
+    jobs, rerun_now = [], []
+    for r in sorted(latest, key=lambda r: str(r["id"])):   # one fixed order, so two failed runs are re-run the same way every time
+        run_jobs = api.paged(f"/repos/{api.repo}/actions/runs/{r['id']}/jobs", "jobs")
+        jobs += run_jobs
+        if rerunnable(r, run_jobs, required):
+            rerun_now.append(r["id"])
     done = bool(latest) and not replaced and all(r.get("status") == "completed" for r in latest)
     failures, waits = bot.check_status(jobs, required, done)
     failed = sorted({j["name"] for j in jobs if j.get("name") in required and j.get("status") == "completed"
@@ -135,7 +147,7 @@ def commit_state(api, sha, branch, required, check_workflows=()):
             "seen": bool(in_scope), "attempt": attempt,
             "since": min((started(r) for r in latest), default=None),
             "pending_since": min((started(r) for r in latest if r.get("status") != "completed"), default=None),
-            "failed_runs": failed_runs}
+            "failed_runs": failed_runs, "rerun_now": rerun_now}
 
 
 def dispatch(api, cfg, ref):

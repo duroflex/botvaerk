@@ -243,6 +243,8 @@ def run(api, cfg, dry_run):
     st = commit_state(api, head, cfg["base"], cfg["tested_checks"], cfg["check_workflows"])
     flakes = known_flakes(api, cfg) if st["state"] == plan.RED else set()
     action = "report" if st["missing"] else plan.watch_decision(st["state"], st["attempt"], st["failed"], flakes)
+    if st["rerun_now"]:   # a finished run failed for the first time: re-run it now, do not wait for the other runs (nor revert before it ran again)
+        action = "rerun"
     if action == "wait" and st["unchecked"] and (st["seen"] or settled(api, cfg, head)):
         action = "dispatch"   # no bot verdict on this head (a person merged or dispatched): the watch starts the checks itself
     if action == "wait" and not st["seen"] and not cfg["check_workflows"]:
@@ -257,8 +259,8 @@ def run(api, cfg, dry_run):
     if st["missing"]:   # nothing failed, so nothing to re-run or revert: a person fixes the config (or the job) and closes the issue
         row["issue"] = alert(api, cfg, head, row["reasons"])
         return row
-    if action == "rerun":   # commit_state never says rerun without a failed run to re-run (no loop)
-        for run_id in st["failed_runs"]:
+    if action == "rerun":   # only runs in rerun_now: a run already re-run is never picked again (no loop)
+        for run_id in st["rerun_now"]:
             api.request("POST", f"/repos/{api.repo}/actions/runs/{run_id}/rerun-failed-jobs")
         return row
     numbers, why, kind = revert(api, cfg, head, st["failed"])
