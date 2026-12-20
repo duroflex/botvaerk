@@ -258,9 +258,12 @@ By default the bot refuses every PR that touches `.github/workflows/`, `.github/
 `toolkit/` or the extra `protected_paths`. A trunk repo whose owner does not want to merge those by hand can set
 `land_protected: "true"`. A protected-path PR is then landable only when ALL hold; otherwise it is refused with the reason:
 
-- it has the labels `qa:tier-deep` and `qa:done` (set by the qa-queue workflow);
-- the latest QA report (same parser and trust rules as the merge gate: PASS, trusted author, independent model) is from an
-  Opus-family model, or from a Sonnet when `Built by:` is Opus (the `validate.qa-tier` rule);
+- the latest QA report (same parser and trust rules as the merge gate: PASS, trusted author, independent model, and
+  `Reviewed head:` a prefix of the PR's current head) is of the deep tier, the same rule as `validate.qa-tier` (shared code in
+  `botvaerk_gate/qa_model.py`): an Opus-family QA, or a Sonnet-family QA when `Built by:` is Opus; Haiku never, Opus QA on an Opus build
+  never. The family is the first word of the model name, so `haiku (not opus)` is Haiku. `Built by:` is read as the merge gate reads
+  it (PR body, then trusted comments other than the report; the report's own claim is ignored). Every protected path counts as deep,
+  and PR labels are not consulted (they add no trust); a push after the QA makes the report stale and needs a new QA;
 - every check named in `protected_required_checks` (comma- or newline-separated job names) is green on the head, in addition
   to `pr_checks`.
 

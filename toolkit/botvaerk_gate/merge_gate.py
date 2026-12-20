@@ -10,7 +10,7 @@ the PR head, so a PR cannot change the rules that judge it. The workflow first r
      and carry `QA by: <thread> | <model>` and a verdict line `Overall: PASS` (the QA template) or `Verdict: PASS` (alias), every verdict line exactly PASS; the QA model must differ from the model
      on the `Built by: <thread> | <model>` line (PR body or a comment). Only the LATEST report counts; only comments whose author_association is OWNER, MEMBER or
      COLLABORATOR count, for reports and for `Built by:` comments alike (the PR body is the PR author's). The template
-     placeholder `PASS | FAIL` does not pass. Limit: when every agent posts as the same GitHub login this proves a
+     placeholder `PASS | FAIL` does not pass. The report must also carry `Reviewed head: <sha>` (7+ hex characters) that is a prefix of the PR's current head, else it is stale: re-run QA. Limit: when every agent posts as the same GitHub login this proves a
      report exists and names another model, not who wrote it.
 
 Usage: python3 -m botvaerk_gate.merge_gate --pr N [--repo OWNER/NAME] [--require-qa | --no-require-qa] [--qa-base BASE ...]
@@ -92,8 +92,39 @@ def latest_qa_report(comments):
     return reports[-1] if reports else None
 
 
-def check_qa(pr_body, comments):
-    """[problem] for the independent QA stopgap; [] = pass."""
+REVIEWED = re.compile(r"^[ \t>*\-]*\**Reviewed head:\**[ \t]*`?([^\s`]*)", re.I | re.M)
+HEX_SHA = re.compile(r"[0-9a-f]{7,40}")
+
+
+def find_built(pr_body, comments, rep):
+    """The first real `Built by:` match: the PR body, then trusted comments other than the report `rep` (never the report itself)."""
+    for text in [pr_body or ""] + [c.get("body") or "" for c in comments if c is not rep and trusted(c)]:
+        m = BUILT_BY.search(text)
+        if m and not placeholder(m.group(1)) and not placeholder(m.group(2)):
+            return m
+    return None
+
+
+def stale_problem(body, head_sha):
+    """Reason when the report's `Reviewed head:` is not a prefix (7+ hex) of `head_sha`, else None."""
+    m = REVIEWED.search(body or "")
+    seen = (m.group(1) if m else "").strip().lower()
+    head = (head_sha or "").strip().lower()
+    if not seen:
+        return f"the latest QA report has no 'Reviewed head: <sha>' line, PR head is {head[:7]}: re-run QA"
+    if not HEX_SHA.fullmatch(seen):
+        return f"the latest QA report's 'Reviewed head: {seen[:40]}' is not a commit sha of 7 or more hex characters: re-run QA"
+    if not head.startswith(seen):
+        return f"QA report reviewed {seen[:7]}, PR head is {head[:7]}: re-run QA"
+    return None
+
+
+def check_qa(pr_body, comments, head_sha=None):
+    """[problem] for the independent QA stopgap; [] = pass.
+
+    With `head_sha` (the PR's current head, passed by the merge gate and the merge bot) the latest report must also carry
+    `Reviewed head: <sha>` that is a prefix (7+ hex characters) of it, so a push after QA needs a new QA.
+    Without it (offline lint of a report file) that one rule is skipped."""
     rep = latest_qa_report(comments)
     if rep is None:
         return ["no PR comment starting '### QA report' (post the QA report from the separate QA thread)"]
@@ -111,27 +142,26 @@ def check_qa(pr_body, comments):
     if not qa or placeholder(qa.group(1)) or placeholder(qa.group(2)):
         errs.append("the latest QA report has no real 'QA by: <thread> | <model>' line")
         return errs
-    built = None
-    for text in [pr_body or ""] + [c.get("body") or "" for c in comments if c is not rep and trusted(c)]:
-        m = BUILT_BY.search(text)
-        if m and not placeholder(m.group(1)) and not placeholder(m.group(2)):
-            built = m
-            break
+    built = find_built(pr_body, comments, rep)
     if not built:
         errs.append("no 'Built by: <thread> | <model>' line in the PR body or another PR comment, "
                     "so QA independence cannot be checked")
     elif same_model(qa.group(2), built.group(2)):
         errs.append(f"QA model '{qa.group(2)}' is the build model '{built.group(2)}': QA must run on another model")
+    if head_sha is not None:
+        problem = stale_problem(body, head_sha)
+        if problem:
+            errs.append(problem)
     return errs
 
 
-def evaluate(head, base, pr_body, comments, require_qa=True, qa_bases=DEFAULT_QA_BASES):
+def evaluate(head, base, pr_body, comments, require_qa=True, qa_bases=DEFAULT_QA_BASES, head_sha=None):
     """[(gate, [problems])]. Only gates that apply to this head/base pair are listed."""
     gates = []
     if isinstance(qa_bases, str):
         qa_bases = (qa_bases,)
     if require_qa and fnmatch.fnmatchcase(head, "claude/*") and base in qa_bases:
-        gates.append(("independent-qa", check_qa(pr_body, comments)))
+        gates.append(("independent-qa", check_qa(pr_body, comments, head_sha)))
     return gates
 
 
@@ -149,13 +179,13 @@ def run(api, pr_number, out=print, require_qa=True, qa_bases=DEFAULT_QA_BASES):
     """Returns the exit code. Any read problem is a FAIL (closed)."""
     try:
         pr = api.get(f"repos/{{repo}}/pulls/{pr_number}")
-        head, base = pr["head"]["ref"], pr["base"]["ref"]
+        head, base, head_sha = pr["head"]["ref"], pr["base"]["ref"], pr["head"]["sha"]
         body = pr.get("body") or ""
         comments = api.paged(f"repos/{{repo}}/issues/{pr_number}/comments")
     except (ApiError, KeyError, TypeError) as e:
         out(f"FAILED: could not read PR #{pr_number} ({e}); failing closed")
         return 1
-    gates = evaluate(head, base, body, comments, require_qa, qa_bases)
+    gates = evaluate(head, base, body, comments, require_qa, qa_bases, head_sha)
     lines = [f"PR #{pr_number}: {head} -> {base}"] + render(gates)
     out("\n".join(lines))
     return 1 if any(errs for _, errs in gates) else 0

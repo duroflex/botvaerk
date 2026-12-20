@@ -420,29 +420,24 @@ def pure_sync(api, pr, cfg):
     return True, ""
 
 
-def protected_landing(api, pr, cfg, labels, jobs, runs_done):
-    """(failures, waits) for a PR on protected paths when `land_protected` is on: deep-tier QA PASS plus extra checks."""
-    from botvaerk_gate import merge_gate as mg   # lazy: only this opt-in path needs the gate's QA parser
+def protected_landing(api, pr, cfg, jobs, runs_done):
+    """(failures, waits) for a PR on protected paths when `land_protected` is on: a fresh deep-tier QA PASS plus extra checks.
+
+    Labels are not consulted (they add no trust). Every protected path counts as deep, so the QA model must satisfy the
+    deep-tier rule of `validate.qa-tier` (botvaerk_gate.qa_model); `Built by` is read exactly as the merge gate reads it."""
+    from botvaerk_gate import merge_gate as mg, qa_model   # lazy: only this opt-in path needs the gate's QA parser
     fails, waits = [], []
-    missing = [l for l in ("qa:tier-deep", "qa:done") if l not in labels]
-    if missing:
-        fails.append("a protected-path PR needs deep-tier QA: label(s) missing: " + ", ".join(code(l) for l in missing))
     comments = api.paged(f"/repos/{api.repo}/issues/{pr['number']}/comments")
-    problems = mg.check_qa(pr.get("body"), comments)
+    problems = mg.check_qa(pr.get("body"), comments, (pr.get("head") or {}).get("sha") or "")
     if problems:
         fails += ["protected-path PR: " + p for p in problems]
     else:
-        qa_model = mg.QA_BY.search(mg.latest_qa_report(comments).get("body") or "").group(2)
-        built = None
-        for text in [pr.get("body") or ""] + [c.get("body") or "" for c in comments if mg.trusted(c)]:
-            m = mg.BUILT_BY.search(text)
-            if m and not mg.placeholder(m.group(2)):
-                built = m.group(2)
-                break
-        opus = "opus" in qa_model.lower()
-        sonnet_ok = "sonnet" in qa_model.lower() and bool(built) and "opus" in built.lower()
-        if not (opus or sonnet_ok):
-            fails.append(f"protected-path PR: QA model {code(qa_model)} is not Opus-family (Sonnet only when Built by is Opus)")
+        rep = mg.latest_qa_report(comments)
+        qa = mg.QA_BY.search(rep.get("body") or "").group(2)
+        built = mg.find_built(pr.get("body"), comments, rep)
+        problem = qa_model.deep_qa_problem(qa, built.group(2) if built else None)
+        if problem:
+            fails.append("protected-path PR: " + problem)
     extra = cfg.get("protected_required_checks") or []
     if extra:
         f, w = check_status(jobs, extra, runs_done)
@@ -528,7 +523,7 @@ def evaluate(api, pr, cfg):
     if touched and pure_sync(api, pr, cfg)[0]:
         pr["_sync_exempt"] = True   # merge() re-verifies pure_sync on the fresh PR before merging
     elif touched and cfg.get("land_protected"):
-        f, w = protected_landing(api, pr, cfg, labels, jobs, runs_done)
+        f, w = protected_landing(api, pr, cfg, jobs, runs_done)
         failures += f
         waits += w
     elif touched:

@@ -197,13 +197,17 @@ class LandProtected(unittest.TestCase):
     """Opt-in `land_protected`: a protected-path PR lands only with deep-tier QA PASS and the extra checks green."""
     PATH = [{"filename": ".github/workflows/a.yml"}]
 
-    def qa(self, model="Claude Opus 4.7", verdict="PASS", assoc="OWNER"):
-        return {"id": 1, "created_at": "2026-01-01T00:00:00Z", "author_association": assoc,
-                "body": f"### QA report\nQA by: qa thread | {model}\nOverall: {verdict}\n"}
+    HEAD = "abc1234def5678"
 
-    def go(self, labels=("merge:ready", "qa:tier-deep", "qa:done"), comments=None, extra=("env-only",), on=True,
+    def qa(self, model="Claude Opus 4.7", verdict="PASS", assoc="OWNER", reviewed="abc1234", extra=""):
+        rev = f"Reviewed head: {reviewed}\n" if reviewed else ""
+        return {"id": 1, "created_at": "2026-01-01T00:00:00Z", "author_association": assoc,
+                "body": f"### QA report\nQA by: qa thread | {model}\n{rev}Overall: {verdict}\n{extra}"}
+
+    def go(self, labels=("merge:ready",), comments=None, extra=("env-only",), on=True,
            built="Built by: dev | Sonnet 5.5", runs=None, body=None):
-        pr = make_pr(labels=[{"name": n} for n in labels], body=built if body is None else body)
+        pr = make_pr(labels=[{"name": n} for n in labels], body=built if body is None else body,
+                     head={"sha": self.HEAD, "ref": "feat", "repo": {"full_name": REPO}})
         api = FakeApi(runs=runs or [run_(1), run_(2, name="env-only", wf=2)], files=self.PATH, pr=pr)
         comments = [self.qa()] if comments is None else comments
         orig_paged = api.paged
@@ -221,11 +225,17 @@ class LandProtected(unittest.TestCase):
     def test_on_all_conditions_lands(self):
         self.assertEqual(self.go(), ("merge", []))
 
-    def test_missing_labels_refused(self):
-        for labels, missing in ((("merge:ready", "qa:done"), "qa:tier-deep"), (("merge:ready", "qa:tier-deep"), "qa:done")):
-            d, r = self.go(labels=labels)
+    def test_labels_are_not_consulted(self):
+        self.assertEqual(self.go(labels=("merge:ready",))[0], "merge")
+        self.assertEqual(self.go(labels=("merge:ready", "qa:tier-deep", "qa:done"))[0], "merge")
+
+    def test_stale_or_unstated_qa_head_refused(self):
+        for rep, why in ((self.qa(reviewed="0000000"), "re-run QA"), (self.qa(reviewed=""), "Reviewed head"),
+                         (self.qa(reviewed="abc12"), "7 or more hex")):
+            d, r = self.go(comments=[rep])
             self.assertEqual(d, "refuse")
-            self.assertIn(missing, " ".join(r))
+            self.assertIn(why, " ".join(r))
+        self.assertEqual(self.go(comments=[self.qa(reviewed=self.HEAD)])[0], "merge")   # a full sha matches too
 
     def test_no_qa_report_or_not_pass_refused(self):
         self.assertIn("QA report", " ".join(self.go(comments=[])[1]))
@@ -233,12 +243,23 @@ class LandProtected(unittest.TestCase):
         self.assertEqual(self.go(comments=[self.qa(assoc="NONE")])[0], "refuse")   # stranger's report does not count
 
     def test_qa_model_rules(self):
+        opus_b, sonnet_b = "Built by: dev | Opus 4.7", "Built by: dev | Sonnet 5.5"
         d, r = self.go(comments=[self.qa(model="Claude Sonnet 5.5")], built="Built by: dev | Haiku 4.5")
         self.assertEqual(d, "refuse")
         self.assertIn("Opus-family", " ".join(r))
+        self.assertEqual(self.go(comments=[self.qa(model="Claude Opus 5.5")], built=opus_b)[0], "refuse")
+        self.assertEqual(self.go(comments=[self.qa(model="Sonnet 5.5")], built=opus_b)[0], "merge")
+        self.assertEqual(self.go(comments=[self.qa(model="Opus 5.5")], built=sonnet_b)[0], "merge")
         self.assertEqual(self.go(comments=[self.qa(model="Claude Haiku 4.5")])[0], "refuse")
-        # Sonnet QA is fine when the builder was Opus
-        self.assertEqual(self.go(comments=[self.qa(model="Claude Sonnet 5.5")], built="Built by: dev | Opus 4.7")[0], "merge")
+        self.assertEqual(self.go(comments=[self.qa(model="Claude Haiku 4.5")], built=opus_b)[0], "refuse")
+        self.assertEqual(self.go(comments=[self.qa(model="haiku (not opus)")])[0], "refuse")
+
+    def test_builder_claimed_by_the_report_is_ignored(self):
+        rep = self.qa(model="Opus 5.5", extra="Built by: x | Haiku\n")
+        self.assertEqual(self.go(comments=[rep], built="")[0], "refuse")   # no Built by outside the report
+        rep = self.qa(model="Sonnet 5.5", extra="Built by: x | Opus 4.7\n")
+        d, r = self.go(comments=[rep], built="Built by: dev | Haiku 4.5")   # the PR body wins
+        self.assertEqual(d, "refuse")
 
     def test_extra_check_missing_failed_or_pending(self):
         d, r = self.go(runs=[run_(1)])

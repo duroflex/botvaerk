@@ -6,6 +6,7 @@ Exception: when the 'Built by:' model is Opus-family, a deep diff takes a Sonnet
 forbids QA on the build model); Haiku and Opus QA still FAIL there.
 """
 from ..api import Result, Status
+from botvaerk_gate import qa_model
 from ..lib import gates, qa_tier
 
 
@@ -25,16 +26,14 @@ class ValidateQaTier:
         rep = gates.latest_qa_report(ctx.comments)
         qa = gates.QA_BY.search((rep or {}).get("body") or "")
         if qa:
-            opus = "opus" in qa.group(2).lower()
+            opus = qa_model.family(qa.group(2)) == "opus"
             built = gates.parse_built_by(ctx.issue, ctx.comments, ctx.pr.get("body"))
-            if t == "deep" and built and "opus" in built[1].lower():
-                if opus:
-                    return Result(self.id, Status.FAIL, (f"deep diff built on Opus ('{built[1]}'): QA on Opus is not independent; have a Sonnet thread do the QA",), evidence)
-                if "sonnet" not in qa.group(2).lower():
-                    return Result(self.id, Status.FAIL, (f"deep diff: QA model '{qa.group(2)}' is too weak; the builder was Opus, so have a Sonnet thread do the QA",), evidence)
-                return Result(self.id, Status.PASS, (), evidence + "; builder was Opus, so an independent Sonnet QA is accepted")
-            if t == "deep" and not opus:
-                return Result(self.id, Status.FAIL, (f"deep diff: QA model '{qa.group(2)}' is not Opus-family; have an Opus thread redo the QA",), evidence)
+            if t == "deep":
+                problem = qa_model.deep_qa_problem(qa.group(2), built[1] if built else None)
+                if problem:
+                    return Result(self.id, Status.FAIL, (problem,), evidence)
+                if built and qa_model.family(built[1]) == "opus":
+                    return Result(self.id, Status.PASS, (), evidence + "; builder was Opus, so an independent Sonnet QA is accepted")
             if t == "light" and opus:
                 return Result(self.id, Status.WARN, (f"light diff: QA on Opus is more than needed; Haiku or Sonnet is enough",), evidence)
         return Result(self.id, Status.PASS, (), evidence)
