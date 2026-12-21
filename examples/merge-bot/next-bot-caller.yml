@@ -8,6 +8,11 @@
 # GITHUB_TOKEN (409, `workflows` permission). Create a fine-grained token on THIS repository with Contents: read/write and
 # Workflows: read/write, nothing else, store it as the secret NEXT_SYNC_TOKEN and pass it as below. Only the one merges call
 # of the sync uses it. Without it the bot opens an issue saying the token is missing.
+# PUSH APP (optional, trunk mode on a protected `main`): set `push_environment` (an environment whose deployment branch policy
+# allows only main, holding the App's ID and private key) and pass `push_app_id` / `push_app_private_key` by name next to
+# sync_token, and `bot_login: <app-slug>[bot]`:
+#   push_app_id: ${{ secrets.PUSH_APP_ID }}   push_app_private_key: ${{ secrets.PUSH_APP_PRIVATE_KEY }}
+# Store both as ENVIRONMENT secrets of that name and keep no repository secrets with those names. See "Push with a GitHub App token" in toolkit/docs/next-flow.md.
 # WAKE: the checks the bot dispatches fire no workflow_run event for this caller (and the queue skips workflow_run events of
 # `next` on purpose, so its own landings cannot loop). After a landing the queue therefore stops until it is woken: end each
 # check workflow with a `wake` job that dispatches THIS file (workflow_dispatch on the default branch), e.g. the reusable
@@ -25,10 +30,10 @@ on:
 permissions: {}
 
 jobs:
-  # A gate or label event or a dispatch (the wake) runs the queue. workflow_run events on next and next-test/* are
+  # A gate or label event or a dispatch (the wake) runs the queue. workflow_run events on next, next-test/* and (trunk mode) main-test/* are
   # skipped: the queue's own tests and landings must not wake it again (that is the loop protection).
   queue:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch != 'next' && !startsWith(github.event.workflow_run.head_branch, 'next-test/'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch != 'next' && !startsWith(github.event.workflow_run.head_branch, 'next-test/') && !startsWith(github.event.workflow_run.head_branch, 'main-test/'))
     permissions: {contents: write, pull-requests: write, issues: write, actions: write}
     uses: duroflex/botvaerk/.github/workflows/next-bot.yml@<pinned-sha-or-tag>
     secrets:

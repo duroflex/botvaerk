@@ -1,0 +1,1 @@
+- The post-merge watch re-runs a bot run that failed a required job for the first time at once, even while other check runs on the head are still running; the revert still waits for every run to finish.

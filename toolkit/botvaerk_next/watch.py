@@ -13,7 +13,7 @@ import botvaerk_merge_bot as bot
 from botvaerk_forge import ForgeError
 
 from . import plan, report
-from .common import age_minutes, commit_state, dispatch
+from .common import age_minutes, commit_state, dispatch, pusher
 
 
 def known_flakes(forge, cfg):
@@ -112,8 +112,9 @@ def revert(forge, cfg, head, failed):
     try:
         if isinstance(tree, dict):
             tree = forge.create_tree(tree["base_tree"], tree["tree"])["sha"]
-        new = forge.create_commit(revert_message(cfg, head, failed, numbers, chain), tree, [head])
-        forge.move_branch(cfg["base"], new["sha"])
+        push = pusher(forge, cfg)   # the App token (if any) also authors the revert commit: see made_by_bot
+        new = push.create_commit(revert_message(cfg, head, failed, numbers, chain), tree, [head])
+        push.move_branch(cfg["base"], new["sha"])
     except ForgeError as e:
         if e.status == 422 and forge.branch_sha(cfg["base"]) != head:
             return [], f"{cfg['base']} moved while the revert was prepared; nothing was changed", "moved"
@@ -209,20 +210,22 @@ FRESH_MINUTES = 10   # a head the bot just landed gets its checks from the queue
 BOT_LOGIN = "github-actions[bot]"
 
 
-def made_by_bot(commit):
+def made_by_bot(commit, bot_login=None):
     """The bot's own heads (queue landings, sync merges, reverts) are made with GITHUB_TOKEN: author `github-actions[bot]`
-    (or a `Next-group:` trailer). Their commit date is when they were built (a landing: on next-test, before the checks
+    (or a `Next-group:` trailer). With a push App (`push_environment`) the revert commit's author is the App's bot, so
+    `bot_login` (e.g. `my-merge-app[bot]`) is accepted too; github-actions[bot] always is. Their commit date is when they were built (a landing: on next-test, before the checks
     ran), not when they reached base, and the queue, sync and revert paths dispatch their own checks."""
     author = (commit.get("author") or {}).get("login") or ((commit.get("commit") or {}).get("author") or {}).get("name") or ""
     message = (commit.get("commit") or {}).get("message") or ""
-    return author.lower() == BOT_LOGIN or any(line.startswith("Next-group:") for line in message.splitlines())
+    logins = {BOT_LOGIN, (bot_login or "").strip().lower()} - {""}
+    return author.lower() in logins or any(line.startswith("Next-group:") for line in message.splitlines())
 
 
 def settled(forge, cfg, head):
     """A head with no bot run at all that a person made (hand merge) and that is older than FRESH_MINUTES. Never a head the
     bot made itself: its own paths start the checks."""
     commit = forge.get_commit(head)
-    if made_by_bot(commit):
+    if made_by_bot(commit, cfg.get("bot_login")):
         return False
     age = age_minutes(cfg, ((commit.get("commit") or {}).get("committer") or {}).get("date"))
     return age is not None and age > FRESH_MINUTES
@@ -233,6 +236,8 @@ def run(forge, cfg, dry_run):
     st = commit_state(forge, head, cfg["base"], cfg["tested_checks"], cfg["check_workflows"])
     flakes = known_flakes(forge, cfg) if st["state"] == plan.RED else set()
     action = "report" if st["missing"] else plan.watch_decision(st["state"], st["attempt"], st["failed"], flakes)
+    if st["rerun_now"]:   # a finished run failed for the first time: re-run it now, do not wait for the other runs (nor revert before it ran again)
+        action = "rerun"
     if action == "wait" and st["unchecked"] and (st["seen"] or settled(forge, cfg, head)):
         action = "dispatch"   # no bot verdict on this head (a person merged or dispatched): the watch starts the checks itself
     if action == "wait" and not st["seen"] and not cfg["check_workflows"]:
@@ -247,8 +252,8 @@ def run(forge, cfg, dry_run):
     if st["missing"]:   # nothing failed, so nothing to re-run or revert: a person fixes the config (or the job) and closes the issue
         row["issue"] = alert(forge, cfg, head, row["reasons"])
         return row
-    if action == "rerun":   # commit_state never says rerun without a failed run to re-run (no loop)
-        for run_id in st["failed_runs"]:
+    if action == "rerun":   # rerun_now (early, others still going), else every failed run (all finished, e.g. a non-required job or no job failed)
+        for run_id in st["rerun_now"] or st["failed_runs"]:
             forge.rerun_failed_jobs(run_id)
         return row
     numbers, why, kind = revert(forge, cfg, head, st["failed"])
@@ -278,6 +283,8 @@ def sync_row(forge, cfg, dry_run, row=None):
     (`tested_merge.land`: PATCH with force false, 422 and a moved base = MOVED, nothing lands, the next run starts
     over). A conflict behaves as in the sync action: nothing changed, issue opened or commented, row `conflict`."""
     from . import sync_main   # sync_main imports freeze from this module
+    if cfg["trunk"]:   # trunk mode: base is the default branch, nothing to sync
+        return None
     if row and (row["decision"] in WROTE or row.get("pr")):   # the next watch run syncs, on a head with a clean verdict
         return None
     if freeze(forge, cfg, strict=True):   # strict: a head with no bot run yet (a fresh landing) is not verified green

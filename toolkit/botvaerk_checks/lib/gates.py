@@ -139,6 +139,26 @@ def is_qa_report(body):
     return bool(QA_START.match(body or ""))
 
 
+def _placeholder(s):
+    s = (s or "").strip()
+    return not re.search(r"[A-Za-z0-9]", s) or (s.startswith("<") and s.endswith(">"))
+
+
+def parse_all_built_by(issue, comments, pr_body=None):
+    """Every real `Built by: <thread> | <model>` (thread, model) pair, deduplicated, in reading order: issue body, Build plan
+    comments, PR body; several lines in one text all count. Placeholders and fenced code are skipped."""
+    texts = [(issue or {}).get("body") or ""]
+    texts += [c.get("body") or "" for c in comments if (c.get("body") or "").lstrip().lower().startswith("### build plan")]
+    texts.append(pr_body or "")
+    out = []
+    for t in texts:
+        for m in BUILT_BY.finditer(strip_fences(t)):
+            pair = (m.group(1).strip(), m.group(2).strip())
+            if not _placeholder(pair[0]) and not _placeholder(pair[1]) and pair not in out:
+                out.append(pair)
+    return out
+
+
 def latest_qa_report(comments):
     reports = [c for c in comments if is_qa_report(c.get("body"))]
     return reports[-1] if reports else None
@@ -219,20 +239,23 @@ def qa_summary(issue, comments, pr_body=None):
                 errs.append(f"QA report verdict for {ac} is FAIL")
     if not plan and not verdicts:
         errs.append("QA report has no per-criterion verdicts (| AC1 | PASS | evidence |)")
-    qa, built = QA_BY.search(body), parse_built_by(issue, comments, pr_body)
+    qa, builders = QA_BY.search(body), parse_all_built_by(issue, comments, pr_body)
     independent = None
     if not qa:
         errs.append("QA report has no 'QA by: <thread> | <model>' line")
-    elif not built:
+    elif not builders:
         errs.append("no 'Built by: <thread> | <model>' line in the issue body, PR body or a Build plan comment, so independence cannot be checked")
     else:
-        same_t = names_clash(qa.group(1), built[0])
-        same_m = names_clash(qa.group(2), built[1])
-        independent = not (same_t or same_m)
-        if same_t:
-            errs.append(f"QA thread '{built[0]}' is the build thread; QA must be a separate thread")
-        if same_m:
-            errs.append(f"QA model '{built[1]}' is the build model; QA must run on another model")
+        independent = True
+        for b_thread, b_model in builders:
+            same_t = names_clash(qa.group(1), b_thread)
+            same_m = names_clash(qa.group(2), b_model)
+            if same_t or same_m:
+                independent = False
+            if same_t:
+                errs.append(f"QA thread '{b_thread}' is the build thread; QA must be a separate thread")
+            if same_m:
+                errs.append(f"QA model '{b_model}' is the build model; QA must run on another model")
     return {"verdict": verdict, "independent": independent, "errs": errs}
 
 

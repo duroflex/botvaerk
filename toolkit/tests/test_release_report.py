@@ -119,6 +119,15 @@ class ReleaseReportTest(unittest.TestCase):
         _, md, _ = report({1: pr(1, comments=(qa(by="Sonnet 5.5", built="sonnet-5.5"),))})
         self.assertIn("same model that built it", section(md, "Needs your attention"))
 
+    def test_reviewed_head_forms_match_the_gate(self):
+        from botvaerk_gate.merge_gate import reviewed_sha
+        for text in ("Reviewed head: abcdef1", "**Reviewed head:** `ABCDEF1`", "- Reviewed head: abcdef1"):
+            self.assertEqual(reviewed_sha(text), "abcdef1", text)
+        for text in ("Reviewed head: abc", "Reviewed head:", "no line", "Reviewed head: " + "a" * 41):
+            self.assertIsNone(reviewed_sha(text), text)
+        _, md, _ = report({1: pr(1, comments=("### QA report\nQA by: x | Opus 5.5\n**Reviewed head:** 0000000\nVerdict: PASS\n",))})
+        self.assertIn("older version", section(md, "Needs your attention"))
+
     def test_unknown_builder_model_and_stale_qa(self):
         old = "### QA report\nQA by: x | Opus 5.5\nReviewed head: 0000000\nVerdict: PASS\n"
         _, md, _ = report({1: pr(1, comments=(old,))})

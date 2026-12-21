@@ -11,6 +11,7 @@
 # The script comes from botvaerk at `toolkit_ref`, never from the caller's checkout. The check workflows named in
 # `check_workflows` need `on: workflow_dispatch`; the bot dispatches them on `next-test/<n>` and on `base` (a push or
 # merge made with the Actions token starts no other run). Their runs count only when started by github-actions[bot].
+# Optional App token for the writes to base (trunk mode on a ruleset-protected main): see push_environment, toolkit/docs/next-flow.md.
 # Callers must grant the job `contents: write`, `pull-requests: write`, `issues: write` and `actions: write`.
 name: next bot
 
@@ -22,7 +23,7 @@ on:
         type: string
         required: true
       base:
-        description: Name of the integration branch, e.g. next. Never main or release.
+        description: "Name of the integration branch, e.g. next. Never release; main only with trunk: true."
         type: string
         required: true
       toolkit_ref:
@@ -69,6 +70,16 @@ on:
         type: string
         required: false
         default: ""
+      land_protected:
+        description: "true = the bot also lands PRs on protected paths when the latest trusted QA report is a deep-tier PASS (Opus-family QA, Sonnet when Built by is Opus) of the current head (`Reviewed head:`) and every protected_required_checks check is green; labels are not consulted. Default false: such PRs are refused."
+        type: string
+        required: false
+        default: "false"
+      protected_required_checks:
+        description: "Comma- or newline-separated check (job) names (like pr_checks) that must also be green on a protected-path PR head, on top of pr_checks (only with land_protected)."
+        type: string
+        required: false
+        default: ""
       flake_file:
         description: "watch: path in the default branch of a list of known-flaky job names (one per line, # comments). Empty = none."
         type: string
@@ -89,6 +100,21 @@ on:
         type: string
         required: false
         default: "true"
+      trunk:
+        description: "queue, watch, sync: trunk mode (true or false). base may be the default branch; the queue skips the sync of main and the release PR freeze, and tests on `<base>-test/<n>`. The bot token needs a ruleset bypass to push there."
+        type: string
+        required: false
+        default: "false"
+      push_environment:
+        description: "queue, watch: name of a GitHub environment (e.g. merge-bot, deployment branch policy: only the default branch) that holds the App secrets. Set, the job attaches it, mints a 1-hour App installation token and uses it ONLY to write the base branch (ref update, revert commit). Empty (default) = every write uses GITHUB_TOKEN as before."
+        type: string
+        required: false
+        default: ""
+      bot_login:
+        description: "watch: login of the identity that pushes with the App token (the App's bot user, e.g. my-merge-app[bot]). Its commits count as the bot's own, like github-actions[bot]. Also makes the bot ignore push and workflow_run events caused by that identity (loop guard)."
+        type: string
+        required: false
+        default: github-actions[bot]
       runs_on:
         description: "Runner label, e.g. a self-hosted runner scale set name. Default: GitHub-hosted ubuntu-latest."
         type: string
@@ -99,6 +125,12 @@ on:
     secrets:
       sync_token:
         description: "queue, watch, sync: fine-grained token on this repository, Contents and Workflows read/write, nothing else. Used only for the merges call that brings the default branch into base."
+        required: false
+      push_app_id:
+        description: "With push_environment: App ID. The caller passes it by name (push_app_id: secrets.PUSH_APP_ID, passed by name); the value comes from the environment secret PUSH_APP_ID, because the job below declares the environment. Keep no repository secret with that name."
+        required: false
+      push_app_private_key:
+        description: "With push_environment: the App's private key (PEM). Passed by name like push_app_id (environment secret PUSH_APP_PRIVATE_KEY, no repository secret of that name); never printed."
         required: false
 
 permissions: {}
@@ -116,6 +148,13 @@ jobs:
     concurrency:
       group: next-bot-${{ inputs.action == 'watch' && 'watch' || 'write' }}-${{ github.repository }}
       cancel-in-progress: false
+    # Loop guard (only with a push App): a push or run caused by the App's own identity must not wake the bot again.
+    # An App-token push starts workflow runs (a GITHUB_TOKEN push does not). The bot dispatches its own checks with
+    # GITHUB_TOKEN (actor github-actions[bot]), so the chain still wakes it through those.
+    if: ${{ inputs.push_environment == '' || inputs.bot_login == 'github-actions[bot]' || !(github.event_name == 'push' || github.event_name == 'workflow_run') || github.actor != inputs.bot_login }}
+    # The environment (empty = none) is declared here, in the called workflow: a caller job cannot set it. Its deployment
+    # branch policy (main only) is checked against the caller's ref, so only runs on the default branch read the App secrets.
+    environment: ${{ inputs.push_environment }}
     runs-on: ${{ inputs.runs_on }}
     timeout-minutes: 180
     permissions:
@@ -134,6 +173,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           SYNC_TOKEN: ${{ secrets.sync_token }}
+          PUSH_APP_ID: ${{ secrets.push_app_id }}
+          PUSH_APP_PRIVATE_KEY: ${{ secrets.push_app_private_key }}
           PYTHONPATH: .botvaerk-toolkit/toolkit
           ACTION: ${{ inputs.action }}
           INPUT_BASE: ${{ inputs.base }}
@@ -145,7 +186,12 @@ jobs:
           INPUT_POLL_SECONDS: ${{ inputs.poll_seconds }}
           INPUT_FREEZE_TIMEOUT_MINUTES: ${{ inputs.freeze_timeout_minutes }}
           INPUT_FREEZE_WHILE_RELEASE_PR_READY: ${{ inputs.freeze_while_release_pr_ready }}
+          INPUT_TRUNK: ${{ inputs.trunk }}
+          INPUT_PUSH_ENVIRONMENT: ${{ inputs.push_environment }}
+          INPUT_BOT_LOGIN: ${{ inputs.bot_login }}
           INPUT_PROTECTED_PATHS: ${{ inputs.protected_paths }}
+          INPUT_LAND_PROTECTED: ${{ inputs.land_protected }}
+          INPUT_PROTECTED_REQUIRED_CHECKS: ${{ inputs.protected_required_checks }}
           INPUT_FLAKE_FILE: ${{ inputs.flake_file }}
           INPUT_REVERT_LABEL: ${{ inputs.revert_label }}
           INPUT_UNBLOCK_LABEL: ${{ inputs.unblock_label }}

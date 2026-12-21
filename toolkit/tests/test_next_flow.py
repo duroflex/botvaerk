@@ -55,7 +55,8 @@ class FakeGh(FakeForge):
         self.sync_conflict, self.issues, self.workflows_409 = False, [], False
         self.origin, self.tipbase, self.messages, self.auto_merged = {}, {}, [], True
         self.pending, self.always_422, self.trees, self.fail = {}, False, {}, {}
-        self.changed = "src/a.py"   # the one file every PR changes
+        self.changed = "src/a.py"   # the file every PR changes unless `files` names others
+        self.files = {}   # PR number -> changed file names (default: [changed])
 
     def sha(self, label):
         self.n += 1
@@ -83,7 +84,7 @@ class FakeGh(FakeForge):
         return dict(self.prs[number])
 
     def pr_files(self, number):
-        return [{"filename": self.changed}]
+        return [{"filename": f} for f in self.files.get(number, [self.changed])]
 
     def check_runs(self, sha):
         if sha.startswith("h"):   # PR heads: the gate passed
@@ -185,7 +186,7 @@ class FakeGh(FakeForge):
 
     def dispatch_workflow(self, workflow, ref, inputs=None):
         self._write("dispatch_workflow", workflow, ref)
-        assert workflow == "checks.yml", workflow
+        assert workflow in ("checks.yml", "security.yml"), workflow
         sha = self.branches[ref]
         self.add_run(sha, ref, not (self.contains.get(sha, set()) & self.bad))
 
@@ -235,6 +236,200 @@ class ConfigTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 common.load_cfg({**ENV, key: value})
         self.assertEqual(common.load_cfg(ENV)["group_size"], 1)
+
+
+class TrunkTest(unittest.TestCase):
+    def trunk_gh(self, **kw):
+        gh = FakeGh(**kw)
+        gh.branches = {"main": "base0"}
+        for pr in gh.prs.values():
+            pr["base"]["ref"] = "main"
+        gh.compare_result = {"status": "diverged"}   # would be synced on `next`
+        return gh
+
+    def test_trunk_input_is_validated_and_main_needs_it(self):
+        self.assertFalse(cfg()["trunk"])
+        self.assertEqual(cfg(base="main", trunk="true")["test_prefix"], "main-test/")
+        self.assertEqual(cfg()["test_prefix"], "next-test/")
+        for env in ({"INPUT_BASE": "main"}, {"INPUT_BASE": "main", "INPUT_TRUNK": "false"},
+                    {"INPUT_BASE": "release", "INPUT_TRUNK": "true"}, {"INPUT_BASE": "main", "INPUT_TRUNK": "yes"}):
+            with self.assertRaises(ValueError):
+                common.load_cfg({**ENV, **env})
+
+    def test_the_queue_lands_on_main_without_sync_and_through_main_test(self):
+        gh = self.trunk_gh(prs=(3,))
+        rows = run_queue(gh, base="main", trunk="true")
+        self.assertEqual([r["decision"] for r in rows], ["merged"])
+        self.assertEqual([w for w in made(gh, "merge_branch") if w[1] == "main"], [])   # no main sync, in any call
+        self.assertEqual([w[1] for w in made(gh, "merge_branch")], ["main-test/3"])   # only the test merge
+        self.assertTrue(any(w[1] == "main-test/3" for w in made(gh, "create_branch")))
+        self.assertTrue(any(w[1] == "main" for w in made(gh, "move_branch")))
+        self.assertNotIn("main-test/3", gh.branches)
+
+    def test_the_test_prefix_is_next_test_without_trunk_whatever_the_base(self):
+        self.assertEqual(cfg(base="staging")["test_prefix"], "next-test/")
+        self.assertEqual(cfg(base="staging", trunk="true")["test_prefix"], "staging-test/")
+
+    def test_a_base_that_is_not_a_safe_ref_name_is_refused(self):
+        for base in ("a/../b", "main-test/../x", "x.lock", "a/b.lock"):
+            for trunk in ("false", "true"):
+                with self.assertRaises(ValueError, msg=base):
+                    common.load_cfg({**ENV, "INPUT_BASE": base, "INPUT_TRUNK": trunk})
+
+    def test_a_protected_path_pr_is_refused_by_evaluate_and_in_a_queue_run_and_main_is_untouched(self):
+        for path in (".github/workflows/x.yml", "toolkit/botvaerk_merge_bot.py", ".botvaerk/config.json"):
+            gh = self.trunk_gh(prs=(3,))
+            gh.files = {3: ["src/a.py", path]}
+            decision, reasons = bot.evaluate(gh, gh.prs[3], {"target_branches": ["main"], "required_checks": ["gate"],
+                                                             "protected_paths": [], "accept_dispatch_runs": True,
+                                                             "sleep": lambda s: None, "allow_trunk": True})
+            self.assertEqual(decision, "refuse", path)
+            self.assertTrue(any("decide how PRs are judged" in r for r in reasons), reasons)
+            gh = self.trunk_gh(prs=(3,))
+            gh.files = {3: [path]}
+            rows = run_queue(gh, base="main", trunk="true")
+            self.assertEqual([r["decision"] for r in rows], ["refuse"], path)
+            self.assertEqual([w for w in made(gh, "move_branch") if w[1] == "main"], [])
+            self.assertEqual(made(gh, "merge_branch"), [])
+            self.assertEqual(gh.branches["main"], "base0")
+
+    def test_the_default_branch_stays_refused_without_allow_trunk(self):
+        gh = self.trunk_gh(prs=(3,))
+        decision, _ = bot.evaluate(gh, gh.prs[3], {"target_branches": ["main"], "required_checks": ["gate"],
+                                                   "protected_paths": [], "accept_dispatch_runs": True, "sleep": lambda s: None})
+        self.assertEqual(decision, "refuse")
+
+    def red_main(self, attempt=1):
+        gh = self.trunk_gh(prs=())
+        gh.branches["main"] = "m1"
+        gh.add_run("m1", "main", False, attempt)
+        gh.commits = {"m1": {"commit": {"message": "Merge pull request #41 from o/claude/feat-41-x"},
+                             "parents": [{"sha": "p1"}, {"sha": "p2"}]},
+                      "p1": {"commit": {"message": "x", "tree": {"sha": "tree-before"}}, "parents": []}}
+        return gh
+
+    def watch_main(self, gh):
+        with redirect_stdout(StringIO()):
+            return watch.run(gh, cfg(base="main", trunk="true"), False)
+
+    def test_the_watch_on_main_reruns_once_then_reverts_with_a_normal_commit(self):
+        gh = self.red_main(attempt=1)
+        self.assertEqual(self.watch_main(gh)["decision"], "rerun")
+        self.assertEqual(gh.writes, [("rerun_failed_jobs", gh.runs["m1"][0][0]["id"])])
+        gh = self.red_main(attempt=2)
+        row = self.watch_main(gh)
+        self.assertEqual((row["decision"], row["pr"]), ("revert", 41))
+        commit = made(gh, "create_commit")[0]
+        self.assertEqual((commit[2], commit[3]), ("tree-before", ["m1"]))
+        self.assertEqual(made(gh, "move_branch"), [("move_branch", "main", "revert1", False)])
+        self.assertTrue(any(w[:2] == ("add_comment", 41) for w in gh.writes))
+        self.assertIn(("add_labels", 41, ["next:reverted"]), gh.writes)
+        self.assertTrue(made(gh, "dispatch_workflow"))
+        self.assertEqual(made(gh, "merge_branch"), [])
+
+    def test_an_owner_squash_commit_on_main_is_reported_not_reverted(self):
+        gh = self.red_main(attempt=2)
+        gh.commits["m1"] = {"commit": {"message": "Fix the thing (#41)"}, "parents": [{"sha": "p1"}]}
+        row = self.watch_main(gh)
+        self.assertEqual(row["decision"], "report")
+        self.assertEqual(made(gh, "move_branch", "create_commit"), [])
+        self.assertEqual(gh.branches["main"], "m1")
+
+    def test_trunk_skips_the_release_pr_freeze(self):
+        gh = self.trunk_gh(prs=(3,))
+        self.assertIsNone(tested_merge.release_pr(gh, cfg(base="main", trunk="true")))
+        self.assertEqual([r for r in gh.reads if r[0] == "list_prs" and r[3]], [])
+
+    def test_sync_does_nothing_in_trunk_mode(self):
+        gh = self.trunk_gh(prs=())
+        self.assertEqual(sync_main.run(gh, cfg(base="main", trunk="true"), False)["decision"], "skip")
+        self.assertEqual(watch.sync_row(gh, cfg(base="main", trunk="true"), False), None)
+        self.assertFalse(gh.writes)
+
+    def test_stale_main_test_branches_are_removed(self):
+        gh = self.trunk_gh(prs=())
+        gh.branches["main-test/old"] = "x"
+        run_queue(gh, base="main", trunk="true")
+        self.assertNotIn("main-test/old", gh.branches)
+
+
+class TrunkCloseIssuesTest(unittest.TestCase):
+    """A ref update closes no issues by itself: the trunk queue closes the ones the landed PR names."""
+
+    def gh(self, body="Closes #9", head_moves=False):
+        gh = FakeGh(prs=(3,))
+        gh.branches = {"main": "base0"}
+        gh.prs[3]["base"]["ref"] = "main"
+        gh.prs[3]["body"] = body
+        gh.issue_state = {9: {"state": "open"}, 10: {"state": "closed"}, 11: {"state": "open", "pull_request": {"url": "x"}}}
+
+        def get_issue(number):
+            if number not in gh.issue_state:
+                raise ForgeError(404, "not found")
+            return gh.issue_state[number]
+
+        def close_issue(number, reason="completed"):
+            gh._write("close_issue", number, reason)
+            gh.issue_state[number]["state"] = "closed"
+
+        real_move = gh.move_branch
+
+        def move_branch(branch, sha, force=False):
+            real_move(branch, sha, force)
+            if head_moves:
+                gh.prs[3].update(merged=False, state="open", head={**gh.prs[3]["head"], "sha": "moved"})
+
+        gh.get_issue, gh.close_issue, gh.move_branch = get_issue, close_issue, move_branch
+        return gh
+
+    def run_trunk(self, gh):
+        return run_queue(gh, base="main", trunk="true")
+
+    def issue_writes(self, gh, number=9):
+        return [w for w in gh.writes if w[0] == "close_issue" or (w[0] == "add_comment" and w[1] != 3)]
+
+    def test_ac1_the_named_issue_is_closed_as_completed_with_a_comment_linking_the_pr(self):
+        gh = self.gh()
+        self.assertEqual([r["decision"] for r in self.run_trunk(gh)], ["merged"])
+        self.assertEqual(gh.issue_state[9]["state"], "closed")
+        self.assertEqual(made(gh, "close_issue"), [("close_issue", 9, "completed")])
+        comment = next(w for w in made(gh, "add_comment") if w[1] == 9)
+        self.assertIn("https://github.com/o/r/pull/3", comment[2])
+
+    def test_ac1_a_pr_closed_by_the_bot_because_github_did_not_mark_it_merged_closes_its_issues_too(self):
+        gh = self.gh()
+        gh.auto_merged = False
+        self.run_trunk(gh)
+        self.assertEqual(gh.issue_state[9]["state"], "closed")
+
+    def test_without_trunk_nothing_is_closed(self):
+        gh = self.gh()
+        gh.branches, gh.prs[3]["base"]["ref"] = {"next": "base0", "main": "main0"}, "next"
+        run_queue(gh)
+        self.assertEqual(gh.issue_state[9]["state"], "open")
+
+    def test_ac2_closed_pr_and_missing_issues_are_skipped_and_land_still_returns_the_prs(self):
+        gh = self.gh(body="Closes #10\nFixes #11\nResolves #12\nCloses #9")
+        self.assertEqual([r["decision"] for r in self.run_trunk(gh)], ["merged"])
+        written = self.issue_writes(gh)
+        self.assertTrue(all(w[1] == 9 for w in written), written)
+        self.assertEqual(gh.issue_state[9]["state"], "closed")
+
+    def test_ac3_a_pr_left_open_because_its_head_moved_closes_nothing(self):
+        gh = self.gh(head_moves=True)
+        gh.auto_merged = False
+        self.run_trunk(gh)
+        self.assertEqual(gh.issue_state[9]["state"], "open")
+        self.assertFalse(self.issue_writes(gh))
+
+    def test_ac4_a_close_failure_only_warns_and_the_pr_is_still_merged(self):
+        gh = self.gh()
+        gh.fail["close_issue"] = 500
+        err = StringIO()
+        with redirect_stderr(err), redirect_stdout(StringIO()):
+            rows = tested_merge.run(gh, cfg(base="main", trunk="true"), False)
+        self.assertEqual([r["decision"] for r in rows], ["merged"])
+        self.assertIn("closing issue #9 failed", err.getvalue())
 
 
 class QueueTest(unittest.TestCase):
@@ -498,6 +693,111 @@ class WatchTest(unittest.TestCase):
         gh = self.red_next()
         gh.runs["m1"][0][0]["actor"] = {"login": "someone"}
         self.assertEqual(self.watch(gh)["decision"], "wait")
+
+
+class WatchRerunAtOnceTest(unittest.TestCase):
+    """#366: a first failure is re-run at once, even while another check run on the head is still going."""
+
+    def head(self, *runs):
+        """runs: (workflow file, status, conclusion or None, attempt, required job name)."""
+        gh = FakeGh(prs=())
+        gh.branches["next"] = "m1"
+        for wf, status, conclusion, attempt, job in runs:
+            gh.add_run("m1", "next", conclusion == "success", attempt)
+            run, jobs = gh.runs["m1"][-1]
+            run.update(status=status, conclusion=conclusion, path=f".github/workflows/{wf}")
+            run["workflow_id"] = len(gh.runs["m1"])
+            jobs.update(name=job, status=status, conclusion=conclusion)
+        gh.commits = {"m1": {"commit": {"message": "Merge pull request #41 from o/claude/feat-41-x"},
+                             "parents": [{"sha": "p1"}, {"sha": "p2"}]},
+                      "p1": {"commit": {"message": "x", "tree": {"sha": "tree-before"}}, "parents": []}}
+        return gh
+
+    def reruns(self, gh):
+        return [w[1] for w in made(gh, "rerun_failed_jobs")]
+
+    def state(self, gh):
+        return common.commit_state(gh, "m1", "next", ["checks", "security"], ["checks.yml", "security.yml"])
+
+    def run_watch(self, gh):
+        c = cfg()
+        c["tested_checks"] = ["checks", "security"]
+        c["check_workflows"] = ["checks.yml", "security.yml"]
+        with redirect_stdout(StringIO()):
+            return watch.run(gh, c, False)
+
+    def test_a_failed_run_is_re_run_while_another_run_is_still_going(self):
+        gh = self.head(("security.yml", "completed", "failure", 1, "security"), ("checks.yml", "in_progress", None, 1, "checks"))
+        st = self.state(gh)
+        self.assertEqual((st["state"], st["rerun_now"]), ("wait", [gh.runs["m1"][0][0]["id"]]))
+        row = self.run_watch(gh)
+        self.assertEqual(row["decision"], "rerun")
+        self.assertEqual(self.reruns(gh), [gh.runs["m1"][0][0]["id"]])
+        self.assertFalse(made(gh, "move_branch"))   # nothing reverted
+
+    def test_a_run_already_re_run_is_waited_for_while_another_run_goes_on(self):
+        gh = self.head(("security.yml", "completed", "failure", 2, "security"), ("checks.yml", "in_progress", None, 1, "checks"))
+        self.assertEqual(self.run_watch(gh)["decision"], "wait")
+        self.assertFalse(gh.writes)
+
+    def test_a_re_run_in_flight_is_never_reverted(self):
+        gh = self.head(("security.yml", "in_progress", None, 2, "security"), ("checks.yml", "completed", "failure", 2, "checks"))
+        self.assertEqual(self.run_watch(gh)["decision"], "wait")
+        self.assertFalse(gh.writes)
+
+    def test_everything_finished_and_the_re_run_failed_too_is_reverted(self):
+        gh = self.head(("security.yml", "completed", "failure", 2, "security"), ("checks.yml", "completed", "success", 1, "checks"))
+        row = self.run_watch(gh)
+        self.assertEqual((row["decision"], row["pr"]), ("revert", 41))
+        self.assertEqual(self.reruns(gh), [])
+
+    def test_two_failed_runs_are_both_re_run_in_run_id_order(self):
+        gh = self.head(("security.yml", "completed", "failure", 1, "security"), ("checks.yml", "completed", "failure", 1, "checks"),
+                       ("other.yml", "in_progress", None, 1, "other"))
+        ids = sorted(r["id"] for r, _ in gh.runs["m1"][:2])
+        gh.runs["m1"].reverse()   # the API order must not decide
+        self.run_watch(gh)
+        self.assertEqual(self.reruns(gh), ids)
+
+    def test_a_failed_run_that_was_not_re_run_is_re_run_before_a_revert(self):
+        gh = self.head(("security.yml", "completed", "failure", 2, "security"), ("checks.yml", "completed", "failure", 1, "checks"))
+        row = self.run_watch(gh)
+        self.assertEqual(row["decision"], "rerun")
+        self.assertEqual(self.reruns(gh), [next(r["id"] for r, j in gh.runs["m1"] if j["name"] == "checks")])
+
+    def test_all_finished_and_a_run_failed_outside_the_required_jobs_is_still_re_run(self):
+        gh = self.head(("security.yml", "completed", "failure", 1, "lint"), ("checks.yml", "completed", "success", 1, "checks"))
+        st = self.state(gh)
+        self.assertEqual((st["state"], st["rerun_now"], st["failed_runs"]), ("red", [], [gh.runs["m1"][0][0]["id"]]))
+        self.assertEqual(self.run_watch(gh)["decision"], "rerun")
+        self.assertEqual(self.reruns(gh), [gh.runs["m1"][0][0]["id"]])
+
+    def test_a_run_that_succeeded_with_a_skipped_required_job_is_not_re_run(self):
+        gh = self.head(("security.yml", "completed", "success", 1, "security"), ("checks.yml", "in_progress", None, 1, "checks"))
+        gh.runs["m1"][0][1]["conclusion"] = "skipped"
+        self.assertEqual(self.state(gh)["rerun_now"], [])
+        self.run_watch(gh)
+        self.assertEqual(self.reruns(gh), [])
+
+    def test_a_run_still_going_with_a_failed_required_job_is_not_re_run(self):
+        gh = self.head(("security.yml", "in_progress", None, 1, "security"), ("checks.yml", "in_progress", None, 1, "checks"))
+        gh.runs["m1"][0][1].update(status="completed", conclusion="failure")   # the job failed, the run goes on
+        gh.runs["m1"][0][0]["conclusion"] = "failure"   # (even a run that already shows a conclusion is not picked before it completes)
+        self.assertEqual(self.state(gh)["rerun_now"], [])
+        self.run_watch(gh)
+        self.assertEqual(self.reruns(gh), [])
+
+    def test_runs_are_ordered_by_number_not_by_text(self):
+        gh = self.head(("security.yml", "completed", "failure", 1, "security"), ("checks.yml", "completed", "failure", 1, "checks"),
+                       ("other.yml", "in_progress", None, 1, "other"))
+        gh.runs["m1"][0][0]["id"], gh.runs["m1"][1][0]["id"] = "9", "10"
+        self.assertEqual(self.state(gh)["rerun_now"], ["9", "10"])
+
+    def test_a_failed_job_that_is_not_required_is_not_red_and_not_re_run(self):
+        gh = self.head(("security.yml", "completed", "failure", 1, "lint"), ("checks.yml", "in_progress", None, 1, "checks"))
+        self.assertEqual(self.state(gh)["rerun_now"], [])
+        self.assertEqual(self.run_watch(gh)["decision"], "wait")
+        self.assertFalse(gh.writes)
 
 
 class WatchSyncsMainTest(unittest.TestCase):
