@@ -307,6 +307,8 @@ call uses `GITHUB_TOKEN` exactly as before.
 | `push_app_id`, `push_app_private_key` | secrets | App ID and PEM private key. The caller passes them **by name**. |
 | `bot_login` | input | Login of the App's bot user (`<slug>[bot]`, default `github-actions[bot]`). |
 
+A caller that leaves `push_environment` empty (the default) attaches no environment: the job's `environment:` is only the input's value, so there is no deployment record and no environment secret is read. (This relies on GitHub treating an empty environment name as none; `toolkit/tests/test_next_bot_environment.py` proves the wiring, not GitHub's behaviour.)
+
 What uses the App token: the ref update that lands on the base branch (the fast-forward to the tested tip) and the watch's revert
 commit and ref update. What does not: test branches (`<base>-test/<n>`), merges of PR heads onto them, dispatches of the check
 workflows (they must stay actor `github-actions[bot]`, see `botvaerk_merge_bot.in_scope`), comments, labels, issues. If your
