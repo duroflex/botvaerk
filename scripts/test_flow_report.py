@@ -332,6 +332,10 @@ class FlowSection(unittest.TestCase):
                 raise urllib.error.HTTPError(path, 404, "nf", {}, None)
             return {"total_count": 0}
 
+    def test_render_embeds_repeat_rate(self):
+        text = fr.render(fr.analyse([], {}, OWNERS), [], datetime.date(2026, 12, 10), misses="Repeat rate: 50% (1 repeats of 2 recorded misses)")
+        self.assertIn("Learning (ADR 0165): Repeat rate: 50%", text)
+
     def test_section_lists_breach_and_render_embeds_it(self):
         lines = fr.flow_section(self.A(), NOW)
         text = "\n".join(lines)

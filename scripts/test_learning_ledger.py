@@ -1,5 +1,7 @@
 import datetime
+import json
 import os
+import tempfile
 import unittest
 
 import learning_ledger as ll
@@ -82,11 +84,74 @@ class Select(unittest.TestCase):
 
 
 class Promote(unittest.TestCase):
-    def test_three_occurrences_not_yet_promoted(self):
-        lessons = [lesson("two", occurrences="2"), lesson("three", occurrences="3"),
+    def test_two_occurrences_not_yet_promoted(self):
+        lessons = [lesson("one", occurrences="1"), lesson("two", occurrences="2"),
                    lesson("done", occurrences="5", promoted="scripts/x.py"),
                    lesson("dead", occurrences="4", status="retired")]
-        self.assertEqual(ids(ll.to_promote(lessons)), ["three"])
+        self.assertEqual(ids(ll.to_promote(lessons)), ["two"])
+
+    def test_class_routing(self):
+        check = lesson("slip", occurrences="2", **{"class": "check"}, body="What: bad flag")
+        rule = lesson("approach", occurrences="2", **{"class": "lesson"})
+        self.assertIn("lint/check issue", ll.promote_text(check))
+        self.assertIn("Title: Add a check for slip", ll.promote_text(check))
+        self.assertIn("playbook rule", ll.promote_text(rule))
+        self.assertNotIn("lint/check", ll.promote_text(rule))
+
+
+class Record(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.led = os.path.join(self.dir.name, "ledger")
+        self.log = os.path.join(self.dir.name, "misses.jsonl")
+        self.addCleanup(self.dir.cleanup)
+
+    def rec(self, day=12, **kw):
+        args = dict(id="bad-flag", role="dev", area="ci", trigger="ci-red", cls="check", what="w", why="y",
+                    next_time="n", files="scripts/a.py")
+        args.update(kw)
+        return ll.record(self.led, self.log, today=datetime.date(2026, 12, day), **args)
+
+    def rows(self):
+        with open(self.log) as f:
+            return [json.loads(l) for l in f]
+
+    def test_new_record(self):
+        self.assertFalse(self.rec())
+        meta, body = ll.parse(open(os.path.join(self.led, "bad-flag.md")).read())
+        self.assertEqual((meta["status"], meta["trigger"], meta["class"], meta["occurrences"], meta["files"]),
+                         ("proposed", "ci-red", "check", "1", "scripts/a.py"))
+        self.assertEqual(body, "What: w\nWhy: y\nNext time: n")
+        self.assertEqual(self.rows(), [{"date": "2026-12-12", "id": "bad-flag", "trigger": "ci-red",
+                                        "class": "check", "repeat": False}])
+
+    def test_repeat_bumps_and_keeps_file(self):
+        self.rec()
+        self.assertTrue(self.rec(day=14, what="other"))
+        meta, body = ll.parse(open(os.path.join(self.led, "bad-flag.md")).read())
+        self.assertEqual((meta["occurrences"], meta["date"]), ("2", "2026-12-14"))
+        self.assertTrue(body.startswith("What: w"))
+        self.assertEqual([r["repeat"] for r in self.rows()], [False, True])
+        self.assertEqual(ids(ll.to_promote(ll.load(self.led))), ["bad-flag"])
+
+    def test_loaded_by_select(self):
+        self.rec()
+        got = ll.select(ll.load(self.led), "dev", "ci", today=datetime.date(2026, 12, 12))
+        self.assertEqual(ids(got), ["bad-flag"])
+
+
+class Metric(unittest.TestCase):
+    def test_repeat_rate(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = os.path.join(d, "m.jsonl")
+            self.assertEqual(ll.repeat_rate(log), (0, 0))
+            self.assertEqual(ll.repeat_rate_line(log), "Repeat rate: no misses recorded.")
+            rows = [("2026-12-01", False), ("2026-12-10", True), ("2026-12-11", False), ("2026-12-12", True)]
+            with open(log, "w") as f:
+                f.write("\n".join(json.dumps({"date": d_, "repeat": r}) for d_, r in rows) + "\n\n")
+            self.assertEqual(ll.repeat_rate(log), (2, 4))
+            self.assertEqual(ll.repeat_rate(log, "2026-12-10"), (2, 3))
+            self.assertEqual(ll.repeat_rate_line(log), "Repeat rate: 50% (2 repeats of 4 recorded misses)")
 
 
 if __name__ == "__main__":

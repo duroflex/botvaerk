@@ -2,19 +2,26 @@
 """Lessons ledger (learning/ledger/*.md): load the best lessons for a task, list lessons ready to promote.
 
 Usage: learning_ledger.py select --role R --area A [--files F1,F2] [--failure-type T] [--budget-words 2000]
+       learning_ledger.py record --id ID --role R --area A [--files F] --trigger {qa-fail,ci-red,correction}
+                                 --class {lesson,check} --what W --why Y --next N
        learning_ledger.py promote
+       learning_ledger.py repeat-rate [--since YYYY-MM-DD]
 A lesson file has `key: value` front matter between `---` lines, then a free-text body. See learning/ledger/README.md.
 """
 import argparse
 import datetime
 import glob
+import json
 import os
 import sys
 
 LEDGER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "learning", "ledger")
+MISSES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "learning", "misses.jsonl")
+TRIGGERS = ("qa-fail", "ci-red", "correction")
+CLASSES = ("lesson", "check")
 ARCHIVED = ("reverted", "retired")
 HALF_LIFE_DAYS = 90
-PROMOTE_AT = 3
+PROMOTE_AT = 2
 
 
 def parse(text):
@@ -87,6 +94,63 @@ def select(lessons, role=None, area=None, budget_words=2000, today=None, files=N
     return chosen
 
 
+def record(directory, misses, id, role, area, trigger, cls, what, why, next_time, files="", today=None):
+    """Write or bump learning/ledger/<id>.md and append one line to the misses log. Returns True for a repeat."""
+    today = (today or datetime.date.today()).isoformat()
+    path = os.path.join(directory, f"{id}.md")
+    repeat = os.path.exists(path)
+    if repeat:
+        with open(path, encoding="utf-8") as f:
+            meta, body = parse(f.read())
+        meta["occurrences"] = str(int(meta.get("occurrences", 0)) + 1)
+        meta["date"] = today
+    else:
+        meta = {"id": id, "role": role, "area": area, "files": files, "failure_type": trigger, "trigger": trigger,
+                "class": cls, "status": "proposed", "usefulness": "0", "date": today, "occurrences": "1"}
+        body = f"What: {what}\nWhy: {why}\nNext time: {next_time}"
+    front = "".join(f"{k}: {v}\n" for k, v in meta.items() if v != "")
+    os.makedirs(directory, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(f"---\n{front}---\n{body}\n")
+    os.makedirs(os.path.dirname(os.path.abspath(misses)), exist_ok=True)
+    with open(misses, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"date": today, "id": id, "trigger": trigger, "class": cls, "repeat": repeat}) + "\n")
+    return repeat
+
+
+def repeat_rate(misses, since=None):
+    """(repeats, total) over the misses log, from `since` (YYYY-MM-DD) on; (0, 0) when the file is missing or empty."""
+    repeats = total = 0
+    if os.path.exists(misses):
+        with open(misses, encoding="utf-8") as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                if since and row["date"] < since:
+                    continue
+                total += 1
+                repeats += bool(row["repeat"])
+    return repeats, total
+
+
+def repeat_rate_line(misses=MISSES, since=None):
+    repeats, total = repeat_rate(misses, since)
+    if not total:
+        return "Repeat rate: no misses recorded."
+    return f"Repeat rate: {100 * repeats / total:.0f}% ({repeats} repeats of {total} recorded misses)"
+
+
+def promote_text(lesson):
+    if lesson.get("class") == "check":
+        what = lesson["body"].replace("\n", " ")
+        return (f"{lesson['id']}: seen {lesson['occurrences']}x, file a lint/check issue:\n"
+                f"  Title: Add a check for {lesson['id']}\n"
+                f"  Body: A mechanical slip repeated {lesson['occurrences']}x (role {lesson.get('role')}, area {lesson.get('area')}). "
+                f"{what} Add a lint or script check that catches it before review.")
+    return f"{lesson['id']}: seen {lesson['occurrences']}x, promote to a playbook rule"
+
+
 def to_promote(lessons):
     return [l for l in lessons
             if l.get("status") not in ARCHIVED and int(l.get("occurrences", 0)) >= PROMOTE_AT and not l.get("promoted")]
@@ -101,15 +165,34 @@ def main(argv=None):
     s.add_argument("--files")
     s.add_argument("--failure-type")
     s.add_argument("--budget-words", type=int, default=2000)
+    r = sub.add_parser("record")
+    r.add_argument("--id", required=True)
+    r.add_argument("--role", required=True)
+    r.add_argument("--area", required=True)
+    r.add_argument("--files", default="")
+    r.add_argument("--trigger", required=True, choices=TRIGGERS)
+    r.add_argument("--class", dest="cls", required=True, choices=CLASSES)
+    r.add_argument("--what", required=True)
+    r.add_argument("--why", required=True)
+    r.add_argument("--next", dest="next_time", required=True)
     sub.add_parser("promote")
+    rr = sub.add_parser("repeat-rate")
+    rr.add_argument("--since")
     a = ap.parse_args(argv)
+    if a.cmd == "record":
+        again = record(LEDGER, MISSES, a.id, a.role, a.area, a.trigger, a.cls, a.what, a.why, a.next_time, a.files)
+        print(f"{a.id}: {'repeat, occurrences bumped' if again else 'recorded'}")
+        return 0
+    if a.cmd == "repeat-rate":
+        print(repeat_rate_line(since=a.since))
+        return 0
     lessons = load()
     if a.cmd == "select":
         for l in select(lessons, a.role, a.area, a.budget_words, files=a.files, failure_type=a.failure_type):
             print(f"## {l['id']} ({l.get('status')}, seen {l.get('occurrences', 0)}x)\n{l['body']}\n")
     else:
         for l in to_promote(lessons):
-            print(f"{l['id']}: seen {l['occurrences']}x, promote to a playbook rule or script check")
+            print(promote_text(l))
     return 0
 
 
