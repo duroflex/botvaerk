@@ -165,6 +165,19 @@ class FakeRunnerTest(unittest.TestCase):
         self.assertEqual((r.status, r.evidence), (Status.PASS, "no mutable lines changed: 2 changed lines are docstrings/comments (1 files)"))
 
 
+class RunnerInfoTest(unittest.TestCase):
+    def test_bad_runner_info_fails_cleanly(self):
+        for info in ({"mutable_lines": False}, {"mutable_lines": 0.0}, {"mutable_lines": 0, "error": ""}, {"mutable_lines": 0, "capped": True},
+                     {"mutable_lines": 0, "capped": "x"}, None, 0.0, [], "x"):
+            with self.subTest(info=info):
+                r = Mutation(lambda c, f, p, i=info: (0, 0, i)).run(ctx(["a.py"]))
+                self.assertEqual(r.status, Status.FAIL, r)
+
+    def test_runner_info_error_fails_with_mutants(self):
+        r = Mutation(lambda c, f, p: (10, 10, {"error": None})).run(ctx(["a.py"]))
+        self.assertEqual(r.status, Status.FAIL)
+
+
 class ReportRunnerTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -357,6 +370,29 @@ class ReportRunnerTest(unittest.TestCase):
     def test_tool_error_report_fails(self):
         self.write(mutants=0, killed=0, mutable_lines=0, error="baseline tests are red")
         self.fails("the mutation tool reported an error")
+
+    def test_error_key_fails_whatever_its_value(self):
+        for v in ("", None, False, 0, {}, [], "x"):
+            for mutants in (0, 5):
+                with self.subTest(v=v, mutants=mutants):
+                    self.write(mutants=mutants, killed=mutants, mutable_lines=0, error=v)
+                    self.fails("the mutation tool reported an error")
+
+    def test_invalid_mutable_lines_fails_even_with_mutants(self):
+        self.write(mutants=10, killed=8, mutable_lines=None)
+        self.fails("invalid mutable_lines")
+
+    def test_capped_with_no_mutants_fails(self):
+        self.write(mutants=0, killed=0, mutable_lines=0, capped=True)
+        self.fails("capped but generated no mutants")
+
+    def test_capped_with_mutants_is_judged_by_score(self):
+        self.write(mutants=10, killed=8, capped=True)
+        self.assertEqual(self.run_with().status, Status.PASS)
+
+    def test_invalid_capped_fails(self):
+        self.write(mutants=5, killed=5, capped="yes")
+        self.fails("invalid capped")
 
     def test_tool_error_runner_fails(self):
         def boom(c, f, p):

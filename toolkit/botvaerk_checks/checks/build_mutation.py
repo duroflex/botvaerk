@@ -17,7 +17,8 @@ committed in the PR is refused. The report must say
 When the tool generated NO mutants the report must also say why: `"mutable_lines": M`, the number of changed lines of the covered
 files that are executable code (not docstrings, comments or blank lines; computed by the tool, e.g. with ast). `mutants: 0` and
 `mutable_lines: 0` is PASS ("no mutable lines changed: N changed lines are docstrings/comments", N = optional `non_mutable_lines`);
-`mutants: 0` with `mutable_lines` above 0, or without the field, or with `total_candidates` above 0, or with an `error` field, is FAIL.
+`mutants: 0` with `mutable_lines` above 0, or without the field, or with `total_candidates` above 0, or with an `error` key (any value, even empty or null), or with `capped: true`, is FAIL.
+The `error` and line-count checks also apply when there are mutants.
 What this does NOT stop: PR code that runs in the same job as the mutation tool can still write a forged report; the binding to
 the head sha, the files list and the separate job make that a deliberate act, not an accident. The tool is injectable.
 Params: enabled (true), threshold (whole number 1..100, default 80), exclude_globs (list of text; each must name a test
@@ -121,7 +122,7 @@ def report_runner(ctx, files, params):
         data = json.loads(text)
         mutants, killed, scope = data["mutants"], data["killed"], data.get("scope")
         sha, covered = data.get("head_sha"), data.get("files")
-        extra = {k: data[k] for k in ("mutable_lines", "non_mutable_lines", "total_candidates", "error") if k in data}
+        extra = {k: data[k] for k in ("mutable_lines", "non_mutable_lines", "total_candidates", "capped", "error") if k in data}
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise ToolMissing(f"{path} is not valid JSON of the form {shape}")
     if scope != "changed-lines":
@@ -136,12 +137,21 @@ def report_runner(ctx, files, params):
         raise ToolMissing(f"the report does not cover changed files: {', '.join(missing)}; run the mutation tool on all changed code")
     if not all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in (mutants, killed)) or killed > mutants:
         raise ToolMissing(f"{path} has impossible counts (mutants {mutants!r}, killed {killed!r})")
-    if extra.get("error"):
-        raise ToolMissing(f"the mutation tool reported an error: {str(extra['error'])[:200]}")
-    for k in ("mutable_lines", "non_mutable_lines", "total_candidates"):
-        if k in extra and not _count(extra[k]):
-            raise ToolMissing(f"{path} has an invalid {k} ({extra[k]!r}); it must be a whole number, 0 or more")
+    _check_info(extra, path)
     return mutants, killed, extra
+
+
+def _check_info(info, where):
+    """Validate the extra fields of a report or of an injected runner's info. Any `error` key fails, whatever its value."""
+    if not isinstance(info, dict):
+        raise ToolMissing(f"{where} gave extra info that is not an object ({type(info).__name__})")
+    if "error" in info:
+        raise ToolMissing(f"the mutation tool reported an error: {str(info['error'])[:200]}")
+    for k in ("mutable_lines", "non_mutable_lines", "total_candidates"):
+        if k in info and not _count(info[k]):
+            raise ToolMissing(f"{where} has an invalid {k} ({info[k]!r}); it must be a whole number, 0 or more")
+    if "capped" in info and not isinstance(info["capped"], bool):
+        raise ToolMissing(f"{where} has an invalid capped ({info['capped']!r}); it must be true or false")
 
 
 def _count(n):
@@ -185,10 +195,14 @@ class Mutation:
             return Result(self.id, Status.PASS, evidence="n/a: no changed code" + note)
         try:
             mutants, killed, *rest = self._runner(ctx, files, params)
+            info = rest[0] if rest else {}
+            _check_info(info, "the mutation runner")
         except ToolMissing as e:
             return Result(self.id, Status.FAIL, (str(e),), f"{len(files)} changed Python files")
-        info = rest[0] if rest else {}
         if mutants == 0:
+            if info.get("capped"):
+                return Result(self.id, Status.FAIL, ("the report says the run was capped but generated no mutants; the two contradict each other",),
+                              f"{len(files)} changed Python files")
             mutable = info.get("mutable_lines")
             if mutable == 0 and not info.get("total_candidates"):
                 n = info.get("non_mutable_lines")
