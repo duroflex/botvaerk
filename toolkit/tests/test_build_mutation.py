@@ -158,6 +158,12 @@ class FakeRunnerTest(unittest.TestCase):
         self.assertEqual(r.status, Status.FAIL)
         self.assertEqual(r.evidence, "2 changed Python files")
 
+    def test_runner_info_passes_when_nothing_mutable(self):
+        def runner(c, f, p):
+            return 0, 0, {"mutable_lines": 0, "non_mutable_lines": 2}
+        r = Mutation(runner).run(ctx(["a.py"]))
+        self.assertEqual((r.status, r.evidence), (Status.PASS, "no mutable lines changed: 2 changed lines are docstrings/comments (1 files)"))
+
 
 class ReportRunnerTest(unittest.TestCase):
     def setUp(self):
@@ -315,6 +321,57 @@ class ReportRunnerTest(unittest.TestCase):
     def test_zero_counts_are_valid_numbers_but_no_mutants_fails(self):
         self.write(mutants=0, killed=0)
         self.fails("no mutants were generated")
+
+    def test_docstring_only_passes(self):
+        self.write(mutants=0, killed=0, mutable_lines=0, non_mutable_lines=3, total_candidates=0)
+        r = self.run_with()
+        self.assertEqual(r.status, Status.PASS)
+        self.assertEqual(r.evidence, "no mutable lines changed: 3 changed lines are docstrings/comments (1 files)")
+
+    def test_comment_only_passes(self):
+        self.write(mutants=0, killed=0, mutable_lines=0, non_mutable_lines=1)
+        self.assertEqual(self.run_with().status, Status.PASS)
+        self.write(mutants=0, killed=0, mutable_lines=0)  # count of non-mutable lines is optional
+        r = self.run_with()
+        self.assertEqual(r.status, Status.PASS)
+        self.assertIn("only docstrings/comments/blank lines changed", r.evidence)
+
+    def test_zero_mutants_but_code_changed_fails(self):
+        self.write(mutants=0, killed=0, mutable_lines=2, non_mutable_lines=1, total_candidates=0)
+        self.fails("2 changed lines are mutable code but the tool generated no mutants")
+
+    def test_zero_mutants_without_mutable_lines_field_fails(self):
+        self.write(mutants=0, killed=0, total_candidates=0)
+        self.fails("needs mutable_lines")
+
+    def test_mutable_lines_zero_but_candidates_listed_fails(self):
+        self.write(mutants=0, killed=0, mutable_lines=0, total_candidates=4)
+        self.fails("lists mutation candidates")
+
+    def test_invalid_line_counts_fail(self):
+        for kw in ({"mutable_lines": -1}, {"mutable_lines": "0"}, {"mutable_lines": True}, {"mutable_lines": None}, {"mutable_lines": 0, "non_mutable_lines": 1.5}):
+            with self.subTest(kw=kw):
+                self.write(mutants=0, killed=0, **kw)
+                self.fails("invalid")
+
+    def test_tool_error_report_fails(self):
+        self.write(mutants=0, killed=0, mutable_lines=0, error="baseline tests are red")
+        self.fails("the mutation tool reported an error")
+
+    def test_tool_error_runner_fails(self):
+        def boom(c, f, p):
+            raise ToolMissing("mutation tool crashed")
+        r = Mutation(boom).run(ctx(["a.py"]))
+        self.assertEqual((r.status, r.findings[0]), (Status.FAIL, "mutation tool crashed"))
+
+    def test_missing_report_fails(self):
+        self.fails("cannot read the CI mutation report")
+
+    def test_mutable_lines_do_not_change_the_score(self):
+        self.write(mutants=10, killed=7, mutable_lines=10)
+        self.fails("below 80%")
+        self.write(mutants=10, killed=8, mutable_lines=10)
+        self.assertEqual(self.run_with().status, Status.PASS)
 
     def test_report_runner_direct(self):
         with self.assertRaises(ToolMissing):
