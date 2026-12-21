@@ -6,7 +6,7 @@ A plain-words report for the person who approves a release PR (for example `next
 PYTHONPATH=toolkit python3 -m botvaerk_release report --repo owner/name --prs 12,15,19 [--config .botvaerk/config.json]
 ```
 
-Token: `GITHUB_TOKEN` or `GH_TOKEN`, else `gh auth token`. From Python: `facts = botvaerk_release.gather(api, numbers, cfg)`, `md = botvaerk_release.render(facts, cfg)`, `cfg = load_config(path)`. `api` is the `botvaerk_merge_bot.Api` client (or anything with `get`, `paged` and `repo`).
+Token: `GITHUB_TOKEN` or `GH_TOKEN`, else `gh auth token`. From Python: `facts = botvaerk_release.gather(api, numbers, cfg)`, `md = botvaerk_release.render(facts, cfg)`, `cfg = load_config(path)`. `api` is the `botvaerk_forge.HttpApi` client (or anything with `get`, `paged` and `repo`).
 
 ## What it reads
 

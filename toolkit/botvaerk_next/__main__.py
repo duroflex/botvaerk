@@ -8,7 +8,7 @@ import argparse
 import os
 import sys
 
-import botvaerk_merge_bot as bot
+from botvaerk_forge import GitHubForge, HttpApi
 
 from . import mint_app_token, sync_main, tested_merge, watch
 from .common import load_cfg
@@ -33,7 +33,7 @@ def main(argv=None):
         return 2
     sync_token = os.environ.get("SYNC_TOKEN", "").strip()   # optional; used only for the merges call of the sync, never printed
     if sync_token and a.action in SYNC_ACTIONS:
-        cfg["sync_api"] = bot.Api(sync_token, repo, a.dry_run)
+        cfg["sync_forge"] = GitHubForge(api=HttpApi(sync_token, repo, a.dry_run))
     push_env, app_id, app_key = (os.environ.get(k, "").strip() for k in ("INPUT_PUSH_ENVIRONMENT", "PUSH_APP_ID", "PUSH_APP_PRIVATE_KEY"))
     if (app_id or app_key) and not push_env:   # mint only inside an environment: a repository secret is readable by any branch's workflow
         print("error: push_app_id / push_app_private_key were passed but push_environment is empty: the App key must live in an "
@@ -48,8 +48,8 @@ def main(argv=None):
             push_token = mint_app_token.main()
             if not isinstance(push_token, str):
                 return 2   # fail closed, nothing is pushed with GITHUB_TOKEN instead
-            cfg["push_api"] = bot.Api(push_token, repo)
-    return ACTIONS[a.action](bot.Api(token, repo, a.dry_run), cfg, a.dry_run)
+            cfg["push_forge"] = GitHubForge(api=HttpApi(push_token, repo))
+    return ACTIONS[a.action](GitHubForge(api=HttpApi(token, repo, a.dry_run)), cfg, a.dry_run)
 
 
 if __name__ == "__main__":

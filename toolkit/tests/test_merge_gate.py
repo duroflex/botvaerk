@@ -27,6 +27,13 @@ class QaTest(unittest.TestCase):
     def test_pass(self):
         self.assertEqual(mg.check_qa(BUILT, [comment(report())]), [])
 
+    def test_a_role_tag_line_before_the_header_is_fine(self):
+        self.assertEqual(mg.check_qa(BUILT, [comment("🔍 QA\n" + report())]), [])
+
+    def test_prose_or_a_long_first_line_before_the_header_is_not_a_report(self):
+        self.assertTrue(mg.check_qa(BUILT, [comment("x" * 60 + "\n" + report())]))
+        self.assertTrue(mg.check_qa(BUILT, [comment("a\nb\n" + report())]))
+
     def test_a_strangers_later_pass_does_not_override_a_fail(self):
         for assoc in ("NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", None):
             fail = comment(report("FAIL"), 1, "2026-12-10T10:00:00Z")
@@ -591,14 +598,10 @@ class FencedBuiltTest(unittest.TestCase):
         sha = "abcdef1234567"
         rep = comment(report(qa="thread-qa | Haiku 4.5", extra=f"Reviewed head: {sha}\n"))
 
-        class Api:
-            repo = "o/r"
-
-            def paged(self, path):
-                return [rep]
-
+        from botvaerk_forge.fake import FakeForge
+        forge = FakeForge(comments={1: [rep]}, repo="o/r")
         pr = {"number": 1, "body": self.BODY, "head": {"sha": sha}}
-        fails, _ = bot.protected_landing(Api(), pr, {}, {}, True)
+        fails, _ = bot.protected_landing(forge, pr, {}, {}, True)
         self.assertTrue(any("too weak" in f and "builder was Opus" in f for f in fails), fails)
         # the same builders and QA through validate.qa-tier's rule agree
         self.assertIsNotNone(qa_model.deep_qa_problem("Haiku 4.5", ["Opus 5.5"]))

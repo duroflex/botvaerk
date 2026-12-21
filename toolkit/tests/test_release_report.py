@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 import botvaerk_release as rr
-from botvaerk_merge_bot import ApiError
+from botvaerk_gate.gh_rest import ApiError
 
 HEAD = "a" * 40
 BASE = "f" * 40   # a commit of the base branch, not in any PR commit list

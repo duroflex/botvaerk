@@ -110,44 +110,47 @@ class MintTest(unittest.TestCase):
             self.assertEqual(mint.main({"PUSH_APP_ID": "", "PUSH_APP_PRIVATE_KEY": "", "GITHUB_REPOSITORY": "o/r"}, StringIO()), 2)
 
 
+WRITES = ("create_branch", "delete_branch", "move_branch", "create_commit", "create_tree", "merge_branch", "close_pr", "add_comment",
+          "add_labels", "remove_label", "dispatch_workflow", "rerun_failed_jobs", "create_issue", "close_issue")
+
+
 class Tagged:
-    """Records which client made a write; delegates to the shared fake."""
+    """Records which client made a write; delegates to the shared fake forge."""
     def __init__(self, gh, tag, log):
-        self.gh, self.tag, self.log, self.repo = gh, tag, log, gh.repo
+        self.gh, self.tag, self.log = gh, tag, log
 
-    def request(self, method, path, body=None):
-        if method != "GET":
-            self.log.append((self.tag, method, path.removeprefix("/repos/o/r")))
-        return self.gh.request(method, path, body)
+    def __getattr__(self, name):
+        attr = getattr(self.gh, name)
+        if name not in WRITES:
+            return attr
 
-    def get(self, path):
-        return self.request("GET", path)
-
-    def paged(self, path, key=None):
-        return self.gh.paged(path, key)
+        def call(*args, **kw):
+            self.log.append((self.tag, name))
+            return attr(*args, **kw)
+        return call
 
 
 class OnlyBaseWritesUseTheAppTest(unittest.TestCase):
     def test_queue_lands_with_the_app_token_everything_else_with_the_actions_token(self):
         gh, log = FakeGh(prs=(3,)), []
         c = cfg()
-        c["push_api"] = Tagged(gh, "app", log)
+        c["push_forge"] = Tagged(gh, "app", log)
         with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
             from botvaerk_next import tested_merge
             rows = tested_merge.run(Tagged(gh, "gh", log), c, False)
         self.assertEqual([r["decision"] for r in rows], ["merged"])
-        self.assertEqual([e for e in log if e[0] == "app"], [("app", "PATCH", "/git/refs/heads/next")])
-        self.assertTrue(any(e[0] == "gh" and e[2] == "/git/refs" for e in log))   # test branch: Actions token
+        self.assertEqual([e for e in log if e[0] == "app"], [("app", "move_branch")])
+        self.assertTrue(any(e == ("gh", "create_branch") for e in log))   # test branch: Actions token
 
     def test_watch_revert_commit_and_ref_use_the_app_token(self):
         gh, log = WatchTest().red_next(attempt=2), []
         c = cfg()
-        c["push_api"] = Tagged(gh, "app", log)
+        c["push_forge"] = Tagged(gh, "app", log)
         with redirect_stdout(StringIO()):
             self.assertEqual(watch.run(Tagged(gh, "gh", log), c, False)["decision"], "revert")
-        self.assertEqual([e[1:] for e in log if e[0] == "app"], [("POST", "/git/commits"), ("PATCH", "/git/refs/heads/next")])
+        self.assertEqual([e[1:] for e in log if e[0] == "app"], [("create_commit",), ("move_branch",)])
 
-    def test_without_push_api_nothing_changes(self):
+    def test_without_push_forge_nothing_changes(self):
         gh, log = FakeGh(prs=(3,)), []
         with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
             from botvaerk_next import tested_merge
@@ -167,9 +170,9 @@ class MainWiringTest(unittest.TestCase):
                 mock.patch.object(entry.mint_app_token, "main", return_value=minted), redirect_stderr(StringIO()):
             return entry.main(["queue"]), seen
 
-    def test_opt_in_mints_and_sets_push_api(self):
+    def test_opt_in_mints_and_sets_push_forge(self):
         code, seen = self.run_main({"INPUT_PUSH_ENVIRONMENT": "merge-bot", "PUSH_APP_ID": "1", "PUSH_APP_PRIVATE_KEY": "k"})
-        self.assertEqual((code, seen["cfg"]["push_api"].token), (0, "ghs_tok"))
+        self.assertEqual((code, seen["cfg"]["push_forge"].api.token), (0, "ghs_tok"))
 
     def test_environment_without_secrets_fails_closed(self):
         code, seen = self.run_main({"INPUT_PUSH_ENVIRONMENT": "merge-bot"})
@@ -188,7 +191,7 @@ class MainWiringTest(unittest.TestCase):
     def test_empty_inputs_keep_the_old_behaviour(self):
         code, seen = self.run_main({"INPUT_PUSH_ENVIRONMENT": "", "PUSH_APP_ID": "", "PUSH_APP_PRIVATE_KEY": ""})
         self.assertEqual(code, 0)
-        self.assertNotIn("push_api", seen["cfg"])
+        self.assertNotIn("push_forge", seen["cfg"])
 
 
 class MadeByBotTest(unittest.TestCase):
