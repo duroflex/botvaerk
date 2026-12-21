@@ -208,6 +208,11 @@ class Cli(unittest.TestCase):
         bad = [[], ["record"], [a for a in REC if a not in ("--what", "w")], ["select", "--role", "dev"]]
         bad.append([("bogus" if REC[i - 1] == "--trigger" else a) for i, a in enumerate(REC)])
         bad.append([("bogus" if REC[i - 1] == "--class" else a) for i, a in enumerate(REC)])
+        for flag in ("--id", "--role", "--area", "--trigger", "--class", "--what", "--why", "--next"):
+            i = REC.index(flag)
+            bad.append(REC[:i] + REC[i + 2:])
+        for flag in ("--role", "--area"):
+            bad.append(["select"] + [a for a in ("--role", "dev", "--area", "ci") if a not in (flag, {"--role": "dev", "--area": "ci"}[flag])])
         for argv in bad:
             with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit):
