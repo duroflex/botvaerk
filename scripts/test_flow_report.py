@@ -438,6 +438,20 @@ class Changes(unittest.TestCase):
         with unittest.mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "tok", "FLOW_REPORT_MODE": "weekly"}):
             self.assertEqual(fr.main([]), 2)
 
+    def test_full_mode_passes_seven_day_since(self):
+        env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "tok", "FLOW_REPORT_MODE": "full"}
+        today = datetime.datetime.now(datetime.timezone.utc).date()
+        seen = []
+        with unittest.mock.patch.dict(os.environ, env), \
+                unittest.mock.patch.object(fr, "stage_owners", return_value=OWNERS), \
+                unittest.mock.patch.object(fr, "merged_prs", return_value=[]), \
+                unittest.mock.patch.object(fr, "flow_section", return_value=""), \
+                unittest.mock.patch.object(fr, "post"), \
+                unittest.mock.patch.object(fr.Api, "paginate", return_value=[]), \
+                unittest.mock.patch.object(fr.learning_ledger, "repeat_rate_line", side_effect=lambda since=None: seen.append(since) or "x"):
+            self.assertEqual(fr.main([]), 0)
+        self.assertEqual(seen, [(today - datetime.timedelta(days=7)).isoformat()])
+
 
 if __name__ == "__main__":
     unittest.main()

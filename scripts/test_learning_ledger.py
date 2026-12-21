@@ -1,8 +1,11 @@
+import contextlib
 import datetime
+import io
 import json
 import os
 import tempfile
 import unittest
+import unittest.mock
 
 import learning_ledger as ll
 
@@ -152,6 +155,64 @@ class Metric(unittest.TestCase):
             self.assertEqual(ll.repeat_rate(log), (2, 4))
             self.assertEqual(ll.repeat_rate(log, "2026-12-10"), (2, 3))
             self.assertEqual(ll.repeat_rate_line(log), "Repeat rate: 50% (2 repeats of 4 recorded misses)")
+
+
+REC = ["record", "--id", "x-1", "--role", "dev", "--area", "ci", "--trigger", "ci-red", "--class", "check",
+       "--what", "w", "--why", "y", "--next", "n"]
+
+
+class Cli(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.led, self.log = os.path.join(tmp.name, "led"), os.path.join(tmp.name, "m.jsonl")
+        orig_load, orig_line = ll.load, ll.repeat_rate_line
+        for p in (unittest.mock.patch.object(ll, "LEDGER", self.led), unittest.mock.patch.object(ll, "MISSES", self.log),
+                  unittest.mock.patch.object(ll, "load", lambda: orig_load(self.led)),
+                  unittest.mock.patch.object(ll, "repeat_rate_line", lambda since=None: orig_line(self.log, since))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def run_main(self, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = ll.main(list(argv))
+        return code, out.getvalue()
+
+    def test_record_new_then_repeat(self):
+        self.assertEqual(self.run_main(*REC), (0, "x-1: recorded\n"))
+        self.assertEqual(self.run_main(*REC), (0, "x-1: repeat, occurrences bumped\n"))
+        self.assertTrue(os.path.exists(os.path.join(self.led, "x-1.md")))
+
+    def test_repeat_rate(self):
+        self.assertEqual(self.run_main("repeat-rate"), (0, "Repeat rate: no misses recorded.\n"))
+        self.run_main(*REC)
+        self.run_main(*REC)
+        self.assertEqual(self.run_main("repeat-rate"), (0, "Repeat rate: 50% (1 repeats of 2 recorded misses)\n"))
+        self.assertEqual(self.run_main("repeat-rate", "--since", "2999-01-01"), (0, "Repeat rate: no misses recorded.\n"))
+
+    def test_select_and_promote(self):
+        self.assertEqual(self.run_main("promote"), (0, ""))
+        self.run_main(*REC)
+        self.assertEqual(self.run_main("promote"), (0, ""))
+        self.run_main(*REC)
+        code, out = self.run_main("select", "--role", "dev", "--area", "ci")
+        self.assertEqual(code, 0)
+        self.assertIn("## x-1 (proposed, seen 2x)", out)
+        self.assertEqual(self.run_main("select", "--role", "nobody", "--area", "none"), (0, ""))
+        code, out = self.run_main("promote")
+        self.assertEqual(code, 0)
+        self.assertIn("x-1: seen 2x, file a lint/check issue", out)
+
+    def test_rejects_bad_args(self):
+        bad = [[], ["record"], [a for a in REC if a not in ("--what", "w")], ["select", "--role", "dev"]]
+        bad.append([("bogus" if REC[i - 1] == "--trigger" else a) for i, a in enumerate(REC)])
+        bad.append([("bogus" if REC[i - 1] == "--class" else a) for i, a in enumerate(REC)])
+        for argv in bad:
+            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    ll.main(argv)
+        self.assertFalse(os.path.exists(self.led))
 
 
 if __name__ == "__main__":
