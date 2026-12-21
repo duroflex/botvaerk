@@ -690,6 +690,111 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(self.watch(gh)["decision"], "wait")
 
 
+class WatchRerunAtOnceTest(unittest.TestCase):
+    """#366: a first failure is re-run at once, even while another check run on the head is still going."""
+
+    def head(self, *runs):
+        """runs: (workflow file, status, conclusion or None, attempt, required job name)."""
+        gh = FakeGh(prs=())
+        gh.branches["next"] = "m1"
+        for wf, status, conclusion, attempt, job in runs:
+            gh.add_run("m1", "next", conclusion == "success", attempt)
+            run, jobs = gh.runs["m1"][-1]
+            run.update(status=status, conclusion=conclusion, path=f".github/workflows/{wf}")
+            run["workflow_id"] = len(gh.runs["m1"])
+            jobs.update(name=job, status=status, conclusion=conclusion)
+        gh.commits = {"m1": {"commit": {"message": "Merge pull request #41 from o/claude/feat-41-x"},
+                             "parents": [{"sha": "p1"}, {"sha": "p2"}]},
+                      "p1": {"commit": {"message": "x", "tree": {"sha": "tree-before"}}, "parents": []}}
+        return gh
+
+    def reruns(self, gh):
+        return [c[1].split("/")[-2] for c in gh.writes("POST") if c[1].endswith("/rerun-failed-jobs")]
+
+    def state(self, gh):
+        return common.commit_state(gh, "m1", "next", ["checks", "security"], ["checks.yml", "security.yml"])
+
+    def run_watch(self, gh):
+        c = cfg()
+        c["tested_checks"] = ["checks", "security"]
+        c["check_workflows"] = ["checks.yml", "security.yml"]
+        with redirect_stdout(StringIO()):
+            return watch.run(gh, c, False)
+
+    def test_a_failed_run_is_re_run_while_another_run_is_still_going(self):
+        gh = self.head(("security.yml", "completed", "failure", 1, "security"), ("checks.yml", "in_progress", None, 1, "checks"))
+        st = self.state(gh)
+        self.assertEqual((st["state"], st["rerun_now"]), ("wait", [gh.runs["m1"][0][0]["id"]]))
+        row = self.run_watch(gh)
+        self.assertEqual(row["decision"], "rerun")
+        self.assertEqual(self.reruns(gh), [gh.runs["m1"][0][0]["id"]])
+        self.assertFalse([c for c in gh.writes() if c[0] == "PATCH"])   # nothing reverted
+
+    def test_a_run_already_re_run_is_waited_for_while_another_run_goes_on(self):
+        gh = self.head(("security.yml", "completed", "failure", 2, "security"), ("checks.yml", "in_progress", None, 1, "checks"))
+        self.assertEqual(self.run_watch(gh)["decision"], "wait")
+        self.assertFalse(gh.writes())
+
+    def test_a_re_run_in_flight_is_never_reverted(self):
+        gh = self.head(("security.yml", "in_progress", None, 2, "security"), ("checks.yml", "completed", "failure", 2, "checks"))
+        self.assertEqual(self.run_watch(gh)["decision"], "wait")
+        self.assertFalse(gh.writes())
+
+    def test_everything_finished_and_the_re_run_failed_too_is_reverted(self):
+        gh = self.head(("security.yml", "completed", "failure", 2, "security"), ("checks.yml", "completed", "success", 1, "checks"))
+        row = self.run_watch(gh)
+        self.assertEqual((row["decision"], row["pr"]), ("revert", 41))
+        self.assertEqual(self.reruns(gh), [])
+
+    def test_two_failed_runs_are_both_re_run_in_run_id_order(self):
+        gh = self.head(("security.yml", "completed", "failure", 1, "security"), ("checks.yml", "completed", "failure", 1, "checks"),
+                       ("other.yml", "in_progress", None, 1, "other"))
+        ids = sorted(r["id"] for r, _ in gh.runs["m1"][:2])
+        gh.runs["m1"].reverse()   # the API order must not decide
+        self.run_watch(gh)
+        self.assertEqual(self.reruns(gh), ids)
+
+    def test_a_failed_run_that_was_not_re_run_is_re_run_before_a_revert(self):
+        gh = self.head(("security.yml", "completed", "failure", 2, "security"), ("checks.yml", "completed", "failure", 1, "checks"))
+        row = self.run_watch(gh)
+        self.assertEqual(row["decision"], "rerun")
+        self.assertEqual(self.reruns(gh), [next(r["id"] for r, j in gh.runs["m1"] if j["name"] == "checks")])
+
+    def test_all_finished_and_a_run_failed_outside_the_required_jobs_is_still_re_run(self):
+        gh = self.head(("security.yml", "completed", "failure", 1, "lint"), ("checks.yml", "completed", "success", 1, "checks"))
+        st = self.state(gh)
+        self.assertEqual((st["state"], st["rerun_now"], st["failed_runs"]), ("red", [], [gh.runs["m1"][0][0]["id"]]))
+        self.assertEqual(self.run_watch(gh)["decision"], "rerun")
+        self.assertEqual(self.reruns(gh), [gh.runs["m1"][0][0]["id"]])
+
+    def test_a_run_that_succeeded_with_a_skipped_required_job_is_not_re_run(self):
+        gh = self.head(("security.yml", "completed", "success", 1, "security"), ("checks.yml", "in_progress", None, 1, "checks"))
+        gh.runs["m1"][0][1]["conclusion"] = "skipped"
+        self.assertEqual(self.state(gh)["rerun_now"], [])
+        self.run_watch(gh)
+        self.assertEqual(self.reruns(gh), [])
+
+    def test_a_run_still_going_with_a_failed_required_job_is_not_re_run(self):
+        gh = self.head(("security.yml", "in_progress", None, 1, "security"), ("checks.yml", "in_progress", None, 1, "checks"))
+        gh.runs["m1"][0][1].update(status="completed", conclusion="failure")   # the job failed, the run goes on
+        gh.runs["m1"][0][0]["conclusion"] = "failure"   # (even a run that already shows a conclusion is not picked before it completes)
+        self.assertEqual(self.state(gh)["rerun_now"], [])
+        self.run_watch(gh)
+        self.assertEqual(self.reruns(gh), [])
+
+    def test_runs_are_ordered_by_number_not_by_text(self):
+        gh = self.head(("security.yml", "completed", "failure", 1, "security"), ("checks.yml", "completed", "failure", 1, "checks"),
+                       ("other.yml", "in_progress", None, 1, "other"))
+        gh.runs["m1"][0][0]["id"], gh.runs["m1"][1][0]["id"] = "9", "10"
+        self.assertEqual(self.state(gh)["rerun_now"], ["9", "10"])
+
+    def test_a_failed_job_that_is_not_required_is_not_red_and_not_re_run(self):
+        gh = self.head(("security.yml", "completed", "failure", 1, "lint"), ("checks.yml", "in_progress", None, 1, "checks"))
+        self.assertEqual(self.state(gh)["rerun_now"], [])
+        self.assertEqual(self.run_watch(gh)["decision"], "wait")
+        self.assertFalse(gh.writes())
+
+
 class WatchSyncsMainTest(unittest.TestCase):
     """The scheduled watch also brings main into base (so main reaches base without PR activity), unless base is frozen."""
 
