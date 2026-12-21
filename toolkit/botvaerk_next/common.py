@@ -86,9 +86,10 @@ def workflow_file(run):
 
 
 def rerunnable(run, run_jobs, required):
-    """A run that is done, has a failed required job and was never re-run: its failed jobs can be re-run at once, while other
-    runs on the head still go on (a run still queued or running, or one already re-run, is never picked)."""
-    return (run.get("status") == "completed" and (run.get("run_attempt") or 1) < 2 and any(
+    """A run that is done, did not succeed overall, has a failed required job and was never re-run: its failed jobs can be re-run
+    at once, while other runs on the head still go on (a run still queued or running, one that succeeded, or one already re-run, is never picked)."""
+    return (run.get("status") == "completed" and run.get("conclusion") not in (None, "success")
+            and (run.get("run_attempt") or 1) < 2 and any(
         j.get("name") in required and j.get("status") == "completed" and j.get("conclusion") != "success" for j in run_jobs))
 
 
@@ -116,7 +117,7 @@ def commit_state(api, sha, branch, required, check_workflows=()):
     replaced = [r for r in latest if bot.superseded(r, in_scope)]
     latest = [r for r in latest if r not in replaced]
     jobs, rerun_now = [], []
-    for r in sorted(latest, key=lambda r: str(r["id"])):   # one fixed order, so two failed runs are re-run the same way every time
+    for r in sorted(latest, key=lambda r: (len(str(r["id"])), str(r["id"]))):   # one fixed order, so two failed runs are re-run the same way every time
         run_jobs = api.paged(f"/repos/{api.repo}/actions/runs/{r['id']}/jobs", "jobs")
         jobs += run_jobs
         if rerunnable(r, run_jobs, required):

@@ -259,8 +259,8 @@ def run(api, cfg, dry_run):
     if st["missing"]:   # nothing failed, so nothing to re-run or revert: a person fixes the config (or the job) and closes the issue
         row["issue"] = alert(api, cfg, head, row["reasons"])
         return row
-    if action == "rerun":   # only runs in rerun_now: a run already re-run is never picked again (no loop)
-        for run_id in st["rerun_now"]:
+    if action == "rerun":   # rerun_now (early, others still going), else every failed run (all finished, e.g. a non-required job or no job failed)
+        for run_id in st["rerun_now"] or st["failed_runs"]:
             api.request("POST", f"/repos/{api.repo}/actions/runs/{run_id}/rerun-failed-jobs")
         return row
     numbers, why, kind = revert(api, cfg, head, st["failed"])

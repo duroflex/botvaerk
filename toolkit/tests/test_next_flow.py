@@ -760,6 +760,34 @@ class WatchRerunAtOnceTest(unittest.TestCase):
         self.assertEqual(row["decision"], "rerun")
         self.assertEqual(self.reruns(gh), [next(r["id"] for r, j in gh.runs["m1"] if j["name"] == "checks")])
 
+    def test_all_finished_and_a_run_failed_outside_the_required_jobs_is_still_re_run(self):
+        gh = self.head(("security.yml", "completed", "failure", 1, "lint"), ("checks.yml", "completed", "success", 1, "checks"))
+        st = self.state(gh)
+        self.assertEqual((st["state"], st["rerun_now"], st["failed_runs"]), ("red", [], [gh.runs["m1"][0][0]["id"]]))
+        self.assertEqual(self.run_watch(gh)["decision"], "rerun")
+        self.assertEqual(self.reruns(gh), [gh.runs["m1"][0][0]["id"]])
+
+    def test_a_run_that_succeeded_with_a_skipped_required_job_is_not_re_run(self):
+        gh = self.head(("security.yml", "completed", "success", 1, "security"), ("checks.yml", "in_progress", None, 1, "checks"))
+        gh.runs["m1"][0][1]["conclusion"] = "skipped"
+        self.assertEqual(self.state(gh)["rerun_now"], [])
+        self.run_watch(gh)
+        self.assertEqual(self.reruns(gh), [])
+
+    def test_a_run_still_going_with_a_failed_required_job_is_not_re_run(self):
+        gh = self.head(("security.yml", "in_progress", None, 1, "security"), ("checks.yml", "in_progress", None, 1, "checks"))
+        gh.runs["m1"][0][1].update(status="completed", conclusion="failure")   # the job failed, the run goes on
+        gh.runs["m1"][0][0]["conclusion"] = "failure"   # (even a run that already shows a conclusion is not picked before it completes)
+        self.assertEqual(self.state(gh)["rerun_now"], [])
+        self.run_watch(gh)
+        self.assertEqual(self.reruns(gh), [])
+
+    def test_runs_are_ordered_by_number_not_by_text(self):
+        gh = self.head(("security.yml", "completed", "failure", 1, "security"), ("checks.yml", "completed", "failure", 1, "checks"),
+                       ("other.yml", "in_progress", None, 1, "other"))
+        gh.runs["m1"][0][0]["id"], gh.runs["m1"][1][0]["id"] = "9", "10"
+        self.assertEqual(self.state(gh)["rerun_now"], ["9", "10"])
+
     def test_a_failed_job_that_is_not_required_is_not_red_and_not_re_run(self):
         gh = self.head(("security.yml", "completed", "failure", 1, "lint"), ("checks.yml", "in_progress", None, 1, "checks"))
         self.assertEqual(self.state(gh)["rerun_now"], [])
