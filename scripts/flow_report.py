@@ -24,6 +24,8 @@ import sys
 import urllib.error
 import urllib.request
 
+import learning_ledger
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))  # the flow policy core lives in the toolkit
 STAGES = ["new", "ready", "build", "validate", "deliver", "operate"]
 VERDICT = re.compile(r"^[*_ ]*Verdict:?[*_ ]*(PASS|CONCERNS|FAIL|WAIVED)[*_ ]*(?:[(—-].*)?$", re.M)
@@ -332,7 +334,7 @@ def run_changes(api, now):
     return 0
 
 
-def render(rows, issues, today, prs=None, flow=None):
+def render(rows, issues, today, prs=None, flow=None, misses=None):
     week = iso_week(today)
     by_stage = {}
     for i in issues:
@@ -355,6 +357,8 @@ def render(rows, issues, today, prs=None, flow=None):
                   "Deleting what a change makes obsolete is the default (`clean-code.md`); a week that only adds is worth a look."]
     if flow:
         lines += [""] + flow
+    if misses:
+        lines += ["", "Learning (ADR 0165): " + misses]
     worst = max(rows, key=lambda r: (len(r["skipped"]) / r["of"]) if r["of"] else 0)
     if worst["of"] and worst["skipped"]:
         lines += ["", f"**Biggest gap:** {worst['role']} skipped the {worst['what']} on {len(worst['skipped'])} of {worst['of']} issues. "
@@ -440,7 +444,8 @@ def main(argv=None):
     rows = analyse(issues, by, owners, min_stage, waived)
     now = datetime.datetime.now(datetime.timezone.utc)
     today = now.date()
-    body = render(rows, issues, today, merged_prs(api, now), flow_section(api, now))
+    body = render(rows, issues, today, merged_prs(api, now), flow_section(api, now),
+                  learning_ledger.repeat_rate_line(since=(today - datetime.timedelta(days=7)).isoformat()))
     if a.show or a.dry_run:
         print(body)
     post(api, body, iso_week(today))

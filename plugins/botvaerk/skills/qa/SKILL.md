@@ -85,7 +85,7 @@ After posting the report, re-run the stage gates: the `qa-report` gate only turn
 - [ ] User-facing work: `a11y` scan of the running app and the manual checks pass (`a11y` skill)
 - [ ] No open FAIL
 
-A FAIL goes back to Build with the reason. PASS moves to Deliver on its own.
+A FAIL goes back to Build with the reason, and QA runs `scripts/learning_ledger.py record --trigger qa-fail ...` for it (factory skill, "Learning at the point of failure"). The Build thread runs `select` before the retry. PASS moves to Deliver on its own.
 
 ## Extend it
 A project adds its own `qa` skill (test slot, end-to-end scripts, personas, baselines) and lists it in the profile under "Project skills".
