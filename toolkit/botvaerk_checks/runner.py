@@ -199,6 +199,9 @@ def lint_qa_report(path, issue_file=None, pr_body_file=None):
             continue
         if e not in errs:
             errs.append(e)
+    problem = merge_gate.reviewed_format_problem(body)
+    if problem and problem not in errs:
+        errs.append(problem)
     print("\n".join(errs) if errs else "QA report lint: no findings")
     return 1 if errs else 0
 

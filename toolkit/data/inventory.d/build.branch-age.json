@@ -1,0 +1,9 @@
+{
+  "check": "build.branch-age",
+  "id": "build.branch-age",
+  "kind": "D",
+  "planned": false,
+  "stage": "build",
+  "stamp": null,
+  "step": "PR branch younger than block_days (default 3) from its first commit, WARN above warn_days (default 1)"
+}

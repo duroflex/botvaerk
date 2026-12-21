@@ -13,8 +13,12 @@ trusted config params report_path (absolute). The environment is NOT consulted: 
 resolved through symlinks and refused when it, or its target, lies in the checkout, the trusted root or the data root. A report
 committed in the PR is refused. The report must say
 {"scope": "changed-lines", "head_sha": "<sha of the PR head>", "files": [every changed non-test .py file it covered],
-"mutants": N, "killed": K}; optional "total_candidates": C. mutants 0 passes ("n/a: no mutable code") only when total_candidates is 0
-(the tool looked and found nothing to mutate, as in a data-only edit); a report for another sha, or that misses a changed file, fails.
+"mutants": N, "killed": K}; a report for another sha, or that misses a changed file, fails.
+When the tool generated NO mutants the report must also say why: `"mutable_lines": M`, the number of changed lines of the covered
+files that are executable code (not docstrings, comments or blank lines; computed by the tool, e.g. with ast). `mutants: 0` and
+`mutable_lines: 0` is PASS ("no mutable lines changed: N changed lines are docstrings/comments", N = optional `non_mutable_lines`);
+`mutants: 0` with `mutable_lines` above 0, or without the field, or with `total_candidates` above 0, or with an `error` key (any value, even empty or null), or with `capped: true`, is FAIL.
+The `error` and line-count checks also apply when there are mutants.
 What this does NOT stop: PR code that runs in the same job as the mutation tool can still write a forged report; the binding to
 the head sha, the files list and the separate job make that a deliberate act, not an accident. The tool is injectable.
 Params: enabled (true), threshold (whole number 1..100, default 80), exclude_globs (list of text; each must name a test
@@ -93,7 +97,7 @@ def _checkout_roots(ctx):
 
 
 def report_runner(ctx, files, params):
-    """Default runner: read the report a trusted CI job wrote outside the checkout (params report_path). Returns (mutants, killed)."""
+    """Default runner: read the report a trusted CI job wrote outside the checkout (params report_path). Returns (mutants, killed, info); info holds mutable_lines / non_mutable_lines when the report has them."""
     committed = [p for p in getattr(ctx, "tree", []) if p.split("/")[-1] == COMMITTED_REPORT]
     if committed or ctx.read(COMMITTED_REPORT) is not None:
         raise ToolMissing(f"the PR commits a mutation report ({', '.join(committed) or COMMITTED_REPORT}); a report the PR wrote about itself "
@@ -118,6 +122,7 @@ def report_runner(ctx, files, params):
         data = json.loads(text)
         mutants, killed, scope = data["mutants"], data["killed"], data.get("scope")
         sha, covered = data.get("head_sha"), data.get("files")
+        extra = {k: data[k] for k in ("mutable_lines", "non_mutable_lines", "total_candidates", "capped", "error") if k in data}
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise ToolMissing(f"{path} is not valid JSON of the form {shape}")
     if scope != "changed-lines":
@@ -132,7 +137,25 @@ def report_runner(ctx, files, params):
         raise ToolMissing(f"the report does not cover changed files: {', '.join(missing)}; run the mutation tool on all changed code")
     if not all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in (mutants, killed)) or killed > mutants:
         raise ToolMissing(f"{path} has impossible counts (mutants {mutants!r}, killed {killed!r})")
-    return mutants, killed, data.get("total_candidates")
+    _check_info(extra, path)
+    return mutants, killed, extra
+
+
+def _check_info(info, where):
+    """Validate the extra fields of a report or of an injected runner's info. Any `error` key fails, whatever its value."""
+    if not isinstance(info, dict):
+        raise ToolMissing(f"{where} gave extra info that is not an object ({type(info).__name__})")
+    if "error" in info:
+        raise ToolMissing(f"the mutation tool reported an error: {str(info['error'])[:200]}")
+    for k in ("mutable_lines", "non_mutable_lines", "total_candidates"):
+        if k in info and not _count(info[k]):
+            raise ToolMissing(f"{where} has an invalid {k} ({info[k]!r}); it must be a whole number, 0 or more")
+    if "capped" in info and not isinstance(info["capped"], bool):
+        raise ToolMissing(f"{where} has an invalid capped ({info['capped']!r}); it must be true or false")
+
+
+def _count(n):
+    return isinstance(n, int) and not isinstance(n, bool) and n >= 0
 
 
 def _is_code(ctx, path):
@@ -152,7 +175,7 @@ class Mutation:
     requires = frozenset({"changed_files"})
 
     def __init__(self, runner=report_runner):
-        self._runner = runner  # runner(ctx, files, params) -> (mutants, killed); raises ToolMissing
+        self._runner = runner  # runner(ctx, files, params) -> (mutants, killed) or (mutants, killed, info dict); raises ToolMissing
 
     def run(self, ctx):
         params = ctx.config.params(self.id)
@@ -172,12 +195,23 @@ class Mutation:
             return Result(self.id, Status.PASS, evidence="n/a: no changed code" + note)
         try:
             mutants, killed, *rest = self._runner(ctx, files, params)
+            info = rest[0] if rest else {}
+            _check_info(info, "the mutation runner")
         except ToolMissing as e:
             return Result(self.id, Status.FAIL, (str(e),), f"{len(files)} changed Python files")
-        if mutants == 0 and rest and type(rest[0]) is int and rest[0] == 0:  # the tool looked and found nothing a mutant could change (data-only edit)
-            return Result(self.id, Status.PASS, evidence=f"n/a: no mutable code on the changed lines (tool found 0 candidates, {len(files)} files)")
         if mutants == 0:
-            return Result(self.id, Status.FAIL, ("no mutants were generated for the changed lines and the report does not say 0 candidates (total_candidates); the tool did not run on them (or waive with a reason)",),
+            if info.get("capped"):
+                return Result(self.id, Status.FAIL, ("the report says the run was capped but generated no mutants; the two contradict each other",),
+                              f"{len(files)} changed Python files")
+            mutable = info.get("mutable_lines")
+            if mutable == 0 and not info.get("total_candidates"):
+                n = info.get("non_mutable_lines")
+                what = f"{n} changed lines are docstrings/comments" if isinstance(n, int) and not isinstance(n, bool) else "only docstrings/comments/blank lines changed"
+                return Result(self.id, Status.PASS, evidence=f"no mutable lines changed: {what} ({len(files)} files)")
+            why = ("the report does not say whether the changed lines are mutable (needs mutable_lines)" if mutable is None
+                   else f"{mutable} changed lines are mutable code but the tool generated no mutants" if mutable
+                   else "the report says no changed line is mutable but lists mutation candidates")
+            return Result(self.id, Status.FAIL, (f"no mutants were generated for the changed lines: {why}; the tool did not run on them",),
                           f"{len(files)} changed Python files")
         score = 100 * killed / mutants
         evidence = f"{killed}/{mutants} mutants killed = {score:.1f}%, threshold {threshold}%, {len(files)} files"

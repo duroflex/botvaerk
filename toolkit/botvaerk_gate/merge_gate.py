@@ -5,14 +5,15 @@ Run by the reusable workflow merge-gate.yml from the PINNED toolkit, with the co
 the PR head, so a PR cannot change the rules that judge it. The workflow first runs the engine's own
 `build.base-allowed` check (rules from the base checkout); this script adds:
 
-  claude/* -> next (base exactly `next`, only with --require-qa): independent QA. A comment on the PR must start with `### QA report` (one short role-tag line before it is fine)
+  claude/* -> a QA base (default `next`; set with --qa-base, repeatable; the workflow takes it from `merge_gate.qa_bases` in the base config, a trunk project sets ["main"];
+     only with --require-qa): independent QA. A comment on the PR must start with `### QA report` (one short role-tag line before it is fine)
      and carry `QA by: <thread> | <model>` and a verdict line `Overall: PASS` (the QA template) or `Verdict: PASS` (alias), every verdict line exactly PASS; the QA model must differ from the model
      on the `Built by: <thread> | <model>` line (PR body or a comment). Only the LATEST report counts; only comments whose author_association is OWNER, MEMBER or
      COLLABORATOR count, for reports and for `Built by:` comments alike (the PR body is the PR author's). The template
-     placeholder `PASS | FAIL` does not pass. Limit: when every agent posts as the same GitHub login this proves a
+     placeholder `PASS | FAIL` does not pass. The report must also carry `Reviewed head: <sha>` (7+ hex characters) that is a prefix of the PR's current head, else it is stale: re-run QA. Limit: when every agent posts as the same GitHub login this proves a
      report exists and names another model, not who wrote it.
 
-Usage: python3 -m botvaerk_gate.merge_gate --pr N [--repo OWNER/NAME] [--require-qa | --no-require-qa]
+Usage: python3 -m botvaerk_gate.merge_gate --pr N [--repo OWNER/NAME] [--require-qa | --no-require-qa] [--qa-base BASE ...]
        python3 -m botvaerk_gate.merge_gate --export-trusted-root DIR [--config PATH] [--drop-key KEY ...]
          (writes DIR/.botvaerk/config.json for the check engine, without the keys the engine's loader does not know)
 Env: GH_TOKEN, GH_REPO (used by gh).
@@ -24,6 +25,7 @@ import json
 import os
 import re
 import sys
+import urllib.parse
 
 from botvaerk_checks.lib.gates import is_qa_report
 
@@ -35,6 +37,15 @@ BUILT_BY = re.compile(r"^[ \t>*\-]*\**Built by:\**[ \t]*(.+?)[ \t]*\|[ \t]*(.+?)
 
 
 KEY_RE = re.compile(r"[A-Za-z0-9_.-]+")
+DEFAULT_QA_BASES = ("next",)
+# a safe branch name: no leading '-' or '.', no '..', only letters, digits and _ . / -
+BASE_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*")
+
+
+def valid_base(name):
+    name = name or ""
+    return (bool(BASE_RE.fullmatch(name)) and ".." not in name and "//" not in name and "/." not in name
+            and not name.endswith(("/", ".", ".lock")) and ".lock/" not in name)
 
 
 def export_trusted_root(config_path, dest, drop_keys=()):
@@ -46,7 +57,8 @@ def export_trusted_root(config_path, dest, drop_keys=()):
         data = json.load(f)
     if not isinstance(data, dict):
         raise ValueError(f"{config_path} must be a JSON object")
-    data = {k: v for k, v in data.items() if k not in set(drop_keys)}
+    # `merge_gate` is read by the workflow itself (qa_bases), never by the engine
+    data = {k: v for k, v in data.items() if k not in set(drop_keys) | {"merge_gate"}}
     os.makedirs(os.path.join(dest, ".botvaerk"), exist_ok=True)
     with open(os.path.join(dest, ".botvaerk", "config.json"), "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
@@ -82,8 +94,207 @@ def latest_qa_report(comments):
     return reports[-1] if reports else None
 
 
-def check_qa(pr_body, comments):
-    """[problem] for the independent QA stopgap; [] = pass."""
+REVIEWED = re.compile(r"^[ \t>*\-]*\**Reviewed head:\**[ \t]*`?([^\s`]*)", re.I | re.M)
+HEX_SHA = re.compile(r"[0-9a-f]{7,40}")
+FULL_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def strip_fences(text):
+    """Drop fenced code blocks (an unclosed fence runs to the end), so a quoted example `Built by:` line never counts.
+    Same rule as `strip_fences` in botvaerk_checks/lib/gates.py; copied because this module stays standard-library only."""
+    out, fence = [], None
+    for line in (text or "").splitlines():
+        m = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if fence is None:
+            if m:
+                fence = m.group(1)
+            else:
+                out.append(line)
+        elif m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not line.strip()[len(m.group(1)):].strip():
+            fence = None
+    return "\n".join(out)
+
+
+def find_built(pr_body, comments, rep):
+    """The first real `Built by:` match: the PR body, then trusted comments other than the report `rep` (never the report itself)."""
+    for text in [pr_body or ""] + [c.get("body") or "" for c in comments if c is not rep and trusted(c)]:
+        m = BUILT_BY.search(strip_fences(text))
+        if m and not placeholder(m.group(1)) and not placeholder(m.group(2)):
+            return m
+    return None
+
+
+def find_all_built(pr_body, comments, rep):
+    """Every real `Built by:` match (regex matches, deduplicated by thread and model): the PR body, then trusted comments other
+    than the report `rep` (never the report itself). Several lines in one text all count; lines inside fenced code blocks do not."""
+    out, seen = [], set()
+    for text in [pr_body or ""] + [c.get("body") or "" for c in comments if c is not rep and trusted(c)]:
+        for m in BUILT_BY.finditer(strip_fences(text)):
+            key = (m.group(1).strip(), m.group(2).strip())
+            if not placeholder(key[0]) and not placeholder(key[1]) and key not in seen:
+                seen.add(key)
+                out.append(m)
+    return out
+
+
+def reviewed_sha(body):
+    """The report's `Reviewed head:` value (lowercase) when it is 7-40 hex characters, else None. The one parser the gate, lint and release report share."""
+    m = REVIEWED.search(body or "")
+    seen = (m.group(1) if m else "").strip().lower()
+    return seen if HEX_SHA.fullmatch(seen) else None
+
+
+def stale_problem(body, head_sha):
+    """Reason when the report's `Reviewed head:` is not a prefix (7+ hex) of `head_sha`, else None.
+    With `head_sha=None` only the format is checked (offline lint)."""
+    m = REVIEWED.search(body or "")
+    seen = (m.group(1) if m else "").strip().lower()
+    head = (head_sha or "").strip().lower()
+    if not seen:
+        return "the latest QA report has no 'Reviewed head: <sha>' line" + (f", PR head is {head[:7]}" if head else "") + ": re-run QA"
+    if not HEX_SHA.fullmatch(seen):
+        return f"the latest QA report's 'Reviewed head: {seen[:40]}' is not a commit sha of 7 or more hex characters: re-run QA"
+    if head_sha is None:
+        return None
+    if not head.startswith(seen):
+        return f"QA report reviewed {seen[:7]}, PR head is {head[:7]}: re-run QA"
+    return None
+
+
+COMPARE_COMMIT_LIMIT = 250   # GitHub lists at most 250 commits and 300 files per compare; at the limit the list may be cut
+COMPARE_FILE_LIMIT = 300
+
+
+def _compare(api, spec):
+    """(commits, files, status, base commit sha, merge-base commit sha) of `GET compare/<spec>`, all pages. Raises on a cut list."""
+    repo = getattr(api, "repo", "") or "{repo}"
+    commits, files, page, base_sha, merge_base = [], [], 1, None, None
+    while True:
+        d = api.get(f"/repos/{repo}/compare/{spec}?per_page=100&page={page}")
+        c, f = d.get("commits"), d.get("files") or []
+        if not isinstance(c, list) or not isinstance(f, list):
+            raise ValueError("unexpected compare answer")
+        if page == 1:
+            base_sha = (d.get("base_commit") or {}).get("sha")
+            merge_base = (d.get("merge_base_commit") or {}).get("sha")
+        commits += c
+        files += f
+        if len(c) < 100 and len(f) < 100:
+            break
+        page += 1
+        if page > 10:
+            raise ValueError("compare too large")
+    total = d.get("total_commits")
+    if len(commits) >= COMPARE_COMMIT_LIMIT or len(files) >= COMPARE_FILE_LIMIT or (isinstance(total, int) and total > len(commits)):
+        raise ValueError("compare list is truncated")
+    return commits, files, d.get("status"), base_sha, merge_base
+
+
+def _paths(files):
+    """{filename: (status, previous_filename)} of a compare's files; every path a file touches (also a rename source) is a key."""
+    out = {}
+    for f in files:
+        out[f["filename"]] = (f.get("status"), f.get("previous_filename"))
+        if f.get("previous_filename"):
+            out.setdefault(f["previous_filename"], ("renamed-from", None))
+    return out
+
+
+def _tree(api, commit_sha):
+    """{path: (blob sha, mode, type)} of the whole tree of a commit. Raises when GitHub cut the list."""
+    repo = getattr(api, "repo", "") or "{repo}"
+    d = api.get(f"/repos/{repo}/git/trees/{commit_sha}?recursive=1")
+    if d.get("truncated") or not isinstance(d.get("tree"), list):
+        raise ValueError("tree list is truncated")
+    return {e["path"]: (e.get("sha"), e.get("mode"), e.get("type")) for e in d["tree"]}
+
+
+def _resolve_reviewed(api, pr_number, prefix):
+    """The full sha of the one commit of PR `pr_number` whose sha starts with `prefix` (7-40 hex). Resolved only against the PR's
+    own commit list, never as a ref or a short name the API would look up (a branch or tag of that name cannot shadow it).
+    Raises when the PR has 250 or more commits (the API's cap), or when no commit or several commits match."""
+    repo = getattr(api, "repo", "") or "{repo}"
+    if not isinstance(pr_number, int) or isinstance(pr_number, bool) or pr_number <= 0:
+        raise ValueError("no PR number to list the PR's commits")
+    shas, page = [], 1
+    while True:
+        d = api.get(f"/repos/{repo}/pulls/{pr_number}/commits?per_page=100&page={page}")
+        if not isinstance(d, list):
+            raise ValueError("unexpected commit list")
+        shas += [str((c or {}).get("sha") or "").lower() for c in d]
+        if len(d) < 100:
+            break
+        page += 1
+        if page > 3:
+            raise ValueError("PR has too many commits")
+    if len(shas) >= COMPARE_COMMIT_LIMIT:
+        raise ValueError("PR commit list is truncated")
+    hits = {x for x in shas if FULL_SHA.fullmatch(x) and x.startswith(prefix.lower())}
+    if len(hits) != 1:
+        raise ValueError(f"{prefix} matches {len(hits)} commits of the PR, not exactly one")
+    return hits.pop()
+
+
+def base_merge_only(api, base, reviewed, head, pr_number=None):
+    """None when every commit after `reviewed` that is not on `base` is a merge whose second parent is on `base` and the PR's own
+    files are byte-for-byte unchanged (same paths and statuses against the base; for each such path the same blob and mode
+    at `reviewed` and `head`, and the same blob and mode at the old and the new merge-base, so the base did not change it and a
+    merge cannot have thrown a base change away); else the reason it is not. Any API problem is a reason (closed).
+    `reviewed` (a 7-40 hex prefix) is resolved only against the PR's own commits to a full sha, used everywhere after that.
+    `base` is resolved once to a commit sha (`git/ref/heads/<base>`, so a tag of the same name cannot shadow it) and that sha is
+    used in every compare. REST only, so no checkout of the PR is needed."""
+    try:
+        repo = getattr(api, "repo", "") or "{repo}"
+        reviewed_full = _resolve_reviewed(api, pr_number, reviewed)
+        if not FULL_SHA.fullmatch(head or ""):
+            return "could not resolve the head to a commit"
+        ref = api.get(f"/repos/{repo}/git/ref/heads/{urllib.parse.quote(base, safe='/')}")
+        base_sha = (ref.get("object") or {}).get("sha") or ""
+        if ref.get("object", {}).get("type", "commit") != "commit" or not FULL_SHA.fullmatch(base_sha):
+            return f"could not resolve {base} to a commit"
+        after, _, status, _, _ = _compare(api, f"{reviewed_full}...{head}")
+        if status != "ahead":
+            return f"reviewed commit {reviewed[:7]} is not an ancestor of the head"
+        on_pr_head, files_head, _, _, mb_head = _compare(api, f"{base_sha}...{head}")
+        _, files_rev, _, _, mb_rev = _compare(api, f"{base_sha}...{reviewed_full}")
+        if not (mb_head and mb_rev and FULL_SHA.fullmatch(mb_head) and FULL_SHA.fullmatch(mb_rev)):
+            return "could not resolve the merge-base of the base and the PR"
+        own = {c["sha"] for c in on_pr_head}
+        for c in after:
+            if c["sha"] not in own:
+                continue   # already on the base branch (brought in by a base merge)
+            parents = [p["sha"] for p in c.get("parents") or []]
+            if len(parents) != 2:
+                return f"{c['sha'][:7]} after the reviewed commit is not a merge of {base}"
+            if parents[1] in own:
+                return f"merge {c['sha'][:7]} merges something that is not on {base}"
+        p_rev, p_head = _paths(files_rev), _paths(files_head)
+        if p_rev != p_head:
+            return "a merge after the reviewed commit changed which files the PR touches"
+        t_rev, t_head = _tree(api, reviewed_full), _tree(api, head)
+        for path in sorted(p_head):
+            if p_head[path][0] == "removed" and (path in t_rev or path in t_head):
+                return f"{path} is removed by the PR but present again"
+            if t_rev.get(path) != t_head.get(path):
+                return f"a merge after the reviewed commit changed the content or mode of {path}"
+        if mb_rev != mb_head:   # the base moved: it must not have touched any file the PR touches
+            m_old, m_new = _tree(api, mb_rev), _tree(api, mb_head)
+            for path in sorted(p_head):
+                if m_old.get(path) != m_new.get(path):
+                    return f"base changed {path} since QA: re-run QA"
+    except Exception as e:   # closed on anything, including another client's error class
+        return f"could not compare the reviewed commit with the head ({e})"
+    return None
+
+
+def check_qa(pr_body, comments, head_sha=None, api=None, base=None, pr_number=None):
+    """[problem] for the independent QA stopgap; [] = pass.
+
+    With `head_sha` (the PR's current head, passed by the merge gate and the merge bot) the latest report must also carry
+    `Reviewed head: <sha>` that is a prefix (7+ hex characters) of it, so a push after QA needs a new QA.
+    Without it (offline lint of a report file) that one rule is skipped.
+    With `api`, `base` and `pr_number` a stale `Reviewed head:` is still accepted when only merges of `base` came after it and the PR's own
+    diff is unchanged (`base_merge_only`); any other difference, or an API error, keeps the "re-run QA" reason."""
     rep = latest_qa_report(comments)
     if rep is None:
         return ["no PR comment starting '### QA report' (one short role-tag line like '🔍 QA' may come first; post the QA report from the separate QA thread)"]
@@ -101,25 +312,40 @@ def check_qa(pr_body, comments):
     if not qa or placeholder(qa.group(1)) or placeholder(qa.group(2)):
         errs.append("the latest QA report has no real 'QA by: <thread> | <model>' line")
         return errs
-    built = None
-    for text in [pr_body or ""] + [c.get("body") or "" for c in comments if c is not rep and trusted(c)]:
-        m = BUILT_BY.search(text)
-        if m and not placeholder(m.group(1)) and not placeholder(m.group(2)):
-            built = m
-            break
+    built = find_all_built(pr_body, comments, rep)
     if not built:
         errs.append("no 'Built by: <thread> | <model>' line in the PR body or another PR comment, "
                     "so QA independence cannot be checked")
-    elif same_model(qa.group(2), built.group(2)):
-        errs.append(f"QA model '{qa.group(2)}' is the build model '{built.group(2)}': QA must run on another model")
+    else:
+        for b in built:
+            if same_model(qa.group(2), b.group(2)):
+                errs.append(f"QA model '{qa.group(2)}' is the build model '{b.group(2)}': QA must run on another model")
+    if head_sha is not None:
+        problem = stale_problem(body, head_sha)
+        seen = reviewed_sha(body)
+        if problem and seen and api is not None and base:   # a well-formed but stale sha
+            why = base_merge_only(api, base, seen, head_sha.strip().lower(), pr_number)
+            if why is None:
+                problem = None
+            else:
+                problem += f" ({why})"
+        if problem:
+            errs.append(problem)
     return errs
 
 
-def evaluate(head, base, pr_body, comments, require_qa=True):
+def reviewed_format_problem(body):
+    """Format-only `Reviewed head:` finding for the offline lint (no head available), else None."""
+    return stale_problem(body, None)
+
+
+def evaluate(head, base, pr_body, comments, require_qa=True, qa_bases=DEFAULT_QA_BASES, head_sha=None, api=None, pr_number=None):
     """[(gate, [problems])]. Only gates that apply to this head/base pair are listed."""
     gates = []
-    if require_qa and fnmatch.fnmatchcase(head, "claude/*") and base == "next":
-        gates.append(("independent-qa", check_qa(pr_body, comments)))
+    if isinstance(qa_bases, str):
+        qa_bases = (qa_bases,)
+    if require_qa and fnmatch.fnmatchcase(head, "claude/*") and base in qa_bases:
+        gates.append(("independent-qa", check_qa(pr_body, comments, head_sha, api, base, pr_number)))
     return gates
 
 
@@ -133,17 +359,17 @@ def render(gates):
     return out
 
 
-def run(api, pr_number, out=print, require_qa=True):
+def run(api, pr_number, out=print, require_qa=True, qa_bases=DEFAULT_QA_BASES):
     """Returns the exit code. Any read problem is a FAIL (closed)."""
     try:
         pr = api.get(f"repos/{{repo}}/pulls/{pr_number}")
-        head, base = pr["head"]["ref"], pr["base"]["ref"]
+        head, base, head_sha = pr["head"]["ref"], pr["base"]["ref"], pr["head"]["sha"]
         body = pr.get("body") or ""
         comments = api.paged(f"repos/{{repo}}/issues/{pr_number}/comments")
     except (ApiError, KeyError, TypeError) as e:
         out(f"FAILED: could not read PR #{pr_number} ({e}); failing closed")
         return 1
-    gates = evaluate(head, base, body, comments, require_qa)
+    gates = evaluate(head, base, body, comments, require_qa, qa_bases, head_sha, api, pr_number)
     lines = [f"PR #{pr_number}: {head} -> {base}"] + render(gates)
     out("\n".join(lines))
     return 1 if any(errs for _, errs in gates) else 0
@@ -154,7 +380,9 @@ def main(argv=None, api=None):
     p.add_argument("--pr", type=int)
     p.add_argument("--repo", default="")
     p.add_argument("--require-qa", action=argparse.BooleanOptionalAction, default=True,
-                   help="independent QA report for claude/* -> next (default on)")
+                   help="independent QA report for claude/* -> a QA base (default on)")
+    p.add_argument("--qa-base", action="append", default=None, metavar="BASE",
+                   help="base branch that needs the QA report; repeatable (default: next; trunk projects: main)")
     p.add_argument("--export-trusted-root", metavar="DIR")
     p.add_argument("--config", default=".botvaerk/config.json", help="with --export-trusted-root")
     p.add_argument("--drop-key", action="append", default=[], help="with --export-trusted-root; repeatable")
@@ -175,13 +403,18 @@ def main(argv=None, api=None):
         return 0
     if not a.pr:
         p.error("--pr is required")
+    qa_bases = tuple(a.qa_base) if a.qa_base else DEFAULT_QA_BASES
+    bad = [b for b in qa_bases if not valid_base(b)]
+    if bad:
+        print(f"bad --qa-base {bad}", file=sys.stderr)
+        return 2
     api = api or GhApi(a.repo or None)
     lines = []
 
     def out(s):
         lines.append(s)
         print(s)
-    code = run(api, a.pr, out, a.require_qa)
+    code = run(api, a.pr, out, a.require_qa, qa_bases)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as f:

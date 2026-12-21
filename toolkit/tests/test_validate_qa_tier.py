@@ -86,3 +86,20 @@ class OpusBuilderTest(unittest.TestCase):
         ctx = FixtureContext({"pr": {"additions": 5, "deletions": 0, "body": "Built by: b | Opus"}, "changed_files": DEEP,
                               "comments": report("Sonnet")})
         self.assertEqual(ValidateQaTier().run(ctx).status, Status.PASS)
+
+
+class MultiBuilderTierTest(unittest.TestCase):
+    ISSUE = {"number": 1, "body": "Built by: t1 | Opus 5.5\nBuilt by: t2 | Sonnet 5.5"}
+    WF = [".github/workflows/a.yml"]
+
+    def test_haiku_qa_passes_with_a_trade_off_note(self):
+        r = run(self.WF, 5, report("Haiku 4.5"), issue=self.ISSUE)
+        self.assertEqual(r.status, Status.PASS)
+        self.assertIn("weaker-than-ideal", r.evidence)
+
+    def test_opus_or_sonnet_qa_fails(self):
+        for m in ("Opus 5.5", "Sonnet 5.5"):
+            self.assertEqual(run(self.WF, 5, report(m), issue=self.ISSUE).status, Status.FAIL, m)
+
+    def test_single_opus_builder_with_opus_qa_fails(self):
+        self.assertEqual(run(self.WF, 5, report("Opus 5.5"), issue=OPUS_ISSUE).status, Status.FAIL)

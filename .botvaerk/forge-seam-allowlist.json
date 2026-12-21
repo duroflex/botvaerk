@@ -10,6 +10,7 @@
   "toolkit/botvaerk_gate/gh_rest.py",
   "toolkit/botvaerk_gate/merge_gate.py",
   "toolkit/botvaerk_kanban/__main__.py",
+  "toolkit/botvaerk_next/mint_app_token.py",
   "toolkit/botvaerk_release/__main__.py",
   "toolkit/botvaerk_release/collect.py"
 ]

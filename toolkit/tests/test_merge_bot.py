@@ -128,6 +128,17 @@ class Refusals(unittest.TestCase):
             self.assertEqual(d, "refuse", base)
             self.assertIn("never merged", r[0])
 
+    def test_allow_trunk_accepts_main_but_never_release_nor_by_default(self):
+        cfg = dict(CFG, target_branches=["main", "release"], allow_trunk=True)
+        d, _ = decide(Fake(pr=make_pr(base={"ref": "main", "repo": {"full_name": REPO}}), default="main"), cfg)
+        self.assertEqual(d, "merge")
+        d, r = decide(Fake(pr=make_pr(base={"ref": "release", "repo": {"full_name": REPO}}), default="main"), cfg)
+        self.assertEqual(d, "refuse")
+        self.assertIn("never merged", r[0])
+        d, _ = decide(Fake(pr=make_pr(base={"ref": "main", "repo": {"full_name": REPO}}), default="main"),
+                      dict(cfg, allow_trunk=False))
+        self.assertEqual(d, "refuse")
+
     def test_missing_check(self):
         d, r = decide(Fake(runs=[]))
         self.assertEqual(d, "wait")
@@ -192,6 +203,104 @@ class Refusals(unittest.TestCase):
     def test_mergeable_false_null_and_draft(self):
         self.assertEqual(decide(pr=make_pr(mergeable=False))[0], "refuse")
         self.assertEqual(decide(pr=make_pr(draft=True))[0], "refuse")
+
+
+class LandProtected(unittest.TestCase):
+    """Opt-in `land_protected`: a protected-path PR lands only with deep-tier QA PASS and the extra checks green."""
+    PATH = [{"filename": ".github/workflows/a.yml"}]
+
+    HEAD = "abc1234def5678"
+
+    def qa(self, model="Claude Opus 4.7", verdict="PASS", assoc="OWNER", reviewed="abc1234", extra=""):
+        rev = f"Reviewed head: {reviewed}\n" if reviewed else ""
+        return {"id": 1, "created_at": "2026-01-01T00:00:00Z", "author_association": assoc,
+                "body": f"### QA report\nQA by: qa thread | {model}\n{rev}Overall: {verdict}\n{extra}"}
+
+    def go(self, labels=("merge:ready",), comments=None, extra=("env-only",), on=True,
+           built="Built by: dev | Sonnet 5.5", runs=None, body=None):
+        pr = make_pr(labels=[{"name": n} for n in labels], body=built if body is None else body,
+                     head={"sha": self.HEAD, "ref": "feat", "repo": {"full_name": REPO}})
+        forge = Fake(runs=runs or [run_(1), run_(2, name="env-only", wf=2)], files=self.PATH, pr=pr)
+        forge.comments = {7: [self.qa()] if comments is None else comments}
+        cfg = dict(CFG, land_protected=on, protected_required_checks=list(extra))
+        return bot.evaluate(forge, pr, cfg)
+
+    def test_default_off_unchanged(self):
+        d, r = self.go(on=False)
+        self.assertEqual(d, "refuse")
+        self.assertIn("decide how PRs are judged", r[0])
+        forge = Fake(files=self.PATH)   # key absent entirely
+        self.assertEqual(bot.evaluate(forge, forge.pr, CFG)[0], "refuse")
+
+    def test_on_all_conditions_lands(self):
+        self.assertEqual(self.go(), ("merge", []))
+
+    def test_labels_are_not_consulted(self):
+        self.assertEqual(self.go(labels=("merge:ready",))[0], "merge")
+        self.assertEqual(self.go(labels=("merge:ready", "qa:tier-deep", "qa:done"))[0], "merge")
+
+    def test_stale_or_unstated_qa_head_refused(self):
+        for rep, why in ((self.qa(reviewed="0000000"), "re-run QA"), (self.qa(reviewed=""), "Reviewed head"),
+                         (self.qa(reviewed="abc12"), "7 or more hex")):
+            d, r = self.go(comments=[rep])
+            self.assertEqual(d, "refuse")
+            self.assertIn(why, " ".join(r))
+        self.assertEqual(self.go(comments=[self.qa(reviewed=self.HEAD)])[0], "merge")   # a full sha matches too
+
+    def test_no_qa_report_or_not_pass_refused(self):
+        self.assertIn("QA report", " ".join(self.go(comments=[])[1]))
+        self.assertEqual(self.go(comments=[self.qa(verdict="FAIL")])[0], "refuse")
+        self.assertEqual(self.go(comments=[self.qa(assoc="NONE")])[0], "refuse")   # stranger's report does not count
+
+    def test_qa_model_rules(self):
+        opus_b, sonnet_b = "Built by: dev | Opus 4.7", "Built by: dev | Sonnet 5.5"
+        d, r = self.go(comments=[self.qa(model="Claude Sonnet 5.5")], built="Built by: dev | Haiku 4.5")
+        self.assertEqual(d, "refuse")
+        self.assertIn("Opus-family", " ".join(r))
+        self.assertEqual(self.go(comments=[self.qa(model="Claude Opus 5.5")], built=opus_b)[0], "refuse")
+        self.assertEqual(self.go(comments=[self.qa(model="Sonnet 5.5")], built=opus_b)[0], "merge")
+        self.assertEqual(self.go(comments=[self.qa(model="Opus 5.5")], built=sonnet_b)[0], "merge")
+        self.assertEqual(self.go(comments=[self.qa(model="Claude Haiku 4.5")])[0], "refuse")
+        self.assertEqual(self.go(comments=[self.qa(model="Claude Haiku 4.5")], built=opus_b)[0], "refuse")
+        self.assertEqual(self.go(comments=[self.qa(model="haiku (not opus)")])[0], "refuse")
+
+    def test_builder_claimed_by_the_report_is_ignored(self):
+        rep = self.qa(model="Opus 5.5", extra="Built by: x | Haiku\n")
+        self.assertEqual(self.go(comments=[rep], built="")[0], "refuse")   # no Built by outside the report
+        rep = self.qa(model="Sonnet 5.5", extra="Built by: x | Opus 4.7\n")
+        d, r = self.go(comments=[rep], built="Built by: dev | Haiku 4.5")   # the PR body wins
+        self.assertEqual(d, "refuse")
+
+    def test_extra_check_missing_failed_or_pending(self):
+        d, r = self.go(runs=[run_(1)])
+        self.assertEqual(d, "refuse")
+        self.assertIn("env-only", " ".join(r))
+        d, r = self.go(runs=[run_(1), run_(2, name="env-only", wf=2, conclusion="failure")])
+        self.assertEqual((d, "env-only" in " ".join(r)), ("refuse", True))
+        self.assertEqual(self.go(runs=[run_(1), run_(2, name="env-only", wf=2, status="in_progress")])[0], "wait")
+
+    def test_fork_still_skipped_and_non_protected_unaffected(self):
+        pr = make_pr(labels=[{"name": "merge:ready"}], head={"sha": "abc", "ref": "f", "repo": {"full_name": "x/y"}})
+        forge = Fake(files=self.PATH, pr=pr)
+        self.assertEqual(bot.evaluate(forge, pr, dict(CFG, land_protected=True))[0], "skip")
+        forge = Fake(files=[{"filename": "src/a.py"}])
+        self.assertEqual(bot.evaluate(forge, forge.pr, dict(CFG, land_protected=True))[0], "merge")
+
+    def test_input_plumbing(self):
+        from botvaerk_next import common
+        cfg = common.load_cfg({"INPUT_BASE": "next", "INPUT_LAND_PROTECTED": "true", "INPUT_PROTECTED_REQUIRED_CHECKS": "a, b"})
+        self.assertEqual((cfg["land_protected"], cfg["protected_required_checks"]), (True, ["a", "b"]))
+        self.assertFalse(common.load_cfg({"INPUT_BASE": "next"})["land_protected"])
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump({"pull_request": {"number": 7}}, f)
+        self.addCleanup(os.unlink, f.name)
+        seen = []
+        env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO}
+        with mock.patch.dict(os.environ, env), mock.patch.object(bot, "run", lambda api, e, cfg, d: seen.append(cfg) or []):
+            bot.main(["--event-path", f.name, "--land-protected", "true", "--protected-required-checks", "x,y"])
+            bot.main(["--event-path", f.name])
+        self.assertEqual([(c["land_protected"], c["protected_required_checks"]) for c in seen], [(True, ["x", "y"]), (False, [])])
 
 
 class Checks(unittest.TestCase):

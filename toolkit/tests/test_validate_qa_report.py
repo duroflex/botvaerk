@@ -126,3 +126,35 @@ class ValidateQaReportTest(unittest.TestCase):
         r = ValidateQaReport().run(FixtureContext())
         self.assertEqual(r.status, Status.SKIP)
         self.assertTrue(r.findings[0])
+
+
+class MultiBuilderTest(unittest.TestCase):
+    TWO = "Built by: thread-a | model-a\nBuilt by: thread-c | model-c\n"
+
+    def qa(self, by):
+        return QA.replace("QA by: thread-qa | model-b", f"QA by: {by}")
+
+    def test_qa_equal_to_either_builder_model_fails(self):
+        for by in ("thread-q | model-a", "thread-q | model-c"):
+            with self.subTest(by=by):
+                self.assertEqual(run(self.qa(by), pr_body=self.TWO).status, Status.FAIL)
+
+    def test_qa_equal_to_either_builder_thread_fails(self):
+        for by in ("thread-a | model-b", "thread-c | model-b"):
+            with self.subTest(by=by):
+                self.assertEqual(run(self.qa(by), pr_body=self.TWO).status, Status.FAIL)
+
+    def test_qa_on_a_third_model_passes(self):
+        self.assertEqual(run(self.qa("thread-q | model-b"), pr_body=self.TWO).status, Status.PASS)
+
+    def test_builders_from_issue_and_pr_body_both_count(self):
+        r = run(self.qa("thread-q | model-c"), pr_body="Built by: thread-c | model-c\n")
+        self.assertEqual(r.status, Status.FAIL)
+
+    def test_one_error_per_clashing_builder(self):
+        r = run(self.qa("thread-a | model-c"), pr_body=self.TWO)
+        self.assertEqual(len([e for e in r.findings if "build" in e]), 2)
+
+    def test_placeholder_and_fenced_lines_are_skipped(self):
+        body = "Built by: <thread> | <model>\n```\nBuilt by: x | model-b\n```\n"
+        self.assertEqual(gates.parse_all_built_by({"body": ISSUE}, [], body), [("thread-dev", "model-a")])

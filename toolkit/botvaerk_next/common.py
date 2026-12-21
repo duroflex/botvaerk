@@ -12,6 +12,15 @@ WORKFLOW_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.ya?ml")   # fullmatch: a 
 BRANCH_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9._-]+)*")
 
 
+DEFAULT_BOT_LOGIN = "github-actions[bot]"
+
+
+def pusher(forge, cfg):
+    """The client for writes to the base branch (ref updates and the revert commit): the App token's when the caller opted in
+    (`push_environment`), else the normal one. Every other call keeps the Actions token."""
+    return cfg.get("push_forge") or forge
+
+
 def load_cfg(env=None):
     """Config from INPUT_* variables (the reusable workflow's inputs). ValueError names the first bad input."""
     env = os.environ if env is None else env
@@ -21,10 +30,12 @@ def load_cfg(env=None):
         "tested_checks": bot.split_list(env.get("INPUT_TESTED_CHECKS")),
         "check_workflows": bot.split_list(env.get("INPUT_CHECK_WORKFLOWS")),
         "protected_paths": bot.split_list(env.get("INPUT_PROTECTED_PATHS")),
+        "land_protected": env.get("INPUT_LAND_PROTECTED", "").strip().lower() in ("true", "1", "yes"),
+        "protected_required_checks": bot.split_list(env.get("INPUT_PROTECTED_REQUIRED_CHECKS")),
         "flake_file": env.get("INPUT_FLAKE_FILE", "").strip(),
         "revert_label": env.get("INPUT_REVERT_LABEL", "next:reverted").strip(),
         "unblock_label": env.get("INPUT_UNBLOCK_LABEL", "next:unblock").strip(),
-        "test_prefix": "next-test/",
+        "bot_login": env.get("INPUT_BOT_LOGIN", "").strip() or DEFAULT_BOT_LOGIN,   # identity of the bot's own pushes (App: `<slug>[bot]`)
         "sleep": time.sleep, "clock": time.monotonic, "now": lambda: datetime.now(timezone.utc),
     }
     for key, default in (("group_size", 1), ("timeout_minutes", 45), ("poll_seconds", 30),
@@ -40,8 +51,16 @@ def load_cfg(env=None):
     if raw not in ("", "true", "false"):
         raise ValueError(f"freeze_while_release_pr_ready must be true or false, got {raw!r}")
     cfg["freeze_while_release_pr_ready"] = raw != "false"   # default on
-    if not BRANCH_RE.fullmatch(cfg["base"]) or cfg["base"] in bot.HARD_BLOCKED:
-        raise ValueError("base must be an integration branch name (never main or release)")
+    raw = env.get("INPUT_TRUNK", "").strip().lower()
+    if raw not in ("", "true", "false"):
+        raise ValueError(f"trunk must be true or false, got {raw!r}")
+    cfg["trunk"] = raw == "true"   # default off: base is an integration branch, never main
+    blocked = ("release",) if cfg["trunk"] else bot.HARD_BLOCKED
+    if not BRANCH_RE.fullmatch(cfg["base"]) or cfg["base"] in blocked:
+        raise ValueError("base must be an integration branch name (never release, and main only with trunk: true)")
+    if ".." in cfg["base"] or cfg["base"].endswith(".lock"):   # not a valid git ref name; never build a ref path from it
+        raise ValueError("base must not contain '..' or end in '.lock'")
+    cfg["test_prefix"] = f"{cfg['base']}-test/" if cfg["trunk"] else "next-test/"   # non-trunk: unchanged, whatever the base
     for wf in cfg["check_workflows"]:
         if not WORKFLOW_RE.fullmatch(wf):
             raise ValueError(f"check_workflows: {wf!r} is not a workflow file name like checks.yml")
@@ -66,13 +85,23 @@ def workflow_file(run):
     return (run.get("path") or "").split("@")[0].rsplit("/", 1)[-1]
 
 
+def rerunnable(run, run_jobs, required):
+    """A run that is done, did not succeed overall, has a failed required job and was never re-run: its failed jobs can be re-run
+    at once, while other runs on the head still go on (a run still queued or running, one that succeeded, or one already re-run, is never picked)."""
+    return (run.get("status") == "completed" and run.get("conclusion") not in (None, "success")
+            and (run.get("run_attempt") or 1) < 2 and any(
+        j.get("name") in required and j.get("status") == "completed" and j.get("conclusion") != "success" for j in run_jobs))
+
+
 def commit_state(forge, sha, branch, required, check_workflows=()):
     """State of the required job names on one commit, read from the workflow_dispatch runs the bot itself dispatched on `branch`
     (a dispatch by a person or a local script is ignored, see botvaerk_merge_bot.in_scope).
 
     Returns {"state": green|wait|red, "failed": [job names], "seen": any run of the bot on this commit, "attempt": highest run attempt, "failed_runs": [run ids],
+    "rerun_now": [run ids of finished, never re-run runs with a failed required job, whatever else is still running],
     "since": oldest start of those runs, "pending_since": oldest start of those still queued or running, "reasons": [...],
-    "unchecked": [check workflow files], see below}. A failure only counts once nothing is still running.
+    "unchecked": [check workflow files], see below}. A failure only counts as red (a revert) once nothing is
+    still running; a first failure is re-run at once (`rerun_now`), so a re-run in flight is never reverted.
 
     No bot verdict: when `check_workflows` is given and a required job is missing because the bot has dispatched none of
     the workflows that carry it on this commit (a person merged or dispatched them: not the bot's run), that is not red but
@@ -87,9 +116,12 @@ def commit_state(forge, sha, branch, required, check_workflows=()):
     latest = bot.latest_runs(runs, forge.repo, None, branch, True)
     replaced = [r for r in latest if bot.superseded(r, in_scope)]
     latest = [r for r in latest if r not in replaced]
-    jobs = []
-    for r in latest:
-        jobs += forge.run_jobs(r["id"])
+    jobs, rerun_now = [], []
+    for r in sorted(latest, key=lambda r: (len(str(r["id"])), str(r["id"]))):   # one fixed order, so two failed runs are re-run the same way every time
+        run_jobs = forge.run_jobs(r["id"])
+        jobs += run_jobs
+        if rerunnable(r, run_jobs, required):
+            rerun_now.append(r["id"])
     done = bool(latest) and not replaced and all(r.get("status") == "completed" for r in latest)
     failures, waits = bot.check_status(jobs, required, done)
     failed = sorted({j["name"] for j in jobs if j.get("name") in required and j.get("status") == "completed"
@@ -116,7 +148,7 @@ def commit_state(forge, sha, branch, required, check_workflows=()):
             "seen": bool(in_scope), "attempt": attempt,
             "since": min((started(r) for r in latest), default=None),
             "pending_since": min((started(r) for r in latest if r.get("status") != "completed"), default=None),
-            "failed_runs": failed_runs}
+            "failed_runs": failed_runs, "rerun_now": rerun_now}
 
 
 def dispatch(forge, cfg, ref):
