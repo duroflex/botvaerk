@@ -13,15 +13,37 @@ import datetime
 import glob
 import json
 import os
+import re
 import sys
 
-LEDGER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "learning", "ledger")
-MISSES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "learning", "misses.jsonl")
+HERE = os.path.dirname(os.path.abspath(__file__))
+LEDGER = os.path.join(HERE, "..", "learning", "ledger")
+MISSES = os.path.join(HERE, "..", "learning", "misses.jsonl")
+ID_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
+MIN_NEXT_WORDS = 4
+FILLERS = ("be careful next time", "be more careful next time", "double check everything again",
+           "pay more attention next time", "check again before asking")
 TRIGGERS = ("qa-fail", "ci-red", "correction")
 CLASSES = ("lesson", "check")
 ARCHIVED = ("reverted", "retired")
 HALF_LIFE_DAYS = 90
 PROMOTE_AT = 2
+
+
+def ledger_dir():
+    """Ledger directory: env LEARNING_LEDGER, else learning/ledger next to this script."""
+    return os.environ.get("LEARNING_LEDGER") or LEDGER
+
+
+def misses_path():
+    """Misses log: env LEARNING_MISSES, else learning/misses.jsonl next to this script."""
+    return os.environ.get("LEARNING_MISSES") or MISSES
+
+
+def vague(next_time):
+    """True when the next step is only a filler ("be careful") or has fewer than MIN_NEXT_WORDS words (so "be careful", "double-check", "pay attention", "check again" all fail)."""
+    words = re.sub(r"[^\w\s]", " ", next_time.lower().replace("-", "")).split()
+    return len(words) < MIN_NEXT_WORDS or " ".join(words) in FILLERS
 
 
 def parse(text):
@@ -37,7 +59,8 @@ def parse(text):
     return meta, parts[2].strip()
 
 
-def load(directory=LEDGER):
+def load(directory=None):
+    directory = directory or ledger_dir()
     lessons = []
     for path in sorted(glob.glob(os.path.join(directory, "*.md"))):
         if os.path.basename(path) == "README.md":
@@ -134,7 +157,8 @@ def repeat_rate(misses, since=None):
     return repeats, total
 
 
-def repeat_rate_line(misses=MISSES, since=None):
+def repeat_rate_line(misses=None, since=None):
+    misses = misses or misses_path()
     repeats, total = repeat_rate(misses, since)
     if not total:
         return "Repeat rate: no misses recorded."
@@ -180,7 +204,11 @@ def main(argv=None):
     rr.add_argument("--since")
     a = ap.parse_args(argv)
     if a.cmd == "record":
-        again = record(LEDGER, MISSES, a.id, a.role, a.area, a.trigger, a.cls, a.what, a.why, a.next_time, a.files)
+        if not ID_RE.fullmatch(a.id):
+            ap.error("--id must match [a-z0-9][a-z0-9-]*")
+        if vague(a.next_time):
+            ap.error(f"--next is too vague: give a concrete step of at least {MIN_NEXT_WORDS} words, not a filler like 'be careful'")
+        again = record(ledger_dir(), misses_path(), a.id, a.role, a.area, a.trigger, a.cls, a.what, a.why, a.next_time, a.files)
         print(f"{a.id}: {'repeat, occurrences bumped' if again else 'recorded'}")
         return 0
     if a.cmd == "repeat-rate":

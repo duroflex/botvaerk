@@ -1,8 +1,10 @@
 """Tests for flow_report.py. Run: python3 -m unittest discover -s scripts"""
 import datetime
+import json
 import os
 import re
 import sys
+import tempfile
 import unittest
 import unittest.mock
 import urllib.error
@@ -451,6 +453,23 @@ class Changes(unittest.TestCase):
                 unittest.mock.patch.object(fr.learning_ledger, "repeat_rate_line", side_effect=lambda since=None: seen.append(since) or "x"):
             self.assertEqual(fr.main([]), 0)
         self.assertEqual(seen, [(today - datetime.timedelta(days=7)).isoformat()])
+
+    def test_full_mode_reads_misses_from_env(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = os.path.join(tmp, "own.jsonl")
+            today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+            with open(log, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"date": today, "id": "a", "trigger": "ci-red", "class": "check", "repeat": True}) + "\n")
+            env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "tok", "FLOW_REPORT_MODE": "full", "LEARNING_MISSES": log}
+            bodies = []
+            with unittest.mock.patch.dict(os.environ, env), \
+                    unittest.mock.patch.object(fr, "stage_owners", return_value=OWNERS), \
+                    unittest.mock.patch.object(fr, "merged_prs", return_value=[]), \
+                    unittest.mock.patch.object(fr, "flow_section", return_value=""), \
+                    unittest.mock.patch.object(fr, "post", side_effect=lambda api, body, week: bodies.append(body)), \
+                    unittest.mock.patch.object(fr.Api, "paginate", return_value=[]):
+                self.assertEqual(fr.main([]), 0)
+        self.assertIn("Repeat rate: 100% (1 repeats of 1 recorded misses)", bodies[0])
 
 
 if __name__ == "__main__":

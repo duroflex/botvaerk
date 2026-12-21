@@ -44,9 +44,13 @@ Next time: the concrete step to do differently.
 
 ## Recording
 
-`python3 scripts/learning_ledger.py record --id ID --role R --area A [--files F] --trigger {qa-fail,ci-red,correction} --class {lesson,check} --what "..." --why "..." --next "..."` writes `<id>.md` (status `proposed`, body What / Why / Next time). If the id exists, `occurrences` goes up and `date` is updated; the file is otherwise kept. Each call also appends `{date,id,trigger,class,repeat}` to `learning/misses.jsonl`. A one-off fumble fixed in the same turn is not recorded. Lessons that only say "be careful" are rejected.
+`python3 scripts/learning_ledger.py record --id ID --role R --area A [--files F] --trigger {qa-fail,ci-red,correction} --class {lesson,check} --what "..." --why "..." --next "..."` writes `<id>.md` (status `proposed`, body What / Why / Next time). If the id exists, `occurrences` goes up and `date` is updated; the file is otherwise kept. Each call also appends `{date,id,trigger,class,repeat}` to `learning/misses.jsonl`. A one-off fumble fixed in the same turn is not recorded. `record` exits with an error (nothing written) when `--next` is a filler such as "be careful", "double-check", "pay attention" or "check again", or has fewer than 4 words, or when `--id` is not `[a-z0-9][a-z0-9-]*`.
 
 `python3 scripts/learning_ledger.py promote` lists lessons seen 2 or more times that have no `promoted` field yet: for class `check` a ready lint/check issue title and body, for class `lesson` a note to promote to a playbook rule.
+
+## Private ledger and log (projects)
+
+By default the script uses `learning/ledger/` and `learning/misses.jsonl` next to itself. A project that calls botvaerk's script from a checkout points it at its own private files with env vars: `LEARNING_LEDGER=/path/to/project/learning/ledger` and `LEARNING_MISSES=/path/to/project/learning/misses.jsonl`. They apply to `select`, `record`, `promote`, `repeat-rate` and the weekly flow report.
 
 ## Metric
 

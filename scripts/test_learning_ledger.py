@@ -33,7 +33,7 @@ class Parse(unittest.TestCase):
 
     def test_seed_lessons_are_valid(self):
         lessons = ll.load(os.path.join(ROOT, "learning", "ledger"))
-        self.assertEqual(len(lessons), 9)
+        self.assertEqual(len(lessons), 10)
         for l in lessons:
             self.assertEqual(l["status"], "proposed")
             self.assertTrue(l["body"])
@@ -158,7 +158,7 @@ class Metric(unittest.TestCase):
 
 
 REC = ["record", "--id", "x-1", "--role", "dev", "--area", "ci", "--trigger", "ci-red", "--class", "check",
-       "--what", "w", "--why", "y", "--next", "n"]
+       "--what", "w", "--why", "y", "--next", "run the linter before review"]
 
 
 class Cli(unittest.TestCase):
@@ -166,12 +166,9 @@ class Cli(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.led, self.log = os.path.join(tmp.name, "led"), os.path.join(tmp.name, "m.jsonl")
-        orig_load, orig_line = ll.load, ll.repeat_rate_line
-        for p in (unittest.mock.patch.object(ll, "LEDGER", self.led), unittest.mock.patch.object(ll, "MISSES", self.log),
-                  unittest.mock.patch.object(ll, "load", lambda: orig_load(self.led)),
-                  unittest.mock.patch.object(ll, "repeat_rate_line", lambda since=None: orig_line(self.log, since))):
-            p.start()
-            self.addCleanup(p.stop)
+        p = unittest.mock.patch.dict(os.environ, {"LEARNING_LEDGER": self.led, "LEARNING_MISSES": self.log})
+        p.start()
+        self.addCleanup(p.stop)
 
     def run_main(self, *argv):
         out = io.StringIO()
@@ -218,6 +215,65 @@ class Cli(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     ll.main(argv)
         self.assertFalse(os.path.exists(self.led))
+
+    def err(self, argv):
+        with contextlib.redirect_stderr(io.StringIO()) as e, self.assertRaises(SystemExit) as cm:
+            ll.main(argv)
+        self.assertEqual(cm.exception.code, 2)
+        return e.getvalue()
+
+    def with_flag(self, flag, value):
+        i = REC.index(flag)
+        return REC[:i + 1] + [value] + REC[i + 2:]
+
+    def test_rejects_vague_next(self):
+        for text in ("be careful", "Double-check", "pay attention!", "Be more careful.", "check again", "one two three",
+                     "Be careful next time!", "be more careful next time", "double-check everything again",
+                     "Pay more attention next time", "check again before asking", ""):
+            with self.subTest(text=text):
+                self.assertIn("--next is too vague", self.err(self.with_flag("--next", text)))
+        self.assertFalse(os.path.exists(self.led))
+        self.assertFalse(os.path.exists(self.log))
+        self.assertEqual(self.run_main(*self.with_flag("--next", "run four concrete words"))[0], 0)
+
+    def test_vague_boundary(self):
+        self.assertTrue(ll.vague("a b c"))
+        self.assertFalse(ll.vague("a b c d"))
+        self.assertFalse(ll.vague("run it, then fix. again?"))
+        self.assertTrue(ll.vague("be, careful; now!"))
+
+    def test_rejects_bad_id(self):
+        for bad in ("../x", "a/b", "..", " -x", "X", "a b", "a_b", "x.md", "", "a\\b"):
+            with self.subTest(id=bad):
+                self.assertIn("--id must match", self.err(self.with_flag("--id", bad)))
+        self.assertFalse(os.path.exists(self.led))
+        for good in ("a", "0a-b-1"):
+            self.assertEqual(self.run_main(*self.with_flag("--id", good))[0], 0)
+
+
+class Paths(unittest.TestCase):
+    def test_default_next_to_script(self):
+        with unittest.mock.patch.dict(os.environ):
+            os.environ.pop("LEARNING_MISSES", None)
+            os.environ.pop("LEARNING_LEDGER", None)
+            self.assertEqual(ll.misses_path(), ll.MISSES)
+            self.assertEqual(ll.ledger_dir(), ll.LEDGER)
+            self.assertTrue(os.path.normpath(ll.MISSES).endswith(os.path.join("learning", "misses.jsonl")))
+            self.assertTrue(os.path.normpath(ll.LEDGER).endswith(os.path.join("learning", "ledger")))
+
+    def test_env_overrides_and_empty_means_default(self):
+        with unittest.mock.patch.dict(os.environ, {"LEARNING_MISSES": "/x/m.jsonl", "LEARNING_LEDGER": "/x/led"}):
+            self.assertEqual((ll.misses_path(), ll.ledger_dir()), ("/x/m.jsonl", "/x/led"))
+        with unittest.mock.patch.dict(os.environ, {"LEARNING_MISSES": "", "LEARNING_LEDGER": ""}):
+            self.assertEqual((ll.misses_path(), ll.ledger_dir()), (ll.MISSES, ll.LEDGER))
+
+    def test_repeat_rate_line_and_load_follow_env(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log, led = os.path.join(tmp, "own.jsonl"), os.path.join(tmp, "own")
+            ll.record(led, log, "own-1", "r", "a", "ci-red", "check", "w", "y", "n")
+            with unittest.mock.patch.dict(os.environ, {"LEARNING_MISSES": log, "LEARNING_LEDGER": led}):
+                self.assertEqual(ll.repeat_rate_line(), "Repeat rate: 0% (0 repeats of 1 recorded misses)")
+                self.assertEqual([l["id"] for l in ll.load()], ["own-1"])
 
 
 if __name__ == "__main__":
