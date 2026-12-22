@@ -1,0 +1,1 @@
+- QA skill: new step to probe scripts that report an empty result or all green when their data source fails.

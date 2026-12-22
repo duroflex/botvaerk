@@ -166,6 +166,26 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class SilentEmptyRule(unittest.TestCase):
+    """The QA step that probes for silent empty results, and the lesson behind it (#309)."""
+
+    def read(self, path):
+        with open(os.path.join(os.path.dirname(__file__), "..", path), encoding="utf-8") as f:
+            return f.read()
+
+    def test_qa_skill_has_the_step(self):
+        skill = self.read("plugins/botvaerk/skills/qa/SKILL.md")
+        steps = [line for line in skill.splitlines() if "**Probe silent empties.**" in line]
+        self.assertEqual(len(steps), 1)
+        for phrase in ("make its data source raise", "instead of returning an empty result",
+                       "state read once before a loop", "failing fake-error run"):
+            self.assertIn(phrase, steps[0])
+
+    def test_lesson_exists(self):
+        lesson = self.read("learning/ledger/silent-empty-result.md")
+        self.assertIn("id: silent-empty-result\n", lesson)
+
+
 class KubectlRule(unittest.TestCase):
     """The agents' kubectl rule (Dad, 2026-12-22): diagnose and heal on any cluster, lasting change through GitOps."""
     ROOT = os.path.dirname(HERE)
