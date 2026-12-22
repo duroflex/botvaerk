@@ -309,15 +309,46 @@ def _key(raw):
     return raw
 
 
+_QUOTED = re.compile("'(?:[^']|'')*'|\"[^\"]*\"")
+
+
+def _flow_closes(val):
+    """True when the flow collection `val` closes its last bracket at its very end, outside every quoted string."""
+    depth, i, node_start = 0, 0, True
+    while i < len(val):
+        ch = val[i]
+        if node_start and ch in "'\"":
+            m = _QUOTED.match(val, i)
+            if not m or (ch == '"' and "\\" in m.group(0)):
+                return False
+            i, node_start = m.end(), False
+            continue
+        if ch in "[{":
+            depth += 1
+        elif ch in "]}":
+            depth -= 1
+            if depth == 0:
+                return i == len(val) - 1
+        if not ch.isspace():
+            node_start = ch in "[{,:"
+        i += 1
+    return False
+
+
 def _scalar(val):
-    """A plain or quoted one-line scalar. Rejected: anchors, aliases, tags, an unclosed quote, escapes in double quotes."""
+    """A plain, quoted or flow value on one line. Rejected: anchors, aliases, tags, a quote or bracket that does not close on
+    its line (YAML would read the next lines as part of it), a nested `- ` or `? ` indicator, escapes in double quotes."""
     if val[:1] in "&*!%@`":
         raise WorkflowError(f"anchor, alias or tag: {val[:20]!r}")
+    if val[:2] in ("- ", "? "):
+        raise WorkflowError(f"nested indicator: {val[:20]!r}")
+    if val[:1] in "[{" and not _flow_closes(val):
+        raise WorkflowError("flow collection that does not close on its line")
     if val[:1] in "'\"":
-        if len(val) < 2 or val[-1] != val[0]:
-            raise WorkflowError("quoted scalar that does not close on its line")
         if val[0] == '"' and "\\" in val:
             raise WorkflowError("escape in a double-quoted scalar")
+        if not _QUOTED.fullmatch(val):
+            raise WorkflowError("quoted scalar that does not close on its line")
         return val[1:-1]
     return val
 
@@ -406,7 +437,7 @@ def load_workflow(text):
                 else:
                     out[key] = block(ind + 1)
             else:
-                out[key] = val if val[0] in "[{" else _scalar(val)
+                out[key] = _scalar(val)
                 no_continuation(ind)
         return out
 

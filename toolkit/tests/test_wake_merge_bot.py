@@ -114,7 +114,7 @@ class ReusableWake(unittest.TestCase):
 
 
 class CallerWakeJobs(unittest.TestCase):
-    """The `wake-next` job of each check workflow (#219): the bot dispatches the checks on next with no inputs."""
+    """The `wake-next` job of each check workflow (#219): the bot dispatches the checks with no inputs."""
 
     def test_every_dispatched_check_has_a_wake_next_job(self):
         for name, needs in CALLERS.items():
@@ -122,7 +122,6 @@ class CallerWakeJobs(unittest.TestCase):
             self.assertIn("workflow_dispatch:", text, name)
             job = job_block(text, "wake-next")
             self.assertIn(f"needs: [{needs}]", job, name)
-            self.assertIn("vars.NEXT_FLOW == 'on'", job, name)
             self.assertIn(f"uses: ./.github/workflows/{REUSABLE}", job, name)
             self.assertIn("pr: '0'", job, name)
             self.assertIn("bot_workflow: merge-bot.yml", job, name)

@@ -7,7 +7,8 @@
         {"head": "claude/*", "bases": ["main"]},
         {"head": "dependabot/*", "bases": ["main"], "author": "dependabot[bot]"}
       ]
-    }
+    },
+    "build.merge-bot-env-only": {"allowed_files": [{"file": ".github/workflows/merge-bot.yml", "jobs": ["queue", "watch"]}, {"file": ".github/workflows/reusable-next-bot.yml", "jobs": ["next"]}]}
   },
   "merge_gate": {"qa_bases": ["main"]},
   "release_report": {
