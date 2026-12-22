@@ -8,6 +8,7 @@ import functools
 import json
 import re
 import subprocess
+import urllib.parse
 
 from ..config import Config, Profile
 from ..lib.gates import linked_issue_number
@@ -236,7 +237,7 @@ class GitHubContext(TrustDefaults):
 
     def read(self, path):
         try:
-            r = self._gh(f"repos/{self.repo}/contents/{path}?ref={self._head_sha}")
+            r = self._gh(f"repos/{self.repo}/contents/{urllib.parse.quote(path)}?ref={self._head_sha}")
         except GhNotFound:
             return None
         if not isinstance(r, dict) or r.get("encoding") != "base64":

@@ -122,8 +122,8 @@ class Fragments(unittest.TestCase):
         self.assertEqual(self.check({}, "claude/chore-50-release-0-12-0", "CHANGELOG.md"), 0)
         self.assertEqual(self.check({}, "claude/feat-49-x", "CHANGELOG.md\nchangelog.d/49-x.md", labels="changelog-edit"), 0)
 
-    def test_changelog_edit_allowed_on_the_main_sync_and_release_heads(self):
-        for head in ("main", "next"):
+    def test_changelog_edit_allowed_on_the_main_and_release_heads(self):
+        for head in ("main",):
             self.assertEqual(self.check({}, head, "CHANGELOG.md\nplugins/botvaerk/plugin.json"), 0, head)
         # lookalikes are still judged
         for head in ("mainline", "rc/2026-12-10", "batch/118-rc-flow", "claude/feat-49-x"):
@@ -164,3 +164,56 @@ class Assemble(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KubectlRule(unittest.TestCase):
+    """The agents' kubectl rule (Dad, 2026-12-22): diagnose and heal on any cluster, lasting change through GitOps."""
+    ROOT = os.path.dirname(HERE)
+
+    def read(self, rel):
+        with open(os.path.join(self.ROOT, rel)) as f:
+            return f.read()
+
+    def test_new_rule_is_in_both_skills(self):
+        dev = self.read("plugins/botvaerk/skills/devsecops/SKILL.md")
+        dep = self.read("plugins/botvaerk/skills/deploy/SKILL.md")
+        for text in (dev, dep):
+            self.assertIn("production", text)
+            self.assertIn("never break anything", text.lower())
+        self.assertIn("diagnosis", dev)
+        self.assertIn("say what you did", dev)
+        self.assertIn("through a PR", dev)
+        self.assertIn("through Git", dep)
+        self.assertIn("say what you did afterwards", dep)
+
+    def test_rule_keeps_its_limits_and_is_project_dependent(self):
+        dev = self.read("plugins/botvaerk/skills/devsecops/SKILL.md")
+        dep = self.read("plugins/botvaerk/skills/deploy/SKILL.md")
+        loop = self.read("plugins/botvaerk/skills/outcome-loop/SKILL.md")
+        tpl = self.read("plugins/botvaerk/templates/profile.md")
+        for needle in ("Never delete data or volumes", "never change RBAC", "smallest reversible step",
+                       "`Cluster access` grant", "read-only checks", "never `kubectl apply` or `helm install` by hand"):
+            self.assertIn(needle, dev)
+        self.assertIn("## Cluster access", tpl)
+        self.assertIn("kubectl grant: none", tpl)
+        for text in (dep, loop):
+            self.assertIn("`Cluster access` grant", text)
+        low = (dev + dep + loop).lower()
+        for bad in ("agents must not touch a cluster", "cluster-changing commands", "may use `kubectl` on any cluster"):
+            self.assertNotIn(bad, low)
+        self.assertNotIn("lets agents run `kubectl apply`", low)
+        self.assertNotIn("`kubectl apply` is allowed", low)
+
+    def test_old_never_kubectl_wording_is_gone(self):
+        banned = ("never run `kubectl`", "never deploy with `kubectl`", "never change a cluster yourself",
+                  "propose the command; the owner runs it", "never runs them", "propose cluster commands instead of running them",
+                  "runs any cluster command", "holds no prod credentials", "cluster-changing commands", "touch a cluster",
+                  "on any cluster, production included, for diagnosis")
+        for top in ("plugins", "docs", "examples"):
+            for dp, _, files in os.walk(os.path.join(self.ROOT, top)):
+                for fn in files:
+                    if fn.endswith((".md", ".json", ".yml", ".yaml", ".example")):
+                        with open(os.path.join(dp, fn), errors="ignore") as f:
+                            low = f.read().lower()
+                        for b in banned:
+                            self.assertNotIn(b, low, f"{os.path.join(dp, fn)} still says: {b}")

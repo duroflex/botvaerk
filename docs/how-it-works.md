@@ -49,7 +49,7 @@ Eight roles each own a domain and every check has exactly one owner role:
 | 🎨 UX | ux | Journeys, accessibility, design system |
 | 🛠 Dev | developer | Code, plan, proof, PR hygiene |
 | 🛡 DevSecOps | sre | Pipeline, security, release, operation |
-| 🏛 Architect | architect | Tech choices and ADRs |
+| 🏛 Architect | architect | Tech choices, ADRs and architecture documents |
 | ⚖ Compliance | compliance | Privacy, regulation, AI guardrails |
 | 🔍 QA | qa | Test plan, independent validation |
 | 🌊 Flow | flow | Branching, WIP, the flow report |
@@ -115,7 +115,7 @@ flowchart LR
 - PRs that touch workflows, `.botvaerk/`, `toolkit/` or other protected paths are refused by the bot and go to the owner (unless the project opted in to `land_protected`).
 - Each group is tested on a temporary branch first, and `main` moves only to the exact commit the checks ran on. If `main` still goes red, the bot re-runs the checks once, then reverts the merge and labels the PR.
 
-Details are in `toolkit/docs/next-flow.md`, section "Trunk mode (Release Flow)".
+Details are in `toolkit/docs/trunk-flow.md`.
 
 ## Models by task
 
