@@ -50,6 +50,7 @@ class FakeGh(FakeForge):
         self.issues = []
         self.origin, self.tipbase, self.messages, self.auto_merged = {}, {}, [], True
         self.pending, self.always_422, self.trees, self.fail = {}, False, {}, {}
+        self.dispatch_inputs = []   # (workflow, inputs) of every dispatch
         self.markers = []   # writes of the queue-waiting marker (#418), kept apart from `writes` (which moves or changes code)
         self.changed = "src/a.py"   # the file every PR changes unless `files` names others
         self.files = {}   # PR number -> changed file names (default: [changed])
@@ -178,6 +179,7 @@ class FakeGh(FakeForge):
         return {"sha": tip}
 
     def dispatch_workflow(self, workflow, ref, inputs=None):
+        self.dispatch_inputs.append((workflow, inputs))
         self._write("dispatch_workflow", workflow, ref)
         if workflow == "merge-bot.yml":   # the watch waking the caller: starts no check run
             return
@@ -254,6 +256,14 @@ class QueueWakeTest(unittest.TestCase):
     def wakes(self):
         return [w for w in self.gh.writes if w == self.WAKE]
 
+    def wake_inputs(self):
+        return [inputs or {} for workflow, inputs in self.gh.dispatch_inputs if workflow == "merge-bot.yml"]
+
+    def running_for(self, minutes):
+        """The check run on the head of main has been running for this long."""
+        self.check("in_progress", None)
+        self.gh.runs["base0"][0][0]["created_at"] = "2026-01-01T%02d:%02d:00Z" % divmod(720 - minutes, 60)
+
     def test_ac1_a_queue_wait_on_a_checked_head_is_woken_when_the_checks_are_green(self):
         self.assertEqual([r["decision"] for r in self.queue()], ["wait"])
         self.assertIn(self.MARKER, self.gh.branches)
@@ -261,7 +271,61 @@ class QueueWakeTest(unittest.TestCase):
         self.assertEqual(self.wakes(), [])
         self.check("completed", "success")
         self.assertEqual(self.watch()[0], 0)
-        self.assertEqual(self.wakes(), [self.WAKE])   # no inputs: the caller runs queue and watch
+        self.assertEqual(self.wakes(), [self.WAKE])
+        self.assertEqual(self.wake_inputs(), [{}])   # no inputs: the caller runs queue and watch (#420)
+
+    def test_the_whole_wake_path_in_trunk_mode(self):
+        """#420 AC4: queue waits, marks; watch sees green, dispatches, clears the marker; the woken run lands the PR."""
+        self.assertEqual((self.cfg["base"], self.cfg["test_prefix"]), ("main", "main-test/"))
+        self.assertEqual([r["decision"] for r in self.queue()], ["wait"])
+        self.assertEqual(self.gh.markers, [("create_branch", self.MARKER, "base0")])
+        self.check("completed", "success")
+        self.assertEqual(self.watch()[0], 0)
+        self.assertEqual((self.wakes(), self.wake_inputs()), ([self.WAKE], [{}]))
+        self.assertEqual(self.gh.markers[1:], [("delete_branch", self.MARKER)])
+        self.assertEqual([(r.get("pr"), r["decision"]) for r in self.queue()], [(3, "merged")])
+
+    def test_a_marker_of_a_longer_base_name_does_not_count(self):
+        other = self.MARKER + "-2"   # the marker of the base `main-2`
+        self.gh.branches[other] = "base0"
+        self.check("completed", "success")
+        self.watch()
+        self.assertEqual(self.wakes(), [])
+        self.check("in_progress", None)
+        self.queue()
+        self.assertIn(self.MARKER, self.gh.branches)   # the other marker does not stand in for this one
+        self.assertIn(other, self.gh.branches)
+
+    def test_a_timed_out_freeze_wakes_the_queue(self):
+        self.running_for(60)
+        self.assertEqual([r["decision"] for r in self.queue()], ["wait"])
+        self.watch()   # below freeze_timeout_minutes (90): still frozen
+        self.assertEqual(self.wakes(), [])
+        self.running_for(100)
+        self.assertEqual(self.watch()[0], 0)
+        self.assertEqual((self.wakes(), self.wake_inputs()), ([self.WAKE], [{}]))
+        self.assertNotIn(self.MARKER, self.gh.branches)
+
+    def test_a_timed_out_freeze_without_a_marker_wakes_nothing(self):
+        self.running_for(100)
+        self.watch()
+        self.assertEqual(self.wakes(), [])
+        self.assertEqual(self.gh.issues, [])
+
+    def test_a_timed_out_freeze_dry_run_wakes_nothing(self):
+        self.queue()
+        self.running_for(100)
+        self.watch(dry_run=True)
+        self.assertEqual(self.wakes(), [])
+        self.assertEqual(self.gh.issues, [])
+
+    def test_a_head_the_bot_has_not_checked_yet_does_not_wake(self):
+        self.queue()
+        self.gh.runs["base0"] = []
+        self.gh.commits["base0"] = {"author": BOT_USER, "commit": {"message": "x"}, "parents": []}
+        self.watch()
+        self.assertEqual(self.wakes(), [])
+        self.assertIn(self.MARKER, self.gh.branches)
 
     def test_ac1_a_wait_on_a_red_frozen_head_is_woken_too(self):
         self.check("completed", "failure")
