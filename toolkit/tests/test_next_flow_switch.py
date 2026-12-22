@@ -53,15 +53,21 @@ class NextFlowSwitch(unittest.TestCase):
         self.assertIn("branch policy", wf["jobs"]["queue"]["with"]["pr_checks"].splitlines())
         self.assertFalse(os.path.exists(os.path.join(WF, "botvaerk-release-pr.yml")))
 
-    def test_bot_refuses_prs_on_the_callers_protected_paths(self):
-        paths = split_list(load("merge-bot.yml")["jobs"]["queue"]["with"]["protected_paths"])
-        cfg = dict(CFG, protected_paths=paths)
+    def test_bot_refuses_prs_on_the_repos_protected_paths(self):
+        self.assertNotIn("protected_paths", load("merge-bot.yml")["jobs"]["queue"]["with"])   # one source: config.json
+        with open(os.path.join(WF, "..", "..", ".botvaerk", "config.json"), encoding="utf-8") as f:
+            text = f.read()
+
+        def on_main(**kw):
+            fake = Fake(**kw)
+            fake.texts[(".botvaerk/config.json", "main")] = text
+            return fake
         for f in ("plugins/botvaerk-guard/hooks/git_guard.py", "plugins/botvaerk-guard/hooks/hooks.json",
                   "plugins/botvaerk-guard/.claude-plugin/plugin.json", "plugins/botvaerk/.claude-plugin/plugin.json",
                   ".claude-plugin/marketplace.json", "scripts/check_versions.py", "scripts/check_new.py",
                   ".github/workflows/x.yml", "toolkit/x.py"):
-            self.assertEqual(decide(Fake(files=[{"filename": f}]), cfg)[0], "refuse", f)
-        self.assertEqual(decide(Fake(files=[{"filename": "scripts/flow_report.py"}]), cfg)[0], "merge")
+            self.assertEqual(decide(on_main(files=[{"filename": f}]), CFG)[0], "refuse", f)
+        self.assertEqual(decide(on_main(files=[{"filename": "scripts/flow_report.py"}]), CFG)[0], "merge")
 
     def test_wake_next_jobs_follow_main(self):
         for name in ("pr-checks.yml", "pr-changelog-fragments.yml", "security-secret-scan.yml"):

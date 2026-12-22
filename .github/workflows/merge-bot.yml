@@ -67,14 +67,8 @@ jobs:
         pr-checks.yml
         security-secret-scan.yml
       group_size: "1"
-      # Path PREFIXES (not globs), added to the built-in ones. These run from the PR head or reach plugin users straight from `main`
-      # (the marketplace follows it). land_protected is off, so the bot refuses such a PR and Dad merges it.
-      protected_paths: |
-        plugins/botvaerk-guard/hooks/
-        plugins/botvaerk-guard/.claude-plugin/
-        plugins/botvaerk/.claude-plugin/
-        .claude-plugin/
-        scripts/check_
+      # Extra protected paths: top-level `protected_paths` of .botvaerk/config.json (#152), read from main. land_protected is off,
+      # so the bot refuses a PR that touches one and Dad merges it.
   # Green or still running = nothing, red = re-run once, then revert the merge. Polled every 10 minutes (schedule) because
   # the checks the bot dispatches fire no workflow_run; a run is cheap and idempotent.
   watch:

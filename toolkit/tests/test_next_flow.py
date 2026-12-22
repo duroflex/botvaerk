@@ -112,6 +112,8 @@ class FakeGh(FakeForge):
 
     def file_text(self, path, ref):
         self.reads.append(("file_text", path, ref))
+        if path == ".botvaerk/config.json":
+            return None
         return self.flakes or None
 
     def get_tree(self, sha):

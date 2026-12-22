@@ -41,7 +41,7 @@ leave that file out. It only warns when the PR edits a file `next` also changed.
 
 1. Open PRs on `base` with the label `merge:ready`, oldest first (creation time, then number).
 2. Each one goes through the same `evaluate` as `reusable-merge-bot.yml`, with the label treated as a request only: same repository,
-   open, not a draft, mergeable, no protected path (`.github/workflows/**`, `.botvaerk/**`, `toolkit/`, `protected_paths`),
+   open, not a draft, mergeable, no protected path (`.github/workflows/**`, `.botvaerk/**`, `toolkit/`, `protected_paths` of `.botvaerk/config.json`),
    `pr_checks` green on the head by runs of this repository. A failure is a comment plus the label removed.
 3. The first `group_size` ready PRs (default 1) become one group. The bot reads the head of `base`, creates the branch
    `next-test/<numbers>` there, and merges each PR head into it (merge commits through the merges API, no force push).
@@ -255,7 +255,8 @@ run on `main`. In the caller, keep the loop-protection `if:` skipping `main-test
 ### Landing protected-path PRs (`land_protected`, opt-in)
 
 By default the bot refuses every PR that touches `.github/workflows/`, `.github/actions/`, CODEOWNERS, `.botvaerk/`,
-`toolkit/` or the extra `protected_paths`. A trunk repo whose owner does not want to merge those by hand can set
+`toolkit/` or the extra `protected_paths` (the top-level key of `.botvaerk/config.json`, see the toolkit README; the
+workflow input of that name is deprecated but still added). A trunk repo whose owner does not want to merge those by hand can set
 `land_protected: "true"`. A protected-path PR is then landable only when ALL hold; otherwise it is refused with the reason:
 
 - the latest QA report (same parser and trust rules as the merge gate: PASS, trusted author, independent model, and

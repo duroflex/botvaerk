@@ -1,6 +1,13 @@
 {
   "owner": "duroflex",
   "protected_branches": ["main", "release"],
+  "protected_paths": [
+    "plugins/botvaerk-guard/hooks/",
+    "plugins/botvaerk-guard/.claude-plugin/",
+    "plugins/botvaerk/.claude-plugin/",
+    ".claude-plugin/",
+    "scripts/check_"
+  ],
   "params": {
     "build.base-allowed": {
       "allowed_bases": [
