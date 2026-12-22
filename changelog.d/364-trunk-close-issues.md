@@ -1,1 +1,0 @@
-- Trunk-mode landings (the tested-merge queue's ref update) now close the issues named by Closes/Fixes/Resolves in the landed PR's body, with a comment linking the PR; a failure only warns.
