@@ -11,6 +11,8 @@ Events (GITHUB_EVENT_NAME + GITHUB_EVENT_PATH), or `--issue N` to reconcile one 
                                  reason "not planned"/duplicate. Otherwise the bot reopens it and says why.
                                  A merged PR of this repository into the default branch that says "Closes #N"
                                  counts as the move to stage:validate, unless a FAIL gate was posted after it.
+                                 Only text as it stood at the merge counts: a PR body edited after the merge (or whose
+                                 edit time cannot be read) is ignored, and the merge commit message has to say it.
   issues opened/reopened      -> metadata check.
   Every path also checks metadata: GitHub Type, an `area:` label, an assignee. One comment lists
   what is missing (edited in place when the list changes).
@@ -40,6 +42,8 @@ BOT_LOGIN = os.environ.get("STAGE_BOT_LOGIN", "github-actions[bot]")
 STUB_MARK = "<!-- botvaerk:gate-stub:validate -->"
 META_MARK = "<!-- botvaerk:metadata-flag -->"
 GUARD_MARK = "<!-- botvaerk:close-guard -->"
+EDITED_QUERY = ("query($owner: String!, $name: String!, $number: Int!) "
+                "{ repository(owner: $owner, name: $name) { pullRequest(number: $number) { lastEditedAt } } }")
 
 
 def closed_issues(body):
@@ -95,19 +99,40 @@ def failed_after(comments, owners, merged_at):
     return bool(g) and g[-1][1] == "FAIL" and g[-1][2] > merged_at
 
 
+def body_unedited_since_merge(api, pr):
+    """True only if GitHub says the PR body was last edited before the merge, or never. Fails closed."""
+    owner, name = api.repo.split("/")
+    try:
+        answer = api.graphql(EDITED_QUERY, {"owner": owner, "name": name, "number": pr["number"]})
+        if answer.get("errors"):
+            raise ValueError(answer["errors"])
+        edited = answer["data"]["repository"]["pullRequest"]["lastEditedAt"]
+        return edited is None or edited <= pr["merged_at"]
+    except Exception as e:
+        print(f"::warning::cannot tell when PR #{pr['number']} was last edited, so its body does not count: {e!r}")
+        return False
+
+
+def closes_at_merge(api, pr, n):
+    """The PR closed #n with text as it stood at the merge: the unedited body, or the merge commit message."""
+    if n in closed_issues(pr.get("body")) and body_unedited_since_merge(api, pr):
+        return True
+    sha = pr.get("merge_commit_sha")
+    return bool(sha) and n in closed_issues(api.get(f"commits/{sha}")["commit"]["message"])
+
+
 def merged_closing_pr(api, n, default_branch=None):
-    """The latest merged PR of this repository into the default branch whose body closes #n, or None.
+    """The latest merged PR of this repository into the default branch that closed #n at its merge, or None.
     A close by merge (or by hand) often carries no commit_id, so the timeline is the proof."""
     found = []
     for e in api.paginate(f"issues/{n}/timeline"):
         src = (e.get("source") or {}).get("issue") or {}
         if (e.get("event") != "cross-referenced" or not (src.get("pull_request") or {}).get("merged_at")
-                or (src.get("repository") or {}).get("full_name", "").lower() != api.repo.lower()
-                or n not in closed_issues(src.get("body"))):
+                or (src.get("repository") or {}).get("full_name", "").lower() != api.repo.lower()):
             continue
         default_branch = default_branch or api.get(f"{api.base}/repos/{api.repo}")["default_branch"]
         pr = api.get(f"pulls/{src['number']}")
-        if pr["base"]["ref"] == default_branch:
+        if pr["base"]["ref"] == default_branch and closes_at_merge(api, pr, n):
             found.append(pr)
     return max(found, key=lambda p: p["merged_at"], default=None)
 
