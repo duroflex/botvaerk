@@ -11,7 +11,7 @@ name: refresh open prs
 
 on:
   push:
-    branches: [main, next]
+    branches: [main]
   workflow_run:  # a check finished on a PR head: judge that PR (red, conflict or no QA PASS -> draft)
     workflows: ["repo checks"]   # the PR-check workflows
     types: [completed]

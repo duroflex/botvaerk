@@ -122,8 +122,8 @@ class Fragments(unittest.TestCase):
         self.assertEqual(self.check({}, "claude/chore-50-release-0-12-0", "CHANGELOG.md"), 0)
         self.assertEqual(self.check({}, "claude/feat-49-x", "CHANGELOG.md\nchangelog.d/49-x.md", labels="changelog-edit"), 0)
 
-    def test_changelog_edit_allowed_on_the_main_sync_and_release_heads(self):
-        for head in ("main", "next"):
+    def test_changelog_edit_allowed_on_the_main_and_release_heads(self):
+        for head in ("main",):
             self.assertEqual(self.check({}, head, "CHANGELOG.md\nplugins/botvaerk/plugin.json"), 0, head)
         # lookalikes are still judged
         for head in ("mainline", "rc/2026-12-10", "batch/118-rc-flow", "claude/feat-49-x"):

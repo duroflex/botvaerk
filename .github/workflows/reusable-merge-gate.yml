@@ -1,12 +1,9 @@
-# Reusable merge gate of Botvaerk (toolkit/docs/next-flow.md). Callers use it as the required check of the next bot.
+# Reusable merge gate of Botvaerk (toolkit/docs/trunk-flow.md). Callers use it as the required check of the merge bot.
 # It enforces at merge time:
-#   1. the engine's `build.base-allowed` (claude/* -> next -> main), with the rules read from the BASE branch
+#   1. the engine's `build.base-allowed` (which base each head may target), with the rules read from the BASE branch
 #      (--trusted-root = config of a checkout of the PR's base commit; a PR cannot loosen its own rules). Fail closed.
-#      Then `build.next-mergeable` (same trusted config): a PR to the default branch must not rename or delete a file that
-#      the integration branch changed (the sync's merges API 409). It does nothing unless the config sets the param
-#      `integration_branch`.
 #   2. claude/* -> a QA base (input require_qa, default on): an independent QA report comment. The QA bases come from the
-#      trusted BASE config, `merge_gate.qa_bases` (list of branch names, default ["next"]; a trunk project sets ["main"]).
+#      trusted BASE config, `merge_gate.qa_bases` (list of branch names, default ["main"]).
 # Trust: the caller triggers it on `pull_request` (never pull_request_target); this job only reads, takes the config
 # from the BASE commit and the scripts from the toolkit ref the caller pins. Callers pin this file and toolkit_ref
 # to the same commit SHA. The job is named `merge-gate`; in a caller it is reported as `<caller job id> / merge-gate`.
@@ -32,7 +29,7 @@ on:
         required: false
         default: ""
       require_qa:
-        description: Require an independent QA report comment (### QA report, Verdict PASS, other model than Built by) on claude/* -> next PRs.
+        description: Require an independent QA report comment (### QA report, Verdict PASS, other model than Built by) on claude/* PRs into a QA base.
         type: boolean
         required: false
         default: true
@@ -102,19 +99,6 @@ jobs:
           python3 -m botvaerk_checks run --event pr --only build.base-allowed \
             --context github --repo "$REPO" --pr "$PR" --trusted-root "$RUNNER_TEMP/trusted"
 
-      - name: build.next-mergeable (config from the base branch; a no-op without the integration_branch param)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PYTHONPATH: .botvaerk-toolkit/toolkit
-        run: |
-          # bootstrap only: the PR that adds this check runs this file with a toolkit_ref (main) that lacks it yet
-          if ! python3 -m botvaerk_checks list | cut -f1 | grep -qx build.next-mergeable; then
-            echo "::notice::toolkit_ref has no build.next-mergeable yet; skipped"; exit 0
-          fi
-          python3 -m botvaerk_checks run --event pr --only build.next-mergeable \
-            --context github --repo "$REPO" --pr "$PR" --trusted-root "$RUNNER_TEMP/trusted"
-
       - name: Independent QA (claude -> QA bases)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -124,22 +108,21 @@ jobs:
         run: |
           qa=--require-qa
           [ "$REQUIRE_QA" = "true" ] || qa=--no-require-qa
-          # QA bases from the BASE config (a PR cannot change its own judging rules); default next. A bad value fails closed.
+          # QA bases from the BASE config (a PR cannot change its own judging rules); default main. A bad value fails closed.
           qa_bases=$(python3 - base/.botvaerk/config.json <<'PY'
           import json, sys
-          v = (json.load(open(sys.argv[1], encoding="utf-8")).get("merge_gate") or {}).get("qa_bases", ["next"])
+          v = (json.load(open(sys.argv[1], encoding="utf-8")).get("merge_gate") or {}).get("qa_bases", ["main"])
           if not (isinstance(v, list) and v and all(isinstance(b, str) and b and not any(c.isspace() for c in b) for b in v)):
               sys.exit("merge_gate.qa_bases must be a non-empty list of branch names")
           print(" ".join(v))
           PY
           )
-          args=()
-          if [ "$qa_bases" != "next" ]; then
-            # only a non-default value needs the toolkit option; a toolkit_ref from before it cannot enforce it, so fail closed
-            if ! python3 -m botvaerk_gate.merge_gate --help | grep -q -- '--qa-base'; then
-              echo "::error::merge_gate.qa_bases is $qa_bases but toolkit_ref has no --qa-base; pin a newer toolkit_ref"; exit 1
-            fi
-            read -ra words <<< "$qa_bases"   # no globbing; the script validates each name
-            for b in "${words[@]}"; do args+=(--qa-base "$b"); done
+          # always pass the bases: the requirement never depends on the default of the toolkit at toolkit_ref; a toolkit_ref
+          # from before --qa-base cannot enforce it, so fail closed
+          if ! python3 -m botvaerk_gate.merge_gate --help | grep -q -- '--qa-base'; then
+            echo "::error::merge_gate.qa_bases is $qa_bases but toolkit_ref has no --qa-base; pin a newer toolkit_ref"; exit 1
           fi
+          args=()
+          read -ra words <<< "$qa_bases"   # no globbing; the script validates each name
+          for b in "${words[@]}"; do args+=(--qa-base "$b"); done
           python3 -m botvaerk_gate.merge_gate --pr "$PR" "$qa" "${args[@]}"
