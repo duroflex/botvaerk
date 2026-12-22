@@ -1,0 +1,197 @@
+"""git pre-push hook of botvaerk-guard. install.py copies it to <hooks dir>/pre-push.botvaerk.py; stdlib only.
+
+git calls it with `<remote name or URL> <URL>` and one `<local ref> <local sha> <remote ref> <remote sha>` line per ref,
+so it sees what is really sent, however the push was typed. In a repo with `.botvaerk/root-files.json` it refuses:
+  - any sent commit that adds a root file or directory not in `allow` (also one a later commit deletes)
+  - any update or deletion of a protected branch (.botvaerk/config.json `protected_branches`, default main, release)
+  - a non-fast-forward update of anything but your own branches (`branch_prefix`, default claude/)
+Then it runs `pre-push.local` (the hook that was there before), if any. In other repos it only does that last step.
+"""
+import fnmatch
+import json
+import os
+import subprocess
+import sys
+
+PATH = ".botvaerk/root-files.json"
+CONFIG = ".botvaerk/config.json"
+
+
+class Refuse(Exception):
+    pass
+
+
+class Repo:
+    def __init__(self, where=None, opts=()):
+        self.where, self.opts = where, list(opts)
+
+    def git(self, *args, stdin=None):
+        env = dict(os.environ, GIT_NO_REPLACE_OBJECTS="1")
+        try:
+            r = subprocess.run(["git", *self.opts, *args], cwd=self.where, env=env, capture_output=True, text=True,
+                               input=stdin, errors="surrogateescape", timeout=60)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise Refuse(f"git did not run ({type(e).__name__}), so the push rules cannot be checked.")
+        return r.returncode, r.stdout
+
+    def read(self, path, remote=None):
+        """Text of `path` from the remote default branch when it is there (an uncommitted or unmerged edit does not
+        count), else from the working tree; None when it is in neither."""
+        refs = [f"refs/remotes/{remote}/HEAD", f"refs/remotes/{remote}/main"] if remote else []
+        refs += ["refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master"]
+        for ref in refs:
+            code, text = self.git("show", f"{ref}:{path}")
+            if code == 0:
+                return text
+        code, top = self.git("rev-parse", "--show-toplevel")
+        full = os.path.join(top.strip(), path) if code == 0 and top.strip() else None
+        if not full or not os.path.lexists(full):
+            return None
+        try:
+            with open(full, encoding="utf-8") as f:
+                return f.read()
+        except (OSError, UnicodeDecodeError) as e:
+            raise Refuse(f"{path} cannot be read ({type(e).__name__}).")
+
+    def settings(self, remote=None):
+        """(allowed names, block_blanket_staging) or None when this repo has not opted in."""
+        text = self.read(PATH, remote)
+        return None if text is None else parse(text)
+
+
+def parse(text):
+    try:
+        data = json.loads(text)
+        allow, block = data["allow"], data.get("block_blanket_staging", False)
+        if (set(data) - {"allow", "block_blanket_staging"} or not isinstance(block, bool)
+                or not isinstance(allow, list) or not all(isinstance(a, str) and a and "/" not in a for a in allow)):
+            raise ValueError
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        raise Refuse(f'{PATH} is not valid; it must be {{"allow": ["<root name>", ...], "block_blanket_staging": bool}}.')
+    return set(allow), block
+
+
+def branch_rules(repo, remote):
+    protected, prefix = ["main", "release"], "claude/"
+    try:
+        data = json.loads(repo.read(CONFIG, remote) or "{}")
+        value = data.get("protected_branches")
+        if isinstance(value, list) and value and all(isinstance(v, str) for v in value):
+            protected = value
+        if isinstance(data.get("branch_prefix"), str) and data["branch_prefix"]:
+            prefix = data["branch_prefix"]
+    except (ValueError, AttributeError, RecursionError):
+        pass  # a broken file keeps the defaults
+    return protected, prefix
+
+
+def zero(sha):
+    return not sha.strip("0")
+
+
+def check_ref(repo, rules, remote_ref, local_sha, remote_sha):
+    protected, prefix = rules
+    branch = remote_ref.removeprefix("refs/heads/") if remote_ref.startswith("refs/heads/") else None
+    if branch and any(fnmatch.fnmatchcase(branch, p) for p in protected):
+        raise Refuse(f"never push to '{branch}'. Push your {prefix}... branch and open a PR.")
+    if zero(local_sha) or zero(remote_sha) or (branch and branch.startswith(prefix)):
+        return
+    if repo.git("merge-base", "--is-ancestor", remote_sha, local_sha)[0] != 0:
+        raise Refuse(f"forced (non-fast-forward) update of '{remote_ref}'; only your own {prefix}... branches may be "
+                     "rewritten.")
+
+
+def on_target(repo, remote, url):
+    """Remote-tracking refs that describe what `url` already has, as rev-list arguments ([] when unknown)."""
+    if ".url=" in os.environ.get("GIT_CONFIG_PARAMETERS", "").lower().replace("'", "") or \
+            "insteadof" in os.environ.get("GIT_CONFIG_PARAMETERS", "").lower():
+        return []  # -c rewrites where the push goes
+    for name in repo.git("remote")[1].split():
+        if remote in (name, url) and repo.git("remote", "get-url", name)[1].strip() == url:
+            return [f"--remotes={name}"]
+    return []
+
+
+def advertised(repo, url):
+    """Object ids the push target itself lists, for when no remote-tracking refs describe it (a separate pushurl or
+    pushInsteadOf, a bare URL). [] when it cannot be asked: then the whole history is judged."""
+    # ls-remote applies insteadOf to its argument; it must ask the very address git is pushing to
+    if repo.git("ls-remote", "--get-url", url)[1].strip() != url:
+        return []
+    try:
+        code, out = repo.git("ls-remote", "--", url)
+    except Refuse:
+        return []
+    return [line.split("\t")[0] for line in out.splitlines()] if code == 0 else []
+
+
+def check_commits(repo, allow, tips, tracked, have):
+    """Refuse when any commit reachable from `tips` but not from `tracked` (rev-list arguments) or `have` (ids) adds a root entry that none of its parents has
+    and `allow` lacks."""
+    if not tips:
+        return
+    # on stdin, as a target can list more refs than a command line holds; ids we do not have are skipped
+    code, out = repo.git("rev-list", "--parents", "--ignore-missing", "--stdin", *tips, "--not", *tracked, "--",
+                         stdin="".join(f"^{h}\n" for h in have if not h.startswith("-")))
+    if code != 0:
+        raise Refuse("git rev-list failed, so the pushed commits cannot be checked.")
+    cache = {}
+
+    def root(sha):
+        if sha not in cache:
+            code, names = repo.git("ls-tree", "-z", "--name-only", "--full-tree", sha)
+            if code != 0:
+                raise Refuse(f"cannot read the tree of {sha[:12]}, so the pushed commits cannot be checked.")
+            cache[sha] = set(filter(None, names.split("\0")))
+        return cache[sha]
+
+    for line in out.splitlines():
+        sha, *parents = line.split()
+        added = root(sha) - allow
+        for p in parents:
+            added -= root(p)
+        if added:
+            raise Refuse(f"commit {sha[:12]} adds {', '.join(repr(a) for a in sorted(added))} at the repo root, which "
+                         f"is not on the allowlist in {PATH}. Rewrite the commit so it never contains it (a later "
+                         "deletion still publishes it), or have the allowlist changed first.")
+
+
+def check(remote, url, lines):
+    repo = Repo()
+    name = remote if remote != url else None
+    found = repo.settings(name)
+    if not found:
+        return
+    rules = branch_rules(repo, name)
+    tips, have, tracked = [], [], on_target(repo, remote, url)
+    for line in lines:
+        local_ref, local_sha, remote_ref, remote_sha = line.rsplit(" ", 3)
+        check_ref(repo, rules, remote_ref, local_sha, remote_sha)
+        if not zero(remote_sha) and repo.git("cat-file", "-e", remote_sha + "^{commit}")[0] == 0:
+            have.append(remote_sha)
+        if not zero(local_sha):
+            code, commit = repo.git("rev-parse", "--verify", "-q", local_sha + "^{commit}")
+            if code != 0:
+                raise Refuse(f"'{local_ref}' is not a commit, so what it would publish cannot be checked.")
+            tips.append(commit.strip())
+    if tips and not tracked:
+        have += advertised(repo, url)
+    check_commits(repo, found[0], tips, tracked, have)
+
+
+def main(argv):
+    data = sys.stdin.buffer.read()
+    try:
+        check(argv[0], argv[1], data.decode("utf-8", "surrogateescape").splitlines())
+    except Refuse as e:
+        print(f"Blocked by botvaerk-guard (pre-push): {e}", file=sys.stderr)
+        return 1
+    local = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pre-push.local")
+    if os.path.isfile(local) and os.access(local, os.X_OK):
+        cmd = ["sh", local] if os.name == "nt" else [local]
+        return subprocess.run(cmd + argv, input=data).returncode
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
