@@ -1,0 +1,1 @@
+- New check `build.pipefail` (#404): a changed workflow or composite action FAILs when a `run:` step pipes a command into `tee`, `head` or `grep` without `set -o pipefail` or `shell: bash`, because the step stays green when the command fails. Projects get it when they move their pin; fix the step, or waive the check. Botværk's own toolkit PR and doctor steps now set pipefail.
