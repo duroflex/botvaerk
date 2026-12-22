@@ -459,7 +459,7 @@ def env_only_failures(forge, pr, files):
                     "workflow files and job ids), and next to it `allowed_reusables` (the exact `uses:` value) when a job calls "
                     f"a pinned reusable workflow. The owner merges this into the existing JSON: `{example}`"]
         result = check.run(ctx)
-        if result.status is not Status.SKIP and len(files) >= PR_FILES_CAP:
+        if len(files) >= PR_FILES_CAP:   # also on SKIP: a workflow file may be among the unlisted ones
             return [prefix + f"the PR has {PR_FILES_CAP} files or more, so not all of them can be judged"]
     except ForgeError:
         raise

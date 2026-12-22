@@ -9,7 +9,7 @@ a changed workflow the strict reader cannot parse fails (anchors, tags, multi-li
 no `jobs` mapping). A job whose text, and the workflow's `env` and `defaults`, are the same on the trusted base is not judged;
 without a base copy it is.
 An allowed job is judged by its shape. One that calls a reusable workflow (`uses:`) may hold only the keys of such a call, pass
-secrets by name (no `inherit`) and, when it has `with.toolkit_ref`, set it to the sha its `uses:` is pinned to (`main` for a local
+secrets by name (no `inherit`), keep `with.toolkit_ref` when the base job has it and, when it has one, set it to the sha its `uses:` is pinned to (`main` for a local
 path), so a re-pin changes both together. In one that runs steps itself, two things fail against the base copy of the job: a new
 remote step (`uses:` of an action the base job does not use that often, or a new ref that is not a 40 hex sha; a sha bump passes)
 and a new or changed `run:` step that uses a secret (`secrets` or `github.token` in the step, or in the job's or workflow's `env`).
@@ -158,7 +158,11 @@ def step_problems(job, lines, doc, old_job, old_lines, old_doc):
     return out
 
 
-def shape_problems(job):
+def _has_toolkit_ref(job):
+    return any(k == "with" and isinstance(v, dict) and any(n == "toolkit_ref" for n, _ in _lower(v)) for k, v in _lower(job))
+
+
+def shape_problems(job, old_job=None):
     """Why an added or changed allowed job that calls a reusable workflow does not have the shape of such a call."""
     pairs = _lower(job)
     uses = [v for k, v in pairs if k == "uses"]
@@ -171,6 +175,8 @@ def shape_problems(job):
         elif key == "with":
             out += [f"with.toolkit_ref is {v}, not {' or '.join(sorted(refs))} as its `uses:` says"
                     for k, v in _lower(value) if k == "toolkit_ref" and (len(refs) != 1 or v not in tuple(refs))]
+    if old_job is not None and _has_toolkit_ref(old_job) and not _has_toolkit_ref(job):
+        out.append("drops with.toolkit_ref, which the base job sets (the called workflow needs it)")
     return out
 
 
@@ -261,12 +267,11 @@ def judge(head, base, environment, allowed_jobs=None, reusables=()):
             continue
         why_not = uses_problems(job, reusables)
         if name in (allowed_jobs or ()):
+            old = old_jobs.get(name) if isinstance(old_jobs.get(name), dict) else None
             if any(k == "uses" for k, _ in _lower(job)):
-                why_not += shape_problems(job)
+                why_not += shape_problems(job, old)
             else:
-                old = old_jobs.get(name)
-                why_not += step_problems(job, texts.get(name, []), doc,
-                                         old if isinstance(old, dict) else None, old_texts.get(name, []), old_doc)
+                why_not += step_problems(job, texts.get(name, []), doc, old, old_texts.get(name, []), old_doc)
         else:
             why_not += environment_problems(job, environment)
         out += [f"job {name}: {why}" for why in why_not]

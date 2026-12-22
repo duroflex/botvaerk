@@ -367,6 +367,9 @@ class LandProtectedEnvOnly(unittest.TestCase):
         for kw, why in ((dict(head=None), "cannot be read"), (dict(head="not yaml"), "cannot be parsed"),
                         (dict(head=self.GOOD, config='{"params": []}'), "could not run"),
                         (dict(head=self.GOOD, files=[{"filename": self.PATH}] + [{"filename": f"s/{i}"} for i in range(2999)]),
+                         "3000 files or more"),
+                        # no workflow among the listed files: the check SKIPs, but one may be among the unlisted ones
+                        (dict(head=self.GOOD, files=[{"filename": ".github/CODEOWNERS"}] + [{"filename": f"s/{i}"} for i in range(2999)]),
                          "3000 files or more")):
             with self.subTest(why=why):
                 d, r = self.go(**kw)

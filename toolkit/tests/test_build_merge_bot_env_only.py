@@ -162,6 +162,23 @@ class MergeBotEnvOnlyTest(unittest.TestCase):
         self.assertFails(*bad, base=base, path=BOT)
         self.assertFails(call(ref="my-branch"), path=BOT)   # without a base copy too
 
+    def test_call_job_keeps_the_toolkit_ref_of_the_base_job(self):
+        pin = TK + SHA1
+        params = {"allowed_files": [allow()], "allowed_reusables": [pin]}
+        for base, gone in ((call(), call(ref="")), (call(pin, SHA1), call(pin, ""))):
+            with self.subTest(base=base):
+                self.assertFails(gone, gone.split("    with:")[0], base=base, path=BOT, params=params)
+                self.assertPasses(base.replace("push_environment: merge-bot\n", "push_environment: merge-bot\n      x: y\n"),
+                                  base=base, path=BOT, params=params)
+        self.assertPasses(call(ref="", extra="    if: true\n"), base=call(ref=""), path=BOT)   # the base job has none either
+
+    def test_call_job_with_two_refs_in_uses_fails(self):
+        pin = TK + SHA1
+        params = {"allowed_files": [allow()], "allowed_reusables": [pin]}
+        for ref in ("main", SHA1):
+            with self.subTest(ref=ref):
+                self.assertFails(call(ref=ref, extra=f"    Uses: {pin}\n"), path=BOT, params=params)
+
     def test_new_remote_step_in_a_steps_job(self):
         base = steps_job()
         bad = (steps_job(more="      - uses: evil/action@" + SHA1 + "\n"),
