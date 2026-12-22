@@ -46,7 +46,7 @@ on:
         required: false
         default: ""
       protected_paths:
-        description: Optional comma separated path globs that are never a trivial change for the QA self-check (default workflows, actions, CODEOWNERS, .botvaerk, toolkit).
+        description: DEPRECATED, use the top-level protected_paths of .botvaerk/config.json (entries here are still added). Optional comma separated path globs that are never a trivial change for the QA self-check (default workflows, actions, CODEOWNERS, .botvaerk, toolkit).
         type: string
         required: false
         default: ""

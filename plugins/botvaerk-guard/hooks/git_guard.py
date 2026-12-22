@@ -22,13 +22,16 @@ Blocks (exit 2, reason on stderr, which Claude sees):
     behind `git --no-pager`, `command git`, `bash -c '...'`, `gh -R o/r pr create`, `gh api -X POST .../pulls`).
     Blocks on exit 1 (findings) and on exit 2 with `error:` on stderr (broken repo config/checks). Tooling
     problems fail open with one warning line: no toolkit, python missing, 60 s timeout, a traceback, other exits.
+  - in a repo with `.botvaerk/root-files.json`: commands that could switch off the git pre-push hook, any push while
+    that hook is not installed, and, opt-in, blanket staging (see root_guard.py). What a push may send is judged by
+    the hook itself (prepush.py), not here
 The branch is read from the working tree each git command actually runs in: its own -C path, or the
 directory an earlier `cd`/`pushd` in the same command line moved to (so a worktree on a claude/ branch
 can commit while the main checkout sits on main). If that directory can't be worked out, it falls back
 to the session's directory.
 Optional config: $CLAUDE_PROJECT_DIR/.botvaerk/config.json with protected_branches, branch_prefix,
 allowed_types, require_issue_types, toolkit_path (toolkit dir, relative to CLAUDE_PROJECT_DIR; env
-BOTVAERK_TOOLKIT is the fallback; neither set = no pre-push checks). Everything else passes. The owner's own terminal is not affected; GitHub branch
+BOTVAERK_TOOLKIT is the fallback; neither set = no pre-push checks). Everything else passes. This hook does not affect the owner's own terminal (the git pre-push hook of a repo with the root list does); GitHub branch
 protection covers that.
 """
 
@@ -39,6 +42,8 @@ import re
 import shlex
 import subprocess
 import sys
+
+import root_guard
 
 DEFAULTS = {
     "protected_branches": ["main", "release"],
@@ -170,11 +175,21 @@ def resolve(base: str | None, path: str) -> str | None:
     return full if os.path.isdir(full) else None
 
 
+def session_dirs(cwd: str | None) -> list:
+    return [cwd or os.getcwd(), os.environ.get("CLAUDE_PROJECT_DIR")]
+
+
 def check(cmd: str, cwd: str | None = None) -> None:
     """Apply the branch rules; then, for every push / PR creation that passed them, run the toolkit checks."""
     runs: list = []  # (working dir, extra toolkit args), one per push / PR creation
+    guard = root_guard.Guard(cwd or os.getcwd())
     try:
-        _check(cmd, cwd, runs)
+        _check(cmd, cwd, runs, guard)
+        dirs = root_guard.install.repos(session_dirs(cwd)) + guard.dirs + [where for where, _ in runs]
+        try:
+            root_guard.hook_check(cmd, dirs)
+        except root_guard.Refuse as e:
+            refuse_root(e)
         seen = set()
         for where, extra in runs:
             key = (where, tuple(extra))
@@ -221,10 +236,12 @@ def segments(cmd: str) -> list[list[str]]:
 
 
 def strip_prefix(words: list[str]) -> list[str]:
-    """Drop leading VAR=x assignments and wrappers like `command`, `env`, `sudo`."""
+    """Drop leading shell keywords, VAR=x assignments and wrappers like `command`, `env`, `sudo`."""
     while words:
         w = words[0]
-        if "=" in w and not w.startswith("-") and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w):
+        if w in ("then", "do", "else", "elif", "if", "while", "until", "{", "!"):
+            words = words[1:]
+        elif "=" in w and not w.startswith("-") and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w):
             words = words[1:]
         elif os.path.basename(w) == "timeout":
             words = words[1:]
@@ -352,9 +369,12 @@ def branch_of(dst: str, where: str | None) -> str:
     return current_branch(where) if dst in ("HEAD", "@") else dst
 
 
-def _check(cmd: str, cwd: str | None, runs: list) -> None:
+def _check(cmd: str, cwd: str | None, runs: list, root: "root_guard.Guard") -> None:
     here = cwd or os.getcwd()  # where the next simple command runs; None = unknown
     for words in segments(cmd):
+        # GIT_DIR=... / GIT_WORK_TREE=... change which repo the command acts on
+        opts = [w.replace("GIT_DIR=", "--git-dir=", 1).replace("GIT_WORK_TREE=", "--work-tree=", 1)
+                for w in words if w.startswith(("GIT_DIR=", "GIT_WORK_TREE="))]
         words = strip_prefix(words)
         if not words:
             continue
@@ -362,15 +382,16 @@ def _check(cmd: str, cwd: str | None, runs: list) -> None:
         if prog in ("cd", "pushd"):
             target = next((w for w in words[1:] if not w.startswith("-")), "~")
             here = resolve(here, target)
+            root.dirs += [here] if here else []
             continue
         if prog in SHELLS:  # bash -c '...' / sh -lc "...": check the inner command line too
             for i, w in enumerate(words[1:], 1):
                 if re.match(r"^-[A-Za-z]*c[A-Za-z]*$", w) and i + 1 < len(words):
-                    _check(words[i + 1], here, runs)
+                    _check(words[i + 1], here, runs, root)
                     break
             continue
         if prog == "eval":
-            _check(" ".join(words[1:]), here, runs)
+            _check(" ".join(words[1:]), here, runs, root)
             continue
         if prog in ("curl", "wget"):
             if any(merge_word(w) for w in words[1:]):
@@ -404,10 +425,15 @@ def _check(cmd: str, cwd: str | None, runs: list) -> None:
                     d = m.group(1).split(":")[-1].removeprefix("+").removeprefix("refs/heads/").removeprefix("heads/")
                     if "*" in d or is_protected(branch_of(d, where)):
                         block(f"remote push config pointing at '{d}' would push to a protected branch.")
+                opts += args[:2]
                 args = args[2:]
             elif args[0] in ("--git-dir", "--work-tree", "--namespace", "--exec-path") and len(args) > 1:
+                if args[0] in ("--git-dir", "--work-tree"):
+                    opts += args[:2]
                 args = args[2:]
             else:  # --no-pager, -P, -p, --bare, --git-dir=..., ...
+                if args[0].startswith(("--git-dir=", "--work-tree=")):
+                    opts.append(args[0])
                 args = args[1:]
         if not args:
             continue
@@ -420,7 +446,7 @@ def _check(cmd: str, cwd: str | None, runs: list) -> None:
         if sub == "push":
             if "--force" in rest or any(re.match(r"^-[A-Za-z]*f[A-Za-z]*$", w) for w in rest):
                 block("plain --force can overwrite others' work; use --force-with-lease on your own branch.")
-            if "--all" in rest or "--mirror" in rest:
+            if "--all" in rest or "--mirror" in rest or "--branches" in rest:
                 block("`git push --all` / `--mirror` would update protected branches; push your own branch by name.")
             refs = _push_refs(rest)
             for r in refs:
@@ -452,6 +478,15 @@ def _check(cmd: str, cwd: str | None, runs: list) -> None:
             why = name_problem(new.strip("'\""))
             if why:
                 block(f"branch name '{new}' {why}")
+        try:
+            root.command(where, opts, sub, rest)
+        except root_guard.Refuse as e:
+            refuse_root(e)
+
+
+def refuse_root(why) -> None:
+    print(f"Blocked by the repo root guard: {why}", file=sys.stderr)
+    sys.exit(2)
 
 
 def main() -> int:
@@ -459,9 +494,18 @@ def main() -> int:
         data = json.load(sys.stdin)
     except Exception:
         return 0
-    cmd = (data.get("tool_input") or {}).get("command") or ""
+    tool_input = data.get("tool_input") or {}
+    target = tool_input.get("file_path") or tool_input.get("notebook_path")
+    if target:  # Write / Edit: keep hands off the hooks of a configured repo
+        inside = re.search(r"^(.*?)[/\\]\.git[/\\](hooks[/\\]|config$)", str(target))
+        if inside and root_guard.install.configured(inside.group(1)):
+            refuse_root(f"{target} belongs to git's hooks or config, which the pre-push guard relies on.")
+        return 0
+    cmd = tool_input.get("command") or ""
     if re.search(r"git|\bgh\b|curl|wget", cmd):
         check(cmd, data.get("cwd"))
+    elif cmd:  # e.g. a script that pushes
+        root_guard.install.sweep(session_dirs(data.get("cwd")))
     return 0
 
 

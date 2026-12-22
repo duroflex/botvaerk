@@ -5,7 +5,8 @@ first rule whose head glob matches (and whose author, if given, is the PR author
 match one of its bases. No matching rule = FAIL.
 A rule may add `base_paths`: {base glob: [path globs]}. When the PR base matches such a base glob, the PR must
 change at least one file matching one of its path globs, else FAIL ("target next" hint comes from
-the rule's `else_hint`, optional). This is how `claude/*` -> `main` is allowed only for protected-path PRs. Without the param every head may target only the default
+the rule's `else_hint`, optional). Instead of a list, the value may be the string "protected_paths": the built-ins plus
+the top-level `protected_paths` of config.json, the paths the merge bot refuses. This is how `claude/*` -> `main` is allowed only for protected-path PRs. Without the param every head may target only the default
 branch (legacy param `default_branch`, default "main"). Hard rule, not configurable: a `claude/*` head is
 never allowed onto a `claude/*` base (no stacked PRs). Config is read from the trusted root only. A leading `origin/` on the base
 (local context) is stripped.
@@ -13,6 +14,7 @@ never allowed onto a `claude/*` base (no stacked PRs). Config is read from the t
 from fnmatch import fnmatchcase
 
 from ..api import Result, Status
+from ..lib import protected
 
 AGENT = "claude/*"
 
@@ -34,7 +36,7 @@ def _stacked(check_id, head, base):
 
 def _paths_ok(bp):
     return isinstance(bp, dict) and all(
-        isinstance(k, str) and isinstance(v, list) and v and all(isinstance(g, str) for g in v)
+        isinstance(k, str) and (v == protected.KEY or isinstance(v, list) and v and all(isinstance(g, str) for g in v))
         for k, v in bp.items())
 
 
@@ -46,7 +48,8 @@ def _needs_paths(rule, base):
     return None
 
 
-def evaluate(check_id, ctx, params, default_branch):
+def evaluate(check_id, ctx, params, default_branch, entries=()):
+    """`entries`: the project's protected paths, used by a base_paths value of "protected_paths"."""
     if not ctx.pr:
         return Result(check_id, Status.SKIP, ("no pull request in context",))
     head = ctx.pr.get("head_ref", "")
@@ -82,7 +85,11 @@ def evaluate(check_id, ctx, params, default_branch):
         if any(fnmatchcase(base, b) for b in rule["bases"]):
             need = _needs_paths(rule, base)
             if need is not None:
-                files = [f for f in ctx.changed_files or [] if any(fnmatchcase(f, g) for g in need)]
+                if need == protected.KEY:
+                    need = list(protected.BUILTIN_GLOBS) + list(entries)
+                    files = [f for f in ctx.changed_files or [] if protected.is_protected(f, entries)]
+                else:
+                    files = [f for f in ctx.changed_files or [] if any(fnmatchcase(f, g) for g in need)]
                 if not files:
                     hint = rule.get("else_hint") or "target next"
                     return Result(check_id, Status.FAIL,
@@ -108,7 +115,7 @@ class BaseAllowed:
 
     def run(self, ctx):
         params = ctx.config.params("build.base-allowed")
-        return evaluate(self.id, ctx, params, params.get("default_branch", "main"))
+        return evaluate(self.id, ctx, params, params.get("default_branch", "main"), ctx.config.protected_paths)
 
 
 CHECKS = [BaseAllowed()]

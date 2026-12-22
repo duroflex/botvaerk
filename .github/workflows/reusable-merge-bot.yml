@@ -19,7 +19,7 @@ on:
         type: string
         required: true
       protected_paths:
-        description: Optional comma or newline separated path prefixes (e.g. scripts/check_fragments.py) that stop the bot from merging a PR touching them. Added to the built-in list (workflows, actions, CODEOWNERS at root, docs/ and .github/, .botvaerk/, toolkit/).
+        description: DEPRECATED, use the top-level protected_paths of .botvaerk/config.json (entries here are still added). Optional comma or newline separated path prefixes (e.g. scripts/check_fragments.py) that stop the bot from merging a PR touching them. Added to the built-in list (workflows, actions, CODEOWNERS at root, docs/ and .github/, .botvaerk/, toolkit/).
         type: string
         required: false
         default: ""

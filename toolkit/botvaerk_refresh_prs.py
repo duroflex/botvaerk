@@ -14,7 +14,8 @@ Options (or env INPUT_BRANCH, INPUT_DISPATCH_WORKFLOWS, INPUT_UPDATE_BRANCH, INP
                         repo checks, changelog fragments, secret scan, the merge gate); env INPUT_DISPATCH_PR_WORKFLOWS
   --mode                refresh (default; push to the base) or guard (a check finished on a PR head; reads --event-path)
   --ignore-workflows    optional comma list of workflow names or file names whose red run does not draft a PR (red by design)
-  --protected-paths     optional comma list of path globs that are never a trivial change (default: workflows, actions, CODEOWNERS, .botvaerk, toolkit)
+  --protected-paths     DEPRECATED extra path globs that are never a trivial change; added to workflows, actions, CODEOWNERS,
+                        .botvaerk, toolkit and the top-level `protected_paths` of .botvaerk/config.json (default and base branch)
   --qa-gates            optional comma list of gate destinations that count as QA, e.g. validate→deliver; empty = QA gate not required
   --event-path          default $GITHUB_EVENT_PATH (guard mode)
   --update-branch       true: merge the base into the PR with update-branch and dispatch the workflows (bot commits
@@ -47,6 +48,7 @@ import time
 
 import botvaerk_merge_bot as mb
 from botvaerk_checks.checks import build_ready_means_ready as rmr
+from botvaerk_checks.lib import protected
 from botvaerk_forge import ForgeError, GitHubForge, HttpApi
 
 LABEL = "needs:base-merge"
@@ -239,8 +241,9 @@ def guard_one(forge, pr, cfg):
     if cfg["qa_gates"]:
         files = forge.pr_files(pr["number"])  # the check measures the diff, not the author
         names = [n for f in files for n in (f["filename"], f.get("previous_filename")) if n]  # a rename lists both paths
-        trivial = rmr.is_trivial(names, sum(f.get("additions", 0) + f.get("deletions", 0) for f in files),
-                                 cfg.get("protected_paths") or rmr.PROTECTED)
+        entries = tuple(p.lstrip("/") for p in cfg.get("protected_paths") or [] if p.lstrip("/"))
+        entries += protected.from_branches(forge, (pr.get("base") or {}).get("ref"))
+        trivial = rmr.is_trivial(names, sum(f.get("additions", 0) + f.get("deletions", 0) for f in files), entries=entries)
     problems += rmr.problems(False, mergeable, pr_comments(forge, pr) if cfg["qa_gates"] else [], cfg["qa_gates"], trivial)
     if not problems:
         if mergeable is True and not forge.dry_run:

@@ -9,7 +9,9 @@ Options (or env INPUT_TARGET_BRANCHES, INPUT_REQUIRED_CHECKS, INPUT_PROTECTED_PA
   --target-branches   comma or newline separated globs, e.g. "batch/*"
   --required-checks   comma or newline separated exact job names (Actions runs API; no checks scope needed)
   --protected-paths   optional comma or newline separated path prefixes that make a PR unmergeable by the bot,
-                      added to the built-in list (e.g. scripts/check_fragments.py). A pure main -> batch sync PR
+                      added to the built-in list (e.g. scripts/check_fragments.py). DEPRECATED: list them as the top-level
+                      `protected_paths` of .botvaerk/config.json, which the bot reads from the default and the base branch
+                      (never the PR head) and adds too; an unreadable or malformed config is a decision error. A pure main -> batch sync PR
                       (see pure_sync: same repo, head is the default branch, bot author, head is an ancestor of the
                       default branch tip) is exempt and is always merged with a merge commit.
   --post-merge-workflow  workflow file name dispatched on the base branch after a merge
@@ -26,7 +28,8 @@ Wake events: pull_request labeled, workflow_run completed, schedule and workflow
 EVERY run evaluates the event's own PR(s) AND all other open PRs labelled merge:ready (deduplicated, at most 25 with a
 ::warning:: when more): all bot runs share one concurrency group with one running and ONE pending run, and a newer narrow
 run replaces a pending one, so whichever run survives must cover everything. Cost per evaluated PR: the PR, its runs for
-the head sha (paged), the jobs of each latest run, its files (paged) and the repository, about 5 + 1 per workflow reads.
+the head sha (paged), the jobs of each latest run, its files (paged) and the repository, about 6 + 1 per workflow reads (7 when the base is not the default
+branch: config.json is read from both).
 A pull_request run that completed unsuccessfully with zero jobs (a parked run turned failed) never counts.
 A cancelled run that a newer run of the same workflow replaced is a wait, never a refusal.
 decision: merge|merged|refuse|wait|skip|error. wait (checks queued/running or not started, mergeable unknown) is
@@ -43,6 +46,7 @@ import sys
 import time
 from types import SimpleNamespace
 
+from botvaerk_checks.lib import protected
 from botvaerk_forge import ForgeError, GitHubForge, HttpApi
 
 LABEL = "merge:ready"
@@ -371,8 +375,14 @@ def protected_landing(forge, pr, cfg, jobs, runs_done):
     from botvaerk_gate import merge_gate as mg, qa_model   # lazy: only this opt-in path needs the gate's QA parser
     fails, waits = [], []
     comments = forge.list_comments(pr["number"])
+    try:
+        issue, issue_comments = mg.linked_issue((pr.get("head") or {}).get("ref"), pr.get("body"),
+                                                forge.get_issue, forge.list_comments)
+    except Exception as e:   # closed on anything
+        return ["protected-path PR: " + mg.unreadable_issue(e)], waits
     problems = mg.check_qa(pr.get("body"), comments, (pr.get("head") or {}).get("sha") or "",
-                          getattr(forge, "api", None), (pr.get("base") or {}).get("ref"), pr.get("number"))
+                          getattr(forge, "api", None), (pr.get("base") or {}).get("ref"), pr.get("number"),
+                          issue, issue_comments)
     if problems:
         fails += ["protected-path PR: " + p for p in problems]
     else:
@@ -440,7 +450,7 @@ def evaluate(forge, pr, cfg):
 
     base_ref = pr["base"]["ref"]
     if not targets_base(base_ref, cfg) and (pr.get("_sweep_only") or base_ref not in HARD_BLOCKED):
-        # A base outside target_branches belongs to another bot or to the owner (e.g. a `next` branch with its own bot).
+        # A base outside target_branches belongs to another bot or to the owner (e.g. a branch with its own bot).
         # Leave it alone, whether swept in (#196) or named by the event: no refusal, no comment, the label stays. Only an
         # event-named PR into main/release (or the default branch, checked in base_reasons) is still refused.
         return "skip", [f"base branch {code(base_ref)} is not one of target_branches (left alone)"]
@@ -494,9 +504,10 @@ def evaluate(forge, pr, cfg):
         waits += w
 
     files = forge.pr_files(pr["number"])
-    prefixes = PROTECTED_PREFIXES + tuple(p.lstrip("/") for p in cfg.get("protected_paths", []) if p.lstrip("/"))
+    entries = tuple(p.lstrip("/") for p in cfg.get("protected_paths", []) if p.lstrip("/"))
+    entries += protected.from_branches(forge, base_ref)   # raises when it cannot be read: no decision, no merge
     touched = sorted({p for f in files for p in (f.get("filename"), f.get("previous_filename"))
-                      if p and p.startswith(prefixes)})
+                      if p and (p.startswith(PROTECTED_PREFIXES) or any(protected.matches(p, e) for e in entries))})
     if touched and pure_sync(forge, pr, cfg)[0]:
         pr["_sync_exempt"] = True   # merge() re-verifies pure_sync on the fresh PR before merging
     elif touched and cfg.get("land_protected"):
@@ -583,7 +594,7 @@ def merge(forge, pr, cfg):
     return True, warnings
 
 
-MAX_PRS = 25         # PRs a schedule / dispatch run evaluates; the REST budget is 1000 requests/hour/repo (next-flow.md)
+MAX_PRS = 25         # PRs a schedule / dispatch run evaluates; the REST budget is 1000 requests/hour/repo (trunk-flow.md)
 EVENT_MAX_PRS = 10   # PRs an event run (workflow_run, labeled) evaluates: these are the frequent wakes
 
 
