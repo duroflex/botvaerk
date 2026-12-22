@@ -87,6 +87,8 @@ The hook looks for `gitleaks` on `PATH`, then in `~/.local/bin` and `/usr/local/
 
 - **Config and ignores** come from `.gitleaks.toml` and `.gitleaksignore` on the remote default branch (without a config: gitleaks' default rules). The copies in the working tree and the pushed commits are ignored, as are `gitleaks:allow` comments and `.gitattributes` that call a file binary. A config that extends a file by a relative path refuses the push.
 - **False positives:** add `<full commit id>:<file>:<rule>:<line>` (without the `gitleaks:` prefix) to `.gitleaksignore` and merge it before the push. An entry in `content-allow.json` does not silence gitleaks, nor the other way round.
+- **Your git settings** (`format.pretty`, `log.*` and the like) do not change what gitleaks reads: the options it hands to `git log` override them.
+- **Files its default rules skip:** among others `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `npm-shrinkwrap.json`, `deno.lock`, `poetry.lock`, `Pipfile.lock`, `go.mod`, `go.sum`, images and fonts (also `.svg`), `.pdf`, office documents, `.bin`, `.exe`, `node_modules/`, some vendored folders and Python environments, well-known libraries such as jQuery or Bootstrap (`.js`, `.min.js`) and files named like `gitleaks.toml` (also `.gitleaks.toml`). Other lock files and `.min.js` files are read. The guard's own rules read the skipped files too (as they stand, so not text compressed inside a PDF or an image), but a secret only gitleaks knows passes there. A `.gitleaks.toml` on the default branch decides this for itself.
 - **Merges** are compared with each parent, and only lines that no parent had count.
 - **Only file contents:** gitleaks does not read commit or tag messages, author lines or ref names; the guard's rules do.
 

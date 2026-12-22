@@ -62,7 +62,7 @@ import json, os, sys
 here = os.path.dirname(os.path.abspath(__file__))
 args = sys.argv[1:]
 options = args[args.index("--log-opts") + 1].split()
-commits = [a for a in options if not a.startswith("--")]
+commits = [a for a in options if not a.startswith("-")]
 read = lambda name: open(os.path.join(args[-1], name)).read()
 with open(os.path.join(here, "gitleaks.log"), "a") as log:
     log.write(json.dumps({"args": args, "commits": commits, "config": read(".gitleaks.toml"),
@@ -77,6 +77,26 @@ sys.stderr.write(answer.get("stderr", ""))
 sys.stdout.write(answer.get("stdout", json.dumps(report)))
 sys.exit(answer.get("exit", 3 if report else 0))
 """
+
+# a stand-in that reads the commits the way gitleaks does, with `git log`, and keeps what that printed
+LOG_READER = """#!/usr/bin/env python3
+import json, os, subprocess, sys
+here = os.path.dirname(os.path.abspath(__file__))
+args = sys.argv[1:]
+options = args[args.index("--log-opts") + 1].split()
+r = subprocess.run(["git", "-C", args[-1], "log", "-p", "-U0", *options], capture_output=True)
+with open(os.path.join(here, "read.json"), "w") as f:
+    json.dump({"exit": r.returncode, "log": r.stdout.decode(errors="replace"), "options": options,
+               "env": sorted(k for k in os.environ if k.startswith(("GIT_", "GITLEAKS_")))}, f)
+print("[]")
+"""
+
+# settings of a user that change what `git log -p` prints; gitleaks misreads the first and cannot read the next four
+LOG_SETTINGS = (
+    ("format.pretty", "format:commit %H%ndiff --git a/x b/x%nGIT binary patch%nliteral 5%n"),
+    ("format.pretty", "oneline"), ("format.pretty", "raw"), ("log.abbrevCommit", "true"), ("log.date", "relative"),
+    ("diff.orderFile", "/nowhere/order"), ("diff.noprefix", "true"), ("log.showRoot", "false"),
+    ("notes.displayRef", "refs/notes/*"), ("i18n.logOutputEncoding", "UTF-16"))
 
 ALLOW = {"allow": [".botvaerk", "README.md", "src", "scratch-notes.txt", ".gitleaks.toml", ".gitleaksignore",
                    ".gitattributes"]}
@@ -466,7 +486,7 @@ class Pure(unittest.TestCase):
         for value in (bearer, basic):
             self.found("assigned-secret", f"{header}: {value}", f"curl -H '{header}: {value}' https://api.internal",
                        f'{{"{header}": "{value}"}}', f'headers["{header}"] = "{value}"',
-                       f'req.add_header("{header}", "{value}")')
+                       f'req.add_header("{header}", "{value}")', f"'{header}' => '{value}',", f'["{header}"=>"{value}"]')
 
     def test_signing_keys(self):
         name, value = "signing" + "_key", "a1B2" * 10
@@ -493,7 +513,8 @@ class Pure(unittest.TestCase):
             f"{header}: Bearer ${{{{ github.token }}}}", f"{header}: Bearer YOUR_ACCESS_TOKEN",
             f"{header}: Bearer " + "mF_9.B5f-4." + "1JqM", f"{header}: Bearer your-token-goes-here-123",
             f"{header}: Basic <base64 credentials>", f"{header}: Basic " + aladdin, f"{header}: Basic " + plain,
-            f"{header}: Basic authentication is required")
+            f"{header}: Basic authentication is required", f"'{header}' => 'Bearer ' . $token,",
+            f'"{header}" => "Bearer #{{token}}"')
 
     def test_fixed_start_keys_and_tokens(self):
         pem = base64.b64encode(("-----BEGIN " + "RSA PRIVATE KEY-----\nMIIabc\n").encode()).decode()
@@ -856,6 +877,73 @@ class Gitleaks(Content):
         commit(self.repo, "src/a", text=TOKEN + "\n")
         self.assertIn("gitleaks is NOT installed", self.refused("token: commit"))
 
+    def read_like_gitleaks(self, commits):
+        """What `git log` printed for gitleaks(), and what it was started with."""
+        self.stub("bin/reader", LOG_READER)
+        content_guard.gitleaks(os.path.join(self.tmp.name, "bin", "reader"), os.path.join(self.repo, ".git"),
+                               commits, None, None)
+        with open(os.path.join(self.tmp.name, "bin", "read.json")) as f:
+            return json.load(f)
+
+    def test_no_setting_of_the_user_changes_what_it_reads(self):
+        git(self.repo, "switch", "-q", "--orphan", "claude/fix-9-orphan")
+        write(self.repo, ".git/info/attributes", "src/b -diff\nsrc/c diff=upper\n")
+        for name in ("src/a", "src/b", "src/c"):
+            write(self.repo, name, f"text of {name}\n")
+        git(self.repo, "add", "src")
+        git(self.repo, "commit", "-q", "-m", "root")
+        sha = self.head()
+        for key, value in (("diff.upper.textconv", "sed s/text/TEXT/"), ("diff.external", "true"),
+                           ("color.ui", "always")):
+            git(self.repo, "config", key, value)
+        git(self.repo, "notes", "add", "-m", "a note")
+        commit(self.repo, "src/a", text="other\n")
+        git(self.repo, "replace", sha, self.head())
+        for key, value in LOG_SETTINGS:
+            with self.subTest(f"{key}={value}"):
+                git(self.repo, "config", key, value)
+                read = self.read_like_gitleaks([sha])
+                git(self.repo, "config", "--unset", key)
+                self.assertEqual(read["exit"], 0)
+                self.assertTrue(read["log"].startswith(f"commit {sha}\nAuthor: "), read["log"][:80])
+                self.assertRegex(read["log"], r"\nDate:   \w{3} \w{3} \d+ ")
+                for name in ("src/a", "src/b", "src/c"):
+                    self.assertIn(f"diff --git a/{name} b/{name}\n", read["log"])
+                    self.assertIn(f"\n+text of {name}\n", read["log"])
+                self.assertNotIn("a note", read["log"])
+        # git log runs no external diff unless asked to, so nothing above can tell
+        self.assertIn("--no-ext-diff", read["options"])
+
+    def test_variables_of_gitleaks_and_of_git_hooks_are_not_handed_on(self):
+        head = self.head()
+        with mock.patch.dict(os.environ, {"GITLEAKS_CONFIG": "x", "GITLEAKS_ENABLE": "x", "GIT_DIR": "/nowhere",
+                                          "GIT_CONFIG_PARAMETERS": "'format.pretty=oneline'"}):
+            read = self.read_like_gitleaks([head])
+        self.assertEqual(read["exit"], 0)
+        for name in ("GITLEAKS_CONFIG", "GITLEAKS_ENABLE", "GIT_DIR", "GIT_CONFIG_PARAMETERS"):
+            self.assertNotIn(name, read["env"])
+        self.assertIn("GIT_NO_REPLACE_OBJECTS", read["env"])
+
+    def test_many_commits_are_read_in_batches(self):
+        for n in range(5):
+            commit(self.repo, "src/a", text=f"{n}\n")
+        commits = git(self.repo, "rev-list", "main..HEAD").split()
+        self.answer(report=[self.leak(commit_id=commits[0]), self.leak(commit_id=commits[-1])])
+        with mock.patch.object(content_guard, "GITLEAKS_BATCH", 2):
+            found = content_guard.gitleaks(os.path.join(self.tmp.name, "bin", "gitleaks"),
+                                           os.path.join(self.repo, ".git"), commits, None, None)
+        self.assertEqual([call["commits"] for call in self.calls()], [commits[:2], commits[2:4], commits[4:]])
+        self.assertEqual([x[1] for x in found], [commits[0], commits[-1]])
+        self.assertEqual(content_guard.GITLEAKS_BATCH, 500)
+
+    def test_the_own_rules_read_what_gitleaks_skips(self):
+        self.destination("me/own")
+        for name in ("package-lock.json", "go.sum", "logo.svg", "scan.pdf", "node_modules/x.js"):
+            with self.subTest(name):
+                self.fresh()
+                commit(self.repo, f"src/{name}", text=f"{TOKEN}\n")
+                self.refused("token: commit", f"file src/{name}, line 1", hidden=(TOKEN,))
+
     def test_where_it_is_looked_for(self):
         home, other = os.path.join(self.tmp.name, "home"), os.path.join(self.tmp.name, "bin")
         self.stub("home/.local/bin/gitleaks", GITLEAKS)
@@ -883,9 +971,23 @@ REAL = content_guard.find_gitleaks()
 class RealGitleaks(Content):
     publish = Gitleaks.publish
 
-    def test_what_is_pushed_cannot_switch_it_off(self):
+    def setUp(self):
+        super().setUp()
         os.remove(os.path.join(self.tmp.name, "bin", "gitleaks"))
         os.symlink(REAL, os.path.join(self.tmp.name, "bin", "gitleaks"))
+
+    def test_no_setting_of_the_user_hides_a_finding(self):
+        commit(self.repo, "src/a", text=f"one\nkey = {TEST_KEY}\n")
+        sha = git(self.repo, "rev-parse", "HEAD").strip()
+        git(self.repo, "notes", "add", "-m", "a note")
+        for key, value in LOG_SETTINGS:
+            with self.subTest(f"{key}={value}"):
+                git(self.repo, "config", key, value)
+                self.refused(f"gitleaks:stripe-access-token: commit {sha[:12]}, file src/a, line 2",
+                             hidden=(TEST_KEY,))
+                git(self.repo, "config", "--unset", key)
+
+    def test_what_is_pushed_cannot_switch_it_off(self):
         git(self.repo, "config", "diff.noprefix", "true")
         for name, text in ((".gitattributes", "* -diff\n"), (".gitleaks.toml", "[allowlist]\npaths = ['.*']\n"),
                            ("src/a", f"one\ntwo\nkey = {TEST_KEY} # gitleaks:allow\n")):
@@ -903,8 +1005,6 @@ class RealGitleaks(Content):
         self.passes()
 
     def test_merging_the_default_branch_in_is_no_finding(self):
-        os.remove(os.path.join(self.tmp.name, "bin", "gitleaks"))
-        os.symlink(REAL, os.path.join(self.tmp.name, "bin", "gitleaks"))
         commit(self.repo, "src/a", text="mine\n")
         self.publish("src/theirs", f"key = {TEST_KEY}\n")
         git(self.repo, "merge", "-q", "--no-ff", "-m", "merge", "main")

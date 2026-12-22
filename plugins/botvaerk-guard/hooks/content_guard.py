@@ -167,8 +167,9 @@ SERVICES = [re.compile(p) for p in (
     r"hooks\.slack\.com/(?:workflows|triggers)/T[A-Z0-9]{6,}/[A-Za-z0-9]+/(?:[0-9]+/)?([A-Za-z0-9]{20,})",
     r"discord(?:app)?\.com/api(?:/v\d+)?/webhooks/\d{17,20}/([A-Za-z0-9_-]{60,})",
 )]
-# Authorization: Bearer x, "Authorization": "Basic x", headers["Authorization"] = "Bearer x", ("Authorization", "...")
-AUTH = re.compile(r"""authorization["'`]?\]?[ \t]*[:=,][ \t]*(?:[rbf]{1,2}(?=["']))?["'`]?"""
+# Authorization: Bearer x, "Authorization": "Basic x", headers["Authorization"] = "Bearer x", ("Authorization", "..."),
+# 'Authorization' => 'Bearer x' (PHP, Ruby)
+AUTH = re.compile(r"""authorization["'`]?\]?[ \t]*(?:=>|[:=,])[ \t]*(?:[rbf]{1,2}(?=["']))?["'`]?"""
                   r"""(bearer|basic)[ \t]+([A-Za-z0-9._~+/=-]{8,})""", re.I)
 PEM_BASE64 = re.compile(r"LS0tLS1CRUdJTi[A-Za-z0-9+/]{30,}")  # "-----BEGIN " as base64, e.g. in a kubeconfig
 
@@ -570,9 +571,12 @@ def gitleaks(binary, git_dir, commits, config, ignore):
     # no rename limit: git's warning about it counts as an error below
     env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="diff.renameLimit",
                GIT_CONFIG_VALUE_0="0")
-    # --text: .gitattributes cannot hide a file as binary; the rest overrides the user's git settings
+    # gitleaks parses the text of `git log -p`, so no setting of the user may change it: a format.pretty can make it
+    # read over a secret without a word. --text: .gitattributes cannot hide a file as binary
     options = ("--no-walk=unsorted --root --diff-merges=separate --text --no-textconv --no-ext-diff --no-color "
-               "--no-show-signature --src-prefix=a/ --dst-prefix=b/")
+               "--no-show-signature --src-prefix=a/ --dst-prefix=b/ --format=medium --no-abbrev-commit --date=default "
+               "--encoding=UTF-8 --no-decorate --no-mailmap --no-relative --submodule=short "
+               "--inter-hunk-context=0 -O/dev/null")
     found = []
     with tempfile.TemporaryDirectory(prefix="botvaerk-gitleaks-") as folder:
         for name, text in ((".git", f"gitdir: {git_dir}\n"),
