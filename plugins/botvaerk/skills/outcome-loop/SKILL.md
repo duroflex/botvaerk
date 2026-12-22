@@ -60,4 +60,4 @@ when the budget is used up, or after 3 turns with no progress (then ask the owne
 or spec). Final comment: the result, the evidence, what's left, and lessons to write back into the playbooks.
 
 ## Never
-Merge (asking the merge bot with `merge:ready` is allowed), push to protected branches, run cluster-changing commands, use paid APIs the profile forbids, or treat a green CI run as "done".
+Merge (asking the merge bot with `merge:ready` is allowed), push to protected branches, run `kubectl` beyond read-only checks unless the profile's `Cluster access` grant names the cluster (and never `kubectl apply` or `helm install` by hand), use paid APIs the profile forbids, or treat a green CI run as "done".

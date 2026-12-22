@@ -186,10 +186,29 @@ class KubectlRule(unittest.TestCase):
         self.assertIn("through Git", dep)
         self.assertIn("say what you did afterwards", dep)
 
+    def test_rule_keeps_its_limits_and_is_project_dependent(self):
+        dev = self.read("plugins/botvaerk/skills/devsecops/SKILL.md")
+        dep = self.read("plugins/botvaerk/skills/deploy/SKILL.md")
+        loop = self.read("plugins/botvaerk/skills/outcome-loop/SKILL.md")
+        tpl = self.read("plugins/botvaerk/templates/profile.md")
+        for needle in ("Never delete data or volumes", "never change RBAC", "smallest reversible step",
+                       "`Cluster access` grant", "read-only checks", "never `kubectl apply` or `helm install` by hand"):
+            self.assertIn(needle, dev)
+        self.assertIn("## Cluster access", tpl)
+        self.assertIn("kubectl grant: none", tpl)
+        for text in (dep, loop):
+            self.assertIn("`Cluster access` grant", text)
+        low = (dev + dep + loop).lower()
+        for bad in ("agents must not touch a cluster", "cluster-changing commands", "may use `kubectl` on any cluster"):
+            self.assertNotIn(bad, low)
+        self.assertNotIn("lets agents run `kubectl apply`", low)
+        self.assertNotIn("`kubectl apply` is allowed", low)
+
     def test_old_never_kubectl_wording_is_gone(self):
         banned = ("never run `kubectl`", "never deploy with `kubectl`", "never change a cluster yourself",
                   "propose the command; the owner runs it", "never runs them", "propose cluster commands instead of running them",
-                  "runs any cluster command", "holds no prod credentials")
+                  "runs any cluster command", "holds no prod credentials", "cluster-changing commands", "touch a cluster",
+                  "on any cluster, production included, for diagnosis")
         for top in ("plugins", "docs", "examples"):
             for dp, _, files in os.walk(os.path.join(self.ROOT, top)):
                 for fn in files:

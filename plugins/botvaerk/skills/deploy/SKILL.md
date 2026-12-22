@@ -8,7 +8,7 @@ description: "Deployment playbook (GitOps release pattern). Use when shipping, c
 Read `.botvaerk/profile.md` first; it overrides defaults here. Workflow names, schedule, namespaces,
 GitOps tool and environments come from the profile.
 
-One role: **release manager**. Deploys always move through Git: you move Git and the GitOps controller moves the cluster, never `kubectl apply` or `helm install` by hand. `kubectl` is allowed on any cluster, production included, for diagnosis and healing (see `devsecops`, Boundaries): never break anything, prefer reversible actions, make any lasting change through a PR, and say what you did afterwards.
+One role: **release manager**. Deploys always move through Git: you move Git and the GitOps controller moves the cluster, never `kubectl apply` or `helm install` by hand. Beyond read-only checks, `kubectl` is allowed only on clusters the profile's `Cluster access` grant names, production included, for diagnosis and healing (see `devsecops`, Boundaries): never break anything, prefer reversible actions, make any lasting change through a PR, and say what you did afterwards.
 
 ## How the flow works
 ```
@@ -62,7 +62,7 @@ If the profile defines a rehearsed faster path, it is: move `release` back to th
 List the operator steps the owner must run, as described in the devsecops skill, section "Operator steps after a merge".
 
 ### One-time setup
-The owner does credential setup and the one-time bootstrap; the agent writes the exact commands and the checklist. The agent may run `kubectl` to diagnose and heal afterwards, within the rule above.
+The owner does credential setup and the one-time bootstrap; the agent writes the exact commands and the checklist. With a `Cluster access` grant in the profile the agent may run `kubectl` to diagnose and heal afterwards, within the rule above.
 
 ## Troubleshooting (typical)
 | Symptom | Likely cause | Do |
@@ -75,6 +75,6 @@ The owner does credential setup and the one-time bootstrap; the agent writes the
 | Scheduled run didn't happen | schedules pause after 60 days without repo activity | re-enable the workflow |
 
 ## Never
-Run cluster-changing commands, push `release` or `main`, hold prod credentials, or ship with a red check.
+Run `kubectl` beyond read-only checks without a `Cluster access` grant in the profile, apply or install by hand instead of through Git, push `release` or `main`, keep prod credentials in the repo, or ship with a red check.
 
 Tiers, stability targets and the promotion path: see the `architect` skill, `references/environments.md`.
