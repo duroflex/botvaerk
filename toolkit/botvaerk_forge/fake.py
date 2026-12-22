@@ -5,13 +5,14 @@ from botvaerk_forge.base import Forge, ForgeError
 class FakeForge(Forge):
     def __init__(self, prs=None, issues=None, comments=None, files=None, commits=None, runs=None,
                  jobs=None, compares=None, default="main", repo="o/r", branches=None, texts=None, trees=None,
-                 dry_run=False):
+                 dry_run=False, reach=None):
         self.repo = repo
         self.dry_run = dry_run
         self.branches = dict(branches or {})  # name -> tip sha
         self.texts = dict(texts or {})        # (path, ref) -> file text
         self.trees = dict(trees or {})        # sha -> tree dict
         self.default = default
+        self.reach = dict(reach or {})        # (repo, branch, sha) -> bool; missing = unknown
         self.jobs = dict(jobs or {})          # run id -> [job]
         self.compares = dict(compares or {})  # (base, head) -> compare dict
         self.prs = dict(prs or {})            # number -> PR dict
@@ -82,6 +83,10 @@ class FakeForge(Forge):
     def default_branch(self):
         self.reads.append(("default_branch",))
         return self.default
+
+    def reachable_from(self, repo, branch, sha):
+        self.reads.append(("reachable_from", repo, branch, sha))
+        return self.reach.get((repo, branch, sha))
 
     def compare(self, base, head):
         self.reads.append(("compare", base, head))

@@ -52,6 +52,18 @@ class GitHubForgeMergeBotCallsTest(unittest.TestCase):
             "/repos/o/r", "/repos/o/r/compare/tr%20unk...abc", "/repos/o/r/issues?state=open",
             "/repos/o/r/issues?state=open&labels=merge%3Aready", "/repos/o/r/actions/runs/5/jobs"])
 
+    def test_reachable_from_reads_another_repository(self):
+        path = "/repos/a/b/compare/main...abc?per_page=1"
+        for status, want in (("behind", True), ("identical", True), ("ahead", False), ("diverged", False), (None, None)):
+            with self.subTest(status=status):
+                f, _ = gh(FakeApi().on("GET", path, {"status": status}))
+                self.assertIs(f.reachable_from("a/b", "main", "abc"), want)
+        f, _ = gh(FakeApi().on("GET", path, ApiError(404, "gone")))
+        self.assertIsNone(f.reachable_from("a/b", "main", "abc"))
+        f, _ = gh(FakeApi().on("GET", path, ApiError(500, "boom")))
+        with self.assertRaises(ForgeError):
+            f.reachable_from("a/b", "main", "abc")
+
     def test_default_branch_is_read_once(self):
         f, api = gh(FakeApi().on("GET", "/repos/o/r", {"default_branch": "main"}))
         f.default_branch(); f.default_branch(); f.default_branch()
