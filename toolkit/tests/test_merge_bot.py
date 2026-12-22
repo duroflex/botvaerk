@@ -316,6 +316,80 @@ class LandProtected(unittest.TestCase):
         self.assertEqual([(c["land_protected"], c["protected_required_checks"]) for c in seen], [(True, ["x", "y"]), (False, [])])
 
 
+
+class LandProtectedEnvOnly(unittest.TestCase):
+    """The bot runs build.merge-bot-env-only itself before a protected landing: a green CI job of the PR is not enough."""
+    PATH = ".github/workflows/a.yml"
+    CONFIG = json.dumps({"params": {"build.merge-bot-env-only": {"allowed_files": []}}})
+    GOOD = "on: push\njobs:\n  a:\n    runs-on: x\n"
+    BAD = GOOD + "    environment: merge-bot\n"
+
+    def go(self, head=None, config=CONFIG, base_text=None, files=None, forge_error=None):
+        inner = LandProtected()
+        files = [{"filename": self.PATH}] if files is None else files
+        texts = {(".botvaerk/config.json", "batch/x"): config, (self.PATH, inner.HEAD): head,
+                 (self.PATH, "batch/x"): base_text}
+        real = Fake.file_text
+
+        def file_text(forge, path, ref):
+            if forge_error:
+                raise forge_error
+            forge.texts = {k: v for k, v in texts.items() if v is not None}
+            return real(forge, path, ref)
+        with mock.patch.object(Fake, "file_text", file_text), mock.patch.object(inner, "PATH", files):
+            return inner.go()   # QA PASS and the CI job `env-only` green
+
+    def test_clean_workflow_lands(self):
+        self.assertEqual(self.go(head=self.GOOD), ("merge", []))
+
+    def test_environment_user_is_refused_despite_green_job(self):
+        d, r = self.go(head=self.BAD)
+        self.assertEqual(d, "refuse")
+        self.assertIn(f"build.merge-bot-env-only: `{self.PATH} job a: environment is merge-bot", r[0])
+
+    def test_foreign_reusable_is_refused(self):
+        d, r = self.go(head="on: push\njobs:\n  a:\n    uses: x/y/.github/workflows/z.yml@main\n")
+        self.assertEqual(d, "refuse")
+        self.assertIn("allowed_reusables", r[0])
+
+    def test_unchanged_job_is_judged_against_the_base(self):
+        self.assertEqual(self.go(head=self.BAD, base_text=self.BAD)[0], "merge")
+
+    def test_finding_text_is_neutralised(self):
+        d, r = self.go(head=self.GOOD + "    environment: ${{ '@someone`' }}\n")
+        self.assertEqual(d, "refuse")
+        self.assertNotIn("@", r[0])
+        self.assertEqual(r[0].count("`"), 2)
+
+    def test_fails_closed(self):
+        for kw, why in ((dict(head=None), "cannot be read"), (dict(head="not yaml"), "cannot be parsed"),
+                        (dict(head=self.GOOD, config='{"params": []}'), "could not run"),
+                        (dict(head=self.GOOD, files=[{"filename": self.PATH}] + [{"filename": f"s/{i}"} for i in range(2999)]),
+                         "3000 files or more")):
+            with self.subTest(why=why):
+                d, r = self.go(**kw)
+                self.assertEqual(d, "refuse")
+                self.assertIn(why, " ".join(r))
+        with self.assertRaises(ForgeError):
+            self.go(head=self.GOOD, forge_error=ForgeError(500, "boom"))
+        with self.assertRaises(ValueError):   # a config that is not JSON stops the bot before the check: no decision (#152)
+            self.go(head=self.GOOD, config="{")
+
+    def test_off_without_allowed_files(self):
+        self.assertEqual(self.go(head=self.BAD, config=None)[0], "merge")
+        self.assertEqual(self.go(head=self.BAD, config="{}")[0], "merge")
+
+    def test_refusal_takes_the_label_and_comments(self):
+        pr = make_pr(body="Built by: dev | Sonnet 5.5", head={"sha": LandProtected.HEAD, "ref": "feat", "repo": {"full_name": REPO}})
+        forge = Fake(files=[{"filename": self.PATH}], pr=pr)
+        forge.comments = {7: [LandProtected().qa()]}
+        forge.texts = {(".botvaerk/config.json", "batch/x"): self.CONFIG, (self.PATH, LandProtected.HEAD): self.BAD}
+        out = bot.run(forge, {"pull_request": {"number": 7}}, dict(CFG, land_protected=True), False)
+        self.assertEqual(out[0]["decision"], "refuse")
+        kinds = [w[0] for w in forge.writes]
+        self.assertEqual(kinds, ["remove_label", "add_comment"])
+
+
 class Checks(unittest.TestCase):
     def test_superseded_failure_then_success(self):
         runs = [run_(1, conclusion="failure", wf=1), run_(2, wf=1)]

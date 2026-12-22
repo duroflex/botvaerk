@@ -15,6 +15,7 @@ from botvaerk_forge import ForgeError
 
 from . import plan
 from . import sync_main
+from . import wake
 from .common import commit_state, dispatch, pusher
 from .watch import freeze
 
@@ -226,6 +227,15 @@ def admit(cfg, frozen, ready, rows):
     return keep
 
 
+def admit_and_mark(forge, cfg, frozen, ready, rows, dry_run):
+    """`admit`, and leave the marker the watch wakes the queue by when a ready PR is held back (see wake.py, #418)."""
+    keep = admit(cfg, frozen, ready, rows)
+    held = len(keep) < len(ready)
+    if not dry_run and (held or not frozen):
+        wake.mark(forge, cfg, held)
+    return keep
+
+
 def run(forge, cfg, dry_run):
     """One pass over the queue. Returns result rows (one per PR decided, or one `wait` row while base is frozen)."""
     release = release_pr(forge, cfg)   # one GET, before anything is tested or landed
@@ -240,7 +250,7 @@ def run(forge, cfg, dry_run):
         # a different action and never reads this freeze: a revert keeps base green.
         return [frozen_row(release)]
     ready, rows = queue(forge, cfg, dry_run)
-    ready = admit(cfg, frozen, ready, rows)
+    ready = admit_and_mark(forge, cfg, frozen, ready, rows, dry_run)
     if dry_run:
         return rows + [{"pr": p["number"], "decision": "merge", "reasons": [], "dry_run": True} for p in ready]
     for name in forge.list_branches(cfg["test_prefix"]):   # left by a crashed run
@@ -251,7 +261,7 @@ def run(forge, cfg, dry_run):
             break   # the base moved, or nothing was decided: the next run starts over
         ready, _ = queue(forge, cfg, dry_run)
         if ready:   # the landing is checked before the next one
-            ready = admit(cfg, freeze(forge, cfg, strict=True), ready, rows)
+            ready = admit_and_mark(forge, cfg, freeze(forge, cfg, strict=True), ready, rows, dry_run)
     return rows
 
 

@@ -67,8 +67,14 @@ jobs:
         pr-checks.yml
         security-secret-scan.yml
       group_size: "1"
-      # Extra protected paths: top-level `protected_paths` of .botvaerk/config.json (#152), read from main. land_protected is off,
-      # so the bot refuses a PR that touches one and Dad merges it.
+      # Protected-path PRs land only after a deep-tier QA PASS of the current head and the job `merge-bot-env-only` (pr-checks.yml) green. The bot also runs
+      # build.merge-bot-env-only itself from `main`, because that job's definition comes from the PR head.
+      land_protected: "true"
+      protected_required_checks: |
+        merge-bot-env-only
+      # Extra protected paths, added to the built-in ones (workflows, `.botvaerk/`, `toolkit/`, ...): top-level `protected_paths` of
+      # .botvaerk/config.json (#152), read from main. They run from the PR head or reach plugin users straight from `main` (the
+      # marketplace follows it), so the protected landing rule covers them too.
   # Green or still running = nothing, red = re-run once, then revert the merge. Polled every 10 minutes (schedule) because
   # the checks the bot dispatches fire no workflow_run; a run is cheap and idempotent.
   watch:

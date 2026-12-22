@@ -160,6 +160,14 @@ check workflow dispatches the caller on the default branch (`workflow_dispatch`)
 (`examples/merge-bot/next-bot-caller.yml`: both jobs accept `workflow_dispatch`), so the watch sees the finished checks
 of `next` and the queue lands the next PR. Without a wake, queued PRs wait for the next gate or label event.
 
+**A queue that waited for `base` is woken by the watch (#418).** A queue run that holds a ready PR back because `base` is
+still being checked or is red leaves the marker branch `next-bot/queue-waiting/<base>`. The first watch run that finds
+`base` settled (green, or only known flakes) dispatches the caller workflow (from `GITHUB_WORKFLOW_REF`, no inputs, so
+queue and watch run) on the default branch and then deletes the marker; no marker, no dispatch. A failed dispatch is a
+warning in the run log and the marker stays for the next watch run. Needs: `workflow_dispatch` in the caller that runs the
+queue without inputs, a watch that runs on a `schedule` or a wake, and no ruleset that forbids `GITHUB_TOKEN` to create
+and delete `next-bot/*` branches. No extra permission.
+
 **The `reusable-wake-merge-bot.yml` call must be shaped for `next`.** The bot dispatches the checks on `next` (and `next-test/*`)
 with no inputs, but the reusable requires `pr` as 1 to 9 digits (otherwise it only warns and wakes nothing), and a
 plain `wake` job runs only when `inputs.pr != ''`. So use a second job that runs for exactly that dispatch and passes
@@ -384,4 +392,4 @@ self-hosted runner timing. See the PR description.
 
 Botværk runs this flow on itself (`.github/workflows/merge-bot.yml`,
 the `wake-next` jobs of `pr-checks.yml`, `pr-changelog-fragments.yml` and `security-secret-scan.yml`). It calls `./.github/workflows/reusable-next-bot.yml`
-by relative path with `toolkit_ref: main`, so there is no pin. Every job is skipped until the repo variable `NEXT_FLOW` is `on`. It runs in trunk mode (#370): `claude/*` PRs target `main`, the queue requires QA and `branch policy`, tests them on `main-test/<n>` and fast-forwards `main` with the push App token (environment `merge-bot`); there is no `next` branch, no sync and no release PR.
+by relative path with `toolkit_ref: main`, so there is no pin. Every job is skipped until the repo variable `NEXT_FLOW` is `on`. It runs in trunk mode (#370): `claude/*` PRs target `main`, the queue requires QA and `branch policy`, tests them on `main-test/<n>` and fast-forwards `main` with the push App token (environment `merge-bot`); there is no `next` branch, no sync and no release PR. Protected-path PRs land too (`land_protected`), after a deep-tier QA PASS with the job `merge-bot-env-only` of `pr-checks.yml` green. The bot also runs `build.merge-bot-env-only` itself from its own checkout of `main` before it lands such a PR.

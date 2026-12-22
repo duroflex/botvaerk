@@ -55,6 +55,7 @@ class FakeGh(FakeForge):
         self.sync_conflict, self.issues, self.workflows_409 = False, [], False
         self.origin, self.tipbase, self.messages, self.auto_merged = {}, {}, [], True
         self.pending, self.always_422, self.trees, self.fail = {}, False, {}, {}
+        self.markers = []   # writes of the queue-waiting marker (#418), kept apart from `writes` (which moves or changes code)
         self.changed = "src/a.py"   # the file every PR changes unless `files` names others
         self.files = {}   # PR number -> changed file names (default: [changed])
 
@@ -71,7 +72,10 @@ class FakeGh(FakeForge):
             {"name": "checks", "status": "completed", "conclusion": "success" if checks_ok else "failure"}))
 
     def _write(self, *record):
-        self.writes.append(record)
+        if record[0].endswith("_branch") and record[1].startswith("next-bot/"):
+            self.markers.append(record)
+        else:
+            self.writes.append(record)
         if record[0] in self.fail:
             raise ForgeError(self.fail[record[0]], "refused")
 
@@ -188,6 +192,8 @@ class FakeGh(FakeForge):
 
     def dispatch_workflow(self, workflow, ref, inputs=None):
         self._write("dispatch_workflow", workflow, ref)
+        if workflow == "merge-bot.yml":   # the watch waking the caller: starts no check run
+            return
         assert workflow in ("checks.yml", "security.yml"), workflow
         sha = self.branches[ref]
         self.add_run(sha, ref, not (self.contains.get(sha, set()) & self.bad))
@@ -225,6 +231,143 @@ def run_queue(gh, **env):
     out = StringIO()
     with redirect_stdout(out), redirect_stderr(StringIO()):
         return tested_merge.run(gh, cfg(**env), False)
+
+
+class QueueWakeTest(unittest.TestCase):
+    """#418: a queue that waited for base is started again by the watch that finds base settled, once."""
+
+    MARKER = "next-bot/queue-waiting/next"
+    WAKE = ("dispatch_workflow", "merge-bot.yml", "main")
+
+    def setUp(self):
+        self.gh = FakeGh(prs=(3,))
+        self.cfg = cfg()
+        self.cfg["workflow_ref"] = "o/r/.github/workflows/merge-bot.yml@refs/heads/main"
+        self.gh.compare_result = {"status": "identical"}
+        self.check("in_progress", None)
+
+    def check(self, status, conclusion):
+        """One bot run of the check workflow on the head of next in this state."""
+        self.gh.runs["base0"] = []
+        self.gh.add_run("base0", "next", conclusion != "failure", attempt=2)
+        run, job = self.gh.runs["base0"][0]
+        run.update(status=status, conclusion=conclusion)
+        job.update(status=status, conclusion=conclusion)
+
+    def queue(self, dry_run=False):
+        with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            return tested_merge.run(self.gh, self.cfg, dry_run)
+
+    def watch(self, dry_run=False):
+        out, err = StringIO(), StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = watch.main(self.gh, self.cfg, dry_run)
+        return code, err.getvalue()
+
+    def wakes(self):
+        return [w for w in self.gh.writes if w == self.WAKE]
+
+    def test_ac1_a_queue_wait_on_a_checked_head_is_woken_when_the_checks_are_green(self):
+        self.assertEqual([r["decision"] for r in self.queue()], ["wait"])
+        self.assertIn(self.MARKER, self.gh.branches)
+        self.watch()   # still running
+        self.assertEqual(self.wakes(), [])
+        self.check("completed", "success")
+        self.assertEqual(self.watch()[0], 0)
+        self.assertEqual(self.wakes(), [self.WAKE])   # no inputs: the caller runs queue and watch
+
+    def test_ac1_a_wait_on_a_red_frozen_head_is_woken_too(self):
+        self.check("completed", "failure")
+        self.assertEqual([r["decision"] for r in self.queue()], ["wait"])
+        self.check("completed", "success")
+        self.watch()
+        self.assertEqual(self.wakes(), [self.WAKE])
+
+    def test_ac1_a_known_flake_red_counts_as_settled(self):
+        self.queue()
+        self.gh.flakes = "checks\n"
+        self.check("completed", "failure")
+        self.watch()
+        self.assertEqual(self.wakes(), [self.WAKE])
+
+    def test_ac1_a_wait_after_a_landing_leaves_the_marker(self):
+        self.gh = FakeGh(prs=(3, 5))
+        self.check("completed", "success")
+        inner = self.gh.dispatch_workflow
+
+        def dispatch_workflow(workflow, ref, inputs=None):   # the checks on next after the landing are only started
+            inner(workflow, ref, inputs)
+            if ref == "next":
+                run, job = self.gh.runs[self.gh.branches["next"]][-1]
+                run.update(status="queued", conclusion=None)
+                job.update(status="queued", conclusion=None)
+        self.gh.dispatch_workflow = dispatch_workflow
+        self.assertEqual([r["decision"] for r in self.queue()], ["merged", "wait"])
+        self.assertIn(self.MARKER, self.gh.branches)
+
+    def test_ac2_no_pending_wait_no_dispatch(self):
+        self.check("completed", "success")
+        self.watch()
+        self.assertEqual(self.wakes(), [])
+
+    def test_ac2_one_wait_is_woken_once(self):
+        self.queue()
+        self.check("completed", "success")
+        self.watch()
+        self.watch()
+        self.assertEqual(self.wakes(), [self.WAKE])
+        self.assertNotIn(self.MARKER, self.gh.branches)
+
+    def test_ac2_a_frozen_queue_with_no_ready_pr_leaves_no_marker(self):
+        self.gh.prs[3]["labels"] = []
+        self.queue()
+        self.assertEqual(self.gh.markers, [])
+
+    def test_ac2_a_queue_run_that_is_not_frozen_removes_an_old_marker(self):
+        self.queue()
+        self.check("completed", "success")
+        self.queue()
+        self.assertNotIn(self.MARKER, self.gh.branches)
+        self.watch()
+        self.assertEqual(self.wakes(), [])
+
+    def test_ac3_a_failed_dispatch_is_printed_and_tried_again(self):
+        self.queue()
+        self.check("completed", "success")
+        self.gh.fail["dispatch_workflow"] = 403
+        code, err = self.watch()
+        self.assertEqual(code, 0)
+        self.assertIn("waking the queue failed", err)
+        self.assertIn(self.MARKER, self.gh.branches)
+        del self.gh.fail["dispatch_workflow"]
+        self.gh.writes.clear()
+        self.watch()
+        self.assertEqual(self.wakes(), [self.WAKE])
+        self.assertNotIn(self.MARKER, self.gh.branches)
+
+    def test_ac3_without_a_caller_name_the_marker_stays_and_the_log_says_so(self):
+        self.queue()
+        self.check("completed", "success")
+        self.cfg["workflow_ref"] = ""
+        self.assertIn("not woken", self.watch()[1])
+        self.assertIn(self.MARKER, self.gh.branches)
+
+    def test_a_refused_marker_only_warns(self):
+        self.gh.fail["create_branch"] = 403
+        self.assertEqual([r["decision"] for r in self.queue()], ["wait"])
+
+    def test_dry_runs_neither_mark_nor_wake(self):
+        self.queue(dry_run=True)
+        self.assertEqual(self.gh.markers, [])
+        self.queue()
+        self.check("completed", "success")
+        self.watch(dry_run=True)
+        self.assertEqual(self.wakes(), [])
+        self.assertIn(self.MARKER, self.gh.branches)
+
+    def test_the_caller_file_comes_from_the_actions_variable(self):
+        ref = "o/r/.github/workflows/merge-bot.yml@refs/heads/main"
+        self.assertEqual(common.load_cfg({**ENV, "GITHUB_WORKFLOW_REF": ref})["workflow_ref"], ref)
 
 
 class ConfigTest(unittest.TestCase):
