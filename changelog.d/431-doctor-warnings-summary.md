@@ -1,1 +1,0 @@
-- **Warnings no longer fail the jobs** (#431): the doctor and toolkit PR workflows accept the summary `N checks, 0 failed, M warnings`; any failed check, or a missing summary line, still fails.

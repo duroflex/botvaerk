@@ -59,20 +59,38 @@ Limits, so keep the CI check or a test as the second line (it runs after the con
 
 ## Content check
 
-In the same repos, the `pre-push` hook also reads what a push would publish (`content_guard.py`) and refuses it on a finding. It reads every commit the target lacks: the lines each commit adds (not only the net diff), merge resolutions, file paths, commit and tag messages, author lines and the names of new refs.
+In the same repos, the `pre-push` hook also reads what a push would publish (`content_guard.py`) and refuses it on a finding. It reads every commit the target lacks: the lines each commit adds (not only the net diff), merge resolutions, file paths, commit and tag messages, author lines and the names of new refs. It judges them with its own rules and, when gitleaks is installed, with [gitleaks](#gitleaks) as well.
 
 | Rule | Finds | Where |
 |---|---|---|
-| `private-key`, `token`, `assigned-secret`, `url-password` | private key blocks (also base64, as in a kubeconfig), common token prefixes (also Tailscale, age and Slack app), AWS secret keys, a password in a URL, and a literal of 8 or more characters with letters and digits given to a password, secret, token or key: `name = "value"` (also `env["name"]` and `name: str`), `name: value` or `name=value` on its own line (also after `#`, `//`, `>`, `-`, `*` or `1.`), `NAME_TOKEN=value` inside a line, `--password value`, a bold `**Password:**` label | every destination |
+| `private-key`, `token`, `assigned-secret`, `url-password` | private key blocks (also base64, as in a kubeconfig), common token prefixes (also Tailscale, age and Slack app), DigitalOcean, Shopify, Twilio and Telegram bot tokens, Slack and Discord webhook URLs (these unless the random part says it is made up), AWS secret keys, a literal credential in an `Authorization: Bearer` or `Basic` header, a password in a URL, and a literal of 8 or more characters with letters and digits given to a password, secret, token or key (also a signing key; a GPG key id or a key file path there passes): `name = "value"` (also `env["name"]` and `name: str`), `name: value` or `name=value` on its own line (also after `#`, `//`, `>`, `-`, `*` or `1.`), `NAME_TOKEN=value` inside a line, `--password value`, a bold `**Password:**` label | every destination |
 | `cpr` | Danish CPR numbers with a valid date, with a dash or a space of any kind between the two parts, or with nothing | every destination |
 | `email`, `phone` | e-mail addresses (not `example.*`, `.test`, `.invalid` or noreply ones); Danish phone numbers: with +45 or (+45), in pairs (four groups of two digits), or eight digits after a word such as `tlf`, `mobilnr.` or `phone` | public |
 | `private-title`, `private-term` | titles of issues and PRs of private repos; your own extra terms | public |
 | `binary` | any file with a NUL byte, and Git LFS pointers | public |
+| `gitleaks:<rule>` | whatever [gitleaks](#gitleaks) finds in the lines the pushed commits add | every destination, when gitleaks is installed |
 | `too-large` | a file over 20 MB, which is not read | every destination |
 
 **Destination.** `gh api repos/<owner>/<repo>` decides. Public is assumed when the lookup fails, for `internal` repos and for any address that is not github.com (a local path, another host, an SSH host alias).
 
 **Normalising.** Every rule and title is matched on the text as a reader sees it, made by one function and used on added lines, paths, ref names, messages, private titles and extra terms: `\uXXXX`, `\xXX`, octal and other backslash escapes, HTML entities and `%XX` resolved (also one inside another, 16 deep); bytes that are not UTF-8 read as Windows-1252 or Latin-1; Unicode compatibility forms folded (NFKC); invisible and control characters removed (which also reads UTF-16); every dash a `-` and every space a space. The secret and personal data rules also read the text as written. A value counts as a placeholder only as a whole (`${NAME}`, `<name>`, `{name}`) or when it says it is made up (`example`, `dummy`, `changeme` and the like).
+
+### gitleaks
+
+The hook looks for `gitleaks` on `PATH`, then in `~/.local/bin` and `/usr/local/bin` (tested with 8.30.1), and runs `gitleaks git` on exactly the commits the content check reads. The guard's own rules always apply too.
+
+| Situation | What happens |
+|---|---|
+| not installed | the push is judged by the guard's own rules alone, with a multi-line warning on stderr that says so |
+| crashes, takes over 10 minutes for 500 commits, logs an error (also one from its git, where it exits 0) or gives no readable report | the push is refused |
+| finds something | refused; rule, commit, file and line are named, the text is not (`--redact`, and its log and report are never printed) |
+
+- **Config and ignores** come from `.gitleaks.toml` and `.gitleaksignore` on the remote default branch (without a config: gitleaks' default rules). The copies in the working tree and the pushed commits are ignored, as are `gitleaks:allow` comments and `.gitattributes` that call a file binary. A config that extends a file by a relative path refuses the push.
+- **False positives:** add `<full commit id>:<file>:<rule>:<line>` (without the `gitleaks:` prefix) to `.gitleaksignore` and merge it before the push. An entry in `content-allow.json` does not silence gitleaks, nor the other way round.
+- **Your git settings** (`format.pretty`, `log.*` and the like) do not change what gitleaks reads: the options it hands to `git log` override them.
+- **Files its default rules skip:** among others `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `npm-shrinkwrap.json`, `deno.lock`, `poetry.lock`, `Pipfile.lock`, `gradle.lockfile`, `go.mod`, `go.sum`, images and fonts (also `.svg`), `.pdf`, office documents, `.bin`, `.exe`, `node_modules/`, some vendored folders and Python environments, well-known libraries such as jQuery or Bootstrap (`.js`, `.min.js`) and files named like `gitleaks.toml` (also `.gitleaks.toml`). Other `.min.js` files are read, and so are lock files such as `Cargo.lock`, `Gemfile.lock` and `composer.lock`. The guard's own rules read the skipped files too (as they stand, so not text compressed inside a PDF or an image), but a secret only gitleaks knows passes there. A `.gitleaks.toml` on the default branch decides this for itself.
+- **Merges** are compared with each parent, and only lines that no parent had count.
+- **Only file contents:** gitleaks does not read commit or tag messages, author lines or ref names; the guard's rules do.
 
 **Not found.** Anything inside base64 (except private keys) or a compressed file, text split or joined by code, look-alike letters of another alphabet, `ae`/`oe`/`aa` written for æ, ø and å, and an address written as `name (at) host`.
 

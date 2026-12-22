@@ -44,6 +44,7 @@ class Base(unittest.TestCase):
         self.remote = os.path.join(self.tmp, "remote.git")
         bin_dir = os.path.join(self.tmp, "bin")
         script(os.path.join(bin_dir, "gh"), "exit 1")
+        script(os.path.join(bin_dir, "gitleaks"), "echo '[]'")  # finds nothing; CI has none, and that warns
         # nothing of this machine's git setup: no GIT_* variable, and both config files are our own
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "BOTVAERK_", "CLAUDE_"))}
         self.env.update(GIT_CONFIG_SYSTEM=self.system, GIT_CONFIG_GLOBAL=os.path.join(self.tmp, "global.gitconfig"),

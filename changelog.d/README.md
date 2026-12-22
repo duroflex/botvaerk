@@ -7,7 +7,7 @@ Rule: a PR never edits `CHANGELOG.md`. Every PR adds exactly one new file here, 
 - No fragment needed: `docs` branches, or a PR labelled `no-changelog`, or a branch without an issue number.
 - Do not bump the plugin `version` in a feature PR either; the version changes only in the release PR.
 
-Release: on a release branch (`claude/chore-release-<version>`), run `python3 scripts/assemble_changelog.py <version>`. It writes a `## <version>` section at the top of `CHANGELOG.md` (fragments in filename order) and deletes the fragments. Then bump `version` in `plugin.json` to match; `scripts/check_versions.py` checks it.
+Release: on a release branch (`claude/chore-<issue>-release-<version with dashes>`, such as `claude/chore-438-release-0-14-0`; branch names take no dots), run `python3 scripts/assemble_changelog.py <version>`. It writes a `## <version>` section at the top of `CHANGELOG.md` (fragments in filename order) and deletes the fragments. Then bump `version` in `plugin.json` to match; `scripts/check_versions.py` checks it.
 
 Exception: a PR the owner approves to edit `CHANGELOG.md` outside a release (such as the one that introduced fragments) carries the label `changelog-edit`.
 
