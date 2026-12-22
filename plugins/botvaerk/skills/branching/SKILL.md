@@ -74,7 +74,7 @@ When a repo is created or adopted, check once (and list what the owner must do):
 - The branch policy check is added and required; the `stage:` labels exist.
 
 ## One-time platform settings (owner)
-- PR settings: allow squash merging; also allow merge commits if the standalone merge bot (`merge-bot.yml`) uses a `merge` rule (GitHub answers 405 otherwise); delete head branches automatically.
+- PR settings: allow squash merging; also allow merge commits if the standalone merge bot (`reusable-merge-bot.yml`) uses a `merge` rule (GitHub answers 405 otherwise); delete head branches automatically.
 - Rule for `main`: require a PR, require the status checks, require up-to-date branches, block force pushes, no bypass.
 - With the merge bot in trunk mode, the bot updates `main` directly, so a rule that requires a PR blocks it: make a GitHub App the bot pushes with a bypass actor of that rule, and only that App (`toolkit/docs/next-flow.md`, "Push with a GitHub App token").
 - With the merge bot in trunk mode, set `merge_gate.qa_bases` to `["main"]` in `.botvaerk/config.json`, or the merge gate does not require QA for PRs into `main`.
