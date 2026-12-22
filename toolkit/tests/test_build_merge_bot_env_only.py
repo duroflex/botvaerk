@@ -1,4 +1,6 @@
+import json
 import os
+import re
 import tempfile
 import unittest
 
@@ -7,10 +9,17 @@ from botvaerk_checks.api import Status
 from botvaerk_checks.checks.build_merge_bot_env_only import MergeBotEnvOnly
 from botvaerk_checks.config import Config, Profile
 from botvaerk_checks.context.fixture import FixtureContext
+from botvaerk_merge_bot import PROTECTED_PREFIXES
 
 W = ".github/workflows/"
 BOT = W + "bot.yml"
 NEW = W + "new.yml"
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+
+
+def read(path):
+    with open(os.path.join(ROOT, path), encoding="utf-8") as f:
+        return f.read()
 
 
 def wf(env="", extra="", jobs=""):
@@ -65,7 +74,7 @@ class MergeBotEnvOnlyTest(unittest.TestCase):
                          wf("    environment:\n"))
 
     def test_push_environment(self):
-        call = "on: push\njobs:\n  a:\n    uses: ./.github/workflows/next-bot.yml\n    with:\n      push_environment: {}\n"
+        call = "on: push\njobs:\n  a:\n    uses: ./.github/workflows/reusable-next-bot.yml\n    with:\n      push_environment: {}\n"
         self.assertFails(call.format("merge-bot"), call.format("${{ vars.E }}"), call.format("x").replace(
             "with:\n      push_environment: x", "with: {push_environment: merge-bot}"))
         self.assertPasses(call.format("staging"), call.format("''"))
@@ -117,6 +126,48 @@ class MergeBotEnvOnlyTest(unittest.TestCase):
         prod = {"allowed_files": [], "environment": "prod"}
         self.assertEqual(run(env, params=prod).status, Status.PASS)
         self.assertEqual(run(wf("    environment: Prod\n"), params=prod).status, Status.FAIL)
+
+
+class MergeBotEnvOnlyWiringTest(unittest.TestCase):
+    """Botvaerk's own config and workflows."""
+
+    def setUp(self):
+        self.params = json.loads(read(".botvaerk/config.json"))["params"]["build.merge-bot-env-only"]
+        self.files = sorted(W + n for n in os.listdir(os.path.join(ROOT, W)) if n.endswith((".yml", ".yaml")))
+
+    def judge_all(self, extra=None):
+        """Every workflow of this repo judged as new (no base copy)."""
+        files = {p: read(p) for p in self.files}
+        files.update(extra or {})
+        ctx = FixtureContext({"changed_files": sorted(files), "files": files, "pr_file_changes": []})
+        view = runner.TrustedView(ctx, Config({"params": {"build.merge-bot-env-only": self.params}}), Profile(""))
+        return MergeBotEnvOnly().run(view)
+
+    def test_this_repo_passes(self):
+        r = self.judge_all()
+        self.assertEqual(r.status, Status.PASS, r.findings)
+
+    def test_another_workflow_using_the_environment_fails(self):
+        r = self.judge_all({NEW: wf("    environment: merge-bot\n")})
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertEqual(len(r.findings), 1, r.findings)
+        self.assertIn(f"{NEW} job a: environment is merge-bot", r.findings[0])
+
+    def test_allowed_files_exist_and_are_protected(self):
+        self.assertEqual(self.params["allowed_files"], [W + "merge-bot.yml", W + "reusable-next-bot.yml"])
+        for path in self.params["allowed_files"]:
+            self.assertIn(path, self.files)
+            self.assertTrue(path.startswith(PROTECTED_PREFIXES), path)
+
+    def test_job_runs_the_base_engine_and_fails_closed(self):
+        job = re.search(r"(?ms)^  merge-bot-env-only:\n.*?(?=^  # |\Z)", read(W + "pr-checks.yml")).group(0)
+        self.assertIn("name: merge-bot-env-only", job)
+        self.assertIn("ref: ${{ github.event.pull_request.base.sha || steps.pr.outputs.base }}", job)
+        self.assertEqual(job.count("actions/checkout@"), 1)
+        self.assertIn("working-directory: trusted-base/toolkit", job)
+        self.assertIn('--trusted-root "$GITHUB_WORKSPACE/trusted-base" --only build.merge-bot-env-only', job)
+        self.assertIn("the guard fails closed\"; exit 1", job)
+        self.assertNotIn("PYTHONPATH", job)
 
 
 if __name__ == "__main__":

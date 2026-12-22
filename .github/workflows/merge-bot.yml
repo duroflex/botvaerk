@@ -67,8 +67,12 @@ jobs:
         pr-checks.yml
         security-secret-scan.yml
       group_size: "1"
-      # Path PREFIXES (not globs), added to the built-in ones. These run from the PR head or reach plugin users straight from `main`
-      # (the marketplace follows it). land_protected is off, so the bot refuses such a PR and Dad merges it.
+      # Protected-path PRs land only after a deep-tier QA PASS of the current head and the job `merge-bot-env-only` (pr-checks.yml) green.
+      land_protected: "true"
+      protected_required_checks: |
+        merge-bot-env-only
+      # Path PREFIXES (not globs), added to the built-in ones (workflows, `.botvaerk/`, `toolkit/`, ...). These run from the PR head or
+      # reach plugin users straight from `main` (the marketplace follows it), so the protected landing rule covers them too.
       protected_paths: |
         plugins/botvaerk-guard/hooks/
         plugins/botvaerk-guard/.claude-plugin/

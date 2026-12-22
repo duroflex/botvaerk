@@ -123,6 +123,58 @@ jobs:
       - name: Plugin version matches CHANGELOG
         run: python3 scripts/check_versions.py
 
+  # Guard of the push App key (ADR 0889, #384): only merge-bot.yml and reusable-next-bot.yml may use the environment `merge-bot`
+  # (params build.merge-bot-env-only). The merge bot requires this job by name before it lands a protected-path PR.
+  # TRUSTED CODE: the engine and its rules come from the PR's BASE sha; no code of the PR head runs here (the engine reads the
+  # head's workflow files through the API). Skipped on push and on a dispatch without `pr` (main, main-test/*): there is no PR.
+  merge-bot-env-only:
+    name: merge-bot-env-only
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.pr != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Read the PR (dispatch)
+        id: pr
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_SHA: ${{ github.sha }}
+          PR: ${{ inputs.pr }}
+        run: |
+          if ! [[ "$PR" =~ ^[0-9]+$ ]]; then echo "::error::input pr must be digits only"; exit 1; fi
+          info=$(gh api "repos/$REPO/pulls/$PR" --jq '[.state, .base.sha, .head.sha] | @tsv')
+          IFS=$'\t' read -r state base head <<< "$info"
+          if [ "$state" != "open" ]; then echo "::error::PR #$PR is not open ($state)"; exit 1; fi
+          if [ "$head" != "$RUN_SHA" ]; then
+            echo "::error::stale dispatch: PR #$PR head is $head but this run is on $RUN_SHA"; exit 1
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+      - name: Checkout base commit (trusted rules and engine)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || steps.pr.outputs.base }}
+          path: trusted-base
+          persist-credentials: false
+      # A base without the check passes only while it also lacks this job (the PR that wires it); otherwise it fails closed.
+      - name: Only the merge bot may use the merge-bot environment
+        working-directory: trusted-base/toolkit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+        run: |
+          if [ ! -f botvaerk_checks/checks/build_merge_bot_env_only.py ]; then
+            if grep -q '^  merge-bot-env-only:' ../.github/workflows/pr-checks.yml; then
+              echo "::error::the base commit has this job but not the check; the guard fails closed"; exit 1
+            fi
+            echo "::notice::the base commit has no merge-bot-env-only guard yet"; exit 0
+          fi
+          python3 -m botvaerk_checks run --event pr --context github --repo "$REPO" --pr "$PR_NUMBER" --trusted-root "$GITHUB_WORKSPACE/trusted-base" --only build.merge-bot-env-only
+
   # Wakes the next bot when the checks the bot dispatched on main or main-test/* end (no inputs, so `pr: '0'`; see
   # examples/merge-bot/next-wake-job.yml). Skipped unless NEXT_FLOW is 'on'. Not a required check, never fails.
   wake-next:
