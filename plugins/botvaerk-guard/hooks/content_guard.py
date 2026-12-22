@@ -161,8 +161,8 @@ ASSIGNED = [
     re.compile(KEYWORD + r"""[A-Za-z0-9_-]{0,40}["'`]?\]?"""
                r"(?:[ \t]*:[ \t]*[A-Za-z_][\w.\[\]]{0,30}(?:[ \t]*\|[ \t]*[\w.]{1,30}){0,3}(?=[ \t]*=))?"
                r"""[ \t]*(?::=|=>|[:=])[ \t]*(?:[rbf]{1,2}(?=["']))?(["'`])((?:\\.|(?!\1)[^\n\\]){8,200})\1""", re.I),
-    # name: value or NAME=value on a line of its own, a comment may follow
-    re.compile(r"^[ \t]*(?:-[ \t]+)?(?:export[ \t]+)?[A-Za-z0-9_-]{0,60}?" + KEYWORD +
+    # name: value or NAME=value on a line of its own, also after comment, quote and list marks; a comment may follow
+    re.compile(r"^[ \t]*(?:(?:#+(?!#)|//+(?!/)|>|(?:[-*]|\d{1,3}\.)(?=[ \t]))[ \t]*){0,4}(?:export[ \t]+)?[A-Za-z0-9_-]{0,60}?" + KEYWORD +
                r"[A-Za-z0-9_-]{0,40}[ \t]*[:=][ \t]*" + VALUE + r"(?=[ \t]*\r?$|[ \t]+(?:#|//))", re.I | re.M),
     # NAME_TOKEN=value anywhere in a line, as in `NAME_TOKEN=value command`
     re.compile(r"(?<![A-Za-z0-9_])[A-Z0-9_]{0,60}?(?:PASSWORD|PASSWD|PWD|SECRET|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|"

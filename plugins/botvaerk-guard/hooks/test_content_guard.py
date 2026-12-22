@@ -373,6 +373,9 @@ class Pure(unittest.TestCase):
                    f"**{NAME.title()}:** {VALUE}",
                    f"- **Admin {NAME}**: `{VALUE}`",
                    f"the {NAME}: `{VALUE}`")
+        for mark in ("# ", "#", "## ", "// ", "//", "> ", "> > ", "* ", "1. ", "  # - "):
+            self.found("assigned-secret", f"{mark}{NAME}: {VALUE}")
+        self.clean(f"# {NAME}: see the vault", "#" * 20000 + " " + NAME)
         self.clean(f"tool --{NAME} $DB_{upper}", "tool --token-file /run/secrets/t0ken-file", f"{NAME}: str",
                    "API_TOKEN=$OTHER_TOKEN make", "token=self.token_v2 # reused", f"**{NAME.title()}:** see the vault",
                    'os.environ["API_TOKEN"] = os.environ["OTHER_TOKEN2"]')
@@ -537,6 +540,14 @@ class Variants(unittest.TestCase):
                 scan.name(name, "0" * 40, "file name", name)
                 self.assertIn("cpr", {f[0] for f in scan.findings})
 
+    def test_names_are_normalised_before_the_cpr_search(self):
+        # after "2-" only the rule for names applies, so the text rules cannot find these by themselves
+        for dash in ("\u2013", "%2D", "&#45;"):
+            with self.subTest(dash=dash):
+                scan = content_guard.Scan(None, True, None)
+                scan.name("claude/fix-2-" + CPR.replace("-", dash), "0" * 40, "file name", "x")
+                self.assertIn("cpr", {f[0] for f in scan.findings})
+
     def test_line_numbers_stay(self):
         scan = content_guard.Scan(None, True, None)
         scan.text([(3, "a\\nb\\n\\nc\u2028d"), (4, "x\\n" + "pass" + "word: " + VALUE), (9, "born " + CPR)],
@@ -649,6 +660,61 @@ class History(Content):
         self.assertIn("Blocked by botvaerk-guard", r.stderr, r.stderr)
         self.assertIn("email", r.stderr)
         self.assertEqual(subprocess.run(["git", "-C", empty, "for-each-ref"], capture_output=True).stdout, b"")
+
+    def test_a_fetched_title_is_normalised(self):
+        self.clone()
+        self.state["acme/hidden"]["titles"] = [TITLES[0].replace("a", "&#97;").replace("o", "o\u200b")]
+        self.save()
+        commit(self.repo, "src/a", text=TITLES[0] + "\n")
+        self.refused("private-title", "file src/a")
+
+    def move_on(self, where, branch="main"):
+        """A commit on `branch` of the bare repo `where` that this clone has not fetched."""
+        other = os.path.join(self.tmp.name, "other" + os.urandom(3).hex())
+        subprocess.run(["git", "clone", "-q", where, other], check=True, env=self.env())
+        git(other, "switch", "-q", "-C", branch)
+        commit(other, "src/elsewhere", text=os.urandom(6).hex() + "\n")
+        subprocess.run(["git", "-C", other, "push", "-q", "origin", branch], check=True, env=self.env())
+
+    def old_finding_on_main(self):
+        git(self.repo, "switch", "-q", "main")
+        commit(self.repo, "src/old", text=EMAIL + "\n")
+        subprocess.run(["git", "-C", self.repo, "push", "-q", "--no-verify", "origin", "main"], check=True,
+                       env=self.env())
+        git(self.repo, "switch", "-q", "-C", BRANCH, "main")
+        commit(self.repo, "src/a", text="nothing to see\n")
+
+    def test_a_new_branch_after_main_moved_is_told_to_fetch_and_nothing_else(self):
+        self.old_finding_on_main()
+        self.move_on(self.remote)
+        out = self.refused("run git fetch and push again")
+        for text in ("content check", "email", "src/old", "rewrite", "Remove it"):
+            self.assertNotIn(text, out)
+        subprocess.run(["git", "-C", self.repo, "fetch", "-q", "origin"], check=True, env=self.env())
+        self.passes()
+
+    def test_refs_a_fetch_would_not_bring_do_not_block(self):
+        self.old_finding_on_main()
+        self.move_on(self.remote, "someone-elses")
+        self.passes()
+
+    def test_set_url_to_a_public_repo_with_its_own_commit(self):
+        self.destination("me/own")
+        commit(self.repo, "src/a", text=EMAIL + "\n")
+        self.passes()
+        new = os.path.join(self.tmp.name, "served", "pub", "new")
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", new], check=True)
+        self.move_on(new)
+        self.state["pub/new"] = {"private": False, "titles": []}
+        self.save()
+        self.destination("pub/new")
+        commit(self.repo, "src/b")
+        for expected in ("run git fetch and push again", "email"):
+            r = self.sh(self.PUSH)
+            self.assertIn(expected, r.stderr, r.stderr)
+            self.assertNotIn(BRANCH, subprocess.run(["git", "-C", new, "for-each-ref"], capture_output=True,
+                                                    text=True).stdout)
+            subprocess.run(["git", "-C", self.repo, "fetch", "-q", "origin"], check=True, env=self.env())
 
     def test_a_title_that_runs_from_an_old_line_into_a_new_one(self):
         self.clone()

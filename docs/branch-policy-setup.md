@@ -52,7 +52,7 @@ Limits, so keep the CI check or a test as the second line (it runs after the con
 - The text match can be evaded by a command that hides what it does (a script, a variable, an encoded string, `include.path`) and then removes or skips the hook.
 - A repo that is cloned or created and pushed within the same command has no hook yet. Nor has a repo deeper than one level, or elsewhere, that the guard cannot see the command going to (a variable, a script, quoting it cannot read).
 - In a session above several repos, the text match, and the refusal of pushes when a hook cannot be installed, apply as soon as one of them has opted in, also to commands meant for the others.
-- With a separate push address (`pushurl`, `pushInsteadOf`) or a bare URL, the hook asks the target what it already has (`git ls-remote`), as it does when the target holds none of the pushed branches. If it cannot, the whole history is judged.
+- With a separate push address (`pushurl`, `pushInsteadOf`) or a bare URL, the hook asks the target what it already has (`git ls-remote`), as it does when the target holds none of the pushed branches. If it cannot, the whole history is judged. If the target's default branch or a branch the clone tracks is at a commit the clone lacks, the push is refused with only "run git fetch and push again".
 - git's own records are trusted: someone who edits the remote-tracking refs or `refs/remotes/<remote>/HEAD` changes what counts as already published and which list is read.
 - Uploads that are not a `git push` (the API, another tool, PR and issue text) are not seen.
 - `block_blanket_staging` still reads the command line, so unusual quoting or line breaks get past it; the push check does not depend on it.
@@ -63,7 +63,7 @@ In the same repos, the `pre-push` hook also reads what a push would publish (`co
 
 | Rule | Finds | Where |
 |---|---|---|
-| `private-key`, `token`, `assigned-secret`, `url-password` | private key blocks (also base64, as in a kubeconfig), common token prefixes (also Tailscale, age and Slack app), AWS secret keys, a password in a URL, and a literal of 8 or more characters with letters and digits given to a password, secret, token or key: `name = "value"` (also `env["name"]` and `name: str`), `name: value` or `name=value` on its own line, `NAME_TOKEN=value` inside a line, `--password value`, a bold `**Password:**` label | every destination |
+| `private-key`, `token`, `assigned-secret`, `url-password` | private key blocks (also base64, as in a kubeconfig), common token prefixes (also Tailscale, age and Slack app), AWS secret keys, a password in a URL, and a literal of 8 or more characters with letters and digits given to a password, secret, token or key: `name = "value"` (also `env["name"]` and `name: str`), `name: value` or `name=value` on its own line (also after `#`, `//`, `>`, `-`, `*` or `1.`), `NAME_TOKEN=value` inside a line, `--password value`, a bold `**Password:**` label | every destination |
 | `cpr` | Danish CPR numbers with a valid date, with a dash or a space of any kind between the two parts, or with nothing | every destination |
 | `email`, `phone` | e-mail addresses (not `example.*`, `.test`, `.invalid` or noreply ones); Danish phone numbers: with +45 or (+45), in pairs (four groups of two digits), or eight digits after a word such as `tlf`, `mobilnr.` or `phone` | public |
 | `private-title`, `private-term` | titles of issues and PRs of private repos; your own extra terms | public |
@@ -108,7 +108,7 @@ Titles are fetched at push time, kept in memory and never written or printed. Ti
 - Names, addresses, health or family details and any other personal data without one of the shapes above.
 - Secrets without a known prefix or an assignment: a bare random string, a split, compressed or otherwise encoded one, a passphrase with spaces or without digits, a value under 8 characters. An unquoted value with dots, slashes, quotes or `(`, `[`, or starting like a reference (`$`, `<`, `{`, `*`, `&`, `|`, `>`, `%`); a password in a table cell, in plain prose, in a function argument or list (`setdefault("API_TOKEN", "...")`, `["--password", "..."]`), or after a short flag such as `-p`.
 - A real secret whose value says it is made up, such as one that contains `example` or `fake`.
-- A CPR number written without the hyphen right after a letter, `#`, `.` or `/`, or with an ordinary space, a dot or a slash and no "cpr" beside it. Foreign phone numbers, and eight digits with no label. Obfuscated addresses.
+- A CPR number written without the hyphen right after a letter, `#`, `.` or `/`, and no "cpr" beside it, or with a dot or a slash between the two parts. Foreign phone numbers, and eight digits with no label. Obfuscated addresses.
 - Other encodings: base64 (except private keys), quoted-printable, UTF-16 text outside ASCII and Western European letters, look-alike letters from other alphabets, ROT13 and the like.
 - Author and committer e-mail addresses (your git identity is published as it is).
 - Private content other than a title said word for word: a paraphrase, translation, part of a title, its body, comments, code or file names, repo names (add them to `extra_terms`), short or generic titles, discussions and milestones.
@@ -116,7 +116,7 @@ Titles are fetched at push time, kept in memory and never written or printed. Ti
 - Text inside images, PDFs, archives, LFS objects and submodules, also once a binary is allowed.
 - A repo that is private today and made public later: its history was never checked for the public-only rules.
 - Someone working against it: a different `gh` on `PATH`, `XDG_CONFIG_HOME` pointed elsewhere or the sources file edited, forged remote-tracking refs, or first creating an issue with the same title in the destination.
-- When the target holds one of the pushed branches, commits a remote-tracking ref says it has are not read again, also if they were since removed there or the address now points at another repo. The other way round, a new branch pushed after the target moved on may have old commits judged again; `git fetch` first.
+- When the target holds one of the pushed branches, commits a remote-tracking ref says it has are not read again, also if they were since removed there or the address now points at another repo. The other way round, a branch the clone does not track may have moved, and then old commits can be judged again.
 
 A push takes one lookup per nearby clone and one call per 100 issues and PRs of each private repo. A repo with more than GitHub lets you page through refuses public pushes.
 

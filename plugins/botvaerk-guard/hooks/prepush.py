@@ -121,8 +121,8 @@ def on_target(repo, remote, url):
 
 
 def advertised(repo, url):
-    """Object ids the push target itself lists, for when no remote-tracking refs describe it (a separate pushurl or
-    pushInsteadOf, a bare URL). [] when it cannot be asked: then the whole history is judged."""
+    """(object id, ref) pairs the push target itself lists, for when no remote-tracking refs describe it (a separate
+    pushurl or pushInsteadOf, a bare URL). [] when it cannot be asked: then the whole history is judged."""
     # ls-remote applies insteadOf to its argument; it must ask the very address git is pushing to
     if repo.git("ls-remote", "--get-url", url)[1].strip() != url:
         return []
@@ -130,7 +130,20 @@ def advertised(repo, url):
         code, out = repo.git("ls-remote", "--", url)
     except Refuse:
         return []
-    return [line.split("\t")[0] for line in out.splitlines()] if code == 0 else []
+    return [tuple(line.split("\t", 1)) for line in out.splitlines()] if code == 0 else []
+
+
+def behind(repo, listed):
+    """True when the target's default branch, or a branch this clone tracks, is at a commit the clone lacks. What the
+    target already has cannot be told apart from what is new then. Other refs do not count: a fetch may never bring
+    them (PR refs, branches outside a narrow refspec), and every push would be refused."""
+    remotes = repo.git("remote")[1].split()
+    tracking = repo.git("for-each-ref", "--format=%(refname)", "refs/remotes")[1].split()
+    known = {"HEAD"} | {"refs/heads/" + ref.removeprefix(f"refs/remotes/{name}/")
+                        for name in remotes for ref in tracking if ref.startswith(f"refs/remotes/{name}/")}
+    wanted = "".join(f"{sha}\n" for sha, ref in listed if ref in known)
+    return bool(wanted) and any(line.endswith(" missing") for line in
+                                repo.git("cat-file", "--batch-check", stdin=wanted)[1].splitlines())
 
 
 def check_commits(repo, allow, tips, tracked, have):
@@ -211,7 +224,11 @@ def check(remote, url, lines):
         # a private to a new public repo): then only what it lists itself counts
         if not have:
             tracked = []
-        have += advertised(repo, url)
+        listed = advertised(repo, url)
+        if behind(repo, listed):
+            # judging now would report old commits, and advise rewriting them
+            raise Refuse("the target has commits this clone lacks; run git fetch and push again.")
+        have += [sha for sha, _ in listed]
     commits, stray = check_commits(repo, found[0], tips, tracked, have)
     if sent:
         try:
