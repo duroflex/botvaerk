@@ -4,11 +4,7 @@
   "params": {
     "build.base-allowed": {
       "allowed_bases": [
-        {"head": "claude/*", "bases": ["next", "main"],
-         "base_paths": {"main": [".github/workflows/*", ".github/actions/*", ".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS", ".botvaerk/*", "toolkit/*"]},
-         "else_hint": "target next (only PRs that change workflows, .botvaerk/ or toolkit/ go straight to main, for the owner)"},
-        {"head": "main", "bases": ["next"], "author": "github-actions[bot]"},
-        {"head": "next", "bases": ["main"]},
+        {"head": "claude/*", "bases": ["main"]},
         {"head": "dependabot/*", "bases": ["main"], "author": "dependabot[bot]"}
       ]
     }

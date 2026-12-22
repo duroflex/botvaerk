@@ -1,17 +1,20 @@
-# Botvaerk's own next bot caller (toolkit/docs/next-flow.md, #219), modelled on examples/merge-bot/next-bot-caller.yml.
+# Botvaerk's own next bot caller in TRUNK mode (ADR 0889 as in voresborn's next-bot.yml; toolkit/docs/next-flow.md, #219, #370).
+# `claude/*` PRs target `main`; the queue test-merges each on `main-test/<n>` and fast-forwards `main`. No `next` branch, no sync, no release PR.
 # Until the repo variable NEXT_FLOW is 'on' every job below is skipped (no failed runs, no runner held).
 # The repo calls its own reusable workflow by relative path and takes the script from `main` (toolkit_ref), so there is no pin
-# to keep in step (same convention as botvaerk-merge-gate.yml).
-# workflow_run and push always run the copy of this file on the default branch, so a PR cannot change the bot that judges it.
+# to keep in step (same convention as botvaerk-merge-gate.yml). GitHub-hosted runners (the reusable workflow's default `ubuntu-latest`).
+# PUSH APP (toolkit/docs/next-flow.md, "Push with a GitHub App token"): landing on a protected `main` and the revert use a 1-hour token of
+# a GitHub App that is a bypass actor of the main ruleset. Its ID and key are ENVIRONMENT secrets PUSH_APP_ID / PUSH_APP_PRIVATE_KEY of the
+# environment `merge-bot` (deployment branches: main only); queue and watch run only on main and have no pull_request trigger.
+# workflow_run always runs the copy of this file on the default branch, so a PR cannot change the bot that judges it.
 # No pull_request or pull_request_target. The merge:ready label arrives through merge-request.yml.
 # Required checks are the real job names of this repo's workflows:
-#   pr_checks (green on the PR head)       repo checks, changelog fragments  repo-checks.yml, changelog-fragments.yml
-#                                          gitleaks                          secret-scan.yml
-#                                          gate / merge-gate                 botvaerk-merge-gate.yml (job `gate`) calling merge-gate.yml
-#   tested_checks (green on next-test/<n>) repo checks and gitleaks (changelog fragments is PR-level: a dispatch has no pr); each workflow has workflow_dispatch
-# The release PR (next -> main) opens by itself: after every queue/watch run the release-pr job dispatches botvaerk-release-pr.yml (#225).
-# Their wake-next jobs wake this file when the checks on next end (workflow_dispatch). The schedule below is the safety net:
-# checks the bot dispatches with GITHUB_TOKEN fire no workflow_run for this caller, so the watch polls next every 10 minutes.
+#   pr_checks (green on the PR head)        repo checks, changelog fragments  repo-checks.yml, changelog-fragments.yml
+#                                           gitleaks                          secret-scan.yml
+#                                           gate / merge-gate                 botvaerk-merge-gate.yml (job `gate`) calling merge-gate.yml
+#   tested_checks (green on main-test/<n>)  repo checks and gitleaks (changelog fragments is PR-level: a dispatch has no pr); each workflow has workflow_dispatch
+# Their wake-next jobs wake this file when the checks on main-test/<n> end (workflow_dispatch). The schedule below is the safety net:
+# checks the bot dispatches with GITHUB_TOKEN fire no workflow_run for this caller, so the watch polls main every 10 minutes.
 name: botvaerk next bot
 
 on:
@@ -21,25 +24,29 @@ on:
   workflow_dispatch:   # the wake: runs the queue and the watch
   schedule:
     - cron: "*/10 * * * *"
-  push:
-    branches: [main]   # the owner squash-merged next -> main: merge main back into next
 
 permissions: {}
 
 jobs:
-  # A gate or label event or a wake wakes the queue. Runs on next and next-test/* are the bot's own: they must not wake it again.
+  # A gate or label event or a wake wakes the queue. Runs on main (the watch's) and main-test/* are the bot's own: they must not wake it again.
   queue:
-    if: vars.NEXT_FLOW == 'on' && (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && github.event_name != 'push' && github.event_name != 'schedule' && github.event.workflow_run.head_branch != 'next' && !startsWith(github.event.workflow_run.head_branch, 'next-test/')
+    if: vars.NEXT_FLOW == 'on' && (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && github.event_name != 'push' && github.event_name != 'schedule' && github.event.workflow_run.head_branch != 'main' && !startsWith(github.event.workflow_run.head_branch, 'main-test/')
     permissions:
       contents: write
       pull-requests: write
       issues: write
       actions: write
     uses: ./.github/workflows/next-bot.yml
+    secrets:
+      push_app_id: ${{ secrets.PUSH_APP_ID }}   # ENVIRONMENT secrets of `merge-bot` (deployment branch main only); passed by name, no repository secrets of these names
+      push_app_private_key: ${{ secrets.PUSH_APP_PRIVATE_KEY }}
     with:
+      push_environment: merge-bot   # the job inside next-bot.yml declares this environment; only the landing and the revert use the App token
+      bot_login: ${{ vars.MERGE_BOT_LOGIN || 'github-actions[bot]' }}   # the App's bot user (loop guard); set the repo variable once the App exists
       action: queue
       toolkit_ref: main
-      base: next
+      base: main
+      trunk: "true"   # ADR 0889: land on main, test on main-test/<n>; no sync
       pr_checks: |
         repo checks
         changelog fragments
@@ -55,50 +62,27 @@ jobs:
   # Green or still running = nothing, red = re-run once, then revert the merge. Polled every 10 minutes (schedule) because
   # the checks the bot dispatches fire no workflow_run; a run is cheap and idempotent.
   watch:
-    if: vars.NEXT_FLOW == 'on' && (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'next'))
+    if: vars.NEXT_FLOW == 'on' && (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main'))
     permissions:
       contents: write
       pull-requests: write
       issues: write
       actions: write
     uses: ./.github/workflows/next-bot.yml
+    secrets:
+      push_app_id: ${{ secrets.PUSH_APP_ID }}   # ENVIRONMENT secrets of `merge-bot` (deployment branch main only); passed by name, no repository secrets of these names
+      push_app_private_key: ${{ secrets.PUSH_APP_PRIVATE_KEY }}
     with:
+      push_environment: merge-bot
+      bot_login: ${{ vars.MERGE_BOT_LOGIN || 'github-actions[bot]' }}
       action: watch
       toolkit_ref: main
-      base: next
+      base: main
+      trunk: "true"   # ADR 0889: land on main, test on main-test/<n>; no sync
       tested_checks: |
         repo checks
         gitleaks
       check_workflows: |
         repo-checks.yml
         secret-scan.yml
-  # The owner squash-merged next -> main: merge main into next (one normal merge commit, never forced).
-  sync:
-    if: vars.NEXT_FLOW == 'on' && github.event_name == 'push'
-    permissions:
-      contents: write
-      pull-requests: write
-      issues: write
-      actions: write
-    uses: ./.github/workflows/next-bot.yml
-    with:
-      action: sync
-      toolkit_ref: main
-      base: next
-      check_workflows: |
-        repo-checks.yml
-        secret-scan.yml
-  # After every wake: open or refresh the one release PR next -> main (botvaerk-release-pr.yml, dispatched on main).
-  release-pr:
-    needs: [queue, watch]
-    if: ${{ !cancelled() && needs.watch.result != 'failure' && vars.NEXT_FLOW == 'on' && (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write   # dispatch botvaerk-release-pr.yml; nothing else
-    steps:
-      - name: Dispatch botvaerk-release-pr.yml
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: gh api -X POST "repos/$GH_REPO/actions/workflows/botvaerk-release-pr.yml/dispatches" -f ref=main
+  # No sync job and no release PR in trunk mode: main is the integration branch (ADR 0889).

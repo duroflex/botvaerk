@@ -35,40 +35,17 @@ class NextFlowSwitch(unittest.TestCase):
         for name in ("queue", "watch"):
             self.assertIn("default_branch", jobs[name]["if"], name)
 
-    def test_release_pr_workflow_is_gated_and_dispatch_only(self):
-        wf = load("botvaerk-release-pr.yml")
+    def test_caller_is_trunk_mode_without_sync_or_release_pr(self):
+        wf = load("botvaerk-next-bot.yml")
+        self.assertEqual(set(wf["jobs"]), {"queue", "watch"})
         on = wf.get("on", wf.get(True))
-        self.assertEqual(list(on), ["workflow_dispatch"])
-        self.assertEqual(wf["permissions"], {})
+        self.assertNotIn("push", on)
         for name, job in wf["jobs"].items():
-            self.assertIn(SWITCH, str(job.get("if", "")), f"botvaerk-release-pr.yml job {name}")
-
-    def test_next_bot_dispatches_release_pr(self):
-        job = load("botvaerk-next-bot.yml")["jobs"]["release-pr"]
-        self.assertEqual(job["needs"], ["queue", "watch"])
-        self.assertEqual(job["permissions"], {"actions": "write"})
-        self.assertIn("botvaerk-release-pr.yml/dispatches", str(job["steps"]))
-        self.assertIn("needs.watch.result != 'failure'", job["if"])
-        self.assertIn("!cancelled()", job["if"])
-        self.assertIn("default_branch", job["if"])
-
-    def test_release_pr_gates_on_tree_comparison(self):
-        run = str(load("botvaerk-release-pr.yml")["jobs"]["release-pr"]["steps"])
-        self.assertIn("tree.sha", run)
-        self.assertNotIn("ahead_by", run)
-        self.assertIn("::warning::", run)
-        self.assertIn("env.SINCE", run)
-
-    def test_release_pr_body_is_the_release_report(self):
-        job = load("botvaerk-release-pr.yml")["jobs"]["release-pr"]
-        self.assertEqual(job["permissions"], {"contents": "read", "pull-requests": "write", "actions": "write",
-                                              "issues": "read", "checks": "read"})
-        checkout = job["steps"][0]
-        self.assertIs(checkout["with"]["persist-credentials"], False)
-        run = str(job["steps"])
-        self.assertIn("botvaerk_release report", run)
-        self.assertIn("Release report missing", run)
-        self.assertIn("60000", run)
+            self.assertEqual(job["with"]["base"], "main", name)
+            self.assertEqual(job["with"]["trunk"], "true", name)
+            self.assertEqual(job["with"]["push_environment"], "merge-bot", name)
+            self.assertEqual(set(job["secrets"]), {"push_app_id", "push_app_private_key"}, name)
+        self.assertFalse(os.path.exists(os.path.join(WF, "botvaerk-release-pr.yml")))
 
 
 if __name__ == "__main__":

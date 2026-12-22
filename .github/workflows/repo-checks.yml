@@ -114,11 +114,11 @@ jobs:
       - name: Plugin version matches CHANGELOG
         run: python3 scripts/check_versions.py
 
-  # Wakes the next bot when the checks the bot dispatched on next or next-test/* end (no inputs, so `pr: '0'`; see
+  # Wakes the next bot when the checks the bot dispatched on main-test/* end (no inputs, so `pr: '0'`; see
   # examples/merge-bot/next-wake-job.yml). Skipped unless NEXT_FLOW is 'on'. Not a required check, never fails.
   wake-next:
     needs: [checks]
-    if: ${{ !cancelled() && vars.NEXT_FLOW == 'on' && github.event_name == 'workflow_dispatch' && (github.ref_name == 'next' || startsWith(github.ref_name, 'next-test/')) }}
+    if: ${{ !cancelled() && vars.NEXT_FLOW == 'on' && github.event_name == 'workflow_dispatch' && (startsWith(github.ref_name, 'main-test/')) }}
     permissions:
       actions: write
     uses: ./.github/workflows/wake-merge-bot.yml
