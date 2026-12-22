@@ -41,6 +41,7 @@ import os
 import re
 import sys
 import time
+from types import SimpleNamespace
 
 from botvaerk_forge import ForgeError, GitHubForge, HttpApi
 
@@ -389,6 +390,39 @@ def protected_landing(forge, pr, cfg, jobs, runs_done):
     return fails, waits
 
 
+PR_FILES_CAP = 3000   # GitHub lists at most this many files of a PR
+
+
+def env_only_failures(forge, pr, files):
+    """Run `build.merge-bot-env-only` here, with this (trusted) code, on the PR's head against its base.
+
+    The PR's own CI job of that name is early feedback only: its definition comes from the PR head. Params come from
+    `.botvaerk/config.json` of the base branch; without `allowed_files` there the check is off (SKIP). Anything that keeps the
+    check from giving an answer is a failure; a forge error propagates, so nothing lands either."""
+    from botvaerk_checks import strict_json
+    from botvaerk_checks.api import Status
+    from botvaerk_checks.checks.build_merge_bot_env_only import MergeBotEnvOnly
+    from botvaerk_checks.config import Config
+    check = MergeBotEnvOnly()
+    prefix = f"protected-path PR: {check.id}: "
+    base, head = pr["base"]["ref"], pr["head"]["sha"]
+    try:
+        text = forge.file_text(".botvaerk/config.json", base)
+        ctx = SimpleNamespace(
+            config=Config(strict_json.loads(text)) if text is not None else Config(),
+            changed_files=[p for f in files for p in (f.get("filename"), f.get("previous_filename")) if p],
+            pr_file_changes=files, read=lambda path: forge.file_text(path, head),
+            trusted_read=lambda path: forge.file_text(path, base))
+        result = check.run(ctx)
+        if result.status is not Status.SKIP and len(files) >= PR_FILES_CAP:
+            return [prefix + f"the PR has {PR_FILES_CAP} files or more, so not all of them can be judged"]
+    except ForgeError:
+        raise
+    except Exception as e:
+        return [prefix + f"could not run: {code(type(e).__name__ + ': ' + str(e), 300)}"]
+    return [prefix + code(f, 400) for f in result.findings] if result.status is Status.FAIL else []
+
+
 def evaluate(forge, pr, cfg):
     """Return (decision, reasons) for one PR dict; reads only. Decisions: merge, refuse, wait, skip.
 
@@ -467,7 +501,7 @@ def evaluate(forge, pr, cfg):
         pr["_sync_exempt"] = True   # merge() re-verifies pure_sync on the fresh PR before merging
     elif touched and cfg.get("land_protected"):
         f, w = protected_landing(forge, pr, cfg, jobs, runs_done)
-        failures += f
+        failures += f + env_only_failures(forge, pr, files)
         waits += w
     elif touched:
         failures.append("PR touches files that decide how PRs are judged: " + ", ".join(code(t) for t in touched[:10]))
