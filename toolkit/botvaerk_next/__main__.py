@@ -1,7 +1,7 @@
 """Entry point: `PYTHONPATH=toolkit python3 -m botvaerk_next queue|watch|sync [--dry-run]`.
 
 Environment: GITHUB_TOKEN, optional SYNC_TOKEN (only the sync's merges call), optional PUSH_APP_ID + PUSH_APP_PRIVATE_KEY (an App
-token is minted in-process for the writes to the base branch only), GITHUB_REPOSITORY and the INPUT_* variables of `.github/workflows/next-bot.yml`
+token is minted in-process for the writes to the base branch only), GITHUB_REPOSITORY and the INPUT_* variables of `.github/workflows/reusable-next-bot.yml`
 (see `common.load_cfg`). `--dry-run` sends no write (the API client refuses any non-GET call).
 """
 import argparse

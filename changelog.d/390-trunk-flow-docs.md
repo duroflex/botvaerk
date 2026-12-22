@@ -1,0 +1,1 @@
+- Docs and skills describe the trunk Release Flow (the merge bot test-merges on `main-test/<n>` and fast-forwards `main`) instead of the `next` flow, and skills that write steps for the Owner put every "do NOT" warning first (#390, #370).

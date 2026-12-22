@@ -10,7 +10,7 @@
 # draft with a reason comment. Called on a workflow_run event (a check finished) it judges the PR with that head, so a PR
 # that goes red by itself is caught too.
 # Event-driven only, no cron.
-name: refresh open prs
+name: "Reusable: Refresh open PRs"
 
 on:
   workflow_call:

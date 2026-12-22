@@ -1,6 +1,6 @@
 # Botværk
 
-[![repo checks](https://github.com/duroflex/botvaerk/actions/workflows/repo-checks.yml/badge.svg)](https://github.com/duroflex/botvaerk/actions/workflows/repo-checks.yml)
+[![PR: Checks](https://github.com/duroflex/botvaerk/actions/workflows/pr-checks.yml/badge.svg)](https://github.com/duroflex/botvaerk/actions/workflows/pr-checks.yml)
 [![licence: Apache 2.0](https://img.shields.io/badge/licence-Apache%202.0-blue.svg)](LICENSE)
 
 **Your agents write code faster than you can review it. Botværk makes them prove it first.**
@@ -49,11 +49,11 @@ flowchart LR
 ```
 
 1. **One agent, many hats.** Claude loads the playbook for the role it is playing (product, UX, developer, architect, DevSecOps, compliance, QA, flow). No swarm to babysit, one line of accountability.
-2. **Independence where it counts.** The reviewer is a fresh agent that did not write the code. QA runs in a separate thread on a different model, and for PRs into `next` the merge gate refuses one whose QA report does not name a different model than the build.
+2. **Independence where it counts.** The reviewer is a fresh agent that did not write the code. QA runs in a separate thread on a different model, and for `claude/*` PRs into the bases in `merge_gate.qa_bases` the merge gate refuses one whose QA report does not name a different model than the build.
 3. **Proof over green builds.** Every acceptance criterion needs pasted output from a real run. "Looks fine" is not evidence.
 4. **The PR is data, never rules.** Config, waivers and project checks are read from the base commit, so a pull request cannot loosen the rules it is judged by.
 5. **Every rule must be alive.** A decision is done only when its check exists, is wired into a workflow, has run for real, and the link to that run is posted where the decision was made.
-6. **You hold four gates.** Which solution, which spec, what merges to `main` (always you, never the merge bot), what ships to prod. Between them the factory carries on by itself.
+6. **You hold four gates.** Which solution, which spec, what merges to `main`, what ships to prod. If you turn on the merge bot, it lands tested, QA-passed agent PRs on `main` and you still merge the protected paths. Between them the factory carries on by itself.
 
 More in [docs/how-it-works.md](docs/how-it-works.md).
 
@@ -66,7 +66,7 @@ Botværk is built with Botværk, in this repository, in public. Twelve days in (
 | Pull requests merged | 98, of which 94 into `main` | [merged PRs](https://github.com/duroflex/botvaerk/pulls?q=is%3Apr+is%3Amerged) |
 | GitHub Actions runs | 2,990 | [Actions](https://github.com/duroflex/botvaerk/actions) |
 | Checks in the engine | 47, one file and one owner role each | `toolkit/botvaerk_checks/checks/` |
-| Tests | 1,304 for the engine and 253 for the scripts, run on every PR | [repo checks](https://github.com/duroflex/botvaerk/actions/workflows/repo-checks.yml) |
+| Tests | 1,304 for the engine and 253 for the scripts, run on every PR | [PR: Checks](https://github.com/duroflex/botvaerk/actions/workflows/pr-checks.yml) |
 | Git guard tests | 37, run locally (not in CI yet) | [docs/contributing.md](docs/contributing.md) |
 | Engine checks this repository's own CI runs | 1 of 47 (`build.base-allowed`); the rest run in a private project | [docs/proof.md](docs/proof.md) |
 | Third-party dependencies in the toolkit | 0 | `toolkit/README.md` |
@@ -87,7 +87,7 @@ The full list, with what is live and what is not yet, is in [docs/proof.md](docs
 | `botvaerk-guard` plugin | A hook that blocks commits and pushes to protected branches, plain `--force`, bad branch names and merges by agents |
 | Check engine (`toolkit/`) | 47 deterministic, read-only checks for every stage, plus `doctor`, which checks a project against its own declaration |
 | Stage bot | Moves issues between stages and reopens an issue that closes without a passing gate |
-| Merge bot and release flows | Lands small agent PRs (`claude/*`) on an integration branch only when checks and independent QA are green, so you review one release PR instead of forty small ones |
+| Merge bot | Lands small agent PRs (`claude/*`) on `main` only when checks and independent QA are green and a test merge passed, so you do not have to merge forty small ones by hand |
 | Reusable workflows | Branch policy, the check engine on PRs, `doctor`, housekeeping, branch cleanup and monthly cleanup. The stage bot and the weekly flow report ship as workflow files to copy |
 
 ## Quick start
@@ -116,7 +116,7 @@ The step by step guide, including CI checks and the guard, is [docs/quick-start.
 
 ## Status
 
-Young and moving fast: the first commit was on 2026-11-30. In this repository the branch, changelog and secret checks run on every PR, the stage bot runs on every push to `main` and when an issue is opened, reopened or closed, and the merge bot runs when its required checks complete, plus a sweep every 30 minutes, and acts only on PRs labelled `merge:ready`. The full check engine, the release flows and the guard are in daily use in a private project, where the runs cannot be linked. Some newer parts are shipped but not wired here yet, and one is still on a branch. [docs/proof.md](docs/proof.md) says exactly which, with no rounding up.
+Young and moving fast: the first commit was on 2026-11-30. In this repository the branch, changelog and secret checks run on every PR, the stage bot runs on every push to `main` and when an issue is opened, reopened or closed, and the merge bot (trunk mode) runs when the checks complete, plus a poll every 10 minutes, and lands only PRs labelled `merge:ready`. The full check engine, the merge bot flows and the guard are in daily use in a private project, where the runs cannot be linked. Some newer parts are shipped but not wired here yet, and one is still on a branch. [docs/proof.md](docs/proof.md) says exactly which, with no rounding up.
 
 ## The name
 
@@ -125,7 +125,7 @@ Young and moving fast: the first commit was on 2026-11-30. In this repository th
 ## Docs
 
 - [Quick start](docs/quick-start.md): install, set up, first issue, CI checks, the guard
-- [How it works](docs/how-it-works.md): stages, gates, roles, the trust boundary, the release flows
+- [How it works](docs/how-it-works.md): stages, gates, roles, the trust boundary, the merge bot
 - [Why it works this way](docs/why.md): the design choices and what we chose not to do
 - [Proof and status](docs/proof.md): real runs, live parts, roadmap
 - [Contributing](docs/contributing.md): how to send a change and run the tests

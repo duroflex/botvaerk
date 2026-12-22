@@ -13,7 +13,7 @@
 # merge made with the Actions token starts no other run). Their runs count only when started by github-actions[bot].
 # Optional App token for the writes to base (trunk mode on a ruleset-protected main): see push_environment, toolkit/docs/next-flow.md.
 # Callers must grant the job `contents: write`, `pull-requests: write`, `issues: write` and `actions: write`.
-name: next bot
+name: "Reusable: Next bot"
 
 on:
   workflow_call:

@@ -12,7 +12,7 @@ from unittest import mock
 import monthly_cleanup as mc
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-WF = open(os.path.join(ROOT, ".github", "workflows", "monthly-cleanup.yml"), encoding="utf-8").read()
+WF = open(os.path.join(ROOT, ".github", "workflows", "reusable-monthly-cleanup.yml"), encoding="utf-8").read()
 
 
 class FakeApi:

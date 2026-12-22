@@ -13,4 +13,4 @@ jobs:
     permissions:
       contents: read
       issues: write
-    uses: duroflex/botvaerk/.github/workflows/monthly-cleanup.yml@<botvaerk-commit-sha> # pin to a full commit SHA
+    uses: duroflex/botvaerk/.github/workflows/reusable-monthly-cleanup.yml@<botvaerk-commit-sha> # pin to a full commit SHA

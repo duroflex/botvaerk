@@ -65,7 +65,7 @@ What happens, and where you come in:
 |---|---|---|
 | New | Reads the repo, attacks the premise, compares two or three approaches plus "do nothing" | Pick the approach |
 | Ready | Writes the spec with measurable acceptance criteria and a test plan | Approve the spec |
-| Build | Plans, codes in a sub-agent, pastes proof, runs security and compliance checks, gets a fresh-agent review | Merge, or not |
+| Build | Plans, codes in a sub-agent, pastes proof, runs security and compliance checks, gets a fresh-agent review | Merge, or not (nothing where the merge bot lands it, step 6) |
 | Validate | Independent QA in a separate thread, on a different model where you have one | Nothing on PASS |
 | Deliver | Prepares the release, the release note and the rollback step | Authorise prod |
 | Operate | Watches, handles incidents, files every incident as a new issue | Nothing, unless paged |
@@ -88,7 +88,7 @@ Instructions can be ignored. A red check cannot. Add these to your repository, e
 
 | What | How |
 |---|---|
-| The check engine on every PR | Call the reusable workflow `toolkit-pr.yml`. The caller snippet is under "Calling it" in `toolkit/README.md` |
+| The check engine on every PR | Call the reusable workflow `reusable-toolkit-pr.yml`. The caller snippet is under "Calling it" in `toolkit/README.md` |
 | Branch policy | [branch-policy-setup.md](branch-policy-setup.md) |
 | Stage bot | [stage-bot/README.md](stage-bot/README.md) |
 | Weekly flow report | [flow-report/README.md](flow-report/README.md) |
@@ -99,13 +99,11 @@ Your own checks go in `.botvaerk/checks/`, one file per rule, with an id that st
 
 ## 6. Let a bot do the merging (optional)
 
-When several agents open small PRs, reviewing each one becomes your bottleneck. Two flows fix that. In both, a merge bot lands a PR only when its checks are green and an independent QA report says PASS, and you review one release PR.
+When several agents open small PRs, merging each one becomes your bottleneck. In the trunk flow a merge bot does it: `claude/*` PRs branch from `main`; on the label `merge:ready` the bot checks that the PR is green and has an independent QA PASS, test-merges it on `main-test/<n>`, and fast-forwards `main` to the tested commit. A red `main` is re-run once, then the last landing is reverted. PRs on protected paths (workflows, `.botvaerk/`, `toolkit/` and the ones you list) stay yours to merge, unless you opt in to `land_protected`.
 
-| Flow | Shape | Doc |
-|---|---|---|
-| Next | `claude/*` to `next` to `main`, each merge tested first, a red `next` reverted | `toolkit/docs/next-flow.md` |
+Setup is in `toolkit/docs/next-flow.md`, section "Trunk mode (Release Flow)" (the file and workflow names say `next` for historical reasons). Botværk's own caller, `.github/workflows/merge-bot.yml`, is a working example. Set `merge_gate.qa_bases` to `["main"]` in `.botvaerk/config.json`.
 
-Caller workflows to copy are in `examples/merge-bot/`. Templates for per-PR sandboxes on Kubernetes (PR generator, project fence, guard-rails chart, alerts) are in `examples/sandbox/`.
+Caller workflows to copy are in `examples/merge-bot/` (for trunk mode, set `base: main` and `trunk: true`). Templates for per-PR sandboxes on Kubernetes (PR generator, project fence, guard-rails chart, alerts) are in `examples/sandbox/`.
 
 ## Where next
 

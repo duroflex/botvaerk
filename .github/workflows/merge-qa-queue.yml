@@ -2,12 +2,12 @@
 # independent QA report is missing, qa:done once validate.qa-report passes. Trivial diffs and drafts get no qa:* label.
 # Same-repo PRs only. Uses the engine of the base commit (trusted); the PR head is never run.
 # Also callable as a reusable workflow from a child repo's pull_request / issue_comment workflow. Pin it by commit SHA:
-#   uses: duroflex/botvaerk/.github/workflows/qa-queue.yml@<commit sha>
+#   uses: duroflex/botvaerk/.github/workflows/merge-qa-queue.yml@<commit sha>
 #   with: { toolkit_ref: <the same commit sha> }   # optional: runs_on: <runner label>, default ubuntu-latest
 # The calling job must grant: contents: read, pull-requests: write, issues: write (a reusable workflow cannot raise its
 # caller's token). With toolkit_ref the engine comes from duroflex/botvaerk at that SHA; without it from this repo's base.
 # Rules and config are always read from the caller repo's trusted base checkout. Docs: toolkit/README.md
-name: qa queue
+name: "Merge: QA queue"
 
 on:
   workflow_call:

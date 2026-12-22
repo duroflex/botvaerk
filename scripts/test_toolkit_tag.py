@@ -366,7 +366,7 @@ class ToolkitTag(unittest.TestCase):
 
 class WorkflowFile(unittest.TestCase):
     def test_concurrency_group(self):
-        with open(os.path.join(HERE, "..", ".github", "workflows", "toolkit-tag.yml")) as f:
+        with open(os.path.join(HERE, "..", ".github", "workflows", "release-toolkit-tag.yml")) as f:
             text = f.read()
         self.assertIn("concurrency:\n  group: toolkit-tag\n  cancel-in-progress: false", text)
 
