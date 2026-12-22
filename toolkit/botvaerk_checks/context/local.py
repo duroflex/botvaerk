@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 
 from ..config import Config, Profile
+from ..lib.codeowners import LOCATIONS
 from .trust import TrustDefaults
 
 
@@ -102,9 +103,9 @@ class LocalContext(TrustDefaults):
 
 @contextlib.contextmanager
 def trusted_root_from_merge_base(base="origin/main", cwd="."):
-    """Yield a temp dir holding `.botvaerk/` and `.github/workflows/` as of `git merge-base BASE HEAD`; removed on exit.
+    """Yield a temp dir holding `.botvaerk/`, `.github/workflows/` and the CODEOWNERS files as of `git merge-base BASE HEAD`; removed on exit.
 
-    If the merge-base has neither, the dir is empty (built-in defaults apply).
+    If the merge-base has none of them, the dir is empty (built-in defaults apply).
     """
     def git(*args, raw=False):
         p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=not raw)
@@ -115,7 +116,7 @@ def trusted_root_from_merge_base(base="origin/main", cwd="."):
     mb = git("merge-base", base, "HEAD").strip()
     root = tempfile.mkdtemp(prefix="botvaerk-trusted-")
     try:
-        paths = [d for d in (".botvaerk", ".github/workflows") if git("ls-tree", "-r", "--name-only", mb, "--", d).strip()]
+        paths = [d for d in (".botvaerk", ".github/workflows", *LOCATIONS) if git("ls-tree", "-r", "--name-only", mb, "--", d).strip()]
         if paths:  # workflows too: any.rules-alive checks the base commit's wiring
             tar = git("archive", "--format=tar", mb, *paths, raw=True)
             p = subprocess.run(["tar", "-x", "-C", root], input=tar, capture_output=True)
