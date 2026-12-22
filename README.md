@@ -84,7 +84,7 @@ The full list, with what is live and what is not yet, is in [docs/proof.md](docs
 | Part | What it does |
 |---|---|
 | `botvaerk` plugin | 18 skills (one per role or job) and `/botvaerk:setup`, which interviews you and writes the project profile |
-| `botvaerk-guard` plugin | A hook that blocks commits and pushes to protected branches, plain `--force`, bad branch names and merges by agents |
+| `botvaerk-guard` plugin | A hook that blocks commits and pushes to protected branches, plain `--force`, bad branch names, merges by agents and, opt-in through a git `pre-push` hook, pushes of unlisted files at the repo root |
 | Check engine (`toolkit/`) | 47 deterministic, read-only checks for every stage, plus `doctor`, which checks a project against its own declaration |
 | Stage bot | Moves issues between stages and reopens an issue that closes without a passing gate |
 | Merge bot | Lands small agent PRs (`claude/*`) on `main` only when checks and independent QA are green and a test merge passed, so you do not have to merge forty small ones by hand |
