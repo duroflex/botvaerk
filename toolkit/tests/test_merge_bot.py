@@ -223,6 +223,8 @@ class LandProtected(unittest.TestCase):
         forge = Fake(runs=runs or [run_(1), run_(2, name="env-only", wf=2)], files=self.PATH, pr=pr)
         forge.comments = {7: [self.qa()] if comments is None else comments}
         forge.issues = issues or {}
+        forge.texts = {(".botvaerk/config.json", "batch/x"): LandProtectedEnvOnly.CONFIG,
+                       (".github/workflows/a.yml", self.HEAD): "on: push\njobs:\n  a:\n    runs-on: x\n"}
         cfg = dict(CFG, land_protected=on, protected_required_checks=list(extra))
         return bot.evaluate(forge, pr, cfg)
 
@@ -375,9 +377,27 @@ class LandProtectedEnvOnly(unittest.TestCase):
         with self.assertRaises(ValueError):   # a config that is not JSON stops the bot before the check: no decision (#152)
             self.go(head=self.GOOD, config="{")
 
-    def test_off_without_allowed_files(self):
-        self.assertEqual(self.go(head=self.BAD, config=None)[0], "merge")
-        self.assertEqual(self.go(head=self.BAD, config="{}")[0], "merge")
+    def test_refused_without_allowed_files(self):
+        null = json.dumps({"params": {"build.merge-bot-env-only": {"allowed_files": None}}})
+        for config in (None, "{}", null):
+            with self.subTest(config=config):
+                d, r = self.go(head=self.GOOD, config=config)
+                self.assertEqual(d, "refuse")
+                self.assertIn("not configured, and land_protected needs it", " ".join(r))
+
+    def test_configured_and_no_workflow_touched_lands(self):
+        self.assertEqual(self.go(files=[{"filename": ".botvaerk/x.json"}])[0], "merge")
+
+    def test_previous_name_of_a_file_is_judged(self):
+        files = [{"filename": ".github/workflows/copy.yml", "status": "copied", "previous_filename": self.PATH}]
+        with mock.patch.object(Fake, "file_text", lambda forge, path, ref: {
+                ".botvaerk/config.json": self.CONFIG, self.PATH: self.BAD if ref == LandProtected.HEAD else None,
+                ".github/workflows/copy.yml": self.GOOD if ref == LandProtected.HEAD else None}.get(path)):
+            inner = LandProtected()
+            with mock.patch.object(inner, "PATH", files):
+                d, r = inner.go()
+        self.assertEqual(d, "refuse")
+        self.assertIn(f"{self.PATH} job a: environment is merge-bot", " ".join(r))
 
     def test_refusal_takes_the_label_and_comments(self):
         pr = make_pr(body="Built by: dev | Sonnet 5.5", head={"sha": LandProtected.HEAD, "ref": "feat", "repo": {"full_name": REPO}})

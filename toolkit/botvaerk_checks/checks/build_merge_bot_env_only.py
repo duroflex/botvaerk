@@ -8,6 +8,11 @@ from elsewhere (or from another ref of this repository) can declare the environm
 a changed workflow the strict reader cannot parse fails (anchors, tags, multi-line quotes or flow collections, several documents,
 no `jobs` mapping). A job whose text, and the workflow's `env` and `defaults`, are the same on the trusted base is not judged;
 without a base copy it is.
+An allowed job is judged by its shape. One that calls a reusable workflow (`uses:`) may hold only the keys of such a call, pass
+secrets by name (no `inherit`) and, when it has `with.toolkit_ref`, set it to the sha its `uses:` is pinned to (`main` for a local
+path), so a re-pin changes both together. One that runs steps itself may not be added or changed at all: any step could reach the
+key, so the owner merges such a change. In a file named in `allowed_files` the keys outside `jobs` and `name` (`on`, `env`,
+`permissions`, ...) must equal the base copy; without a base copy only the triggers in SAFE_TRIGGERS are allowed.
 Params (trusted config only): `allowed_files` (list of `{"file": <workflow path>, "jobs": [<job id>, ...]}`; unset = the check
 SKIPs, `[]` = no job is allowed), `allowed_reusables` (list of `owner/repo/path@<40 hex sha>`, default none) and `environment`
 (default "merge-bot"). Runs on the `pr` event; the merge bot also runs it itself before it lands a protected-path PR
@@ -22,6 +27,8 @@ WORKFLOW = re.compile(r"\.github/workflows/[^/]+\.ya?ml\Z")
 DEFAULT_ENVIRONMENT = "merge-bot"
 LOCAL_REUSABLE = re.compile(r"\./\.github/workflows/[^/@]+\.ya?ml")
 PINNED_REUSABLE = re.compile(r"[\w.-]+/[\w.-]+/[^@\s]+@[0-9a-f]{40}")
+CALL_KEYS = {"name", "if", "needs", "permissions", "concurrency", "uses", "with", "secrets"}   # a job that calls a reusable workflow
+SAFE_TRIGGERS = {"workflow_run", "workflow_dispatch", "schedule", "workflow_call"}   # none of them runs a PR's copy of the file
 
 
 def _lower(mapping):
@@ -68,6 +75,43 @@ def environment_problems(job, environment):
     return out
 
 
+def shape_problems(job):
+    """Why an added or changed job that may use the environment does not have a shape that can be allowed."""
+    pairs = _lower(job)
+    uses = [v for k, v in pairs if k == "uses"]
+    if not uses:
+        return ["runs steps of its own and may use the environment, so it cannot be added or changed here (the owner merges it)"]
+    extra = sorted(k for k, _ in pairs if k not in CALL_KEYS)
+    out = [f"calls a reusable workflow but also has {', '.join(extra)}"] if extra else []
+    refs = {u.rpartition("@")[2] if "@" in u else "main" for u in uses if isinstance(u, str)}
+    for key, value in pairs:
+        if key in ("secrets", "with") and not isinstance(value, dict):
+            out.append(f"`{key}` is not a block mapping (pass each one by name)")
+        elif key == "with":
+            out += [f"with.toolkit_ref is {v}, not {' or '.join(sorted(refs))} as its `uses:` says"
+                    for k, v in _lower(value) if k == "toolkit_ref" and (len(refs) != 1 or v not in tuple(refs))]
+    return out
+
+
+def _outside_jobs(doc):
+    return sorted(((k, v) for k, v in _lower(doc) if k not in ("jobs", "name")), key=lambda pair: pair[0])
+
+
+def workflow_problems(doc, old_doc):
+    """Workflow-level changes of a file whose jobs may use the environment."""
+    if old_doc is not None:
+        old, new = _outside_jobs(old_doc), _outside_jobs(doc)
+        if old == new:
+            return []
+        keys = sorted({k for k, v in old + new if (k, v) not in old or (k, v) not in new})
+        return [f"workflow level: {', '.join(keys)} differs from the base (the owner merges such a change)"]
+    triggers = []
+    for value in [v for k, v in _lower(doc) if k == "on"]:
+        triggers += list(value) if isinstance(value, (dict, list)) else [value]
+    return [f"workflow level: trigger {t} is not one of {', '.join(sorted(SAFE_TRIGGERS))}"
+            for t in triggers if not (isinstance(t, str) and t in SAFE_TRIGGERS)]
+
+
 def _load(text):
     """(document, jobs mapping). Raises WorkflowError when the jobs cannot be listed."""
     doc = rules.load_workflow(text.lstrip("\ufeff"))
@@ -108,10 +152,11 @@ def _shared(doc):
     return {k: v for k, v in _lower(doc) if k in ("env", "defaults")}
 
 
-def judge(head, base, environment, allowed_jobs=(), reusables=()):
-    """Findings for the added or changed jobs of one workflow. Raises WorkflowError when the head cannot be read."""
+def judge(head, base, environment, allowed_jobs=None, reusables=()):
+    """Findings for one workflow: its added or changed jobs and, when `allowed_jobs` is not None (the file is listed in
+    `allowed_files`), its workflow level. Raises WorkflowError when the head cannot be read."""
     doc, jobs = _load(head)
-    old_texts, same_shared = {}, False
+    old_doc, old_texts, same_shared = None, {}, False
     if base is not None:
         try:
             old_doc, _ = _load(base)
@@ -119,7 +164,7 @@ def judge(head, base, environment, allowed_jobs=(), reusables=()):
         except rules.WorkflowError:
             pass  # base unreadable: every job is judged
     texts = _job_texts(head)
-    out = []
+    out = [] if allowed_jobs is None else workflow_problems(doc, old_doc)
     for name, job in jobs.items():
         if same_shared and name in texts and texts[name] == old_texts.get(name):
             continue
@@ -127,7 +172,9 @@ def judge(head, base, environment, allowed_jobs=(), reusables=()):
             out.append(f"job {name}: is not a block mapping, so it cannot be judged")
             continue
         why_not = uses_problems(job, reusables)
-        if name not in allowed_jobs:
+        if name in (allowed_jobs or ()):
+            why_not += shape_problems(job)
+        else:
             why_not += environment_problems(job, environment)
         out += [f"job {name}: {why}" for why in why_not]
     return out
@@ -185,7 +232,7 @@ class MergeBotEnvOnly:
                 continue
             try:
                 found = judge(head, trusted_read(path) if trusted_read else None, environment,
-                              jobs_of.get(path, ()), reusables)
+                              jobs_of.get(path), reusables)
             except (rules.WorkflowError, RecursionError) as e:
                 errs.append(f"{path}: cannot be parsed ({e}), so it cannot be judged; write it as plain block YAML")
                 continue

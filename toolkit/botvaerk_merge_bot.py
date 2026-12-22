@@ -407,8 +407,8 @@ def env_only_failures(forge, pr, files):
     """Run `build.merge-bot-env-only` here, with this (trusted) code, on the PR's head against its base.
 
     The PR's own CI job of that name is early feedback only: its definition comes from the PR head. Params come from
-    `.botvaerk/config.json` of the base branch; without `allowed_files` there the check is off (SKIP). Anything that keeps the
-    check from giving an answer is a failure; a forge error propagates, so nothing lands either."""
+    `.botvaerk/config.json` of the base branch; without `allowed_files` there the check is off, and then nothing lands (#408).
+    Anything that keeps the check from giving an answer is a failure; a forge error propagates, so nothing lands either."""
     from botvaerk_checks import strict_json
     from botvaerk_checks.api import Status
     from botvaerk_checks.checks.build_merge_bot_env_only import MergeBotEnvOnly
@@ -423,6 +423,9 @@ def env_only_failures(forge, pr, files):
             changed_files=[p for f in files for p in (f.get("filename"), f.get("previous_filename")) if p],
             pr_file_changes=files, read=lambda path: forge.file_text(path, head),
             trusted_read=lambda path: forge.file_text(path, base))
+        if ctx.config.params(check.id).get("allowed_files") is None:
+            return [prefix + "not configured, and land_protected needs it: the owner sets params allowed_files in "
+                    ".botvaerk/config.json on the base branch"]
         result = check.run(ctx)
         if result.status is not Status.SKIP and len(files) >= PR_FILES_CAP:
             return [prefix + f"the PR has {PR_FILES_CAP} files or more, so not all of them can be judged"]

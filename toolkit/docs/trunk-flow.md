@@ -282,4 +282,6 @@ Botværk runs this flow on itself (`.github/workflows/merge-bot.yml`, the `wake-
 `pr-changelog-fragments.yml` and `security-secret-scan.yml`). It calls `./.github/workflows/reusable-next-bot.yml` by relative path with
 `toolkit_ref: main`, so there is no pin. The queue requires QA and `branch policy`. Protected-path PRs land too (`land_protected`), after a
 deep-tier QA PASS with the job `merge-bot-env-only` of `pr-checks.yml` green. The bot also runs `build.merge-bot-env-only` itself from its
-own checkout of `main` before it lands such a PR. To switch the bot off, disable the workflow under Actions.
+own checkout of `main` before it lands such a PR, and refuses it when the check is not configured. So a project that sets `land_protected`
+needs `params."build.merge-bot-env-only".allowed_files` in `.botvaerk/config.json` on its base branch BEFORE it re-pins to this version
+(and `allowed_reusables` for the pinned bot; see toolkit/README.md). Changes the check refuses are merged by the owner. To switch the bot off, disable the workflow under Actions.
