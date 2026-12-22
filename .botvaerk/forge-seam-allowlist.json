@@ -1,4 +1,5 @@
 [
+  "plugins/botvaerk-guard/hooks/content_guard.py",
   "scripts/botvaerk_gh.py",
   "scripts/flow_report.py",
   "scripts/learning_signals.py",

@@ -5,6 +5,7 @@ so it sees what is really sent, however the push was typed. In a repo with `.bot
   - any sent commit that adds a root file or directory not in `allow` (also one a later commit deletes)
   - any update or deletion of a protected branch (.botvaerk/config.json `protected_branches`, default main, release)
   - a non-fast-forward update of anything but your own branches (`branch_prefix`, default claude/)
+  - whatever content_guard.py finds in what would be published (secrets, personal data, private content)
 Then it runs `pre-push.local` (the hook that was there before), if any. In other repos it only does that last step.
 """
 import fnmatch
@@ -34,15 +35,22 @@ class Repo:
             raise Refuse(f"git did not run ({type(e).__name__}), so the push rules cannot be checked.")
         return r.returncode, r.stdout
 
-    def read(self, path, remote=None):
-        """Text of `path` from the remote default branch when it is there (an uncommitted or unmerged edit does not
-        count), else from the working tree; None when it is in neither."""
+    def read_published(self, path, remote=None):
+        """Text of `path` on the remote default branch, or None."""
         refs = [f"refs/remotes/{remote}/HEAD", f"refs/remotes/{remote}/main"] if remote else []
         refs += ["refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master"]
         for ref in refs:
             code, text = self.git("show", f"{ref}:{path}")
             if code == 0:
                 return text
+        return None
+
+    def read(self, path, remote=None):
+        """Text of `path` from the remote default branch when it is there (an uncommitted or unmerged edit does not
+        count), else from the working tree; None when it is in neither."""
+        text = self.read_published(path, remote)
+        if text is not None:
+            return text
         code, top = self.git("rev-parse", "--show-toplevel")
         full = os.path.join(top.strip(), path) if code == 0 and top.strip() else None
         if not full or not os.path.lexists(full):
@@ -113,8 +121,8 @@ def on_target(repo, remote, url):
 
 
 def advertised(repo, url):
-    """Object ids the push target itself lists, for when no remote-tracking refs describe it (a separate pushurl or
-    pushInsteadOf, a bare URL). [] when it cannot be asked: then the whole history is judged."""
+    """(object id, ref) pairs the push target itself lists, for when no remote-tracking refs describe it (a separate
+    pushurl or pushInsteadOf, a bare URL). [] when it cannot be asked: then the whole history is judged."""
     # ls-remote applies insteadOf to its argument; it must ask the very address git is pushing to
     if repo.git("ls-remote", "--get-url", url)[1].strip() != url:
         return []
@@ -122,20 +130,34 @@ def advertised(repo, url):
         code, out = repo.git("ls-remote", "--", url)
     except Refuse:
         return []
-    return [line.split("\t")[0] for line in out.splitlines()] if code == 0 else []
+    return [tuple(line.split("\t", 1)) for line in out.splitlines()] if code == 0 else []
+
+
+def behind(repo, listed):
+    """True when the target's default branch, or a branch this clone tracks, is at a commit the clone lacks. What the
+    target already has cannot be told apart from what is new then. Other refs do not count: a fetch may never bring
+    them (PR refs, branches outside a narrow refspec), and every push would be refused."""
+    remotes = repo.git("remote")[1].split()
+    tracking = repo.git("for-each-ref", "--format=%(refname)", "refs/remotes")[1].split()
+    known = {"HEAD"} | {"refs/heads/" + ref.removeprefix(f"refs/remotes/{name}/")
+                        for name in remotes for ref in tracking if ref.startswith(f"refs/remotes/{name}/")}
+    wanted = "".join(f"{sha}\n" for sha, ref in listed if ref in known)
+    return bool(wanted) and any(line.endswith(" missing") for line in
+                                repo.git("cat-file", "--batch-check", stdin=wanted)[1].splitlines())
 
 
 def check_commits(repo, allow, tips, tracked, have):
     """Refuse when any commit reachable from `tips` but not from `tracked` (rev-list arguments) or `have` (ids) adds a root entry that none of its parents has
-    and `allow` lacks."""
+    and `allow` lacks. Returns those commits as [(sha, parents)] and, for the first that does, (sha, names) else
+    None; the names may be private, so the content check has its say before they are printed."""
     if not tips:
-        return
+        return [], None
     # on stdin, as a target can list more refs than a command line holds; ids we do not have are skipped
     code, out = repo.git("rev-list", "--parents", "--ignore-missing", "--stdin", *tips, "--not", *tracked, "--",
                          stdin="".join(f"^{h}\n" for h in have if not h.startswith("-")))
     if code != 0:
         raise Refuse("git rev-list failed, so the pushed commits cannot be checked.")
-    cache = {}
+    cache, commits, stray = {}, [], None
 
     def root(sha):
         if sha not in cache:
@@ -147,13 +169,32 @@ def check_commits(repo, allow, tips, tracked, have):
 
     for line in out.splitlines():
         sha, *parents = line.split()
+        commits.append((sha, parents))
         added = root(sha) - allow
         for p in parents:
             added -= root(p)
-        if added:
-            raise Refuse(f"commit {sha[:12]} adds {', '.join(repr(a) for a in sorted(added))} at the repo root, which "
-                         f"is not on the allowlist in {PATH}. Rewrite the commit so it never contains it (a later "
-                         "deletion still publishes it), or have the allowlist changed first.")
+        if added and not stray:
+            stray = sha, sorted(added)
+    return commits, stray
+
+
+def check_content(repo, remote, url, new_refs, sent, commits):
+    """Run content_guard.py; anything that keeps it from running refuses the push."""
+    try:
+        import content_guard
+        top = repo.git("rev-parse", "--show-toplevel")[1].strip()
+        allow = repo.read_published(content_guard.ALLOWFILE, remote)  # only what is merged, never the working tree
+        found = content_guard.check(url, new_refs, sent, commits, top, allow)
+    except Refuse:
+        raise
+    except Exception as e:  # the message of an unexpected error may quote what was read
+        why = str(e) if type(e).__name__ == "Error" else type(e).__name__
+        raise Refuse(f"the content check could not run: {why}. Nothing is sent until it can.")
+    if found:
+        raise Refuse("the content check found things that must not be published (the text itself is not shown):\n"
+                     f"{found}\nRemove it from every commit (rewrite them; a later deletion still publishes it) or "
+                     f"rename the ref. If the target already has the commit, run git fetch and push again. A false positive needs an entry in {content_guard.ALLOWFILE}, merged to the "
+                     "default branch before this push; private titles and terms cannot be allowed.")
 
 
 def check(remote, url, lines):
@@ -164,19 +205,43 @@ def check(remote, url, lines):
         return
     rules = branch_rules(repo, name)
     tips, have, tracked = [], [], on_target(repo, remote, url)
+    new_refs, sent = [], []
     for line in lines:
         local_ref, local_sha, remote_ref, remote_sha = line.rsplit(" ", 3)
         check_ref(repo, rules, remote_ref, local_sha, remote_sha)
         if not zero(remote_sha) and repo.git("cat-file", "-e", remote_sha + "^{commit}")[0] == 0:
             have.append(remote_sha)
         if not zero(local_sha):
+            sent.append(local_sha)
+            if zero(remote_sha):
+                new_refs.append(remote_ref)
             code, commit = repo.git("rev-parse", "--verify", "-q", local_sha + "^{commit}")
             if code != 0:
                 raise Refuse(f"'{local_ref}' is not a commit, so what it would publish cannot be checked.")
             tips.append(commit.strip())
-    if tips and not tracked:
-        have += advertised(repo, url)
-    check_commits(repo, found[0], tips, tracked, have)
+    if tips and not (tracked and have):
+        # a target that holds none of the pushed branches may not be the repo the tracking refs describe (set-url from
+        # a private to a new public repo): then only what it lists itself counts
+        if not have:
+            tracked = []
+        listed = advertised(repo, url)
+        if behind(repo, listed):
+            # judging now would report old commits, and advise rewriting them
+            raise Refuse("the target has commits this clone lacks; run git fetch and push again.")
+        have += [sha for sha, _ in listed]
+    commits, stray = check_commits(repo, found[0], tips, tracked, have)
+    if sent:
+        try:
+            check_content(repo, name, url, new_refs, sent, commits)
+        except Refuse as e:
+            if not stray:
+                raise
+            raise Refuse(f"{e}\nAlso, commit {stray[0][:12]} adds a file or directory at the repo root that is not on "
+                         f"the allowlist in {PATH} (name withheld).")
+    if stray:
+        raise Refuse(f"commit {stray[0][:12]} adds {', '.join(map(repr, stray[1]))} at the repo root, which is not on "
+                     f"the allowlist in {PATH}. Rewrite the commit so it never contains it (a later deletion still "
+                     "publishes it), or have the allowlist changed first.")
 
 
 def main(argv):

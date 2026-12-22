@@ -68,5 +68,21 @@ class PrAreaTest(unittest.TestCase):
         self.assertEqual(r.status, Status.SKIP)
         self.assertTrue(r.findings[0])
 
+    def test_areas_come_from_the_trusted_base_not_the_head(self):
+        merged = "# area: all\n/src/ @own\n/docs/ @own\n"
+        data = {"pr": {"body": ""}, "changed_files": ["src/a.py", "docs/a.md"],
+                "files": {"CODEOWNERS": merged}, "trusted_files": {"CODEOWNERS": OWNERS}}
+        r = PrArea().run(FixtureContext(data))
+        self.assertEqual(r.status, Status.FAIL)  # the head merged the areas; the base still splits them
+        self.assertIn("code: src/a.py", r.findings[0])
+        data.update(files={"CODEOWNERS": OWNERS}, trusted_files={"CODEOWNERS": merged})
+        self.assertEqual(PrArea().run(FixtureContext(data)).status, Status.PASS)
+
+    def test_codeowners_added_by_the_pr_skips(self):
+        data = {"pr": {"body": ""}, "changed_files": ["src/a.py", "docs/a.md"], "files": {"CODEOWNERS": OWNERS}, "trusted_files": {}}
+        r = PrArea().run(FixtureContext(data))
+        self.assertEqual(r.status, Status.SKIP)
+        self.assertIn("trusted base", r.findings[0])
+
     def test_skip_no_pr(self):
         self.assertEqual(PrArea().run(FixtureContext()).status, Status.SKIP)
