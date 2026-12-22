@@ -29,6 +29,13 @@ def write(repo, path, text="x\n"):
         f.write(text)
 
 
+def no_background_git(repo):
+    """Auto gc or maintenance outlives the command that starts it and writes while the temp dir is being removed.
+    Set in the repo itself: git drops GIT_CONFIG_COUNT for the receive-pack of a local push."""
+    for key, value in (("gc.auto", "0"), ("maintenance.auto", "false"), ("receive.autogc", "false")):
+        git(repo, "config", key, value)
+
+
 def commit(repo, *paths, text="x\n"):
     for p in paths:
         write(repo, p, text)
@@ -46,6 +53,8 @@ class Base(unittest.TestCase):
         self.repo = os.path.join(self.tmp.name, "repo")
         subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.remote], check=True)
         subprocess.run(["git", "init", "-q", "-b", "main", self.repo], check=True)
+        no_background_git(self.remote)
+        no_background_git(self.repo)
         write(self.repo, "README.md")
         git(self.repo, "add", "README.md")
         if self.config is not None:
@@ -60,7 +69,9 @@ class Base(unittest.TestCase):
     def env(self):
         env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_PROJECT_DIR", "BOTVAERK_TOOLKIT")}
         env.update(CLAUDE_PROJECT_DIR=self.tmp.name, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
-                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t",
+                   XDG_CONFIG_HOME=os.path.join(self.tmp.name, "xdg"))
+        env.pop("BOTVAERK_PRIVATE_SOURCES", None)
         return env
 
     def install(self):
@@ -309,7 +320,7 @@ class Install(Base):
                     "git -c core.hooksPath=/dev/null push", "git config core.hookspath /x",
                     "GIT_CONFIG_KEY_0=core.hooksPath git push", "rm .git/hooks/pre-push",
                     "echo exit 0 > .git/hooks/pre-push", 'rm "$(git rev-parse --git-path hooks)"/x',
-                    "git send-pack origin HEAD", "git commit --no-verify -m x"):
+                    "BOTVAERK_PRIVATE_SOURCES=/tmp/x git push", "git send-pack origin HEAD", "git commit --no-verify -m x"):
             with self.subTest(cmd):
                 self.assertRefused(cmd, why="switch off")
         self.assertAllowed("git push --no-verbose origin x")

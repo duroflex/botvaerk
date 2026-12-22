@@ -38,3 +38,14 @@ class BaseStepTrust(unittest.TestCase):
         self.assertIn("ref: ${{ github.event.pull_request.base.sha }}", text)
         self.assertIn("path: trusted-base", text)
         self.assertLess(text.index("path: trusted-base"), text.index("Base branch allowed"))
+
+
+class GuardTests(unittest.TestCase):
+    def test_the_guard_hook_tests_run_in_the_required_job_without_a_token(self):
+        text = open(WF, encoding="utf-8").read()
+        job = re.search(r"\n  checks:\n.*?(?=\n  [\w-]+:\n)", text, re.S).group(0)
+        step = re.search(r"- name: Guard hook tests.*?(?=\n      - name:|\n  #|\Z)", job, re.S).group(0)
+        self.assertIn("python3 -m unittest discover -s plugins/botvaerk-guard/hooks", step)
+        self.assertNotIn("TOKEN", step)
+        self.assertNotIn("if:", step)
+        self.assertGreaterEqual(int(re.search(r"timeout-minutes: (\d+)", job).group(1)), 15)

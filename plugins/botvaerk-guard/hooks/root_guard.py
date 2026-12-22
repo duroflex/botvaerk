@@ -12,7 +12,8 @@ import shlex
 import install
 from prepush import PATH, Refuse, Repo
 
-DISABLES = re.compile(r"--no-v(?!erbose)[a-z]*|hookspath|\.git/hooks|hooks/pre-push|--git-path[ =]hooks|send-pack|http-push",
+DISABLES = re.compile(r"--no-v(?!erbose)[a-z]*|hookspath|\.git/hooks|hooks/pre-push|--git-path[ =]hooks|send-pack|http-push|"
+                      r"BOTVAERK_PRIVATE_SOURCES=",
                       re.I)
 PUSHES = re.compile(r"\bpush\b")
 BUILTINS = {"add", "stage", "commit", "status", "log", "diff", "show", "push", "fetch", "pull", "checkout", "switch",
