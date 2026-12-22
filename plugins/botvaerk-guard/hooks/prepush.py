@@ -5,7 +5,8 @@ so it sees what is really sent, however the push was typed. In a repo with `.bot
   - any sent commit that adds a root file or directory not in `allow` (also one a later commit deletes)
   - any update or deletion of a protected branch (.botvaerk/config.json `protected_branches`, default main, release)
   - a non-fast-forward update of anything but your own branches (`branch_prefix`, default claude/)
-  - whatever content_guard.py finds in what would be published (secrets, personal data, private content)
+  - whatever content_guard.py finds in what would be published (secrets, personal data, private content), with its
+    own rules and with gitleaks when that is installed
 Then it runs `pre-push.local` (the hook that was there before), if any. In other repos it only does that last step.
 """
 import fnmatch
@@ -184,7 +185,8 @@ def check_content(repo, remote, url, new_refs, sent, commits):
         import content_guard
         top = repo.git("rev-parse", "--show-toplevel")[1].strip()
         allow = repo.read_published(content_guard.ALLOWFILE, remote)  # only what is merged, never the working tree
-        found = content_guard.check(url, new_refs, sent, commits, top, allow)
+        config, ignore = (repo.read_published(p, remote) for p in (".gitleaks.toml", ".gitleaksignore"))
+        found = content_guard.check(url, new_refs, sent, commits, top, allow, config, ignore)
     except Refuse:
         raise
     except Exception as e:  # the message of an unexpected error may quote what was read
@@ -194,7 +196,8 @@ def check_content(repo, remote, url, new_refs, sent, commits):
         raise Refuse("the content check found things that must not be published (the text itself is not shown):\n"
                      f"{found}\nRemove it from every commit (rewrite them; a later deletion still publishes it) or "
                      f"rename the ref. If the target already has the commit, run git fetch and push again. A false positive needs an entry in {content_guard.ALLOWFILE}, merged to the "
-                     "default branch before this push; private titles and terms cannot be allowed.")
+                     "default branch before this push (for a gitleaks:<rule> finding: a line "
+                     "<full commit id>:<file>:<rule>:<line> in .gitleaksignore there); private titles and terms cannot be allowed.")
 
 
 def check(remote, url, lines):
