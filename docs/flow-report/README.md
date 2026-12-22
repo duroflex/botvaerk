@@ -21,7 +21,7 @@ Every Monday a scheduled workflow reads all issues and issue comments, runs a fi
 | Reviewer | a `Self-check:` line (the stamp format) | `stage:validate` |
 | QA | a `QA by:` line; a gate into Validate that passed | `stage:validate` |
 | Flow manager | closed below the minimum stage unless the latest gate passed (or an owner set `gate:waived`); missing `stage:` label | any |
-| Metadata | GitHub Type, `area:` label, assignee | any |
+| Metadata | GitHub Type, assignee | any |
 
 It also shows the net lines (added minus removed, from the merged PRs of the last 7 days) so a week that only adds code is visible, issues per stage, and names the biggest gap. The checks look for headings or line starts the playbooks prescribe (a passing mention in prose does not count; fenced code is ignored) (see `plugins/botvaerk/skills/factory/references/gate.md` and the `qa`, `spec` skills); if a project uses other words, change the `CHECKS` list in the script (a project copy, or a Botværk PR if it is generic).
 

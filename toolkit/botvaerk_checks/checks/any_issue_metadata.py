@@ -1,4 +1,4 @@
-"""An issue has a type, one area: label, one stage: label and an assignee.
+"""An issue has a type, one stage: label and an assignee.
 
 Types come from params 'types' (default Feature, Bug, Task). One finding per problem.
 """
@@ -23,10 +23,9 @@ class IssueMetadata:
         errs = []
         if i.get("type") not in types:
             errs.append(f"set the issue type to one of {', '.join(types)} (now {i.get('type') or 'none'})")
-        for prefix in ("area:", "stage:"):
-            n = sum(1 for lb in labels if lb.startswith(prefix))
-            if n != 1:
-                errs.append(f"give the issue exactly one '{prefix}' label (now {n})")
+        n = sum(1 for lb in labels if lb.startswith("stage:"))
+        if n != 1:
+            errs.append(f"give the issue exactly one 'stage:' label (now {n})")
         if not i.get("assignees"):
             errs.append("assign the issue to at least one person")
         return Result(self.id, Status.FAIL if errs else Status.PASS, tuple(errs), f"issue #{i.get('number')}")

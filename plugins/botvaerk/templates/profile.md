@@ -9,7 +9,7 @@ Delete what you don't use.
 - Who merges (squash only):
 
 ## Areas
-`area:` labels used on issues and PRs (e.g. app, platform, factory, discovery):
+Area names, used as CODEOWNERS `# area: <name>` headers and on issue `Areas:` lines, not as labels (e.g. app, platform, factory, discovery):
 
 ## Stages and gates
 Which of New, Ready, Build, Validate, Deliver, Operate apply, and the gate at each (who approves):

@@ -14,7 +14,9 @@ FULL = "\n".join([
 ])
 
 
-def run(body="", labels=("area:ai",), comments=(), config=None):
+def run(body="", areas="ai", comments=(), config=None, labels=()):
+    if areas:
+        body = f"Areas: {areas}\n\n{body}"
     d = {"issue": {"number": 7, "body": body, "labels": list(labels)}, "comments": list(comments)}
     if config:
         d["config"] = config
@@ -39,14 +41,27 @@ class GuardrailsTest(unittest.TestCase):
         self.assertIn("tool gate", r.findings[0])
 
     def test_skip_not_ai(self):
-        r = run(labels=["area:web"])
+        r = run(areas="web")
         self.assertEqual(r.status, Status.SKIP)
         self.assertTrue(r.findings[0])
 
     def test_params_ai_areas(self):
         cfg = {"params": {"ready.guardrails": {"ai_areas": ["area:ml"]}}}
-        self.assertEqual(run(labels=["area:ai"], config=cfg).status, Status.SKIP)
-        self.assertEqual(run(labels=["area:ml"], config=cfg).status, Status.FAIL)
+        self.assertEqual(run(areas="ai", config=cfg).status, Status.SKIP)
+        self.assertEqual(run(areas="ml", config=cfg).status, Status.FAIL)
+
+    def test_labels_are_not_read(self):
+        self.assertEqual(run(areas="", labels=["area:ai"]).status, Status.SKIP)
+
+    def test_areas_line_forms(self):
+        for line in ("Areas: web, AI", "- **Areas:** ai", "## Areas: ai", "areas: `ai`."):
+            with self.subTest(line=line):
+                self.assertEqual(run(line, areas="").status, Status.FAIL)
+
+    def test_hidden_or_prose_areas_do_not_count(self):
+        for body in ("<!-- Areas: ai -->", "```\nAreas: ai\n```", "Other Areas: ai", "Areas of concern: ai"):
+            with self.subTest(body=body):
+                self.assertEqual(run(body, areas="").status, Status.SKIP)
 
     def test_fail_not_done_alone(self):
         self.assertEqual(run(FULL.replace("considered and not done: no tools yet", "not done")).status, Status.FAIL)
