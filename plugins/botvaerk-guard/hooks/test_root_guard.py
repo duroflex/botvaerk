@@ -29,6 +29,13 @@ def write(repo, path, text="x\n"):
         f.write(text)
 
 
+def no_background_git(repo):
+    """Auto gc or maintenance outlives the command that starts it and writes while the temp dir is being removed.
+    Set in the repo itself: git drops GIT_CONFIG_COUNT for the receive-pack of a local push."""
+    for key, value in (("gc.auto", "0"), ("maintenance.auto", "false"), ("receive.autogc", "false")):
+        git(repo, "config", key, value)
+
+
 def commit(repo, *paths, text="x\n"):
     for p in paths:
         write(repo, p, text)
@@ -46,6 +53,8 @@ class Base(unittest.TestCase):
         self.repo = os.path.join(self.tmp.name, "repo")
         subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.remote], check=True)
         subprocess.run(["git", "init", "-q", "-b", "main", self.repo], check=True)
+        no_background_git(self.remote)
+        no_background_git(self.repo)
         write(self.repo, "README.md")
         git(self.repo, "add", "README.md")
         if self.config is not None:
