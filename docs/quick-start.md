@@ -78,7 +78,7 @@ A passed gate is not a stopping point: Claude carries on into the next stage and
 /plugin install botvaerk-guard@botvaerk
 ```
 
-The guard is a hook that blocks commits on protected branches, pushes to them, plain `--force`, badly named branches and `gh pr merge`. It is a separate plugin so that `botvaerk` itself stays skills and templates only. Without it the branch rules still apply as instructions, backed by your GitHub branch protection.
+The guard is a hook that blocks commits on protected branches, pushes to them, plain `--force`, badly named branches and `gh pr merge`, and can keep stray files off the repo root ([allowlist](branch-policy-setup.md#repo-root-allowlist-botvaerkroot-filesjson)). It is a separate plugin so that `botvaerk` itself stays skills and templates only. Without it the branch rules still apply as instructions, backed by your GitHub branch protection.
 
 To change the defaults, copy `plugins/botvaerk/templates/config.json` to `.botvaerk/config.json`. A project that already has that file keeps working, because the guard reads the same one. Defaults: protected branches `main` and `release`, branch prefix `claude/`, types `feat,fix,chore,docs,eval,sec`, issue number required for `feat` and `fix`.
 

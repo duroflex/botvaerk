@@ -27,6 +27,20 @@ Read by the `botvaerk-guard` hook; all optional, defaults in `plugins/botvaerk-g
 - `protected_branches` (default `["main","release"]`; entries may be globs such as `next-*`), `branch_prefix` (`"claude/"`), `allowed_types`, `require_issue_types` (`["feat","fix"]`): the branch rules.
 - `toolkit_path`: the toolkit directory (the one containing `botvaerk_checks/`), relative to `CLAUDE_PROJECT_DIR`; env `BOTVAERK_TOOLKIT` is the fallback. When set and found, a `git push` or `gh pr create` the branch rules allow also runs `python3 -m botvaerk_checks run --event local --format md` and is blocked (exit 2, findings on stderr) if it exits 1. Fail-open: no toolkit, any other exit code or a 60 s timeout only prints a warning and allows.
 
+## Repo root allowlist (`.botvaerk/root-files.json`)
+Opt-in, for the case where a stray file at the root must never be published. Without the file nothing changes.
+
+```json
+{"allow": [".botvaerk", ".github", "README.md", "src"], "block_blanket_staging": true}
+```
+
+- `allow`: exact names of the files and directories that may be at the repo root. List what is there today.
+- `block_blanket_staging` (default `false`): the guard also refuses `git add -A`, `git add .` and `git commit -a`.
+
+The `botvaerk-guard` hook refuses a `git push` when any commit it would send adds an unlisted root entry, including one a later commit deletes. It reads the list from the remote default branch once it is there, so an uncommitted edit does not widen it; before that it reads the working tree. It fails closed: it also refuses a push it cannot inspect, such as one that follows `git commit` in the same command line (run the push on its own). The engine check `build.root-files` applies the same list in CI.
+
+The hook sees only the command the agent types. It does not see a push made by a script, a shell alias, a shell variable set earlier, or an API upload, and it does not run in your own terminal. Keep the CI check or a test as the second line, and remember that CI runs after the content has already left the machine.
+
 ## One-time ruleset (owner)
 For repos whose plan allows rulesets (public repos on Free do). Run once as a repo admin, after the check has run on one PR so the name exists. Replace `OWNER/REPO`:
 ```bash

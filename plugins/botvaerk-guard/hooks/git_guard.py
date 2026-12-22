@@ -22,6 +22,8 @@ Blocks (exit 2, reason on stderr, which Claude sees):
     behind `git --no-pager`, `command git`, `bash -c '...'`, `gh -R o/r pr create`, `gh api -X POST .../pulls`).
     Blocks on exit 1 (findings) and on exit 2 with `error:` on stderr (broken repo config/checks). Tooling
     problems fail open with one warning line: no toolkit, python missing, 60 s timeout, a traceback, other exits.
+  - in a repo with `.botvaerk/root-files.json`: a push that would send an unlisted file at the repo root and,
+    opt-in, blanket staging (see root_guard.py; that part fails closed)
 The branch is read from the working tree each git command actually runs in: its own -C path, or the
 directory an earlier `cd`/`pushd` in the same command line moved to (so a worktree on a claude/ branch
 can commit while the main checkout sits on main). If that directory can't be worked out, it falls back
@@ -39,6 +41,8 @@ import re
 import shlex
 import subprocess
 import sys
+
+import root_guard
 
 DEFAULTS = {
     "protected_branches": ["main", "release"],
@@ -174,7 +178,7 @@ def check(cmd: str, cwd: str | None = None) -> None:
     """Apply the branch rules; then, for every push / PR creation that passed them, run the toolkit checks."""
     runs: list = []  # (working dir, extra toolkit args), one per push / PR creation
     try:
-        _check(cmd, cwd, runs)
+        _check(cmd, cwd, runs, root_guard.Guard(cwd or os.getcwd()))
         seen = set()
         for where, extra in runs:
             key = (where, tuple(extra))
@@ -221,10 +225,12 @@ def segments(cmd: str) -> list[list[str]]:
 
 
 def strip_prefix(words: list[str]) -> list[str]:
-    """Drop leading VAR=x assignments and wrappers like `command`, `env`, `sudo`."""
+    """Drop leading shell keywords, VAR=x assignments and wrappers like `command`, `env`, `sudo`."""
     while words:
         w = words[0]
-        if "=" in w and not w.startswith("-") and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w):
+        if w in ("then", "do", "else", "elif", "if", "while", "until", "{", "!"):
+            words = words[1:]
+        elif "=" in w and not w.startswith("-") and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w):
             words = words[1:]
         elif os.path.basename(w) == "timeout":
             words = words[1:]
@@ -352,9 +358,12 @@ def branch_of(dst: str, where: str | None) -> str:
     return current_branch(where) if dst in ("HEAD", "@") else dst
 
 
-def _check(cmd: str, cwd: str | None, runs: list) -> None:
+def _check(cmd: str, cwd: str | None, runs: list, root: "root_guard.Guard") -> None:
     here = cwd or os.getcwd()  # where the next simple command runs; None = unknown
     for words in segments(cmd):
+        # GIT_DIR=... / GIT_WORK_TREE=... change which repo the command acts on
+        opts = [w.replace("GIT_DIR=", "--git-dir=", 1).replace("GIT_WORK_TREE=", "--work-tree=", 1)
+                for w in words if w.startswith(("GIT_DIR=", "GIT_WORK_TREE="))]
         words = strip_prefix(words)
         if not words:
             continue
@@ -366,11 +375,11 @@ def _check(cmd: str, cwd: str | None, runs: list) -> None:
         if prog in SHELLS:  # bash -c '...' / sh -lc "...": check the inner command line too
             for i, w in enumerate(words[1:], 1):
                 if re.match(r"^-[A-Za-z]*c[A-Za-z]*$", w) and i + 1 < len(words):
-                    _check(words[i + 1], here, runs)
+                    _check(words[i + 1], here, runs, root)
                     break
             continue
         if prog == "eval":
-            _check(" ".join(words[1:]), here, runs)
+            _check(" ".join(words[1:]), here, runs, root)
             continue
         if prog in ("curl", "wget"):
             if any(merge_word(w) for w in words[1:]):
@@ -404,10 +413,15 @@ def _check(cmd: str, cwd: str | None, runs: list) -> None:
                     d = m.group(1).split(":")[-1].removeprefix("+").removeprefix("refs/heads/").removeprefix("heads/")
                     if "*" in d or is_protected(branch_of(d, where)):
                         block(f"remote push config pointing at '{d}' would push to a protected branch.")
+                opts += args[:2]
                 args = args[2:]
             elif args[0] in ("--git-dir", "--work-tree", "--namespace", "--exec-path") and len(args) > 1:
+                if args[0] in ("--git-dir", "--work-tree"):
+                    opts += args[:2]
                 args = args[2:]
             else:  # --no-pager, -P, -p, --bare, --git-dir=..., ...
+                if args[0].startswith(("--git-dir=", "--work-tree=")):
+                    opts.append(args[0])
                 args = args[1:]
         if not args:
             continue
@@ -420,7 +434,7 @@ def _check(cmd: str, cwd: str | None, runs: list) -> None:
         if sub == "push":
             if "--force" in rest or any(re.match(r"^-[A-Za-z]*f[A-Za-z]*$", w) for w in rest):
                 block("plain --force can overwrite others' work; use --force-with-lease on your own branch.")
-            if "--all" in rest or "--mirror" in rest:
+            if "--all" in rest or "--mirror" in rest or "--branches" in rest:
                 block("`git push --all` / `--mirror` would update protected branches; push your own branch by name.")
             refs = _push_refs(rest)
             for r in refs:
@@ -452,6 +466,11 @@ def _check(cmd: str, cwd: str | None, runs: list) -> None:
             why = name_problem(new.strip("'\""))
             if why:
                 block(f"branch name '{new}' {why}")
+        try:
+            root.command(where, opts, sub, rest)
+        except root_guard.Refuse as e:
+            print(f"Blocked by the repo root guard: {e}", file=sys.stderr)
+            sys.exit(2)
 
 
 def main() -> int:
