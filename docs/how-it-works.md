@@ -49,7 +49,7 @@ Eight roles each own a domain and every check has exactly one owner role:
 | 🎨 UX | ux | Journeys, accessibility, design system |
 | 🛠 Dev | developer | Code, plan, proof, PR hygiene |
 | 🛡 DevSecOps | sre | Pipeline, security, release, operation |
-| 🏛 Architect | architect | Tech choices and ADRs |
+| 🏛 Architect | architect | Tech choices, ADRs and architecture documents |
 | ⚖ Compliance | compliance | Privacy, regulation, AI guardrails |
 | 🔍 QA | qa | Test plan, independent validation |
 | 🌊 Flow | flow | Branching, WIP, the flow report |
