@@ -3,7 +3,7 @@
 A PR fails when it adds or changes a job that, unless `allowed_files` lists that job of that file, names the environment
 (`environment:` string or mapping `name:`, any case), has an expression or otherwise non-literal environment (it could resolve
 to it), or passes it on as `with.push_environment` to a reusable workflow. Every added or changed job, listed or not, also fails
-when its job-level `uses:` is neither a `./.github/workflows/<file>` path nor listed in `allowed_reusables`: a called workflow
+when its job-level `uses:` is neither a `./.github/workflows/<file>` path nor allowed by `allowed_reusables`: a called workflow
 from elsewhere (or from another ref of this repository) can declare the environment itself. Workflows are read from the PR head;
 a changed workflow the strict reader cannot parse fails (anchors, tags, multi-line quotes or flow collections, several documents,
 no `jobs` mapping). A job whose text, and the workflow's `env` and `defaults`, are the same on the trusted base is not judged;
@@ -16,8 +16,10 @@ and a new or changed `run:` step that uses a secret (`secrets` or `github.token`
 Without a base copy every such step is new. Everything else in that job is not judged. In a file named in `allowed_files`, a
 trigger (`on`) that the base copy does not have fails; without a base copy only the triggers in SAFE_TRIGGERS are allowed.
 Params (trusted config only): `allowed_files` (list of `{"file": <workflow path>, "jobs": [<job id>, ...]}`; unset = the check
-SKIPs, `[]` = no job is allowed), `allowed_reusables` (list of `owner/repo/path@<40 hex sha>`, default none) and `environment`
-(default "merge-bot"). Runs on the `pr` event; the merge bot also runs it itself before it lands a protected-path PR
+SKIPs, `[]` = no job is allowed), `allowed_reusables` (default none) and `environment` (default "merge-bot"). An entry of
+`allowed_reusables` is an exact `owner/repo/path@<40 hex sha>`, or, only for the toolkit's own reusables, the path without `@`:
+`uses:` may then pin any commit that the API confirms is on the toolkit's `main`, and `with.toolkit_ref`, when set, must be that
+commit, so a re-pin needs no config change. Runs on the `pr` event; the merge bot also runs it itself before it lands a protected-path PR
 (botvaerk_merge_bot.env_only_failures), so a PR cannot drop it by editing its own CI job.
 """
 import re
@@ -30,6 +32,11 @@ WORKFLOW = re.compile(r"\.github/workflows/[^/]+\.ya?ml\Z")
 DEFAULT_ENVIRONMENT = "merge-bot"
 LOCAL_REUSABLE = re.compile(r"\./\.github/workflows/[^/@]+\.ya?ml")
 PINNED_REUSABLE = re.compile(r"[\w.-]+/[\w.-]+/[^@\s]+@[0-9a-f]{40}")
+TOOLKIT_REPO, TOOLKIT_BRANCH = "duroflex/botvaerk", "main"   # fixed: no param can widen the path-only entries
+TOOLKIT_REUSABLE = re.compile(re.escape(TOOLKIT_REPO) + r"/\.github/workflows/[\w.-]+\.ya?ml")
+EXPRESSION = re.compile(r"""\$\{\{((?:'[^']*'|[^'}]|\}(?!\}))*)\}\}""")
+# inside ${{ }}: the `secrets` context in any form, or `github` not followed by one literal property other than `token`
+EXPRESSION_SECRET = re.compile(r"""\bsecrets\b|\bgithub\b(?!\s*(?:\.\s*(?!token\b)[a-z_]|\[\s*'(?!token')[\w-]+'\s*\]))""", re.I)
 CALL_KEYS = {"name", "if", "needs", "permissions", "concurrency", "uses", "with", "secrets"}   # a job that calls a reusable workflow
 SHA = re.compile(r"[0-9a-f]{40}")
 SECRET_USE = re.compile(r"\bsecrets\s*[.\[]|\(\s*secrets\s*\)|\bgithub\s*(\.\s*token\b|\[\s*'token')", re.I)
@@ -52,11 +59,25 @@ def _not_allowed(value, environment):
     return None
 
 
-def uses_problems(job, reusables):
-    """A job-level `uses:` must be a local workflow path or an exactly listed, pinned one."""
-    return [f"uses {value}, which is neither a ./.github/workflows/ path nor listed in params allowed_reusables"
-            for key, value in _lower(job)
-            if key == "uses" and not (isinstance(value, str) and (LOCAL_REUSABLE.fullmatch(value) or value in reusables))]
+def _toolkit_pin(value, reusables):
+    """The sha of a `uses:` value that a path-only (toolkit) entry covers, else None."""
+    path, _, ref = value.partition("@") if isinstance(value, str) else ("", "", "")
+    return ref if path in reusables and SHA.fullmatch(ref) else None
+
+
+def uses_problems(job, reusables, on_main=lambda sha: None):
+    """A job-level `uses:` must be a local workflow path, an exactly listed pinned one, or a listed toolkit path pinned to a
+    commit for which `on_main` answers True (None = unknown, which fails)."""
+    out = []
+    for key, value in _lower(job):
+        if key != "uses" or (isinstance(value, str) and (LOCAL_REUSABLE.fullmatch(value) or value in reusables)):
+            continue
+        sha = _toolkit_pin(value, reusables)
+        if sha is None:
+            out.append(f"uses {value}, which is neither a ./.github/workflows/ path nor allowed by params allowed_reusables")
+        elif on_main(sha) is not True:
+            out.append(f"uses {value}, whose commit is not confirmed to be on {TOOLKIT_BRANCH} of {TOOLKIT_REPO}")
+    return out
 
 
 def environment_problems(job, environment):
@@ -93,7 +114,10 @@ def _steps(job):
 def _step_texts(lines):
     """The text of each step of a job's lines (from `_job_texts`), without its `name:`, dedented. Raw lines, not parsed values:
     the reader drops `#` lines, which inside a multi-line `run:` string are code."""
-    start = next((i for i, l in enumerate(lines) if re.match(r"""\s+(["']?)steps\1\s*:\s*(#.*)?$""", l, re.I)), None)
+    # only the job's own `steps` key: a deeper line that looks like it is text of another value
+    own = next((len(l) - len(l.lstrip()) for l in lines[1:] if l.strip() and not l.lstrip().startswith("#")), 0)
+    start = next((i for i, l in enumerate(lines)
+                  if re.match(r""" {%d}(["']?)steps\1\s*:\s*(#.*)?$""" % own, l, re.I)), None)
     blocks, dash = [], None
     for line in lines[start + 1:] if start is not None else []:
         body = line.lstrip()
@@ -118,14 +142,33 @@ def _step_texts(lines):
     return out
 
 
+def _strings(value):
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        return [s for v in value for s in _strings(v)]
+    return [value] if isinstance(value, str) else []
+
+
+def _uses_secret(text):
+    if SECRET_USE.search(text):
+        return True
+    for start in re.finditer(r"\$\{\{", text):
+        found = EXPRESSION.match(text, start.start())   # quotes may hold `}}`; unclosed = judge the rest
+        if EXPRESSION_SECRET.search(found.group(1) if found else text[start.end():]):
+            return True
+    return False
+
+
 def _secret_runs(job, lines, doc):
     """Signatures of the `run:` steps that use a secret: their text plus the `env`/`defaults` they inherit. None = unreadable."""
     steps, texts = _steps(job), _step_texts(lines)
     if steps is None or len(steps) != len(texts):
         return None
-    inherited = repr((sorted(_shared(doc).items()), sorted(_shared(job).items())))
+    shared = (sorted(_shared(doc).items()), sorted(_shared(job).items()))
+    inherited, values = repr(shared), _strings([v for items in shared for _, v in items])
     return Counter((text, inherited) for step, text in zip(steps, texts)
-                   if any(k == "run" for k, _ in _lower(step)) and SECRET_USE.search(text + inherited))
+                   if any(k == "run" for k, _ in _lower(step)) and any(map(_uses_secret, [text, *values])))
 
 
 def _remote_uses(steps):
@@ -162,19 +205,28 @@ def _has_toolkit_ref(job):
     return any(k == "with" and isinstance(v, dict) and any(n == "toolkit_ref" for n, _ in _lower(v)) for k, v in _lower(job))
 
 
-def shape_problems(job, old_job=None):
-    """Why an added or changed allowed job that calls a reusable workflow does not have the shape of such a call."""
+def ref_problems(job):
+    """`with.toolkit_ref`, when set, must be the ref of the job's `uses:`."""
     pairs = _lower(job)
-    uses = [v for k, v in pairs if k == "uses"]
-    extra = sorted(k for k, _ in pairs if k not in CALL_KEYS)
-    out = [f"calls a reusable workflow but also has {', '.join(extra)}"] if extra else []
-    refs = {u.rpartition("@")[2] if "@" in u else "main" for u in uses if isinstance(u, str)}
+    refs = {u.rpartition("@")[2] if "@" in u else "main" for k, u in pairs if k == "uses" and isinstance(u, str)}
+    out = []
     for key, value in pairs:
-        if key in ("secrets", "with") and not isinstance(value, dict):
-            out.append(f"`{key}` is not a block mapping (pass each one by name)")
+        if key == "with" and not isinstance(value, dict):
+            out.append("`with` is not a block mapping (pass each one by name)")
         elif key == "with":
             out += [f"with.toolkit_ref is {v}, not {' or '.join(sorted(refs))} as its `uses:` says"
                     for k, v in _lower(value) if k == "toolkit_ref" and (len(refs) != 1 or v not in tuple(refs))]
+    return out
+
+
+def shape_problems(job, old_job=None):
+    """Why an added or changed allowed job that calls a reusable workflow does not have the shape of such a call."""
+    pairs = _lower(job)
+    extra = sorted(k for k, _ in pairs if k not in CALL_KEYS)
+    out = [f"calls a reusable workflow but also has {', '.join(extra)}"] if extra else []
+    out += ["`secrets` is not a block mapping (pass each one by name)"
+            for k, v in pairs if k == "secrets" and not isinstance(v, dict)]
+    out += ref_problems(job)
     if old_job is not None and _has_toolkit_ref(old_job) and not _has_toolkit_ref(job):
         out.append("drops with.toolkit_ref, which the base job sets (the called workflow needs it)")
     return out
@@ -246,7 +298,7 @@ def _shared(doc):
     return {k: v for k, v in _lower(doc) if k in ("env", "defaults")}
 
 
-def judge(head, base, environment, allowed_jobs=None, reusables=()):
+def judge(head, base, environment, allowed_jobs=None, reusables=(), on_main=lambda sha: None):
     """Findings for one workflow: its added or changed jobs and, when `allowed_jobs` is not None (the file is listed in
     `allowed_files`), its workflow level. Raises WorkflowError when the head cannot be read."""
     doc, jobs = _load(head)
@@ -265,7 +317,7 @@ def judge(head, base, environment, allowed_jobs=None, reusables=()):
         if not isinstance(job, dict):
             out.append(f"job {name}: is not a block mapping, so it cannot be judged")
             continue
-        why_not = uses_problems(job, reusables)
+        why_not = uses_problems(job, reusables, on_main)
         if name in (allowed_jobs or ()):
             old = old_jobs.get(name) if isinstance(old_jobs.get(name), dict) else None
             if any(k == "uses" for k, _ in _lower(job)):
@@ -274,6 +326,8 @@ def judge(head, base, environment, allowed_jobs=None, reusables=()):
                 why_not += step_problems(job, texts.get(name, []), doc, old, old_texts.get(name, []), old_doc)
         else:
             why_not += environment_problems(job, environment)
+            if any(k == "uses" and _toolkit_pin(v, reusables) for k, v in _lower(job)):
+                why_not += ref_problems(job)
         out += [f"job {name}: {why}" for why in why_not]
     return out
 
@@ -308,8 +362,11 @@ class MergeBotEnvOnly:
         if jobs_of is None:
             return Result(self.id, Status.FAIL, ('params allowed_files must be a list of {"file": path, "jobs": [job ids]}',))
         reusables = params.get("allowed_reusables", [])
-        if not isinstance(reusables, list) or not all(isinstance(u, str) and PINNED_REUSABLE.fullmatch(u) for u in reusables):
-            return Result(self.id, Status.FAIL, ("params allowed_reusables must be a list of owner/repo/path@<40 hex sha>",))
+        if not isinstance(reusables, list) or not all(
+                isinstance(u, str) and (PINNED_REUSABLE.fullmatch(u) or TOOLKIT_REUSABLE.fullmatch(u)) for u in reusables):
+            return Result(self.id, Status.FAIL, (
+                "params allowed_reusables must be a list of owner/repo/path@<40 hex sha>; only "
+                f"{TOOLKIT_REPO}/.github/workflows/<file> may be listed without @<sha>",))
         if not isinstance(environment, str) or not environment.strip():
             return Result(self.id, Status.FAIL, ("params environment must be a non-empty string",))
         environment = environment.strip()
@@ -330,7 +387,8 @@ class MergeBotEnvOnly:
                 continue
             try:
                 found = judge(head, trusted_read(path) if trusted_read else None, environment,
-                              jobs_of.get(path), reusables)
+                              jobs_of.get(path), reusables,
+                              lambda sha: ctx.reachable_from(TOOLKIT_REPO, TOOLKIT_BRANCH, sha))
             except (rules.WorkflowError, RecursionError) as e:
                 errs.append(f"{path}: cannot be parsed ({e}), so it cannot be judged; write it as plain block YAML")
                 continue

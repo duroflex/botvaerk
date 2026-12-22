@@ -326,7 +326,7 @@ class LandProtectedEnvOnly(unittest.TestCase):
     GOOD = "on: push\njobs:\n  a:\n    runs-on: x\n"
     BAD = GOOD + "    environment: merge-bot\n"
 
-    def go(self, head=None, config=CONFIG, base_text=None, files=None, forge_error=None):
+    def go(self, head=None, config=CONFIG, base_text=None, files=None, forge_error=None, on_main=None):
         inner = LandProtected()
         files = [{"filename": self.PATH}] if files is None else files
         texts = {(".botvaerk/config.json", "batch/x"): config, (self.PATH, inner.HEAD): head,
@@ -338,7 +338,9 @@ class LandProtectedEnvOnly(unittest.TestCase):
                 raise forge_error
             forge.texts = {k: v for k, v in texts.items() if v is not None}
             return real(forge, path, ref)
-        with mock.patch.object(Fake, "file_text", file_text), mock.patch.object(inner, "PATH", files):
+        def reachable_from(forge, repo, branch, sha):
+            return on_main if (repo, branch, sha) == ("duroflex/botvaerk", "main", "1" * 40) else None
+        with mock.patch.object(Fake, "file_text", file_text), mock.patch.object(Fake, "reachable_from", reachable_from), mock.patch.object(inner, "PATH", files):
             return inner.go()   # QA PASS and the CI job `env-only` green
 
     def test_clean_workflow_lands(self):
@@ -353,6 +355,16 @@ class LandProtectedEnvOnly(unittest.TestCase):
         d, r = self.go(head="on: push\njobs:\n  a:\n    uses: x/y/.github/workflows/z.yml@main\n")
         self.assertEqual(d, "refuse")
         self.assertIn("allowed_reusables", r[0])
+
+    def test_toolkit_path_entry_needs_a_commit_on_main(self):
+        path = "duroflex/botvaerk/.github/workflows/reusable-wake-merge-bot.yml"
+        config = json.dumps({"params": {"build.merge-bot-env-only": {"allowed_files": [], "allowed_reusables": [path]}}})
+        head = f"on: push\njobs:\n  a:\n    uses: {path}@{'1' * 40}\n"
+        self.assertEqual(self.go(head=head, config=config, on_main=True), ("merge", []))
+        for on_main in (False, None):
+            d, r = self.go(head=head, config=config, on_main=on_main)
+            self.assertEqual(d, "refuse")
+            self.assertIn("not confirmed to be on main", r[0])
 
     def test_unchanged_job_is_judged_against_the_base(self):
         self.assertEqual(self.go(head=self.BAD, base_text=self.BAD)[0], "merge")
@@ -402,7 +414,7 @@ class LandProtectedEnvOnly(unittest.TestCase):
                 forge.repo = "o/r"
                 example = json.loads(bot.env_only_example(forge, "main"))
                 self.assertEqual(example["params"]["build.merge-bot-env-only"],
-                                 {"allowed_files": [{"file": path, "jobs": ["queue", "watch"]}], "allowed_reusables": [pin]})
+                                 {"allowed_files": [{"file": path, "jobs": ["queue", "watch"]}], "allowed_reusables": [pin.partition("@")[0]]})
 
     def test_configured_and_no_workflow_touched_lands(self):
         self.assertEqual(self.go(files=[{"filename": ".botvaerk/x.json"}])[0], "merge")
