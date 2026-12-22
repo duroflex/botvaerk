@@ -1,0 +1,176 @@
+"""In-memory Forge for offline tests. Seed the dicts, call the code under test, inspect `writes`."""
+from botvaerk_forge.base import Forge, ForgeError
+
+
+class FakeForge(Forge):
+    def __init__(self, prs=None, issues=None, comments=None, files=None, commits=None, runs=None,
+                 jobs=None, compares=None, default="main", repo="o/r", branches=None, texts=None, trees=None,
+                 dry_run=False):
+        self.repo = repo
+        self.dry_run = dry_run
+        self.branches = dict(branches or {})  # name -> tip sha
+        self.texts = dict(texts or {})        # (path, ref) -> file text
+        self.trees = dict(trees or {})        # sha -> tree dict
+        self.default = default
+        self.jobs = dict(jobs or {})          # run id -> [job]
+        self.compares = dict(compares or {})  # (base, head) -> compare dict
+        self.prs = dict(prs or {})            # number -> PR dict
+        self.issues = dict(issues or {})      # number -> issue dict
+        self.comments = {k: list(v) for k, v in (comments or {}).items()}   # number -> [comment]
+        self.files = dict(files or {})        # PR number -> [file]
+        self.commits = dict(commits or {})    # sha -> commit
+        self.runs = dict(runs or {})          # sha -> [run]
+        self.writes = []                      # (kind, args...) in call order
+        self.reads = []                       # (kind, args...) of the reads a module pays for, in call order
+
+    @staticmethod
+    def _need(table, key, what):
+        if key not in table:
+            raise ForgeError(404, "Not Found", f"{what} {key}")
+        return table[key]
+
+    def get_pr(self, number):
+        self.reads.append(("get_pr", number))
+        return self._need(self.prs, number, "pr")
+
+    def list_prs(self, state="open", base=None, head=None):
+        self.reads.append(("list_prs", state, base, head))
+        return [p for p in self.prs.values()
+                if (state == "all" or p.get("state", "open") == state)
+                and (not base or p.get("base", {}).get("ref") == base)
+                and (not head or p.get("head", {}).get("ref") == head.split(":")[-1])]
+
+    def pr_files(self, number):
+        self.reads.append(("pr_files", number))
+        return self.files.get(number, [])
+
+    def get_issue(self, number):
+        self.reads.append(("get_issue", number))
+        return self._need(self.issues, number, "issue")
+
+    def list_comments(self, number):
+        self.reads.append(("list_comments", number))
+        return list(self.comments.get(number, []))
+
+    def add_comment(self, number, body):
+        c = {"id": 1 + sum(len(v) for v in self.comments.values()), "body": body}
+        self.comments.setdefault(number, []).append(c)
+        self.writes.append(("add_comment", number, body))
+        return c
+
+    def update_comment(self, comment_id, body):
+        for cs in self.comments.values():
+            for c in cs:
+                if c["id"] == comment_id:
+                    c["body"] = body
+                    self.writes.append(("update_comment", comment_id, body))
+                    return c
+        raise ForgeError(404, "Not Found", f"comment {comment_id}")
+
+    def add_labels(self, number, labels):
+        self.writes.append(("add_labels", number, list(labels)))
+        return [{"name": n} for n in labels]
+
+    def get_commit(self, sha):
+        self.reads.append(("get_commit", sha))
+        return self._need(self.commits, sha, "commit")
+
+    def check_runs(self, sha):
+        self.reads.append(("check_runs", sha))
+        return self.runs.get(sha, [])
+
+    def default_branch(self):
+        self.reads.append(("default_branch",))
+        return self.default
+
+    def compare(self, base, head):
+        self.reads.append(("compare", base, head))
+        return self._need(self.compares, (base, head), "compare")
+
+    def list_issues(self, state="open", label=None):
+        self.reads.append(("list_issues", state, label))
+        return [i for i in self.issues.values()
+                if (state == "all" or i.get("state", "open") == state)
+                and (not label or label in {l.get("name") for l in i.get("labels", [])})]
+
+    def run_jobs(self, run_id):
+        self.reads.append(("run_jobs", run_id))
+        return self.jobs.get(run_id, [])
+
+    def remove_label(self, number, label):
+        self.writes.append(("remove_label", number, label))
+
+    def close_issue(self, number, reason="completed"):
+        self.writes.append(("close_issue", number, reason))
+        if number in self.issues:
+            self.issues[number]["state"] = "closed"
+
+    def merge_pr(self, number, method, sha):
+        self.writes.append(("merge_pr", number, method, sha))
+        return {"merged": True, "sha": sha}
+
+    def dispatch_workflow(self, workflow, ref, inputs=None):
+        self.writes.append(("dispatch_workflow", workflow, ref) + ((dict(inputs),) if inputs else ()))
+
+    def branch_sha(self, branch):
+        self.reads.append(("branch_sha", branch))
+        return self._need(self.branches, branch, "branch")
+
+    def create_branch(self, name, sha):
+        self.branches[name] = sha
+        self.writes.append(("create_branch", name, sha))
+
+    def delete_branch(self, name):
+        self.branches.pop(name, None)
+        self.writes.append(("delete_branch", name))
+
+    def list_branches(self, prefix):
+        self.reads.append(("list_branches", prefix))
+        return [n for n in self.branches if n.startswith(prefix)]
+
+    def move_branch(self, branch, sha, force=False):
+        self.branches[branch] = sha
+        self.writes.append(("move_branch", branch, sha, force))
+
+    def merge_branch(self, base, head, message):
+        self.writes.append(("merge_branch", base, head, message))
+        return {"sha": f"merge{len(self.writes)}"}
+
+    def update_pr_branch(self, number, expected_sha):
+        self.writes.append(("update_pr_branch", number, expected_sha))
+
+    def convert_to_draft(self, pr):
+        self.writes.append(("convert_to_draft", pr["number"]))
+        if pr["number"] in self.prs:
+            self.prs[pr["number"]]["draft"] = True
+
+    def close_pr(self, number):
+        self.writes.append(("close_pr", number))
+        if number in self.prs:
+            self.prs[number]["state"] = "closed"
+
+    def create_issue(self, title, body, labels=None):
+        number = 1 + max(self.issues, default=0)
+        self.issues[number] = {"number": number, "title": title, "body": body,
+                               "labels": [{"name": n} for n in labels or ()]}
+        self.writes.append(("create_issue", title, body, list(labels or ())))
+        return self.issues[number]
+
+    def file_text(self, path, ref):
+        self.reads.append(("file_text", path, ref))
+        return self.texts.get((path, ref))
+
+    def get_tree(self, sha):
+        self.reads.append(("get_tree", sha))
+        return self._need(self.trees, sha, "tree")
+
+    def create_tree(self, base_tree, entries):
+        self.writes.append(("create_tree", base_tree, list(entries)))
+        return {"sha": f"tree{len(self.writes)}"}
+
+    def create_commit(self, message, tree, parents):
+        self.writes.append(("create_commit", message, tree, list(parents)))
+        return {"sha": f"commit{len(self.writes)}"}
+
+    def rerun_failed_jobs(self, run_id):
+        self.writes.append(("rerun_failed_jobs", run_id))

@@ -16,15 +16,15 @@ One GitHub Project can hold the work of several repositories. Only issues that c
 - Progress of an outcome comes from its sub-issues: the small tasks are sub-issues, and the card shows how many are done.
 - There are no due dates, so there are no roadmap dates. The board shows flow, not a calendar.
 
-## WIP limit: the adaptive thread cap
+## WIP limit: shared resources, not workers
 
-Work in progress is limited by how many threads (Claude sessions, or people) can really work at the same time without stepping on each other. That is the cap. It is not a fixed number:
+Work in progress is limited by shared resources, not by how many workers there are. Agent threads are free capacity, so every slot is always filled. The limits are:
 
-- Start with a small cap, for example the number of threads you can review.
-- If PRs wait for review or overlap in the same files, lower the cap.
-- If threads sit idle and review is quick, raise it.
+- the runner queue length (more parallel branches only lengthen the queue),
+- items waiting on the Owner,
+- one portfolio goal in Now.
 
-Finish before you start: a new issue goes to Build only when a thread is free.
+"Stop starting, start finishing" applies to goals and Owner-facing work, not to agent threads. Idle threads swarm the current goal first, then pull Intangible work. The Build cap is a ceiling driven by the runner queue and Owner waits; the weekly flow report flags a slot that stays empty while items are ready.
 
 ## The pull signal: a PASS gate comment
 
