@@ -61,10 +61,9 @@ jobs:
           printf '%s' "$TOOLKIT_REF" | grep -Eq '^[0-9A-Za-z._/-]{1,100}$' || { echo "::error::toolkit_ref has characters a commit SHA or ref name does not"; exit 1; }
           [[ "$PR" =~ ^[0-9]{1,9}$ ]] || { echo "::error::pr must be digits only"; exit 1; }
 
-      # Next flow heads (next -> main, main -> next sync) are named by the bot, never claude/*; which base each may
-      # target is judged by build.base-allowed. Exempt only when the head lives in this repository: a fork's own
-      # main or next is still judged. The PR is read through the REST API, which also serves the dispatch trigger
-      # (a PR the release bot opens with GITHUB_TOKEN starts no pull_request run, #225).
+      # A PR whose head is main itself is never claude/*; which base it may target is judged by build.base-allowed.
+      # Exempt only when the head lives in this repository: a fork's own main is still judged. The PR is read through the REST API, which also serves the dispatch trigger
+      # (a PR opened with GITHUB_TOKEN starts no pull_request run, #225).
       # Needs contents: read, pull-requests: read and issues: read (a private caller repo cannot read the PR or issue
       # otherwise); a reusable workflow cannot ask for more than its caller grants, so the caller must grant all three.
       - name: Read the pull request
@@ -75,8 +74,8 @@ jobs:
           PR: ${{ github.event.pull_request.number || inputs.pr }}
         run: |
           read -r head same < <(gh api "repos/$REPO/pulls/$PR" --jq '[.head.ref, (.head.repo.full_name == "'"$REPO"'")] | @tsv')
-          if [ "$same" = "true" ] && { [ "$head" = main ] || [ "$head" = next ]; }; then
-            echo "next flow branch $head: not judged here"
+          if [ "$same" = "true" ] && [ "$head" = main ]; then
+            echo "head $head: not judged here"
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
 

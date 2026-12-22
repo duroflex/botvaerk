@@ -5,7 +5,7 @@ Run by the reusable workflow reusable-merge-gate.yml from the PINNED toolkit, wi
 the PR head, so a PR cannot change the rules that judge it. The workflow first runs the engine's own
 `build.base-allowed` check (rules from the base checkout); this script adds:
 
-  claude/* -> a QA base (default `next`; set with --qa-base, repeatable; the workflow takes it from `merge_gate.qa_bases` in the base config, a trunk project sets ["main"];
+  claude/* -> a QA base (default `main`; set with --qa-base, repeatable; the workflow takes it from `merge_gate.qa_bases` in the base config, a trunk project sets ["main"];
      only with --require-qa): independent QA. A comment on the PR must start with `### QA report` (one short role-tag line before it is fine)
      and carry `QA by: <thread> | <model>` and a verdict line `Overall: PASS` (the QA template) or `Verdict: PASS` (alias), every verdict line exactly PASS; the QA model must differ from the model
      on the `Built by: <thread> | <model>` line (PR body or a comment). Only the LATEST report counts; only comments whose author_association is OWNER, MEMBER or
@@ -37,7 +37,7 @@ BUILT_BY = re.compile(r"^[ \t>*\-]*\**Built by:\**[ \t]*(.+?)[ \t]*\|[ \t]*(.+?)
 
 
 KEY_RE = re.compile(r"[A-Za-z0-9_.-]+")
-DEFAULT_QA_BASES = ("next",)
+DEFAULT_QA_BASES = ("main",)
 # a safe branch name: no leading '-' or '.', no '..', only letters, digits and _ . / -
 BASE_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*")
 

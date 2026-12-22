@@ -119,14 +119,8 @@ TAKEN_OVER = {new for new, _ in RENAMED.values()} & set(RENAMED)
 # (file, text on the line, old name): that name on that line is a file in a DERIVED (caller) repo, not one of Botværk's own
 DERIVED = (
     ("examples/merge-bot/merge-bot-caller.yml", "saved in a project as", "merge-bot"),
-    ("examples/merge-bot/next-bot-caller.yml", "saved in a project as", "next-bot"),
-    ("examples/merge-bot/next-bot-caller.yml", "bot_workflow: next-bot.yml", "next-bot"),
-    ("examples/merge-bot/next-wake-job.yml", "dispatch next-bot.yml", "next-bot"),
-    ("examples/merge-bot/next-wake-job.yml", "bot_workflow: next-bot.yml", "next-bot"),
     ("examples/refresh-open-prs/refresh-open-prs-caller.yml", "saved in a project as", "refresh-open-prs"),
     ("examples/refresh-open-prs/refresh-open-prs-caller.yml", "        repo-checks.yml", "repo-checks"),
-    ("toolkit/docs/next-flow.md", "bot_workflow: next-bot.yml", "next-bot"),
-    ("toolkit/docs/next-flow.md", "dispatch next-bot.yml", "next-bot"),
     ("docs/branch-policy-setup.md", "to your project", "branch-policy"),
     ("docs/stage-bot/README.md", "to `.github/workflows/", "stage-bot"),
     ("docs/stage-bot/stage-bot.yml.example", "Template: copy to", "stage-bot"),
