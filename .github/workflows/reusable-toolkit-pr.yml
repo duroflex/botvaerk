@@ -70,4 +70,4 @@ jobs:
         run: |
           python3 -m botvaerk_checks run --event "${EVENT:-pr}" --context github --repo "$REPO" --pr "$PR_NUMBER" --trusted-root "$GITHUB_WORKSPACE/trusted" --data-root "$GITHUB_WORKSPACE/head" | tee "$RUNNER_TEMP/toolkit.out"
           # a check that kills the process (os._exit) would otherwise look like a pass
-          grep -Eq '^[0-9]+ checks, 0 failed$' "$RUNNER_TEMP/toolkit.out"
+          grep -Eq '^[0-9]+ checks, 0 failed(, [0-9]+ warnings)?$' "$RUNNER_TEMP/toolkit.out"
