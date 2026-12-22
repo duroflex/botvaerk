@@ -1,0 +1,1 @@
+- New check `build.architecture-document` (owner architect): a project that names its Architecture Definition Document in `.botvaerk/config.json` gets a FAIL when a template section is missing or empty, or when a PR adds, deletes or renames a component without changing the document (#396)
