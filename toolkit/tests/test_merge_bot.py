@@ -214,14 +214,15 @@ class LandProtected(unittest.TestCase):
     def qa(self, model="Claude Opus 4.7", verdict="PASS", assoc="OWNER", reviewed="abc1234", extra=""):
         rev = f"Reviewed head: {reviewed}\n" if reviewed else ""
         return {"id": 1, "created_at": "2026-01-01T00:00:00Z", "author_association": assoc,
-                "body": f"### QA report\nQA by: qa thread | {model}\n{rev}Overall: {verdict}\n{extra}"}
+                "body": f"### QA report\nQA by: qa thread | {model}\n{rev}Overall: {verdict}\n| AC1 | PASS | 3 passed |\n{extra}"}
 
     def go(self, labels=("merge:ready",), comments=None, extra=("env-only",), on=True,
-           built="Built by: dev | Sonnet 5.5", runs=None, body=None):
+           built="Built by: dev | Sonnet 5.5", runs=None, body=None, issues=None, ref="feat"):
         pr = make_pr(labels=[{"name": n} for n in labels], body=built if body is None else body,
-                     head={"sha": self.HEAD, "ref": "feat", "repo": {"full_name": REPO}})
+                     head={"sha": self.HEAD, "ref": ref, "repo": {"full_name": REPO}})
         forge = Fake(runs=runs or [run_(1), run_(2, name="env-only", wf=2)], files=self.PATH, pr=pr)
         forge.comments = {7: [self.qa()] if comments is None else comments}
+        forge.issues = issues or {}
         cfg = dict(CFG, land_protected=on, protected_required_checks=list(extra))
         return bot.evaluate(forge, pr, cfg)
 
@@ -234,6 +235,18 @@ class LandProtected(unittest.TestCase):
 
     def test_on_all_conditions_lands(self):
         self.assertEqual(self.go(), ("merge", []))
+
+    def test_test_plan_of_the_linked_issue_needs_a_row_per_criterion(self):
+        issues = {9: {"body": "## Test plan\nAC1: unit\nAC2: e2e\n"}}
+        d, r = self.go(issues=issues, ref="claude/fix-9-x")
+        self.assertEqual(d, "refuse")
+        self.assertIn("AC2", " ".join(r))
+        self.assertEqual(self.go(issues={9: {"body": "## Test plan\nAC1: unit\n"}}, ref="claude/fix-9-x")[0], "merge")
+
+    def test_an_unreadable_linked_issue_refuses(self):
+        d, r = self.go(issues={}, ref="claude/fix-9-x")   # the fake answers 404
+        self.assertEqual(d, "refuse")
+        self.assertIn("cannot read the linked issue", " ".join(r))
 
     def test_labels_are_not_consulted(self):
         self.assertEqual(self.go(labels=("merge:ready",))[0], "merge")
