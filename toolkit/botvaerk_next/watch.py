@@ -12,7 +12,7 @@ import sys
 import botvaerk_merge_bot as bot
 from botvaerk_forge import ForgeError
 
-from . import plan, report
+from . import plan, report, wake
 from .common import age_minutes, commit_state, dispatch, pusher
 
 
@@ -247,6 +247,8 @@ def run(forge, cfg, dry_run):
     if action == "dispatch" and not dry_run:   # only the missing workflows: the others have a bot run (queued, running or done)
         dispatch(forge, {**cfg, "check_workflows": st["unchecked"]}, cfg["base"])
         return row
+    if not dry_run and action in ("ok", "flake"):   # base is free again: wake a queue that waited for it (#418)
+        wake.wake(forge, cfg)
     if dry_run or action in ("ok", "wait", "flake"):
         return row
     if st["missing"]:   # nothing failed, so nothing to re-run or revert: a person fixes the config (or the job) and closes the issue

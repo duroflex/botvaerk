@@ -1,0 +1,9 @@
+{
+  "id": "build.architecture-document",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.architecture-document",
+  "stamp": null,
+  "planned": false,
+  "step": "Architecture document has its sections and follows component changes"
+}

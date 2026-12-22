@@ -49,9 +49,15 @@ class NextFlowSwitch(unittest.TestCase):
             self.assertEqual(job["with"]["push_environment"], "merge-bot", name)
             self.assertEqual(set(job["secrets"]), {"push_app_id", "push_app_private_key"}, name)
             self.assertEqual(job["with"]["bot_login"], "botvaerk-merge[bot]", name)
-            self.assertNotIn("land_protected", job["with"], name)
         self.assertIn("branch policy", wf["jobs"]["queue"]["with"]["pr_checks"].splitlines())
         self.assertFalse(os.path.exists(os.path.join(WF, "botvaerk-release-pr.yml")))
+
+    def test_queue_lands_protected_paths_only_with_the_environment_guard(self):
+        jobs = load("merge-bot.yml")["jobs"]
+        self.assertEqual(jobs["queue"]["with"]["land_protected"], "true")
+        self.assertEqual(split_list(jobs["queue"]["with"]["protected_required_checks"]), ["merge-bot-env-only"])
+        self.assertNotIn("land_protected", jobs["watch"]["with"])
+        self.assertEqual(load("pr-checks.yml")["jobs"]["merge-bot-env-only"]["name"], "merge-bot-env-only")
 
     def test_bot_refuses_prs_on_the_callers_protected_paths(self):
         paths = split_list(load("merge-bot.yml")["jobs"]["queue"]["with"]["protected_paths"])
