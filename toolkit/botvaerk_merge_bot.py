@@ -401,6 +401,35 @@ def protected_landing(forge, pr, cfg, jobs, runs_done):
 
 
 PR_FILES_CAP = 3000   # GitHub lists at most this many files of a PR
+NEXT_BOT = ".github/workflows/reusable-next-bot.yml"
+
+
+def env_only_example(forge, base):
+    """The `params` entry to add, built from the bot's caller workflow on the base branch (placeholders when none is readable)."""
+    from botvaerk_checks.lib import rules
+    repo, _, path = os.environ.get("GITHUB_WORKFLOW_REF", "").partition("@")[0].partition("/.github/")
+    paths = [".github/" + path] if repo == forge.repo and path else []
+    paths.append(".github/workflows/merge-bot.yml")
+    allowed, reusables = [], []
+    for path in dict.fromkeys(paths):
+        try:
+            jobs = rules.load_workflow(forge.file_text(path, base) or "").get("jobs") or {}
+            calls = {name: job["uses"] for name, job in jobs.items()
+                     if isinstance(job, dict) and str(job.get("uses")).partition("@")[0].endswith(NEXT_BOT)}
+        except Exception:   # only the example: the refusal stands either way
+            continue
+        if not calls:
+            continue
+        allowed.append({"file": path, "jobs": list(calls)})
+        reusables += [u for u in calls.values() if "@" in u]
+        if "./" + NEXT_BOT in calls.values():
+            allowed.append({"file": NEXT_BOT, "jobs": ["next"]})
+        break
+    found = bool(allowed)
+    entry = {"allowed_files": allowed or [{"file": ".github/workflows/<bot workflow>.yml", "jobs": ["<job id>"]}]}
+    if reusables or not found:
+        entry["allowed_reusables"] = sorted(set(reusables)) or ["<the exact uses: value, owner/repo/path@40-hex-sha>"]
+    return json.dumps({"params": {"build.merge-bot-env-only": entry}})
 
 
 def env_only_failures(forge, pr, files):
@@ -424,8 +453,11 @@ def env_only_failures(forge, pr, files):
             pr_file_changes=files, read=lambda path: forge.file_text(path, head),
             trusted_read=lambda path: forge.file_text(path, base))
         if ctx.config.params(check.id).get("allowed_files") is None:
-            return [prefix + "not configured, and land_protected needs it: the owner sets params allowed_files in "
-                    ".botvaerk/config.json on the base branch"]
+            example = env_only_example(forge, base).replace("`", "")   # in a code span, so no @ in it mentions anyone
+            return [prefix + "not configured, and land_protected needs it. Missing in `.botvaerk/config.json` on the base "
+                    f'branch {code(base)}: `params` > `"build.merge-bot-env-only"` > `allowed_files` (the merge bot\'s own '
+                    "workflow files and job ids), and next to it `allowed_reusables` (the exact `uses:` value) when a job calls "
+                    f"a pinned reusable workflow. The owner merges this into the existing JSON: `{example}`"]
         result = check.run(ctx)
         if result.status is not Status.SKIP and len(files) >= PR_FILES_CAP:
             return [prefix + f"the PR has {PR_FILES_CAP} files or more, so not all of them can be judged"]

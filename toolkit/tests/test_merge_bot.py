@@ -383,7 +383,23 @@ class LandProtectedEnvOnly(unittest.TestCase):
             with self.subTest(config=config):
                 d, r = self.go(head=self.GOOD, config=config)
                 self.assertEqual(d, "refuse")
-                self.assertIn("not configured, and land_protected needs it", " ".join(r))
+                text = " ".join(r)
+                self.assertIn("not configured, and land_protected needs it", text)
+                for part in (".botvaerk/config.json", "batch/x", '"build.merge-bot-env-only"', "allowed_files", "<job id>"):
+                    self.assertIn(part, text)
+
+    def test_the_refusal_shows_an_example_from_the_repos_bot_file(self):
+        pin = "duroflex/botvaerk/.github/workflows/reusable-next-bot.yml@" + "a" * 40
+        caller = f"on: push\njobs:\n  queue:\n    uses: {pin}\n  watch:\n    uses: {pin}\n  other:\n    runs-on: x\n"
+        for path, env in ((".github/workflows/merge-bot.yml", {}),
+                          (".github/workflows/my-bot.yml", {"GITHUB_WORKFLOW_REF": "o/r/.github/workflows/my-bot.yml@x"})):
+            with self.subTest(path=path), mock.patch.dict(os.environ, env), mock.patch.object(
+                    Fake, "file_text", lambda forge, p, ref: caller if p == path else None):
+                forge = Fake()
+                forge.repo = "o/r"
+                example = json.loads(bot.env_only_example(forge, "main"))
+                self.assertEqual(example["params"]["build.merge-bot-env-only"],
+                                 {"allowed_files": [{"file": path, "jobs": ["queue", "watch"]}], "allowed_reusables": [pin]})
 
     def test_configured_and_no_workflow_touched_lands(self):
         self.assertEqual(self.go(files=[{"filename": ".botvaerk/x.json"}])[0], "merge")

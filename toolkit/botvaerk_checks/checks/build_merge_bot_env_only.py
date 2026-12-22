@@ -10,15 +10,18 @@ no `jobs` mapping). A job whose text, and the workflow's `env` and `defaults`, a
 without a base copy it is.
 An allowed job is judged by its shape. One that calls a reusable workflow (`uses:`) may hold only the keys of such a call, pass
 secrets by name (no `inherit`) and, when it has `with.toolkit_ref`, set it to the sha its `uses:` is pinned to (`main` for a local
-path), so a re-pin changes both together. One that runs steps itself may not be added or changed at all: any step could reach the
-key, so the owner merges such a change. In a file named in `allowed_files` the keys outside `jobs` and `name` (`on`, `env`,
-`permissions`, ...) must equal the base copy; without a base copy only the triggers in SAFE_TRIGGERS are allowed.
+path), so a re-pin changes both together. In one that runs steps itself, two things fail against the base copy of the job: a new
+remote step (`uses:` of an action the base job does not use that often, or a new ref that is not a 40 hex sha; a sha bump passes)
+and a new or changed `run:` step that uses a secret (`secrets` or `github.token` in the step, or in the job's or workflow's `env`).
+Without a base copy every such step is new. Everything else in that job is not judged. In a file named in `allowed_files`, a
+trigger (`on`) that the base copy does not have fails; without a base copy only the triggers in SAFE_TRIGGERS are allowed.
 Params (trusted config only): `allowed_files` (list of `{"file": <workflow path>, "jobs": [<job id>, ...]}`; unset = the check
 SKIPs, `[]` = no job is allowed), `allowed_reusables` (list of `owner/repo/path@<40 hex sha>`, default none) and `environment`
 (default "merge-bot"). Runs on the `pr` event; the merge bot also runs it itself before it lands a protected-path PR
 (botvaerk_merge_bot.env_only_failures), so a PR cannot drop it by editing its own CI job.
 """
 import re
+from collections import Counter
 
 from ..api import Result, Status
 from ..lib import rules
@@ -28,6 +31,8 @@ DEFAULT_ENVIRONMENT = "merge-bot"
 LOCAL_REUSABLE = re.compile(r"\./\.github/workflows/[^/@]+\.ya?ml")
 PINNED_REUSABLE = re.compile(r"[\w.-]+/[\w.-]+/[^@\s]+@[0-9a-f]{40}")
 CALL_KEYS = {"name", "if", "needs", "permissions", "concurrency", "uses", "with", "secrets"}   # a job that calls a reusable workflow
+SHA = re.compile(r"[0-9a-f]{40}")
+SECRET_USE = re.compile(r"\bsecrets\s*[.\[]|\(\s*secrets\s*\)|\bgithub\s*(\.\s*token\b|\[\s*'token')", re.I)
 SAFE_TRIGGERS = {"workflow_run", "workflow_dispatch", "schedule", "workflow_call"}   # none of them runs a PR's copy of the file
 
 
@@ -75,12 +80,88 @@ def environment_problems(job, environment):
     return out
 
 
+def _steps(job):
+    """The parsed steps of a job ([] without any), or None when `steps` is not a block list of block mappings."""
+    out = []
+    for value in [v for k, v in _lower(job) if k == "steps" and v is not None]:
+        if not isinstance(value, list) or not all(isinstance(step, dict) for step in value):
+            return None
+        out += value
+    return out
+
+
+def _step_texts(lines):
+    """The text of each step of a job's lines (from `_job_texts`), without its `name:`, dedented. Raw lines, not parsed values:
+    the reader drops `#` lines, which inside a multi-line `run:` string are code."""
+    start = next((i for i, l in enumerate(lines) if re.match(r"""\s+(["']?)steps\1\s*:\s*(#.*)?$""", l, re.I)), None)
+    blocks, dash = [], None
+    for line in lines[start + 1:] if start is not None else []:
+        body = line.lstrip()
+        ind = len(line) - len(body)
+        if body and not body.startswith("#"):
+            item = body == "-" or body.startswith("- ")
+            dash = ind if dash is None and item else dash
+            if dash is None or ind < dash or (ind == dash and not item):
+                break
+            if ind == dash:
+                blocks.append([" " * (ind + 1) + body[1:]])
+                continue
+        if blocks:
+            blocks[-1].append(line)
+    out = []
+    for block in blocks:
+        key = next((len(l) - len(l.lstrip()) for l in block if l.strip()), 0)
+        kept = [l[dash:].rstrip() for l in block if not re.match(" {%d}name\\s*:" % key, l)]
+        while kept and (not kept[-1] or (kept[-1].lstrip().startswith("#") and len(kept[-1]) - len(kept[-1].lstrip()) <= 2)):
+            kept.pop()
+        out.append("\n".join(kept).strip())
+    return out
+
+
+def _secret_runs(job, lines, doc):
+    """Signatures of the `run:` steps that use a secret: their text plus the `env`/`defaults` they inherit. None = unreadable."""
+    steps, texts = _steps(job), _step_texts(lines)
+    if steps is None or len(steps) != len(texts):
+        return None
+    inherited = repr((sorted(_shared(doc).items()), sorted(_shared(job).items())))
+    return Counter((text, inherited) for step, text in zip(steps, texts)
+                   if any(k == "run" for k, _ in _lower(step)) and SECRET_USE.search(text + inherited))
+
+
+def _remote_uses(steps):
+    return [str(v) for step in steps for k, v in _lower(step) if k == "uses" and not str(v).startswith("./")]
+
+
+def _action(uses):
+    return uses.partition("@")[0].lower()
+
+
+def step_problems(job, lines, doc, old_job, old_lines, old_doc):
+    """A job that runs steps: no new remote step, no new or changed `run:` step that uses a secret."""
+    runs = _secret_runs(job, lines, doc)
+    if runs is None:
+        return ["`steps` is not a plain block list, so it cannot be judged"]
+    old_runs, old_uses = Counter(), []
+    if old_job is not None:
+        old_runs = _secret_runs(old_job, old_lines, old_doc) or Counter()
+        old_uses = _remote_uses(_steps(old_job) or [])
+    uses = _remote_uses(_steps(job))
+    spare = Counter(map(_action, old_uses))
+    out = []
+    for value in sorted(uses, key=lambda u: u not in old_uses):   # unchanged steps claim their base step first
+        if spare[_action(value)] > 0 and (value in old_uses or SHA.fullmatch(value.rpartition("@")[2])):
+            spare[_action(value)] -= 1
+        else:
+            out.append(f"has a new remote step {value} (the owner merges it)")
+    if runs - old_runs:
+        out.append("has a new or changed `run:` step that uses a secret (the owner merges it)")
+    return out
+
+
 def shape_problems(job):
-    """Why an added or changed job that may use the environment does not have a shape that can be allowed."""
+    """Why an added or changed allowed job that calls a reusable workflow does not have the shape of such a call."""
     pairs = _lower(job)
     uses = [v for k, v in pairs if k == "uses"]
-    if not uses:
-        return ["runs steps of its own and may use the environment, so it cannot be added or changed here (the owner merges it)"]
     extra = sorted(k for k, _ in pairs if k not in CALL_KEYS)
     out = [f"calls a reusable workflow but also has {', '.join(extra)}"] if extra else []
     refs = {u.rpartition("@")[2] if "@" in u else "main" for u in uses if isinstance(u, str)}
@@ -93,23 +174,30 @@ def shape_problems(job):
     return out
 
 
-def _outside_jobs(doc):
-    return sorted(((k, v) for k, v in _lower(doc) if k not in ("jobs", "name")), key=lambda pair: pair[0])
+def _triggers(doc):
+    """The trigger names under `on`, or None when they cannot be listed (flow style, or a value that is not a name)."""
+    out = []
+    for value in [v for k, v in _lower(doc) if k == "on"]:
+        out += list(value) if isinstance(value, (dict, list)) else [value]
+    ok = all(isinstance(t, str) and t[:1] not in ("[", "{") for t in out)
+    return set(out) if ok else None
+
+
+def _on(doc):
+    return [v for k, v in _lower(doc) if k == "on"]
 
 
 def workflow_problems(doc, old_doc):
-    """Workflow-level changes of a file whose jobs may use the environment."""
+    """New triggers of a file whose jobs may use the environment."""
+    if old_doc is not None and _on(doc) == _on(old_doc):
+        return []
+    new = _triggers(doc)
+    if new is None:
+        return ["workflow level: `on` cannot be judged; write it as a block mapping of triggers"]
     if old_doc is not None:
-        old, new = _outside_jobs(old_doc), _outside_jobs(doc)
-        if old == new:
-            return []
-        keys = sorted({k for k, v in old + new if (k, v) not in old or (k, v) not in new})
-        return [f"workflow level: {', '.join(keys)} differs from the base (the owner merges such a change)"]
-    triggers = []
-    for value in [v for k, v in _lower(doc) if k == "on"]:
-        triggers += list(value) if isinstance(value, (dict, list)) else [value]
+        return [f"workflow level: new trigger {t} (the owner merges it)" for t in sorted(new - (_triggers(old_doc) or set()))]
     return [f"workflow level: trigger {t} is not one of {', '.join(sorted(SAFE_TRIGGERS))}"
-            for t in triggers if not (isinstance(t, str) and t in SAFE_TRIGGERS)]
+            for t in sorted(new - SAFE_TRIGGERS)]
 
 
 def _load(text):
@@ -156,10 +244,10 @@ def judge(head, base, environment, allowed_jobs=None, reusables=()):
     """Findings for one workflow: its added or changed jobs and, when `allowed_jobs` is not None (the file is listed in
     `allowed_files`), its workflow level. Raises WorkflowError when the head cannot be read."""
     doc, jobs = _load(head)
-    old_doc, old_texts, same_shared = None, {}, False
+    old_doc, old_jobs, old_texts, same_shared = None, {}, {}, False
     if base is not None:
         try:
-            old_doc, _ = _load(base)
+            old_doc, old_jobs = _load(base)
             old_texts, same_shared = _job_texts(base), _shared(old_doc) == _shared(doc)
         except rules.WorkflowError:
             pass  # base unreadable: every job is judged
@@ -173,7 +261,12 @@ def judge(head, base, environment, allowed_jobs=None, reusables=()):
             continue
         why_not = uses_problems(job, reusables)
         if name in (allowed_jobs or ()):
-            why_not += shape_problems(job)
+            if any(k == "uses" for k, _ in _lower(job)):
+                why_not += shape_problems(job)
+            else:
+                old = old_jobs.get(name)
+                why_not += step_problems(job, texts.get(name, []), doc,
+                                         old if isinstance(old, dict) else None, old_texts.get(name, []), old_doc)
         else:
             why_not += environment_problems(job, environment)
         out += [f"job {name}: {why}" for why in why_not]

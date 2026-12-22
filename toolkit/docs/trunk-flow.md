@@ -284,4 +284,6 @@ Botværk runs this flow on itself (`.github/workflows/merge-bot.yml`, the `wake-
 deep-tier QA PASS with the job `merge-bot-env-only` of `pr-checks.yml` green. The bot also runs `build.merge-bot-env-only` itself from its
 own checkout of `main` before it lands such a PR, and refuses it when the check is not configured. So a project that sets `land_protected`
 needs `params."build.merge-bot-env-only".allowed_files` in `.botvaerk/config.json` on its base branch BEFORE it re-pins to this version
-(and `allowed_reusables` for the pinned bot; see toolkit/README.md). Changes the check refuses are merged by the owner. To switch the bot off, disable the workflow under Actions.
+(and `allowed_reusables` for the pinned bot; see toolkit/README.md). For a caller `.github/workflows/merge-bot.yml` with jobs `queue` and `watch`:
+`"params": {"build.merge-bot-env-only": {"allowed_files": [{"file": ".github/workflows/merge-bot.yml", "jobs": ["queue", "watch"]}], "allowed_reusables": ["duroflex/botvaerk/.github/workflows/reusable-next-bot.yml@<40 hex sha>"]}}`.
+Changes the check refuses are merged by the owner. To switch the bot off, disable the workflow under Actions.
