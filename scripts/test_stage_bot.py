@@ -15,7 +15,11 @@ def issue(n, labels=(), state="open", reason=None, type_="Task", assignees=("dad
 
 
 class Fake:
-    def __init__(self, issues, comments=None, events=None):
+    repo, base = "duroflex/botvaerk", "https://api.github.com"
+
+    def __init__(self, issues, comments=None, events=None, timeline=None, pulls=None):
+        self.timeline = timeline or {}
+        self.pulls = pulls or {}
         self.issues = {i["number"]: i for i in issues}
         self.comments = comments or {}
         self.events = events or {}
@@ -24,10 +28,16 @@ class Fake:
     def get(self, path):
         if path.startswith("commits/"):
             return getattr(self, "commit_pulls", [])
+        if path == f"{self.base}/repos/{self.repo}":
+            return {"default_branch": "main"}
+        if path.startswith("pulls/"):
+            return self.pulls[int(path.split("/")[1])]
         return self.issues[int(path.split("/")[1])]
 
     def paginate(self, path):
         n = int(path.split("/")[1])
+        if path.endswith("/timeline"):
+            return list(self.timeline.get(n, []))
         return list((self.events if path.endswith("/events") else self.comments).get(n, []))
 
     def post(self, path, data=None):
@@ -240,6 +250,69 @@ class CloseGuard(unittest.TestCase):
         f = Fake([issue(1, ["stage:validate", "area:x"], state="closed", reason="completed")])
         sb.handle(f, "issues", {"action": "closed", "issue": {"number": 1}}, OWNERS, "validate")
         self.assertEqual(f.issues[1]["state"], "closed")
+
+
+class ClosedByMergedPr(unittest.TestCase):
+    """#387: the close event often has no commit_id; a merged PR that closes the issue is the proof."""
+
+    MERGED = "2026-12-21T12:00:00Z"
+
+    def fake(self, body="Closes #1", base="main", merged=MERGED, repo="duroflex/botvaerk", stage="stage:build", comments=()):
+        src = {"number": 70, "body": body, "repository": {"full_name": repo}, "pull_request": {"merged_at": merged}}
+        return Fake([issue(1, [stage, "area:x"], state="closed", reason="completed")], {1: list(comments)},
+                    {1: [{"event": "closed", "commit_id": None}]},
+                    {1: [{"event": "cross-referenced", "source": {"issue": src}}]},
+                    {70: {"number": 70, "base": {"ref": base}, "merged_at": merged, "merge_commit_sha": "abc1234def"}})
+
+    def close(self, f, min_stage="validate", default_branch="main"):
+        sb.handle(f, "issues", {"action": "closed", "issue": {"number": 1}}, OWNERS, min_stage, default_branch)
+        return f.issues[1]["state"]
+
+    def fail(self, at):
+        return dict(gate("FAIL"), created_at=at)
+
+    def stubs(self, f):
+        return [c for c in f.comments[1] if sb.STUB_MARK in c["body"]]
+
+    def test_stays_closed_and_moves_to_validate_with_one_stub(self):
+        for word in ("Closes", "Fixes", "Resolves"):
+            f = self.fake(body=f"{word} #1")
+            self.assertEqual(self.close(f), "closed", word)
+            self.assertEqual(self.close(f), "closed", word)
+            self.assertIn("stage:validate", [l["name"] for l in f.issues[1]["labels"]])
+            self.assertEqual(len(self.stubs(f)), 1)
+            self.assertIn("Merged: #70 (abc1234)", self.stubs(f)[0]["body"])
+
+    def test_default_branch_is_fetched_when_the_event_has_none(self):
+        self.assertEqual(self.close(self.fake(), default_branch=None), "closed")
+        self.assertEqual(self.close(self.fake(base="release"), default_branch=None), "open")
+
+    def test_reopens_without_a_qualifying_pr(self):
+        cases = {"unmerged": {"merged": None}, "other branch": {"base": "release"},
+                 "other repository": {"repo": "duroflex/voresborn"}, "no keyword": {"body": "See #1"},
+                 "other issue": {"body": "Closes #12"}}
+        for name, kw in cases.items():
+            f = self.fake(**kw)
+            self.assertEqual(self.close(f), "open", name)
+            self.assertEqual(self.stubs(f), [], name)
+
+    def test_fail_after_merge_reopens(self):
+        for stage in ("stage:build", "stage:validate"):
+            f = self.fake(stage=stage, comments=[self.fail("2026-12-21T13:00:00Z")])
+            self.assertEqual(self.close(f), "open", stage)
+            self.assertEqual(len([c for c in f.comments[1] if sb.GUARD_MARK in c["body"]]), 1)
+
+    def test_fail_before_merge_does_not_count(self):
+        for stage in ("stage:build", "stage:validate"):
+            f = self.fake(stage=stage, comments=[self.fail("2026-12-21T11:00:00Z")])
+            self.assertEqual(self.close(f), "closed", stage)
+
+    def test_deliver_minimum_still_needs_a_gate(self):
+        f = self.fake()
+        self.assertEqual(self.close(f, "deliver"), "open")
+        self.assertIn("stage:validate", [l["name"] for l in f.issues[1]["labels"]])
+        f = self.fake(comments=[gate("PASS")])
+        self.assertEqual(self.close(f, "deliver"), "closed")
 
 
 class Trust(unittest.TestCase):

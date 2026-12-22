@@ -9,6 +9,8 @@ Events (GITHUB_EVENT_NAME + GITHUB_EVENT_PATH), or `--issue N` to reconcile one 
   issues closed               -> closing below the minimum stage (default deliver) needs a PASS or
                                  WAIVED gate comment, or an owner-set `gate:waived` label, or state
                                  reason "not planned"/duplicate. Otherwise the bot reopens it and says why.
+                                 A merged PR of this repository into the default branch that says "Closes #N"
+                                 counts as the move to stage:validate, unless a FAIL gate was posted after it.
   issues opened/reopened      -> metadata check.
   Every path also checks metadata: GitHub Type, an `area:` label, an assignee. One comment lists
   what is missing (edited in place when the list changes).
@@ -62,7 +64,7 @@ def missing_metadata(issue):
 
 
 def gate_events(comments, owners):
-    """Real gate comments in order as (to_stage, verdict). Skips bot comments, code fences, and WAIVED not by an owner."""
+    """Real gate comments in order as (to_stage, verdict, created_at). Skips bot comments, code fences, and WAIVED not by an owner."""
     out = []
     for c in comments:
         if c.get("author_association") not in TRUSTED:
@@ -76,7 +78,7 @@ def gate_events(comments, owners):
             continue
         if v.group(1) == "WAIVED" and (c.get("user") or {}).get("login", "").lower() not in owners:
             continue
-        out.append((h.group(2).lower(), v.group(1)))
+        out.append((h.group(2).lower(), v.group(1), c.get("created_at") or ""))
     return out
 
 
@@ -85,6 +87,29 @@ def has_pass_gate(comments, owners, min_stage):
     An earlier gate (Ready to Build) or an old PASS followed by a FAIL does not count."""
     g = gate_events(comments, owners)
     return bool(g) and g[-1][1] in ("PASS", "CONCERNS", "WAIVED") and STAGES.index(g[-1][0]) >= STAGES.index(min_stage)
+
+
+def failed_after(comments, owners, merged_at):
+    """The LATEST real gate is a FAIL posted after `merged_at` (ISO timestamps)."""
+    g = gate_events(comments, owners)
+    return bool(g) and g[-1][1] == "FAIL" and g[-1][2] > merged_at
+
+
+def merged_closing_pr(api, n, default_branch=None):
+    """The latest merged PR of this repository into the default branch whose body closes #n, or None.
+    A close by merge (or by hand) often carries no commit_id, so the timeline is the proof."""
+    found = []
+    for e in api.paginate(f"issues/{n}/timeline"):
+        src = (e.get("source") or {}).get("issue") or {}
+        if (e.get("event") != "cross-referenced" or not (src.get("pull_request") or {}).get("merged_at")
+                or (src.get("repository") or {}).get("full_name", "").lower() != api.repo.lower()
+                or n not in closed_issues(src.get("body"))):
+            continue
+        default_branch = default_branch or api.get(f"{api.base}/repos/{api.repo}")["default_branch"]
+        pr = api.get(f"pulls/{src['number']}")
+        if pr["base"]["ref"] == default_branch:
+            found.append(pr)
+    return max(found, key=lambda p: p["merged_at"], default=None)
 
 
 def owner_waived(api, issue, owners):
@@ -156,7 +181,7 @@ def move_to_validate(api, issue, pr_number, sha):
     return True
 
 
-def guard_close(api, issue, owners, min_stage):
+def guard_close(api, issue, owners, min_stage, default_branch=None):
     n = issue["number"]
     if issue.get("state") != "closed" or issue.get("state_reason") in ("not_planned", "duplicate") or "pull_request" in issue:
         return
@@ -168,16 +193,33 @@ def guard_close(api, issue, owners, min_stage):
         if closing and closing[-1].get("commit_id"):
             move_to_validate(api, issue, None, closing[-1]["commit_id"])
             stage = "validate"
-    if stage is not None and STAGES.index(stage) >= STAGES.index(min_stage):
+    reached = stage is not None and STAGES.index(stage) >= STAGES.index(min_stage)
+    if reached and stage != "validate":
         return
-    if owner_waived(api, issue, owners) or has_pass_gate(api.paginate(f"issues/{n}/comments"), owners, min_stage):
+    comments = api.paginate(f"issues/{n}/comments")
+    latest = gate_events(comments, owners)[-1:]
+    if reached and not (latest and latest[0][1] == "FAIL"):  # at validate, only a FAIL needs a closer look
         return
+    if owner_waived(api, issue, owners) or has_pass_gate(comments, owners, min_stage):
+        return
+    pr = merged_closing_pr(api, n, default_branch)
+    if pr is None:
+        if reached:
+            return
+    elif not failed_after(comments, owners, pr["merged_at"]):
+        if stage is None or STAGES.index(stage) < STAGES.index("validate"):
+            move_to_validate(api, issue, pr["number"], pr.get("merge_commit_sha") or "0000000")
+            stage = "validate"
+        if STAGES.index(stage) >= STAGES.index(min_stage):
+            return
     api.patch(f"issues/{n}", {"state": "open"})
     if find_comment(api.paginate(f"issues/{n}/comments"), GUARD_MARK) is None:
+        why = (f"the latest gate comment is FAIL, posted after the merged PR, at `stage:{stage}`" if reached else
+               f"it closed at `stage:{stage or 'none'}`, below `stage:{min_stage}`, with no latest gate comment "
+               f"that passed into `{min_stage}` or later")
         api.post(f"issues/{n}/comments", {"body": (
-            f"{GUARD_MARK}\nStage bot: reopened. This issue closed at `stage:{stage or 'none'}`, below "
-            f"`stage:{min_stage}`, with no latest gate comment that passed into `{min_stage}` or later "
-            "(`### Gate: <From> → <To>` with `Verdict: PASS`) and no owner waiver. Post the gate "
+            f"{GUARD_MARK}\nStage bot: reopened: {why}, and there is no owner waiver. Post a passing gate "
+            "(`### Gate: <From> → <To>` with `Verdict: PASS`) "
             "or ask the owner to set the `gate:waived` label, then close it.")})
 
 
@@ -207,14 +249,14 @@ def handle(api, event_name, event, owners, min_stage, default_branch=None):
                     continue
                 move_to_validate(api, issue, pr.get("number"), pr.get("merge_commit_sha") or "0000000")
                 check_metadata(api, api.get(f"issues/{n}"))
-                guard_close(api, api.get(f"issues/{n}"), owners, min_stage)
+                guard_close(api, api.get(f"issues/{n}"), owners, min_stage, default_branch)
             except Exception as e:  # keep going with the other issues
                 failed += 1
                 print(f"::error::stage bot failed on #{n}: {e}")
     if event_name == "issues" and (event.get("issue") or {}).get("number"):
         issue = api.get(f"issues/{event['issue']['number']}")
         if action == "closed":
-            guard_close(api, issue, owners, min_stage)
+            guard_close(api, issue, owners, min_stage, default_branch)
         if action in ("opened", "reopened", "closed"):
             check_metadata(api, api.get(f"issues/{issue['number']}"))
     return failed
