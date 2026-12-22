@@ -11,6 +11,7 @@ import os
 import sys
 
 import prepush
+import optin
 
 MARKER = "# botvaerk-guard pre-push"
 WRAPPER = f"""#!/bin/sh
@@ -48,6 +49,12 @@ def configured(where):
         return prepush.Repo(where).settings() is not None
     except prepush.Refuse:
         return True
+
+
+def opted_in(dirs):
+    """Those of `dirs` that are configured, without a git process per repo that is not."""
+    skip = optin.without_list(dirs)
+    return [d for d in dict.fromkeys(dirs) if d not in skip and configured(d)]
 
 
 def ensure(where):
@@ -99,11 +106,10 @@ def repos(dirs):
 def sweep(dirs):
     """Install in every opted-in repo of repos(dirs); (repo, why) for each where it cannot be."""
     failed = []
-    for where in repos(dirs):
-        if configured(where):
-            why = ensure(where)
-            if why:
-                failed.append((where, why))
+    for where in opted_in(repos(dirs)):
+        why = ensure(where)
+        if why:
+            failed.append((where, why))
     return failed
 
 
