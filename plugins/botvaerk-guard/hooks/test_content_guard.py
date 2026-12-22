@@ -56,7 +56,30 @@ where = os.path.join(os.environ["SSH_ROOT"], path.strip("/").removesuffix(".git"
 os.execvp("git", ["git", service.removeprefix("git-"), where])
 """
 
-ALLOW = {"allow": [".botvaerk", "README.md", "src", "scratch-notes.txt"]}
+# a stand-in gitleaks: logs each call with the files it was given and answers as gitleaks.json beside it says
+GITLEAKS = """#!/usr/bin/env python3
+import json, os, sys
+here = os.path.dirname(os.path.abspath(__file__))
+args = sys.argv[1:]
+options = args[args.index("--log-opts") + 1].split()
+commits = [a for a in options if not a.startswith("--")]
+read = lambda name: open(os.path.join(args[-1], name)).read()
+with open(os.path.join(here, "gitleaks.log"), "a") as log:
+    log.write(json.dumps({"args": args, "commits": commits, "config": read(".gitleaks.toml"),
+                          "ignore": read(".gitleaksignore"), "folder": sorted(os.listdir(args[-1]))}) + "\\n")
+try:
+    with open(os.path.join(here, "gitleaks.json")) as f:
+        answer = json.load(f)
+except OSError:
+    answer = {}
+report = [x for x in answer.get("report", []) if x["Commit"] in commits]
+sys.stderr.write(answer.get("stderr", ""))
+sys.stdout.write(answer.get("stdout", json.dumps(report)))
+sys.exit(answer.get("exit", 3 if report else 0))
+"""
+
+ALLOW = {"allow": [".botvaerk", "README.md", "src", "scratch-notes.txt", ".gitleaks.toml", ".gitleaksignore",
+                   ".gitattributes"]}
 
 
 class Content(root.Base):
@@ -71,6 +94,7 @@ class Content(root.Base):
         self.save()
         self.stub("bin/gh", GH)
         self.stub("bin/ssh", SSH)
+        self.stub("bin/gitleaks", GITLEAKS)  # never the one of the machine
         os.makedirs(os.path.join(self.tmp.name, "served", "pub"))
         os.makedirs(os.path.join(self.tmp.name, "served", "me"))
         os.symlink(self.remote, os.path.join(self.tmp.name, "served", "pub", "app"))
@@ -703,6 +727,197 @@ class RootNames(Content):
         self.refused("'stray.txt'", "repo root")
 
 
+# only gitleaks knows this one: the guard's own rules leave Stripe test keys alone
+TEST_KEY = "sk_" + "test_" + "4eC39HqLyjWZ" + "pT81mXv5Qs2d"
+
+
+class Gitleaks(Content):
+    def answer(self, **kw):
+        write(self.tmp.name, "bin/gitleaks.json", json.dumps(kw))
+
+    def calls(self):
+        log = os.path.join(self.tmp.name, "bin", "gitleaks.log")
+        if not os.path.exists(log):
+            return []
+        with open(log) as f:
+            calls = [json.loads(line) for line in f]
+        os.remove(log)
+        return calls
+
+    def head(self, ref="HEAD"):
+        return git(self.repo, "rev-parse", ref).strip()
+
+    def revs(self, *args):
+        return sorted(git(self.repo, "rev-list", *args).split())
+
+    def scanned(self):
+        return sorted(c for call in self.calls() for c in call["commits"])
+
+    def leak(self, path="src/a", line=1, rule="stripe-access-token", commit_id=None):
+        return {"RuleID": rule, "Commit": commit_id or self.head(), "File": path, "StartLine": line,
+                "EndLine": line, "Match": TOKEN, "Secret": TOKEN}
+
+    def publish(self, path, text):
+        """Commit `path` on the default branch of the target."""
+        git(self.repo, "switch", "-q", "main")
+        commit(self.repo, path, text=text)
+        subprocess.run(["git", "-C", self.repo, "push", "-q", "--no-verify", "origin", "main"], check=True,
+                       env=self.env())
+        git(self.repo, "switch", "-q", BRANCH)
+
+    def test_it_reads_exactly_the_commits_being_pushed(self):
+        commit(self.repo, "src/a", text="one\n")
+        commit(self.repo, "src/a", text="two\n")
+        expected = self.revs("main..HEAD")
+        self.passes()  # a new branch
+        self.assertEqual(self.scanned(), expected)
+        old = self.head()
+        commit(self.repo, "src/a", text="three\n")
+        self.passes()  # an update
+        self.assertEqual(self.scanned(), self.revs(f"{old}..HEAD"))
+        for n in (1, 2):  # several refs at once
+            git(self.repo, "switch", "-q", "-c", f"claude/fix-{n}-more", "main")
+            commit(self.repo, f"src/more{n}")
+        expected = self.revs("claude/fix-1-more", "claude/fix-2-more", "^main")
+        self.passes("git push origin claude/fix-1-more claude/fix-2-more")
+        self.assertEqual(self.scanned(), expected)
+
+    def test_a_finding_is_named_but_not_shown(self):
+        commit(self.repo, "src/a", text="x\ny\n")
+        self.answer(report=[self.leak(line=2)])
+        self.refused(f"gitleaks:stripe-access-token: commit {self.head()[:12]}, file src/a, line 2")
+
+    def test_a_finding_in_a_file_with_a_withheld_name(self):
+        commit(self.repo, f"src/{CPR}")
+        self.answer(report=[self.leak(path=f"src/{CPR}")])
+        self.refused("gitleaks:stripe-access-token", "name withheld")
+
+    def test_a_merge_counts_only_what_no_parent_had(self):
+        self.publish("src/theirs", "from main\n")
+        commit(self.repo, "src/a", text="mine\n")
+        git(self.repo, "merge", "-q", "--no-ff", "--no-commit", "main")
+        write(self.repo, "src/a", "mine\nresolved\n")
+        git(self.repo, "add", "src/a")
+        git(self.repo, "commit", "-q", "-m", "merge")
+        merge = self.head()
+        self.answer(report=[self.leak(path="src/theirs", commit_id=merge), self.leak(line=1, commit_id=merge)])
+        self.passes()
+        self.assertIn(merge, self.scanned())
+        self.passes(f"git push origin :{BRANCH}")
+        self.answer(report=[self.leak(line=2, commit_id=merge)])
+        self.refused("file src/a, line 2")
+
+    def test_the_config_and_ignores_come_from_the_default_branch(self):
+        for name in (".gitleaks.toml", ".gitleaksignore"):
+            write(self.repo, name, "pushed\n")
+        git(self.repo, "add", ".gitleaks.toml", ".gitleaksignore")
+        git(self.repo, "commit", "-q", "-m", "switch it off")
+        self.passes()
+        [call] = self.calls()
+        self.assertEqual(call["config"], "[extend]\nuseDefault = true\n")
+        self.assertEqual(call["ignore"], "")
+        self.assertEqual(call["folder"], [".git", ".gitleaks.toml", ".gitleaksignore"])
+        for flag in ("--ignore-gitleaks-allow", "--redact"):
+            self.assertIn(flag, call["args"])
+        self.publish(".gitleaksignore", "checked:by:hand:1\n")
+        self.publish(".gitleaks.toml", "# merged\n")
+        commit(self.repo, "src/b")
+        self.passes()
+        [call] = self.calls()
+        self.assertEqual((call["config"], call["ignore"]), ("# merged\n", "checked:by:hand:1\n"))
+
+    def test_a_gitleaks_that_fails_refuses_the_push(self):
+        commit(self.repo, "src/a", text="x\n")
+        odd = dict(self.leak(), StartLine="1")
+        for label, answer in (("crash", {"exit": 2, "stderr": "panic: " + TOKEN}),
+                              ("usage or fatal", {"exit": 1}),
+                              ("git failed inside it", {"stderr": "8:26PM ERR [git] fatal: " + TOKEN + "\n"}),
+                              ("no report", {"stdout": ""}),
+                              ("not a report", {"stdout": "{\"a\": 1}"}),
+                              ("leaks but none listed", {"exit": 3}),
+                              ("listed but no leaks", {"report": [self.leak()], "exit": 0}),
+                              ("odd entry", {"stdout": json.dumps([odd]), "exit": 3})):
+            with self.subTest(label):
+                self.answer(**answer)
+                self.refused("content check could not run", "gitleaks")
+        self.stub("bin/gitleaks", "#!/nowhere/at/all\n")
+        self.refused("did not run to the end")
+
+    def test_missing_gitleaks_warns_loudly_and_the_own_rules_still_judge(self):
+        with open(os.path.join(self.repo, ".git", "hooks", "content_guard.py"), "a") as f:
+            f.write("\nfind_gitleaks = lambda: None\n")
+        commit(self.repo, "src/a", text="x\n")
+        r = self.sh(self.PUSH)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        warning = [line for line in r.stderr.splitlines() if line.startswith("!!!")]
+        self.assertGreaterEqual(len(warning), 3)
+        self.assertIn("gitleaks is NOT installed", r.stderr)
+        self.assertIn("ONLY with the guard's own built-in patterns", r.stderr)
+        commit(self.repo, "src/a", text=TOKEN + "\n")
+        self.assertIn("gitleaks is NOT installed", self.refused("token: commit"))
+
+    def test_where_it_is_looked_for(self):
+        home, other = os.path.join(self.tmp.name, "home"), os.path.join(self.tmp.name, "bin")
+        self.stub("home/.local/bin/gitleaks", GITLEAKS)
+        empty = os.path.join(self.tmp.name, "xdg")
+        dirs = ("~/.local/bin", os.path.join(self.tmp.name, "none"))
+        with mock.patch.object(content_guard, "GITLEAKS_DIRS", dirs):
+            with mock.patch.dict(os.environ, {"PATH": other, "HOME": home}):
+                self.assertEqual(content_guard.find_gitleaks(), os.path.join(other, "gitleaks"))
+            with mock.patch.dict(os.environ, {"PATH": os.path.relpath(other) + os.pathsep + empty, "HOME": home}):
+                self.assertEqual(content_guard.find_gitleaks(), os.path.join(home, ".local/bin/gitleaks"))
+            with mock.patch.dict(os.environ, {"PATH": empty, "HOME": empty}):
+                self.assertIsNone(content_guard.find_gitleaks())
+
+    def test_a_gitleaks_that_hangs_refuses(self):
+        self.stub("bin/slow", "#!/bin/sh\nexec sleep 30\n")
+        with mock.patch.object(content_guard, "GITLEAKS_TIMEOUT", 0.2):
+            with self.assertRaisesRegex(content_guard.Error, "TimeoutExpired"):
+                content_guard.gitleaks(os.path.join(self.tmp.name, "bin", "slow"), self.repo, ["a" * 40], None, None)
+
+
+REAL = content_guard.find_gitleaks()
+
+
+@unittest.skipUnless(REAL, "gitleaks is not installed")
+class RealGitleaks(Content):
+    publish = Gitleaks.publish
+
+    def test_what_is_pushed_cannot_switch_it_off(self):
+        os.remove(os.path.join(self.tmp.name, "bin", "gitleaks"))
+        os.symlink(REAL, os.path.join(self.tmp.name, "bin", "gitleaks"))
+        git(self.repo, "config", "diff.noprefix", "true")
+        for name, text in ((".gitattributes", "* -diff\n"), (".gitleaks.toml", "[allowlist]\npaths = ['.*']\n"),
+                           ("src/a", f"one\ntwo\nkey = {TEST_KEY} # gitleaks:allow\n")):
+            write(self.repo, name, text)
+        git(self.repo, "add", ".gitattributes", ".gitleaks.toml", "src/a")
+        git(self.repo, "commit", "-q", "-m", "key")
+        sha = git(self.repo, "rev-parse", "HEAD").strip()
+        fingerprint = f"{sha}:src/a:stripe-access-token:3\n"
+        write(self.repo, ".gitleaksignore", fingerprint)  # in the working tree only
+        out = self.refused(f"gitleaks:stripe-access-token: commit {sha[:12]}, file src/a, line 3",
+                           hidden=(TEST_KEY,))
+        self.assertNotIn("WARNING", out)
+        os.remove(os.path.join(self.repo, ".gitleaksignore"))
+        self.publish(".gitleaksignore", fingerprint)
+        self.passes()
+
+    def test_merging_the_default_branch_in_is_no_finding(self):
+        os.remove(os.path.join(self.tmp.name, "bin", "gitleaks"))
+        os.symlink(REAL, os.path.join(self.tmp.name, "bin", "gitleaks"))
+        commit(self.repo, "src/a", text="mine\n")
+        self.publish("src/theirs", f"key = {TEST_KEY}\n")
+        git(self.repo, "merge", "-q", "--no-ff", "-m", "merge", "main")
+        self.passes()
+        write(self.repo, "src/b", "clean\n")
+        git(self.repo, "switch", "-q", "-c", "side", "main")
+        commit(self.repo, "src/side")
+        git(self.repo, "switch", "-q", BRANCH)
+        git(self.repo, "merge", "-q", "--no-ff", "--no-commit", "side")
+        commit(self.repo, "src/b", text=f"a\nkey = {TEST_KEY}\n")  # added by the merge itself
+        self.refused("gitleaks:stripe-access-token", "file src/b, line 2", hidden=(TEST_KEY,))
+
+
 class History(Content):
     def test_the_first_commit_of_a_repo_is_read(self):
         git(self.repo, "switch", "-q", "--orphan", "claude/fix-9-orphan")
@@ -960,19 +1175,24 @@ class ReadOnlyForge(unittest.TestCase):
         self.assertEqual(len(named), 1, "one `gh` in the file")
         self.assertIn(named[0], list(ast.walk(helper)))
         self.assertFalse([n.value for n in strings if "api." + "github.com" in n.value])
-        # every other program started is git, written out where it is started
+        # every other program started is git, written out where it is started, but for the one start of gitleaks
+        scanner = next(n for n in nodes if isinstance(n, ast.FunctionDef) and n.name == "gitleaks")
+        started = [n for n in ast.walk(scanner) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                   and n.func.attr in ("run", "Popen")]
+        self.assertEqual(len(started), 1)
+        self.assertEqual([ast.unparse(e) for e in started[0].args[0].elts[:2]], ["binary", "'git'"])
         for n in nodes:
             if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "subprocess":
                 self.assertIn(n.attr, ("run", "Popen", "PIPE", "TimeoutExpired"))
             if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("run", "Popen")
                     and isinstance(n.func.value, ast.Name) and n.func.value.id == "subprocess"
-                    and n not in list(ast.walk(helper))):
+                    and n not in list(ast.walk(helper)) and n not in started):
                 self.assertIsInstance(n.args[0], ast.List)
                 self.assertEqual(ast.literal_eval(n.args[0].elts[0]), "git")
         imported = {a.name for n in nodes if isinstance(n, ast.Import) for a in n.names}
         imported |= {n.module for n in nodes if isinstance(n, ast.ImportFrom)}
         self.assertEqual(imported, {"base64", "bisect", "codecs", "functools", "html", "json", "os", "re",
-                                    "subprocess", "unicodedata"})
+                                    "subprocess", "sys", "tempfile", "unicodedata"})
         self.assertFalse([n.attr for n in nodes if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
                           and n.value.id == "os" and n.attr.startswith(("system", "popen", "exec", "spawn", "posix_"))])
         # the helper is only called, and only with a REST path under repos/ ("graphql" would be a POST)

@@ -8,6 +8,8 @@ copies both files to the hooks directory. It reads what the push adds to the tar
   public destination  also e-mail addresses, Danish phone numbers, binary files, titles of issues and PRs of private
                       repos, and the extra terms of the local config
 
+gitleaks, when installed, also reads the pushed commits, with the config and ignores of the remote default branch only.
+
 Every rule reads the text through normalise() (the secret and data rules also read it as written).
 A finding names rule, commit, file and line, never the matched text. Titles are held in memory only. Anything that
 keeps the check from running refuses the push. Limits: docs/branch-policy-setup.md, "Content check".
@@ -21,6 +23,8 @@ import json
 import os
 import re
 import subprocess
+import sys
+import tempfile
 import unicodedata
 
 ALLOWFILE = ".botvaerk/content-allow.json"
@@ -29,6 +33,9 @@ SOURCES_DEFAULT = ("botvaerk-guard", "private.json")  # under $XDG_CONFIG_HOME, 
 MAX_BLOB = 20 * 1024 * 1024
 MAX_PAGES = 300  # of 100 issues and PRs each
 MAX_SHOWN = 50
+GITLEAKS_DIRS = ("~/.local/bin", "/usr/local/bin")  # searched after PATH
+GITLEAKS_TIMEOUT = 600  # seconds for each batch
+GITLEAKS_BATCH = 500  # commits; one argument of a command line holds only so much
 WRAP = 5  # lines around an added line in which a title may continue
 
 # A title is matched only when it says something: MIN_WORDS words, MIN_CHARS letters and digits in them, and at least
@@ -538,6 +545,76 @@ def allowances(text):
                     + ", ".join(sorted(ALLOWABLE)))
 
 
+# ---------------------------------------------------------------- gitleaks
+
+def find_gitleaks():
+    """The gitleaks program, or None. Relative PATH entries are skipped: they could name a file of the pushed repo."""
+    folders = os.environ.get("PATH", "").split(os.pathsep) + [os.path.expanduser(d) for d in GITLEAKS_DIRS]
+    for folder in folders:
+        path = os.path.join(folder, "gitleaks")
+        if os.path.isabs(path) and os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def gitleaks(binary, git_dir, commits, config, ignore):
+    """[(rule, commit, file, first line, last line)] of what gitleaks finds in the diffs of `commits` (ids).
+
+    `config` and `ignore` are the texts of .gitleaks.toml and .gitleaksignore on the remote default branch, or None.
+    gitleaks reads both from the folder it scans, so it is given an empty one that only points at the repository:
+    nothing in the working tree or the pushed commits can switch it off. A merge is compared with each parent."""
+    # git's variables for hooks would point gitleaks' git elsewhere
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITLEAKS_")) or
+           k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_OBJECT_DIRECTORY",
+                 "GIT_ALTERNATE_OBJECT_DIRECTORIES")}
+    # no rename limit: git's warning about it counts as an error below
+    env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="diff.renameLimit",
+               GIT_CONFIG_VALUE_0="0")
+    # --text: .gitattributes cannot hide a file as binary; the rest overrides the user's git settings
+    options = ("--no-walk=unsorted --root --diff-merges=separate --text --no-textconv --no-ext-diff --no-color "
+               "--no-show-signature --src-prefix=a/ --dst-prefix=b/")
+    found = []
+    with tempfile.TemporaryDirectory(prefix="botvaerk-gitleaks-") as folder:
+        for name, text in ((".git", f"gitdir: {git_dir}\n"),
+                           (".gitleaks.toml", "[extend]\nuseDefault = true\n" if config is None else config),
+                           (".gitleaksignore", ignore or "")):
+            with open(os.path.join(folder, name), "w", encoding="utf-8", errors="surrogateescape") as f:
+                f.write(text)
+        for start in range(0, len(commits), GITLEAKS_BATCH):
+            batch = commits[start:start + GITLEAKS_BATCH]
+            try:
+                r = subprocess.run(
+                    [binary, "git", "--config", os.path.join(folder, ".gitleaks.toml"),
+                     "--gitleaks-ignore-path", folder, "--ignore-gitleaks-allow", "--redact", "--no-banner",
+                     "--no-color", "--exit-code", "3", "--report-format", "json", "--report-path", "-",
+                     "--log-opts", f"{options} {' '.join(batch)}", folder],
+                    cwd=folder, env=env, input=b"", capture_output=True, timeout=GITLEAKS_TIMEOUT)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                raise Error(f"gitleaks ({binary}) did not run to the end ({type(e).__name__})")
+            # it exits 0 with an empty report when its git fails, and says so only in the log; the log and the
+            # report are never printed, as they can quote what was read
+            if r.returncode not in (0, 3) or re.search(rb"(?m)^\S+ (?:ERR|FTL) ", r.stderr):
+                raise Error(f"gitleaks ({binary}) failed (exit {r.returncode}); run it by hand to see why")
+            try:
+                report = [(x["RuleID"], x["Commit"], x["File"], x["StartLine"], x["EndLine"])
+                          for x in json.loads(r.stdout)]
+                if bool(report) != (r.returncode == 3) or not all(
+                        list(map(type, x)) == [str, str, str, int, int] and x[1] in batch for x in report):
+                    raise ValueError
+            except (ValueError, TypeError, KeyError, RecursionError):
+                raise Error(f"the report of gitleaks ({binary}) cannot be read")
+            found += report
+    return found
+
+
+NO_GITLEAKS = """
+!!! botvaerk-guard: WARNING: gitleaks is NOT installed !!!
+!!! Looked on PATH and in {dirs}.
+!!! This push was checked ONLY with the guard's own built-in patterns; the gitleaks scan did NOT run.
+!!! Install gitleaks (https://github.com/gitleaks/gitleaks) to get both scans.
+"""
+
+
 # ---------------------------------------------------------------- the scan
 
 class Scan:
@@ -545,6 +622,8 @@ class Scan:
         self.git, self.public, self.terms = git, public, terms
         self.findings = []  # (rule, object id, what, path, blob, line, matched words)
         self.seen = {}
+        self.added = {}  # (commit, path) -> numbers of the lines new to every parent
+        self.taken = set()  # (commit, path) a merge took from one of its parents
 
     def add(self, rule, sha, what, path=None, blob=None, line=0, term=None):
         self.findings.append((rule, sha, what, path, blob, line, term))
@@ -582,6 +661,7 @@ class Scan:
 
     def blob(self, commit, path, new, olds):
         if new in olds:
+            self.added[commit, path] = set()
             return  # renamed or mode change: the content is not new
         kind, size = self.git.size(new)
         if size > MAX_BLOB:
@@ -596,6 +676,7 @@ class Scan:
             self.add("binary", commit, "file", path, new)
         lines = data.split(b"\n")
         added = [i for i, line in enumerate(lines) if line and line not in known]
+        self.added[commit, path] = {i + 1 for i in added}
         if not added:
             return
 
@@ -636,6 +717,7 @@ class Scan:
             self.commit_object(sha)
         for (sha, path), entries in changes.items():
             if len(entries) < parent_count[sha]:
+                self.taken.add((sha, path))
                 continue  # a merge took this file from one of its parents
             mode, _, new, _ = entries[0]
             if any(status in "ARC" for _, _, _, status in entries):
@@ -643,6 +725,17 @@ class Scan:
             if mode != "160000":
                 olds = [old for _, old, _, _ in entries if old.strip("0")]
                 self.blob(sha, path, new, olds)
+
+    def leaks(self, report, commits):
+        """Add the findings of gitleaks(). A merge's diff with one parent also shows what another parent brought,
+        so there only lines new to every parent count; a file not read here keeps its finding."""
+        merges = {sha for sha, parents in commits if len(parents) > 1}
+        for rule, sha, path, first, last in report:
+            if sha in merges:
+                added = self.added.get((sha, path))
+                if (sha, path) in self.taken or (added is not None and added.isdisjoint(range(first, last + 1))):
+                    continue
+            self.add(f"gitleaks:{rule}", sha, "file", path, None, first)
 
     def message(self, data, sha, what):
         """A commit or tag object: its message (commit) and its header lines."""
@@ -693,16 +786,17 @@ def show(finding, unsafe):
     if path is None:
         text += f", {what}"
     elif path in unsafe:
-        text += f", file <name withheld, blob {blob[:12]}>" + (", in its name" if what == "file name" else "")
+        text += (f", file <name withheld, blob {blob[:12]}>" if blob else ", file <name withheld>") + (", in its name" if what == "file name" else "")
     else:
         shown = path if path.isprintable() else repr(path)
         text += f", file {shown}" + (", in its name" if what == "file name" else "")
     return text + (f", line {line}" if line else "")
 
 
-def check(url, new_refs, refs_to_send, commits, top, allow_text):
+def check(url, new_refs, refs_to_send, commits, top, allow_text, gitleaks_config=None, gitleaks_ignore=None):
     """Findings of a push to `url` as printable text, or None. `new_refs`: names the target does not have yet;
-    `refs_to_send`: the object id of every ref sent; `commits`: [(sha, parents)] the target lacks."""
+    `refs_to_send`: the object id of every ref sent; `commits`: [(sha, parents)] the target lacks. The last three
+    are texts of files on the remote default branch."""
     git = Git()
     try:
         allow = allowances(allow_text)
@@ -715,6 +809,13 @@ def check(url, new_refs, refs_to_send, commits, top, allow_text):
         for sha in refs_to_send:
             scan.tags(sha)
         scan.commits(commits)
+        binary = find_gitleaks()
+        if not binary:
+            print(NO_GITLEAKS.format(dirs=" and ".join(GITLEAKS_DIRS)), file=sys.stderr, flush=True)
+        elif commits:
+            git_dir = git.run("rev-parse", "--absolute-git-dir").decode(errors="surrogateescape").rstrip("\n")
+            scan.leaks(gitleaks(binary, git_dir, [sha for sha, _ in commits], gitleaks_config, gitleaks_ignore),
+                       commits)
         found = [f for f in scan.findings
                  if f[1] is None or (f[0], f[3], f[4] if f[3] is not None else f[1]) not in allow]
         # a title the public destination already carries (e.g. "same bug" in both repos) is not a secret
