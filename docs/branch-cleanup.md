@@ -65,7 +65,11 @@ Every branch is re-checked live right before its ref is deleted. A branch that f
 `merged` also deletes, with all the safety rules above:
 
 - a branch whose tip is already in the default branch (compare `default...tip` is 0 commits ahead). A branch just created from the default branch and not yet committed to counts, once its tip commit is older than `min_age_hours`;
-- `hotfix/<n>` when PR `<n>` was merged into the default branch: the hotfix workflow's cherry-pick branch, left behind by a failed run and rebuildable. A commit added to it by hand (a resolved conflict) goes with it. `hotfix/<first>-<last>` is not covered.
+- an untouched `hotfix/<n>`, the hotfix workflow's cherry-pick branch left behind by a run. All of these must hold:
+  PR `<n>` was merged into the default branch; the tip is committed by `github-actions[bot]`; its `(cherry picked from
+  commit <sha>)` line names a commit in the default branch; and it has exactly one parent, which is contained in `release`.
+  Anything else stays, for example a resolved conflict or a commit added by hand, and a repo without a `release` branch
+  keeps them all. A branch with commits after its own merged PR is never taken by this rule. `hotfix/<first>-<last>` is not covered.
 
 Neither rule takes the bot's own branches: `releases/*`, `next-bot/*`, `main-test/*` or `<default>-test/*`.
 

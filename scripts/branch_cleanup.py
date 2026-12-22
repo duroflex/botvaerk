@@ -10,8 +10,10 @@ newer than MIN_AGE_HOURS (24 unless ONLY lowers it), a name that is not a plain 
 Stale = the latest same-repo PR with that head is closed and unmerged.
 Merged = the latest same-repo PR with that head is merged AND the branch tip is still that PR's head commit, so commits
 pushed after the merge are never lost. MERGED also deletes a branch whose tip is already in the default branch, and
-hotfix/<n> when PR <n> was merged into the default branch (a rebuildable cherry-pick left by a hotfix run); neither rule
-ever takes releases/*, next-bot/*, main-test/* or <default>-test/*. It also lists the kept branches older than 7 days
+an untouched hotfix/<n> (PR <n> merged into the default branch; the tip is committed by github-actions[bot], has one parent
+that is contained in release, and names a commit of the default branch in its "cherry picked from commit" line). The
+hotfix rule never applies to a branch with commits after its own merged PR. Neither rule ever takes releases/*, next-bot/*,
+main-test/* or <default>-test/*. It also lists the kept branches older than 7 days
 that have no open PR, each with the reason. Only the git ref of a branch is ever deleted.
 Exit 1 on an API error; a skipped branch is not an error.
 """
@@ -30,6 +32,8 @@ NEVER_EXACT = ("main", "release", "test", "next")
 NEVER_UNLESS_LISTED = ("rc/", "dependabot/", "batch/")
 BOT_OWNED = ("releases/", "next-bot/", "main-test/")  # may sit at a commit of the default branch and still be in use
 HOTFIX = re.compile(r"hotfix/(\d+)")
+PICKED = re.compile(r"^\(cherry picked from commit ([0-9a-f]{40})\)$", re.M)
+BOT = ("github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com")  # as reusable-hotfix.yml commits
 FRESH = timedelta(hours=24)
 LEFTOVER = timedelta(days=7)
 SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
@@ -93,7 +97,8 @@ class Cleanup:
         if not listed and is_merged and latest["head"]["sha"] != sha:
             reason, why = None, MOVED_ON
         if not reason and self.merged and not unlisted and not name.startswith(self.bot_owned):
-            reason = self.leftover_rule(name, sha)
+            reason, kept_why = self.leftover_rule(name, tip["commit"], hotfix=why != MOVED_ON)
+            why = kept_why or why
         date = tip["commit"]["commit"]["committer"]["date"]
         age = self.now - datetime.fromisoformat(date.replace("Z", "+00:00"))
         if not reason:
@@ -108,26 +113,42 @@ class Cleanup:
             return None, TOO_NEW
         return reason, None
 
-    def leftover_rule(self, name, sha):
-        """Why the merged sweep may delete a branch that no PR rule covers, or None."""
-        base = urllib.parse.quote(self.default, safe="/")
+    def contained(self, ref, sha):
+        """True when every commit of sha is in ref. 404 (no such ref or commit, or no common history): not contained."""
+        base = urllib.parse.quote(ref, safe="/")
         try:
-            if self.api.get(f"compare/{base}...{sha}?per_page=1")["ahead_by"] == 0:
-                return f"tip is already in {self.default}"
+            return self.api.get(f"compare/{base}...{sha}?per_page=1")["ahead_by"] == 0
         except urllib.error.HTTPError as e:
-            if e.code != 404:  # 404: no common history, so not contained
+            if e.code != 404:
                 raise
-        hotfix = HOTFIX.fullmatch(name)
-        if hotfix:
-            try:
-                pr = self.api.get(f"pulls/{hotfix[1]}")
-            except urllib.error.HTTPError as e:
-                if e.code == 404:
-                    return None
+            return False
+
+    def leftover_rule(self, name, tip, hotfix):
+        """(why the merged sweep may delete a branch that no PR rule covers, None), or (None, why a hotfix/<n> stays or None)."""
+        if self.contained(self.default, tip["sha"]):
+            return f"tip is already in {self.default}", None
+        match = HOTFIX.fullmatch(name)
+        if not match or not hotfix:
+            return None, None
+        number = match[1]
+        try:
+            pr = self.api.get(f"pulls/{number}")
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
                 raise
-            if pr.get("merged_at") and pr["base"]["ref"] == self.default:
-                return f"hotfix of merged PR #{hotfix[1]}"
-        return None
+            pr = {}
+        if not pr.get("merged_at") or pr["base"]["ref"] != self.default:
+            return None, f"hotfix branch, but #{number} is not a PR merged into {self.default}"
+        committer = tip["commit"]["committer"]
+        if (committer.get("name"), committer.get("email")) != BOT:
+            return None, "hotfix branch, but the tip was not committed by github-actions[bot]"
+        picked = PICKED.findall(tip["commit"]["message"])
+        if not picked or not self.contained(self.default, picked[-1]):
+            return None, f"hotfix branch, but the tip is not a cherry-pick of a commit in {self.default}"
+        parents = tip["parents"]
+        if len(parents) != 1 or not self.contained("release", parents[0]["sha"]):
+            return None, "hotfix branch, but the tip is not exactly one commit on top of release"
+        return f"untouched hotfix cherry-pick of merged PR #{number}", None
 
     def is_gone(self, name):
         """True only when a fresh GET of the branch answers 404."""
