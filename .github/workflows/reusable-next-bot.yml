@@ -1,17 +1,14 @@
-# Reusable "next" bot (toolkit/docs/next-flow.md, ADR 0370 of the first adopter): one integration branch, tested merges.
-# Three actions, one workflow, chosen by the caller:
-#   queue  (syncs main first, then) PRs labelled merge:ready into `base`, oldest first: test base + PR on `next-test/<n>`,
+# Reusable merge bot (toolkit/docs/trunk-flow.md): tested merges on the trunk. The file and job names keep "next" because consumers pin them.
+# Two actions, one workflow, chosen by the caller:
+#   queue  PRs labelled merge:ready into `base`, oldest first: test base + PR on `<base>-test/<n>`,
 #          advance base to the tested tip only if green
-#   watch  base is red after a merge: re-run once, then revert the last merge commit (normal commit, never forced);
-#          then, when base is not frozen, the same sync as below (so main reaches base without PR activity)
-#   sync   base -> main was squash-merged by the owner: merge main into base with one normal merge commit (never forced;
-#          nothing if base has main already; on a conflict change nothing and open/comment an issue)
+#   watch  base is red after a merge: re-run once, then revert the last merge commit (normal commit, never forced)
 # Callers trigger it on workflow_run (completed) or workflow_dispatch and NEVER on pull_request / pull_request_target:
 # workflow_run runs the copy of the caller on the default branch, so a PR cannot change the bot that judges it.
 # The script comes from botvaerk at `toolkit_ref`, never from the caller's checkout. The check workflows named in
-# `check_workflows` need `on: workflow_dispatch`; the bot dispatches them on `next-test/<n>` and on `base` (a push or
+# `check_workflows` need `on: workflow_dispatch`; the bot dispatches them on `<base>-test/<n>` and on `base` (a push or
 # merge made with the Actions token starts no other run). Their runs count only when started by github-actions[bot].
-# Optional App token for the writes to base (trunk mode on a ruleset-protected main): see push_environment, toolkit/docs/next-flow.md.
+# Optional App token for the writes to base (a ruleset-protected main): see push_environment, toolkit/docs/trunk-flow.md.
 # Callers must grant the job `contents: write`, `pull-requests: write`, `issues: write` and `actions: write`.
 name: "Reusable: Next bot"
 
@@ -19,11 +16,11 @@ on:
   workflow_call:
     inputs:
       action:
-        description: "queue, watch or sync."
+        description: "queue or watch."
         type: string
         required: true
       base:
-        description: "Name of the integration branch, e.g. next. Never release; main only with trunk: true."
+        description: "Branch the PRs land on, e.g. main. Never release."
         type: string
         required: true
       toolkit_ref:
@@ -36,12 +33,12 @@ on:
         required: false
         default: ""
       tested_checks:
-        description: "queue, watch: exact job names that must be green on the merged result (next-test/<n>) and on base after the merge."
+        description: "queue, watch: exact job names that must be green on the merged result (<base>-test/<n>) and on base after the merge."
         type: string
         required: false
         default: ""
       check_workflows:
-        description: "queue, watch, sync: workflow file names (bare, with workflow_dispatch) dispatched on the test branch and on base after a merge."
+        description: "queue, watch: workflow file names (bare, with workflow_dispatch) dispatched on the test branch and on base after a merge."
         type: string
         required: false
         default: ""
@@ -61,7 +58,7 @@ on:
         required: false
         default: "30"
       freeze_timeout_minutes:
-        description: "queue, watch, sync: checks on base still queued or running after this many minutes no longer freeze it (and are reported in the issue `next is red: <sha>`)."
+        description: "queue, watch: checks on base still queued or running after this many minutes no longer freeze it (and are reported in the issue `next is red: <sha>`)."
         type: string
         required: false
         default: "90"
@@ -95,16 +92,11 @@ on:
         type: string
         required: false
         default: "next:unblock"
-      freeze_while_release_pr_ready:
-        description: "queue: while the release PR (base -> default branch) is open and not a draft, land nothing on base (true or false). The sync and the watch's revert are never paused."
+      trunk:
+        description: "Must be true (the only mode; the input stays so that callers that pin it keep working). A protected base needs a ruleset bypass for the bot token."
         type: string
         required: false
         default: "true"
-      trunk:
-        description: "queue, watch, sync: trunk mode (true or false). base may be the default branch; the queue skips the sync of main and the release PR freeze, and tests on `<base>-test/<n>`. The bot token needs a ruleset bypass to push there."
-        type: string
-        required: false
-        default: "false"
       push_environment:
         description: "queue, watch: name of a GitHub environment (e.g. merge-bot, deployment branch policy: only the default branch) that holds the App secrets. Set, the job attaches it, mints a 1-hour App installation token and uses it ONLY to write the base branch (ref update, revert commit). Empty (default) = every write uses GITHUB_TOKEN as before."
         type: string
@@ -120,12 +112,7 @@ on:
         type: string
         required: false
         default: ubuntu-latest
-    # Optional. Without it the sync merges main into base with GITHUB_TOKEN, which GitHub refuses (409) whenever main carries
-    # workflow file changes. With it, ONLY the sync's one POST /merges call uses it; every other call keeps GITHUB_TOKEN.
     secrets:
-      sync_token:
-        description: "queue, watch, sync: fine-grained token on this repository, Contents and Workflows read/write, nothing else. Used only for the merges call that brings the default branch into base."
-        required: false
       push_app_id:
         description: "With push_environment: App ID. The caller passes it by name (push_app_id: secrets.PUSH_APP_ID, passed by name); the value comes from the environment secret PUSH_APP_ID, because the job below declares the environment. Keep no repository secret with that name."
         required: false
@@ -138,11 +125,8 @@ permissions: {}
 jobs:
   next:
     name: next bot
-    # One run per action group and repository. queue and sync share a group, so the queue is paused while a sync runs
-    # (and the other way round). Only one run can wait in a group and a newer waiting run replaces it: every run reads
-    # the whole queue / compares the branches again, and the queue syncs first, so a replaced sync run loses nothing
-    # while queue runs keep coming. With no PR activity the watch (own group, scheduled) syncs too; it runs in parallel
-    # with the write group, which is safe: the sync is a merges-API merge commit and the queue's ref update is never forced.
+    # One run per action group and repository. Only one run can wait in a group and a newer waiting run replaces it:
+    # every run reads the whole queue again, so a replaced run loses nothing.
     # timeout-minutes must stay >= 3x the timeout_minutes input (a cut run leaves a temp branch, never a half landing).
     # The ref updates are never forced, so no action can overwrite another.
     concurrency:
@@ -172,7 +156,6 @@ jobs:
       - name: Run
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          SYNC_TOKEN: ${{ secrets.sync_token }}
           PUSH_APP_ID: ${{ secrets.push_app_id }}
           PUSH_APP_PRIVATE_KEY: ${{ secrets.push_app_private_key }}
           PYTHONPATH: .botvaerk-toolkit/toolkit
@@ -185,7 +168,6 @@ jobs:
           INPUT_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
           INPUT_POLL_SECONDS: ${{ inputs.poll_seconds }}
           INPUT_FREEZE_TIMEOUT_MINUTES: ${{ inputs.freeze_timeout_minutes }}
-          INPUT_FREEZE_WHILE_RELEASE_PR_READY: ${{ inputs.freeze_while_release_pr_ready }}
           INPUT_TRUNK: ${{ inputs.trunk }}
           INPUT_PUSH_ENVIRONMENT: ${{ inputs.push_environment }}
           INPUT_BOT_LOGIN: ${{ inputs.bot_login }}

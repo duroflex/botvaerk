@@ -13,7 +13,7 @@ except ImportError:  # pragma: no cover
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 FILES = sorted(glob.glob(os.path.join(ROOT, ".github", "workflows", "*.y*ml"))
                + glob.glob(os.path.join(ROOT, "examples", "*", "*-caller.yml")))
-# every workflow file, including the examples that are not *-caller.yml (merge-request.yml, next-wake-job.yml)
+# every workflow file, including the examples that are not *-caller.yml (merge-request.yml, a wake job)
 INTERFACE_FILES = sorted(glob.glob(os.path.join(ROOT, ".github", "workflows", "*.y*ml"))
                          + glob.glob(os.path.join(ROOT, "examples", "merge-bot", "*.y*ml")))
 

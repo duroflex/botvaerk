@@ -450,7 +450,7 @@ def evaluate(forge, pr, cfg):
 
     base_ref = pr["base"]["ref"]
     if not targets_base(base_ref, cfg) and (pr.get("_sweep_only") or base_ref not in HARD_BLOCKED):
-        # A base outside target_branches belongs to another bot or to the owner (e.g. a `next` branch with its own bot).
+        # A base outside target_branches belongs to another bot or to the owner (e.g. a branch with its own bot).
         # Leave it alone, whether swept in (#196) or named by the event: no refusal, no comment, the label stays. Only an
         # event-named PR into main/release (or the default branch, checked in base_reasons) is still refused.
         return "skip", [f"base branch {code(base_ref)} is not one of target_branches (left alone)"]
@@ -594,7 +594,7 @@ def merge(forge, pr, cfg):
     return True, warnings
 
 
-MAX_PRS = 25         # PRs a schedule / dispatch run evaluates; the REST budget is 1000 requests/hour/repo (next-flow.md)
+MAX_PRS = 25         # PRs a schedule / dispatch run evaluates; the REST budget is 1000 requests/hour/repo (trunk-flow.md)
 EVENT_MAX_PRS = 10   # PRs an event run (workflow_run, labeled) evaluates: these are the frequent wakes
 
 

@@ -1,0 +1,9 @@
+{
+  "id": "build.root-files",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.root-files",
+  "stamp": null,
+  "planned": false,
+  "step": "No file or directory at the repo root that is not on the allowlist"
+}

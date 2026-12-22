@@ -1,0 +1,22 @@
+{
+  "allow": [
+    ".botvaerk",
+    ".claude-plugin",
+    ".github",
+    ".gitignore",
+    ".gitleaksignore",
+    "CHANGELOG.md",
+    "LICENSE",
+    "NOTICE",
+    "PRIVACY.md",
+    "README.md",
+    "changelog.d",
+    "docs",
+    "examples",
+    "learning",
+    "plugins",
+    "scripts",
+    "toolkit"
+  ],
+  "block_blanket_staging": true
+}

@@ -1,4 +1,4 @@
-"""The human signal of the `next` flow: ONE open issue per red head ("next is red: <head sha short>", label `next-red`).
+"""The human signal of the merge bot: ONE open issue per red head ("next is red: <head sha short>", label `next-red`).
 
 The watch opens it (or comments on it) when `base` is red and the bot cannot or failed to revert it, and the freeze does
 when a head has been checked or frozen for too long. The bot never closes it; a person does when `base` is green again.
