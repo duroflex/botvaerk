@@ -1,1 +1,0 @@
-- Stage bot: the close guard no longer reopens an issue that a merged PR into the default branch closes with `Closes/Fixes/Resolves #N`, even when the close event has no `commit_id`; a FAIL gate posted after the merge still reopens it. Only the text as it stood at the merge counts: a PR body edited afterwards is ignored (#387).
