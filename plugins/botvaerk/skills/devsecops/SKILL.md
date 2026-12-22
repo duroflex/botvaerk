@@ -95,7 +95,8 @@ After any merge, or when preparing a PR, work out which manual steps the change 
 1. **List them in order**, in the PR description and in the reply to the owner. For each step give the exact command, absolute paths, the shell it is for (e.g. PowerShell or Ubuntu/bash), and the output that confirms success.
 2. **Follow up** until the owner has pasted output that confirms each step. Never assume the owner will remember.
 3. **If no steps are needed, say so explicitly.**
-4. **Triggers are project-specific.** Which files or changes need which steps lives in a trigger table in the profile (`.botvaerk/profile.md`, section "Operator steps") or in a project skill. If none exists, propose one.
+4. **Warnings first.** Every "do NOT do X" goes FIRST, in bold, before the action it guards (e.g. "**DO NOT squash.** Pick Create a merge commit. Then merge."), never after or in the middle. Better: make the wrong action impossible (a setting, a ruleset merge method, a check, or a branch shape where every button gives the same result).
+5. **Triggers are project-specific.** Which files or changes need which steps lives in a trigger table in the profile (`.botvaerk/profile.md`, section "Operator steps") or in a project skill. If none exists, propose one.
 
 ## Operate (SRE hat)
 DevSecOps owns the **Operate** stage (see the `factory` skill). Operate works on its own issues, labelled `stage:operate`. Incidents pre-empt everything. Compliance (`compliance` skill) handles breach duties and evidence; you handle the technical response.

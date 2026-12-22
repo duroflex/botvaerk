@@ -46,7 +46,7 @@ stage starts straight after, in the same run (never stop to ask whether to conti
 hand-off; don't guess.
 
 ## 4. Ask the owner (decision card) when
-- An owner gate is reached: solution pick, spec approval, merge, prod release.
+- An owner gate is reached: solution pick, spec approval, merge (not where the project's merge bot lands the PR), prod release.
 - Any architecture or tech choice, or a "considered and not done" call (`architect` skill).
 - Anything that costs money or can't be undone (prod, deletes, messages sent outside).
 - Low confidence: an ambiguous requirement, the spec and reality disagree, or a guess about legal or personal-data questions.
@@ -60,4 +60,4 @@ when the budget is used up, or after 3 turns with no progress (then ask the owne
 or spec). Final comment: the result, the evidence, what's left, and lessons to write back into the playbooks.
 
 ## Never
-Merge, push to protected branches, run cluster-changing commands, use paid APIs the profile forbids, or treat a green CI run as "done".
+Merge (asking the merge bot with `merge:ready` is allowed), push to protected branches, run cluster-changing commands, use paid APIs the profile forbids, or treat a green CI run as "done".
