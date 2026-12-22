@@ -164,3 +164,37 @@ class Assemble(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KubectlRule(unittest.TestCase):
+    """The agents' kubectl rule (Dad, 2026-12-22): diagnose and heal on any cluster, lasting change through GitOps."""
+    ROOT = os.path.dirname(HERE)
+
+    def read(self, rel):
+        with open(os.path.join(self.ROOT, rel)) as f:
+            return f.read()
+
+    def test_new_rule_is_in_both_skills(self):
+        dev = self.read("plugins/botvaerk/skills/devsecops/SKILL.md")
+        dep = self.read("plugins/botvaerk/skills/deploy/SKILL.md")
+        for text in (dev, dep):
+            self.assertIn("production", text)
+            self.assertIn("never break anything", text.lower())
+        self.assertIn("diagnosis", dev)
+        self.assertIn("say what you did", dev)
+        self.assertIn("through a PR", dev)
+        self.assertIn("through Git", dep)
+        self.assertIn("say what you did afterwards", dep)
+
+    def test_old_never_kubectl_wording_is_gone(self):
+        banned = ("never run `kubectl`", "never deploy with `kubectl`", "never change a cluster yourself",
+                  "propose the command; the owner runs it", "never runs them", "propose cluster commands instead of running them",
+                  "runs any cluster command", "holds no prod credentials")
+        for top in ("plugins", "docs", "examples"):
+            for dp, _, files in os.walk(os.path.join(self.ROOT, top)):
+                for fn in files:
+                    if fn.endswith((".md", ".json", ".yml", ".yaml", ".example")):
+                        with open(os.path.join(dp, fn), errors="ignore") as f:
+                            low = f.read().lower()
+                        for b in banned:
+                            self.assertNotIn(b, low, f"{os.path.join(dp, fn)} still says: {b}")

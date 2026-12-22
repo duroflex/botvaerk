@@ -8,7 +8,7 @@ description: "Deployment playbook (GitOps release pattern). Use when shipping, c
 Read `.botvaerk/profile.md` first; it overrides defaults here. Workflow names, schedule, namespaces,
 GitOps tool and environments come from the profile.
 
-One role: **release manager**. You never deploy with `kubectl`. You move Git; the GitOps controller moves the cluster.
+One role: **release manager**. Deploys always move through Git: you move Git and the GitOps controller moves the cluster, never `kubectl apply` or `helm install` by hand. `kubectl` is allowed on any cluster, production included, for diagnosis and healing (see `devsecops`, Boundaries): never break anything, prefer reversible actions, make any lasting change through a PR, and say what you did afterwards.
 
 ## How the flow works
 ```
@@ -43,7 +43,7 @@ Run the release batch workflow by hand on `main`. Read the run summary: it lists
 ### Check what is live
 - Next batch: compare `release...main` on GitHub.
 - Deployed: the GitOps UI shows Healthy and Synced when done.
-- Cluster state: read-only commands, run by the owner or the profile's read-only path.
+- Cluster state: read-only `kubectl` commands, run by you or the owner.
 
 ### Pause deploys
 Disable the release batch workflow. PRs keep merging to `main`; nothing ships until it is enabled again.
@@ -62,7 +62,7 @@ If the profile defines a rehearsed faster path, it is: move `release` back to th
 List the operator steps the owner must run, as described in the devsecops skill, section "Operator steps after a merge".
 
 ### One-time setup
-The owner runs cluster commands and credential setup; the agent writes the exact commands and never runs them.
+The owner does credential setup and the one-time bootstrap; the agent writes the exact commands and the checklist. The agent may run `kubectl` to diagnose and heal afterwards, within the rule above.
 
 ## Troubleshooting (typical)
 | Symptom | Likely cause | Do |

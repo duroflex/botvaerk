@@ -16,7 +16,7 @@ Each choice is here because the cheaper option fails in a predictable way once a
 - **"Considered and not done" is a decision.** Every relevant dimension (security, RBAC, secrets, backups, scaling, observability, cost, GDPR) is answered, even when the answer is "not now, because ...". Silence is not allowed.
 - **Architecture through ADRs, with the owner.** Agents propose options and a recommendation. You decide, and the ADR records why.
 - **Pick the model by task.** A small model watches, a mid model does the work, a top model decides. Quality goes where judgement is needed and cost goes down everywhere else.
-- **GitOps and least privilege in operations.** Changes reach a cluster only through a PR and the GitOps controller, and agents propose cluster commands instead of running them.
+- **GitOps and least privilege in operations.** Changes reach a cluster only through a PR and the GitOps controller, and agents use `kubectl` only to diagnose and heal, never for a lasting change.
 - **Generic core, project profile on top.** The playbooks stay project-agnostic and each project's `.botvaerk/profile.md` overrides them.
 
 ## What we considered and did not do

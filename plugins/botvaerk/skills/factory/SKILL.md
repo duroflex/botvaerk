@@ -109,10 +109,10 @@ New → Ready → Build → Validate → Deliver → Operate
 ### 5. Deliver: to prod, safely
 - **Role:** Release manager (`deploy` skill), with `devsecops` and `compliance` records.
 - **In:** validated work on `main`.
-- **Does:** the release batch moves `release`; the GitOps controller syncs. The agent prepares the release but holds no prod credentials. Rollback is one rehearsed step.
+- **Does:** the release batch moves `release`; the GitOps controller syncs. The agent prepares the release; it ships only through Git. Rollback is one rehearsed step.
 - **Hand-over:** Release note, rollback step, and Ops hand-over (what to watch, SLO, runbook link, data and compliance records updated).
 - **Exit checklist (Definition of Done):** release note written; rollback step named; ops hand-over complete; records updated; the owner authorised the release; live and healthy; every rule decided in this release is alive (see Definition of done for a decision below).
-- **Gate:** the owner authorises each prod release and runs any cluster command. The issue closes when the Deliver to Operate gate passes.
+- **Gate:** the owner authorises each prod release and does the operator steps only they can do; agents may use `kubectl` to diagnose and heal (see `devsecops`). The issue closes when the Deliver to Operate gate passes.
 
 ### 6. Operate: run it, learn from it
 - **Role:** DevSecOps in the SRE hat; Compliance for breach handling and access reviews.
