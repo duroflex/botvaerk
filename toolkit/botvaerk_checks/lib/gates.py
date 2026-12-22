@@ -5,7 +5,7 @@ No network, no argparse, no waivers: the engine fetches the context and applies 
 import re
 
 LEVELS = ("unit", "integration", "e2e")
-AC_LINE = re.compile(r"^[\s>*\-+|]*\**(AC\s?\d+)\**\s*[:.)\-–—|]", re.I)
+AC_LINE = re.compile(r"^[\s>*\-+|]*(?:\[[ xX]\][\s*]*)?\**(AC\s?\d+)\**\s*[:.)\-–—|]", re.I)
 HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
 LEVEL_WORD = re.compile(r"\b(unit|integration|e2e|end[- ]to[- ]end)\b", re.I)
 BUILT_BY = re.compile(r"^[\s>*\-]*\**Built by:\**\s*(.+?)\s*\|\s*(.+?)\s*$", re.I | re.M)
@@ -228,13 +228,12 @@ def parse_verdicts(body):
 
 def ac_errors(issue, comments, body):
     """Per-criterion findings of the QA report `body` (the one rule validate.qa-report and the merge gate share). Every
-    criterion of the test plan (without a usable plan: of the issue's acceptance criteria; without those: at least one
-    row) has one row, exactly PASS, with real evidence. A second row for a criterion, a row for a criterion the issue
+    criterion of the test plan and of the issue's acceptance criteria (without either: at least one row) has one row, exactly PASS, with real evidence. A second row for a criterion, a row for a criterion the issue
     does not have, and any other result are refused."""
     plan, _ = find_test_plan(issue, comments)
     listed = issue_acs(issue)
-    required = list(dict.fromkeys(list(plan) or listed))
-    known = set(required) | set(listed)
+    required = list(dict.fromkeys(list(plan) + listed))
+    known = set(required)
     rows, errs = {}, []
     for ac, result, evidence, raw in parse_verdicts(body):
         rows.setdefault(ac, []).append((result, evidence, raw))

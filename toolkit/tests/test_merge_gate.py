@@ -175,9 +175,17 @@ class AcRowsTest(unittest.TestCase):
                 self.assertIn("AC77", " ".join(self.check(both + "| AC77 | PASS | ok |\n", issue=issue)))
                 self.assertEqual(self.check(both, issue=issue), [])
 
-    def test_a_criterion_the_plan_left_out_may_still_have_its_row(self):
+    def test_a_criterion_the_plan_left_out_needs_a_row_too(self):
         issue = {"body": "## Acceptance criteria\nAC1: a\nAC2: b\n## Test plan\nAC1: unit\n"}
+        self.assertIn("no PASS/FAIL verdict for AC2", " ".join(self.check(ROW, issue=issue)))
         self.assertEqual(self.check(ROW + "| AC2 | PASS | saved |\n", issue=issue), [])
+
+    def test_checkbox_criteria_need_a_row_each(self):
+        for box in ("[ ]", "[x]", "[X]"):
+            with self.subTest(box=box):
+                issue = {"body": f"## Acceptance criteria\n- {box} AC1: a\n- {box} **AC2**: b\n"}
+                self.assertIn("no PASS/FAIL verdict for AC2", " ".join(self.check(ROW, issue=issue)))
+                self.assertEqual(self.check(ROW + "| AC2 | PASS | saved |\n", issue=issue), [])
 
     def test_the_result_is_exactly_pass_or_fail(self):
         for row in ("| AC1 | PASS / FAIL | ran |\n", "| AC1 | PASS (partly) | ran |\n", "| AC1 | PASSED | ran |\n",

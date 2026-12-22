@@ -9,8 +9,8 @@ the PR head, so a PR cannot change the rules that judge it. The workflow first r
      only with --require-qa): independent QA. A comment on the PR must start with `### QA report` (one short role-tag line before it is fine)
      and carry `QA by: <thread> | <model>` and a verdict line `Overall: PASS` (the QA template) or `Verdict: PASS` (alias), every verdict line exactly PASS; the QA model must differ from the model
      on the `Built by: <thread> | <model>` line (PR body or a comment). It must have the per-criterion rows of `validate.qa-report` (same code,
-     `gates.ac_errors`): one row, exactly PASS, with real evidence for every criterion of the linked issue's test plan (branch number, else `Closes #N`),
-     without a usable plan of the issue's acceptance criteria, without those at least one row; no second row, no row for another criterion. The named issue and its comments must be readable (`issues: read`; a 404 fails too). Only the LATEST report counts; only comments whose author_association is OWNER, MEMBER or
+     `gates.ac_errors`): one row, exactly PASS, with real evidence for every criterion of the linked issue's test plan and of its acceptance criteria (issue: branch number, else `Closes #N`),
+     without either at least one row; no second row, no row for another criterion. The named issue and its comments must be readable (`issues: read`; a 404 fails too). Only the LATEST report counts; only comments whose author_association is OWNER, MEMBER or
      COLLABORATOR count, for reports and for `Built by:` comments alike (the PR body is the PR author's). The template
      placeholder `PASS | FAIL` does not pass. The report must also carry `Reviewed head: <sha>` (7+ hex characters) that is a prefix of the PR's current head, else it is stale: re-run QA. Limit: when every agent posts as the same GitHub login this proves a
      report exists and names another model, not who wrote it.
