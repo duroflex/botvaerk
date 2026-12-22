@@ -42,7 +42,7 @@ jobs:
 |---|---|---|
 | `branches` | empty | Branch names to delete, separated by newlines or spaces. |
 | `stale` | `false` | Also delete branches whose latest same-repo PR was closed unmerged. |
-| `merged` | `false` | Also delete branches whose latest same-repo PR was merged, but only while the branch tip is still that PR's head commit. |
+| `merged` | `false` | Also delete branches whose latest same-repo PR was merged, but only while the branch tip is still that PR's head commit. Also turns on the two leftover rules and the kept list below. |
 | `only` | empty | One branch name. Only that branch is considered, and it must still satisfy the `merged` or `stale` rule (it is not "listed"). Cannot be combined with `branches`. Use it to clean up right after a PR merged. |
 | `min_age_hours` | `24` | Minimum age of the tip commit. A value below 24 is allowed only together with `only`, otherwise the run fails. `0` deletes a branch whose PR was just merged. |
 | `dry_run` | `true` | Print `would delete <name>  # <reason>` and delete nothing. Set `false` to delete. |
@@ -59,5 +59,16 @@ Every branch is re-checked live right before its ref is deleted. A branch that f
 - Plain names only: no wildcards, spaces or `..`.
 - `rc/*`, `batch/*` and `dependabot/*` only when listed in `branches` (and still not in an open PR). `stale` and `merged` never pick them: a merged PR into an rc does not prove the rc landed.
 - Only the git ref is deleted; nothing else in the repo changes.
+
+## Leftovers (`merged` only)
+
+`merged` also deletes, with all the safety rules above:
+
+- a branch whose tip is already in the default branch (compare `default...tip` is 0 commits ahead). A branch just created from the default branch and not yet committed to counts, once its tip commit is older than `min_age_hours`;
+- `hotfix/<n>` when PR `<n>` was merged into the default branch: the hotfix workflow's cherry-pick branch, left behind by a failed run and rebuildable. A commit added to it by hand (a resolved conflict) goes with it. `hotfix/<first>-<last>` is not covered.
+
+Neither rule takes the bot's own branches: `releases/*`, `next-bot/*`, `main-test/*` or `<default>-test/*`.
+
+A sweep (not `only`) also lists, as `kept <name>: <reason>`, the branches older than 7 days that stay and have no open PR. Protected and bot-owned branches are not listed.
 
 The names and a summary line go to the job log and the job summary.
