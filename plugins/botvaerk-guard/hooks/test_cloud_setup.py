@@ -47,7 +47,8 @@ class Base(unittest.TestCase):
         # nothing of this machine's git setup: no GIT_* variable, and both config files are our own
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "BOTVAERK_", "CLAUDE_"))}
         self.env.update(GIT_CONFIG_SYSTEM=self.system, GIT_CONFIG_GLOBAL=os.path.join(self.tmp, "global.gitconfig"),
-                        BOTVAERK_GUARD_DIR=self.root, HOME=self.tmp, XDG_CONFIG_HOME=os.path.join(self.tmp, "xdg"),
+                        BOTVAERK_GUARD_DIR=self.root,
+                        BOTVAERK_GUARD_UPSTREAM=os.path.join(self.tmp, "no-upstream"), HOME=self.tmp, XDG_CONFIG_HOME=os.path.join(self.tmp, "xdg"),
                         GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
                         GIT_COMMITTER_EMAIL="t@t", PATH=bin_dir + os.pathsep + os.environ["PATH"], TRACE=self.trace)
         with open(self.env["GIT_CONFIG_GLOBAL"], "w") as f:
@@ -315,13 +316,108 @@ class FailClosed(Base):
         self.assertIn("overrides", self.setup_guard(1).stderr)
 
 
-class SetupLines(Base):
-    """The lines of the docs, with the folders and the address replaced."""
+class Source(Base):
+    """A repo of our own that stands in for Botvaerk."""
 
-    def lines(self, address, code=0, gitleaks="", limit=60):
+    def source(self):
+        source = os.path.join(self.tmp, "source")
+        self.ok(self.tmp, f"git init -q '{source}'")
+        shutil.copytree(PLUGIN, os.path.join(source, "plugins", "botvaerk-guard"),
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        self.ok(source, "git add plugins && git commit -q -m c")
+        self.pin = self.head(source)
+        return source
+
+    def head(self, repo):
+        return self.ok(repo, "git rev-parse HEAD").stdout.strip()
+
+    def move_main(self, source, path="plugins/botvaerk-guard/hooks/content_guard.py"):
+        with open(os.path.join(source, path), "a") as f:
+            f.write("# newer\n")
+        self.ok(source, f"git add '{path}' && git commit -q -m newer")
+        return self.head(source)
+
+
+class Pinned(Source):
+    """cloud-setup.sh compares the commit it installs from with main."""
+
+    def install(self, source, code=0):
+        self.env["BOTVAERK_GUARD_UPSTREAM"] = f"file://{source}"
+        return self.setup_guard(code, os.path.join(self.tmp, "opt", "plugins", "botvaerk-guard"))
+
+    def checkout(self, source):
+        opt = os.path.join(self.tmp, "opt")
+        self.ok(self.tmp, f"git clone -q '{source}' '{opt}'")
+        return opt
+
+    def test_no_warning_while_main_has_the_same_guard(self):
+        source = self.source()
+        self.checkout(source)
+        self.write(source, "README.md")
+        self.ok(source, "git add README.md && git commit -q -m c")
+        self.assertNotIn("warning", self.install(source).stderr)
+        repo = self.clone()
+        self.commit(repo, "src/a")
+        self.assertNotIn("botvaerk-guard", self.run_in(repo, PUSH).stderr)
+
+    def test_a_newer_guard_on_main_warns_without_changing_the_verdict(self):
+        source = self.source()
+        self.checkout(source)
+        newest = self.move_main(source)
+        log = self.install(source).stderr
+        for sha in (self.pin, newest):
+            self.assertIn(sha, log)
+        repo = self.clone()
+        for path, text, allowed in (("src/a", "fine\n", True), ("src/b", SECRET + "\n", False)):
+            self.commit(repo, path, text)
+            before = self.refs()
+            r = self.run_in(repo, PUSH)
+            self.assertEqual(r.returncode == 0, allowed, r.stderr)
+            self.assertEqual(self.refs() != before, allowed)
+            self.assertEqual(r.stderr.count("differs from the installed one"), 1, r.stderr)
+            for sha in (self.pin, newest):
+                self.assertIn(sha, r.stderr)
+
+    def test_the_warning_is_not_shown_to_other_repos_and_goes_with_a_new_pin(self):
+        source = self.source()
+        opt = self.checkout(source)
+        newest = self.move_main(source)
+        self.install(source)
+        repo = self.clone(opted_in=False)
+        self.commit(repo, "src/a")
+        self.assertNotIn("differs", self.run_in(repo, PUSH).stderr)
+        self.ok(opt, f"git pull -q && git checkout -q {newest}")
+        self.assertNotIn("differs", self.install(source).stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "guard", "stale")))
+
+    def test_an_unreachable_main_only_warns_in_the_log(self):
+        self.checkout(self.source())
+        self.assertIn("could not check", self.install(os.path.join(self.tmp, "nothing")).stderr)
+        repo = self.clone()
+        self.commit(repo, "src/a")
+        self.sent(repo)
+
+    def test_a_check_that_hangs_is_stopped(self):
+        source = self.source()
+        self.write(source, "plugins/botvaerk-guard/cloud-setup.sh",
+                   read(os.path.join(PLUGIN, "cloud-setup.sh")).replace("timeout -k 5 30", "timeout -k 5 1"))
+        self.ok(source, "git commit -q -a --allow-empty -m quick")
+        self.checkout(source)
+        script(os.path.join(self.tmp, "bin", "git"),
+               f'case " $* " in *" fetch "*) exec sleep 100 ;; esac\nexec {shutil.which("git")} "$@"')
+        self.assertIn("could not check", self.install(source).stderr)  # run_in gives up after 120 s
+
+
+class SetupLines(Source):
+    """The lines of the docs, with the pin, the folders and the address replaced."""
+
+    pin = "0" * 40
+
+    def lines(self, address, code=0, gitleaks="", limit=60, pin=None):
         with open(DOC, encoding="utf-8") as f:
             text = re.search(r"<!-- cloud-setup-lines -->\n```bash\n(.*?)```", f.read(), re.S).group(1)
-        for old, new in (("/opt/botvaerk", os.path.join(self.tmp, "opt")),
+        for old, new in (("'<40-hex commit sha>'", f"'{self.pin if pin is None else pin}'"),
+                         ("/opt/botvaerk", os.path.join(self.tmp, "opt")),
                          ("https://github.com/duroflex/botvaerk", address),
                          ("/usr/local/lib/botvaerk-guard/hooks", self.hooks),
                          ("timeout -k 5 60", f"timeout -k 5 {limit}")):
@@ -332,14 +428,6 @@ class SetupLines(Base):
         self.write(work, "setup.sh", text)
         return self.run_in(work, "bash setup.sh")
 
-    def source(self):
-        source = os.path.join(self.tmp, "source")
-        self.ok(self.tmp, f"git init -q '{source}'")
-        shutil.copytree(PLUGIN, os.path.join(source, "plugins", "botvaerk-guard"),
-                        ignore=shutil.ignore_patterns("__pycache__"))
-        self.ok(source, "git add plugins && git commit -q -m c")
-        return source
-
     def test_clone_then_update_keeps_the_first_lines_exit_code(self):
         source = self.source()
         for _ in range(2):
@@ -348,6 +436,52 @@ class SetupLines(Base):
             self.assertIn("botvaerk-guard: installed", r.stdout)
         self.assertEqual(self.lines(f"file://{source}", code=7).returncode, 7)
         self.assertEqual(self.traced(), ["gitleaks"] * 3)
+
+    def not_installed(self, r):
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("NOT installed", r.stderr)
+        repo = self.clone()
+        self.commit(repo, "src/a")
+        self.refused(repo, "not installed")
+
+    def test_the_pinned_commit_is_installed_not_main(self):
+        source = self.source()
+        self.move_main(source)
+        r = self.lines(f"file://{source}")
+        self.assertIn("botvaerk-guard: installed", r.stdout, r.stderr)
+        self.assertEqual(self.head(os.path.join(self.tmp, "opt")), self.pin)
+        self.assertNotIn("# newer", read(os.path.join(self.root, "guard", "content_guard.py")))
+
+    def test_a_pin_that_is_no_commit_sha_runs_nothing(self):
+        source = self.source()
+        for pin in ("<40-hex commit sha>", "", "main", self.pin[:12], self.pin.upper()):
+            with self.subTest(pin=pin):
+                r = self.lines(f"file://{source}", pin=pin)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("NOT installed", r.stderr)
+                self.assertFalse(os.path.exists(os.path.join(self.tmp, "opt")))
+        self.not_installed(r)
+
+    def test_a_fetched_commit_other_than_the_pin_is_not_run(self):
+        source = self.source()
+        self.move_main(source)
+        # a server that answers with main, whatever is asked for
+        script(os.path.join(self.tmp, "bin", "git"),
+               f'case " $* " in *" fetch "*{self.pin}*) exec {shutil.which("git")} -C "$2" fetch -q '
+               f"'file://{source}' main ;; esac\nexec {shutil.which('git')} \"$@\"")
+        r = self.lines(f"file://{source}")
+        self.assertNotEqual(self.head(os.path.join(self.tmp, "opt")), self.pin)
+        os.remove(os.path.join(self.tmp, "bin", "git"))
+        self.not_installed(r)
+
+    def test_without_a_download_only_the_pinned_copy_is_run(self):
+        source = self.source()
+        self.assertEqual(self.lines(f"file://{source}").returncode, 0)
+        gone = os.path.join(self.tmp, "nothing")
+        self.assertIn("botvaerk-guard: installed", self.lines(gone).stdout)
+        r = self.lines(gone, pin="1" * 40)
+        self.assertIn("NOT installed", r.stderr)
+        self.assertNotIn("botvaerk-guard: installed", r.stdout)
 
     def test_failed_clone_leaves_a_refusing_hook(self):
         r = self.lines(os.path.join(self.tmp, "nothing"))
@@ -383,7 +517,6 @@ class SetupLines(Base):
                f'case " $* " in *" fetch "*) exec sleep 100 ;; esac\nexec {shutil.which("git")} "$@"')
         r = self.lines("unused", limit=1)  # run_in gives up after 120 s
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("download failed", r.stderr)
         self.assertIn("NOT installed", r.stderr)
 
     def test_no_hook_possible_fails_the_setup(self):

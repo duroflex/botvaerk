@@ -122,19 +122,21 @@ A push takes one lookup per nearby clone and one call per 100 issues and PRs of 
 
 ## Cloud environments
 
-Claude Code cloud project threads load neither a repository's hooks nor its plugins, so the plugin above installs nothing there. `plugins/botvaerk-guard/cloud-setup.sh` installs the same push check as plain git hooks for the whole machine (`git config --system core.hooksPath /usr/local/lib/botvaerk-guard/hooks`), from the checkout it is in. The environment's setup script runs it as root before a session starts.
+Claude Code cloud project threads load neither a repository's hooks nor its plugins, so the plugin above installs nothing there. `plugins/botvaerk-guard/cloud-setup.sh` installs the same push check as plain git hooks for the whole machine (`git config --system core.hooksPath /usr/local/lib/botvaerk-guard/hooks`), from the checkout it is in. The environment's setup script downloads one pinned commit of this repo and runs it as root before a session starts.
 
 - It covers every repo on the machine that has opted in with `.botvaerk/root-files.json`, also one cloned or created later. Other repos are pushed as before.
 - A repo's own hooks in `.git/hooks` still run: `core.hooksPath` hides them from git, so each hook there is a pass-through. For `pre-push` the guard runs first, then the repo's `pre-push`, or `pre-push.local` when `pre-push` is one the plugin installed. A repo with LFS files and no own `pre-push` gets `git lfs pre-push`. The plugin's `install.py` sees the machine-wide folder and leaves it alone.
 - If the guard files or `python3` are missing, the installer stopped halfway or anything errors, a push from an opted-in repo is refused.
-- Running it again updates the files.
+- Running it again writes the files anew, from the commit then checked out.
 
 ### Setup script
 
-In the environment's **Setup script** box. Add them only once `cloud-setup.sh` is on `main`: until then every push from an opted-in repo is refused. The line that is there today (`install_gitleaks.sh`) stays, after the refusing hook, and its exit code stays the script's:
+In the environment's **Setup script** box, with `pin=` set as under [The pin](#the-pin). The line that is there today (`install_gitleaks.sh`) stays, after the refusing hook, and its exit code stays the script's:
 
 <!-- cloud-setup-lines -->
 ```bash
+pin='<40-hex commit sha>' # the Botvaerk commit that is installed
+
 # first: until the guard is installed, refuse pushes from opted-in repos
 d=/usr/local/lib/botvaerk-guard/hooks
 if [ ! -x "$d/pre-push" ]; then
@@ -149,19 +151,35 @@ bash scripts/install_gitleaks.sh
 gitleaks_rc=$?
 
 bv=/opt/botvaerk
-git init -q "$bv" &&
-  timeout -k 5 60 git -C "$bv" fetch -q --depth 1 https://github.com/duroflex/botvaerk main &&
-  git -C "$bv" reset -q --hard FETCH_HEAD ||
-  echo "botvaerk-guard: download failed, using the copy already there, if any" >&2
-bash "$bv/plugins/botvaerk-guard/cloud-setup.sh" ||
-  echo "botvaerk-guard: NOT installed; pushes from opted-in repos are refused" >&2
+printf '%s\n' "$pin" | grep -qxE '[0-9a-f]{40}' &&
+  { git init -q "$bv" &&
+      timeout -k 5 60 git -C "$bv" fetch -q --depth 1 https://github.com/duroflex/botvaerk "$pin" &&
+      git -C "$bv" reset -q --hard FETCH_HEAD
+    [ "$(git -C "$bv" rev-parse -q --verify HEAD)" = "$pin" ]; } &&
+  bash "$bv/plugins/botvaerk-guard/cloud-setup.sh" ||
+  echo "botvaerk-guard: NOT installed (see above, and check pin=); pushes from opted-in repos are refused" >&2
 
 # fail the setup if there is no hook at all
 [ -x "$d/pre-push" ] && [ "$(cd / && git config --path core.hooksPath)" = "$d" ] || exit 1
 exit "$gitleaks_rc"
 ```
 
-**These lines run whatever is on this repo's `main`, as root, each time the environment's cache is rebuilt.** Nothing is pinned to a version: updates arrive by themselves, and so would a bad change on `main`.
+### The pin
+
+The lines run one commit of this repo as root each time the environment's cache is rebuilt: the one in `pin=`, never whatever `main` is by then. Nothing is run when `pin` is not 40 hex characters or the checkout is at another commit; a failed download still installs a copy of the pinned commit that is already there.
+
+Use the merge commit on `main` that brought in the version you want, the first time the one that added `cloud-setup.sh` (`merged commit ...` on its PR, in full: `git log -1 --format=%H <short sha>`). Take it from `main` only: GitHub also serves commits of pull requests and forks by their SHA.
+
+**When the pin is old.** After installing, `cloud-setup.sh` compares `plugins/botvaerk-guard` of `main` with the installed one. If they differ, the setup log says so, and so does every push from an opted-in repo, with both SHAs. It is a warning only: the push is judged by the installed guard. The comparison is made when the setup script runs, so a later change on `main` shows after the next rebuild; if `main` cannot be reached, only the setup log says that nothing was compared.
+
+**To update the pin**, read what changed, `https://github.com/duroflex/botvaerk/compare/<installed>...<main>` (both SHAs are in the warning), then put the new SHA in `pin=` and save the setup script. Saving rebuilds the cache; sessions started after that have the new guard.
+
+**To undo it all**, remove these lines from the **Setup script** box, leaving `bash scripts/install_gitleaks.sh`, and save. A session that is already running keeps the guard until you run this in it, as root:
+
+```bash
+git config --system --unset core.hooksPath
+rm -rf /usr/local/lib/botvaerk-guard /opt/botvaerk # optional: the files
+```
 
 **A failed install blocks pushes, not the session.** The refusing hook is written before anything that waits for the network, so stopping the setup after it leaves opted-in pushes refused. With it in place nothing can be published, and the session can still do its other work and show what went wrong. The setup fails (`exit 1`) only when no hook can be set at all. A failed setup script is not a reliable stop: the session may start anyway, without what the script failed to install ([Script requirements](https://code.claude.com/docs/en/cloud-environments#script-requirements)).
 
@@ -177,7 +195,7 @@ In addition to those of the push check above:
 - `git send-pack` runs no `pre-push` hook.
 - Nothing is checked for a push by URL when the remote is not called `origin`, or when the default branch is not `main` or `master` and `origin/HEAD` is unset, if the pushed branch itself lacks the list.
 - A push to anywhere but github.com is judged as public. Uploads that are not a `git push` (the API, GitHub connectors and MCP tools) are not seen.
-- The environment is a cached snapshot: a new version of the guard arrives when the cache is rebuilt, which happens when the setup script or the allowed hosts change, or when the cache expires (after roughly two days). A running session keeps what it started with.
+- The environment is a cached snapshot, rebuilt when the setup script or the allowed hosts change, or when the cache expires (after roughly two days). A running session keeps what it started with.
 - Without python3 or when broken, an opted-in repo is one with the list in the working tree or on a remote's `HEAD`, `main` or `master`. The refusing hook of the setup lines looks only at the working tree and `origin/main`, refuses by nothing else, and does not run the repos' own hooks.
 
 ## One-time ruleset (owner)

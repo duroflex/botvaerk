@@ -4,7 +4,8 @@
 # Docs, limits and the setup lines: docs/branch-policy-setup.md, "Cloud environments".
 #
 # Exit 0: installed. 3: installed but broken, so pushes from opted-in repos are refused. Other: nothing is in place.
-# BOTVAERK_GUARD_DIR (absolute) replaces the install folder; GIT_CONFIG_SYSTEM (git's own) the config file.
+# BOTVAERK_GUARD_DIR (absolute) replaces the install folder; GIT_CONFIG_SYSTEM (git's own) the config file;
+# BOTVAERK_GUARD_UPSTREAM the repository whose main the installed commit is compared with.
 set -uo pipefail
 umask 022
 
@@ -37,7 +38,7 @@ command -v git >/dev/null 2>&1 || unprotected "git is not installed"
 mkdir -p "$hooks" "$guard" || unprotected "cannot create $root"
 
 # Without the guard files the pre-push hook refuses, so anything that stops this script from here on fails closed.
-rm -f "$guard/prepush.py" "$guard/content_guard.py"
+rm -f "$guard/prepush.py" "$guard/content_guard.py" "$guard/stale"
 
 put "$hooks/pre-push" 755 <<'HOOK' || unprotected "cannot write $hooks/pre-push"
 #!/bin/sh
@@ -95,6 +96,9 @@ if ! opted_in; then
   exit
 fi
 
+# written by cloud-setup.sh when main has another guard than the pinned one; a warning, never a verdict
+[ -f "$root/guard/stale" ] && cat "$root/guard/stale" >&2
+
 sent=$(mktemp) || refuse "no temporary file."
 trap 'rm -f "$sent"' EXIT
 cat >"$sent" || refuse "what is being pushed cannot be read."
@@ -150,3 +154,21 @@ case $answer in
 esac
 
 echo "botvaerk-guard: installed, core.hooksPath = $hooks"
+
+# The setup lines pin a commit, so say when main has another guard. Nothing from here on changes the exit code.
+upstream=${BOTVAERK_GUARD_UPSTREAM:-https://github.com/duroflex/botvaerk}
+part=plugins/botvaerk-guard
+if installed=$(git -C "$src" rev-parse -q --verify HEAD) &&
+  mine=$(git -C "$src" rev-parse -q --verify "HEAD:$part") &&
+  git init -q --bare "$probe/main" &&
+  GIT_TERMINAL_PROMPT=0 timeout -k 5 30 git -C "$probe/main" fetch -q --depth 1 "$upstream" main &&
+  newest=$(git -C "$probe/main" rev-parse -q --verify FETCH_HEAD); then
+  if [ "$(git -C "$probe/main" rev-parse -q --verify "FETCH_HEAD:$part")" != "$mine" ]; then
+    warning="botvaerk-guard: warning: main's $part ($newest) differs from the installed one ($installed); update pin= in the environment's setup script"
+    echo "$warning" >&2
+    echo "$warning" | put "$guard/stale" 644 || echo "botvaerk-guard: warning: pushes will not repeat this" >&2
+  fi
+else
+  echo "botvaerk-guard: warning: could not check whether main has a newer guard than the installed one" >&2
+fi
+exit 0
