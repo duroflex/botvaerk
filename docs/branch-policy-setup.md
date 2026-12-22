@@ -120,6 +120,61 @@ Titles are fetched at push time, kept in memory and never written or printed. Ti
 
 A push takes one lookup per nearby clone and one call per 100 issues and PRs of each private repo. A repo with more than GitHub lets you page through refuses public pushes.
 
+## Cloud environments
+
+Claude Code cloud project threads load neither a repository's hooks nor its plugins, so the plugin above installs nothing there. `plugins/botvaerk-guard/cloud-setup.sh` installs the same push check as plain git hooks for the whole machine (`git config --system core.hooksPath /usr/local/lib/botvaerk-guard/hooks`), from the checkout it is in. The environment's setup script runs it as root before a session starts.
+
+- It covers every repo on the machine that has opted in with `.botvaerk/root-files.json`, also one cloned or created later. Other repos are pushed as before.
+- A repo's own hooks in `.git/hooks` still run: `core.hooksPath` hides them from git, so each hook there is a pass-through. For `pre-push` the guard runs first, then the repo's `pre-push`, or `pre-push.local` when `pre-push` is one the plugin installed. A repo with LFS files and no own `pre-push` gets `git lfs pre-push`. The plugin's `install.py` sees the machine-wide folder and leaves it alone.
+- If the guard files or `python3` are missing, the installer stopped halfway or anything errors, a push from an opted-in repo is refused.
+- Running it again updates the files.
+
+### Setup script
+
+In the environment's **Setup script** box. The line that is there today stays first, and its exit code stays the script's:
+
+<!-- cloud-setup-lines -->
+```bash
+bash scripts/install_gitleaks.sh
+gitleaks_rc=$?
+
+bv=/opt/botvaerk
+if [ -d "$bv/.git" ]; then
+  git -C "$bv" fetch -q --depth 1 origin main && git -C "$bv" reset -q --hard FETCH_HEAD ||
+    echo "botvaerk-guard: update failed, using the copy already there" >&2
+else
+  git clone -q --depth 1 https://github.com/duroflex/botvaerk "$bv"
+fi
+bash "$bv/plugins/botvaerk-guard/cloud-setup.sh"
+guard_rc=$?
+if [ "$guard_rc" != 0 ] && [ "$guard_rc" != 3 ]; then
+  # nothing was installed: refuse pushes from opted-in repos; fail the setup only if even that is impossible
+  d=/usr/local/lib/botvaerk-guard/hooks
+  mkdir -p "$d" &&
+    printf '%s\n' '#!/bin/sh' \
+      '[ -e .botvaerk/root-files.json ] || git cat-file -e origin/main:.botvaerk/root-files.json 2>/dev/null || exit 0' \
+      'echo "Blocked by botvaerk-guard: not installed, see the environment setup log" >&2' 'exit 1' >"$d/pre-push" &&
+    chmod 755 "$d/pre-push" && git config --system core.hooksPath "$d" &&
+    [ "$(cd / && git config --path core.hooksPath)" = "$d" ] || exit 1
+  echo "botvaerk-guard: NOT installed; pushes from opted-in repos are refused" >&2
+fi
+exit "$gitleaks_rc"
+```
+
+**A failed install blocks pushes, not the session.** With a refusing hook in place nothing can be published, and the session can still do its other work and show what went wrong. The setup fails (`exit 1`) only when no hook can be set at all. A failed setup script is not a reliable stop: the session may start anyway, without what the script failed to install ([Script requirements](https://code.claude.com/docs/en/cloud-environments#script-requirements)).
+
+### Limits
+
+In addition to those of the push check above:
+
+- `git push --no-verify` skips it, and whoever can run commands in the session can remove it (the session runs as root).
+- A repo-local `core.hooksPath` (husky, `.githooks`) or a global one (`~/.gitconfig`) overrides the system setting, and so do `git -c core.hooksPath=...`, `GIT_CONFIG_NOSYSTEM` and `GIT_CONFIG_SYSTEM`: the guard does not run there. The installer only detects an override that exists when it runs. A git other than the one that read `/etc/gitconfig` (another build, a library such as libgit2 or JGit) does not see it either.
+- `git lfs install --force` overwrites the machine-wide hooks. Without `--force` it reports that a hook exists.
+- A repo's own `push-to-checkout` hook no longer runs.
+- A push to anywhere but github.com is judged as public. Uploads that are not a `git push` (the API, GitHub connectors and MCP tools) are not seen.
+- The environment is a cached snapshot: a new version of the guard arrives when the cache is rebuilt, which happens when the setup script or the allowed hosts change, or when the cache expires (after roughly two days). A running session keeps what it started with.
+- Without python3 or when broken, an opted-in repo is one with the list in the working tree or on a remote's `HEAD`, `main` or `master`. The last-resort hook of the setup lines looks only at the working tree and `origin/main`, refuses by nothing else, and does not run the repos' own hooks.
+
 ## One-time ruleset (owner)
 For repos whose plan allows rulesets (public repos on Free do). Run once as a repo admin, after the check has run on one PR so the name exists. Replace `OWNER/REPO`:
 ```bash

@@ -10,6 +10,9 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import install  # noqa: E402
 
+# a machine-wide guard (cloud-setup.sh) must not stand in for the hook under test
+os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
+
 HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "git_guard.py")
 INSTALL = os.path.join(os.path.dirname(HOOK), "install.py")
 CONFIG = ".botvaerk/root-files.json"
