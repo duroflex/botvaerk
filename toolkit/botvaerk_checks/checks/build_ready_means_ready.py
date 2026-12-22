@@ -4,13 +4,14 @@ Rule (Dad, 2026-12-10): ready for review only when green, conflict-free and inde
 stays a draft. Draft PRs are skipped. Param qa_gates (default none = QA gate not required; set e.g. ["validate→deliver"] to require it): gate
 destinations that count as the QA gate; the latest (by created_at) such gate comment on the PR or its issue must have Verdict PASS or WAIVED.
 A diff the check measures as trivial (at most 10 changed lines, 1 file, no protected path; params trivial_max_lines,
-protected_paths) also passes with a comment containing "QA: self-check (trivial)". Any other change needs the gate comment,
+protected_paths, default built-ins plus the top-level `protected_paths` of config.json) also passes with a comment containing "QA: self-check (trivial)". Any other change needs the gate comment,
 written by a separate thread on a different model than the author's.
 Green CI is judged by build.ci-green and the refresh workflow's guard, which drafts a PR that fails this check.
 """
 from fnmatch import fnmatchcase
 
 from ..api import Result, Status
+from ..lib import protected as paths
 from . import any_gate_comment as gc
 from .build_protected_path_pure import DEFAULT as PROTECTED
 
@@ -19,13 +20,15 @@ TRIVIAL_MARK = "QA: self-check (trivial)"
 TRIVIAL_MAX_LINES, TRIVIAL_MAX_FILES = 10, 1
 
 
-def is_trivial(files, lines, protected=PROTECTED, max_lines=TRIVIAL_MAX_LINES, max_files=TRIVIAL_MAX_FILES):
+def is_trivial(files, lines, protected=PROTECTED, max_lines=TRIVIAL_MAX_LINES, max_files=TRIVIAL_MAX_FILES,
+               entries=()):
     """The check itself measures whether a diff is trivial (the author's word does not count): at most max_lines changed
     lines, at most max_files files, none on a protected path. A real change needs a QA gate comment from a separate
-    thread on a different model."""
+    thread on a different model. `entries` are the project's protected paths (lib.protected), on top of `protected`."""
     files = list(files or [])
     return (bool(files) and len(files) <= max_files and lines is not None and 1 <= lines <= max_lines  # 0 lines = binary or empty, not measurable
-            and not any(fnmatchcase(f, g) for f in files for g in protected))
+            and not any(fnmatchcase(f, g) for f in files for g in protected)
+            and not any(paths.matches(f, e) for f in files for e in entries))
 OK_VERDICTS = ("PASS", "WAIVED")
 
 
@@ -70,7 +73,8 @@ class ReadyMeansReady:
         gates = params.get("qa_gates", DEFAULT_QA_GATES)
         params_prot = params.get("protected_paths") or PROTECTED
         lines = (ctx.pr.get("additions") or 0) + (ctx.pr.get("deletions") or 0) if ctx.pr.get("additions") is not None else None
-        trivial = is_trivial(ctx.changed_files, lines, params_prot, params.get("trivial_max_lines", TRIVIAL_MAX_LINES))
+        trivial = is_trivial(ctx.changed_files, lines, params_prot, params.get("trivial_max_lines", TRIVIAL_MAX_LINES),
+                             entries=() if params.get("protected_paths") else ctx.config.protected_paths)
         found = problems(False, ctx.pr.get("mergeable"), ctx.comments, gates, trivial)
         if found:
             return Result(self.id, Status.FAIL, tuple(found + ["convert the PR to draft until this is fixed"]))

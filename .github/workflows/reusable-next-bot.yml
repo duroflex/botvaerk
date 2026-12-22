@@ -63,7 +63,7 @@ on:
         required: false
         default: "90"
       protected_paths:
-        description: Optional extra path prefixes the bot never merges (added to workflows, actions, CODEOWNERS, .botvaerk/, toolkit/).
+        description: DEPRECATED, use the top-level protected_paths of .botvaerk/config.json (entries here are still added). Optional extra path prefixes the bot never merges (added to workflows, actions, CODEOWNERS, .botvaerk/, toolkit/).
         type: string
         required: false
         default: ""

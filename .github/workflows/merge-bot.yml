@@ -72,14 +72,9 @@ jobs:
       land_protected: "true"
       protected_required_checks: |
         merge-bot-env-only
-      # Path PREFIXES (not globs), added to the built-in ones (workflows, `.botvaerk/`, `toolkit/`, ...). These run from the PR head or
-      # reach plugin users straight from `main` (the marketplace follows it), so the protected landing rule covers them too.
-      protected_paths: |
-        plugins/botvaerk-guard/hooks/
-        plugins/botvaerk-guard/.claude-plugin/
-        plugins/botvaerk/.claude-plugin/
-        .claude-plugin/
-        scripts/check_
+      # Extra protected paths, added to the built-in ones (workflows, `.botvaerk/`, `toolkit/`, ...): top-level `protected_paths` of
+      # .botvaerk/config.json (#152), read from main. They run from the PR head or reach plugin users straight from `main` (the
+      # marketplace follows it), so the protected landing rule covers them too.
   # Green or still running = nothing, red = re-run once, then revert the merge. Polled every 10 minutes (schedule) because
   # the checks the bot dispatches fire no workflow_run; a run is cheap and idempotent.
   watch:

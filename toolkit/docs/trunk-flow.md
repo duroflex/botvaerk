@@ -25,7 +25,7 @@ and `tested_checks` point at the checks that run on `main`.
 
 1. Open PRs on `base` with the label `merge:ready`, oldest first (creation time, then number).
 2. Each one goes through the same `evaluate` as `reusable-merge-bot.yml`, with the label treated as a request only: same repository,
-   open, not a draft, mergeable, no protected path (`.github/workflows/**`, `.botvaerk/**`, `toolkit/`, `protected_paths`),
+   open, not a draft, mergeable, no protected path (`.github/workflows/**`, `.botvaerk/**`, `toolkit/`, `protected_paths` of `.botvaerk/config.json`),
    `pr_checks` green on the head by runs of this repository. A failure is a comment plus the label removed.
 3. The first `group_size` ready PRs (default 1) become one group. The bot reads the head of `base`, creates the branch
    `<base>-test/<numbers>` (`main-test/...`) there, and merges each PR head into it (merge commits through the merges API, no force push).
@@ -121,7 +121,8 @@ runs queue and watch on that dispatch. Without a wake, queued PRs wait for the n
 
 **A queue that waited for `base` is woken by the watch (#418).** A queue run that holds a ready PR back because `base` is
 still being checked or is red leaves the marker branch `next-bot/queue-waiting/<base>`. The first watch run that finds
-`base` settled (green, or only known flakes) dispatches the caller workflow (from `GITHUB_WORKFLOW_REF`, no inputs, so
+`base` settled (green, or only known flakes), or its checks open for longer than
+`freeze_timeout_minutes` (the freeze no longer applies), dispatches the caller workflow (from `GITHUB_WORKFLOW_REF`, no inputs, so
 queue and watch run) on the default branch and then deletes the marker; no marker, no dispatch. A failed dispatch is a
 warning in the run log and the marker stays for the next watch run. Needs: `workflow_dispatch` in the caller that runs the
 queue without inputs, a watch that runs on a `schedule` or a wake, and no ruleset that forbids `GITHUB_TOKEN` to create
@@ -163,7 +164,8 @@ to mark each PR merged and only then falls back to commenting; it closes a PR it
 ## Landing protected-path PRs (`land_protected`, opt-in)
 
 By default the bot refuses every PR that touches `.github/workflows/`, `.github/actions/`, CODEOWNERS, `.botvaerk/`,
-`toolkit/` or the extra `protected_paths`. A repo whose owner does not want to merge those by hand can set
+`toolkit/` or the extra `protected_paths` (the top-level key of `.botvaerk/config.json`, see the toolkit README; the
+workflow input of that name is deprecated but still added). A repo whose owner does not want to merge those by hand can set
 `land_protected: "true"`. A protected-path PR is then landable only when ALL hold; otherwise it is refused with the reason:
 
 - the latest QA report (same parser and trust rules as the merge gate: PASS, trusted author, independent model, and
@@ -188,6 +190,8 @@ Nothing else is relaxed: forks, drafts, conflicts and the normal checks apply as
 ```
 
 Behaviour change: every `claude/*` landing into a QA base now needs the latest trusted QA report to name the PR's current head on a `Reviewed head: <sha>` line (7-40 hex, a prefix of the head). A push after QA, or a report without the line, needs a new QA; `lint-qa-report` flags a missing or malformed line before you post. One stale head is still accepted: when every commit after the reviewed one that is not already on the base branch is a merge whose second parent is on the base branch, and the PR's own files are byte-for-byte unchanged (the `Reviewed head:` prefix is resolved only against the PR's own commits (`pulls/<n>/commits`, exactly one match, up to the API's 250) to a full sha that every later call uses, so a branch or tag named like the prefix cannot stand in for it; the base branch is resolved once to a commit sha through `git/ref/heads/<base>`; `base...reviewed` and `base...head` must touch the same paths with the same status, and every such path has the same blob sha and file mode at the reviewed commit and at the head, read from the git trees API; and the PR's paths have the same blob and mode at the old merge-base (`base...reviewed`) and the new one (`base...head`), so a merge that throws away a base change to a PR file is refused; binary files, mode and symlink changes count, and if the base itself edited a PR file since QA, QA is re-run), the QA survives, so a base merge by `needs:base-merge` does not cost a new QA. The gate and the merge bot check this through the REST API (no clone) and fail closed on any API error or a truncated compare or tree (250 commits or 300 files). Any other commit, or a merge that changes the PR's own files (a conflict resolution), needs a new QA. The merge bot still test-merges before landing.
+
+The report also needs the per-criterion rows of `validate.qa-report` (same code), in the merge gate and in `land_protected`: a row `| AC1 | PASS | <pasted real output> |` with real evidence for every criterion of the linked issue's test plan and of its acceptance criteria (a criterion the plan leaves out still needs its row); only an issue with neither gets by with at least one such row and no empty or FAIL row. `reusable-merge-gate.yml` reads the issue for this, so its caller job must grant `issues: read`; an issue that cannot be read fails the gate.
 
 ## Push with a GitHub App token (`push_environment`)
 
