@@ -119,6 +119,14 @@ The queue skips `workflow_run` events whose branch is `main` or `main-test/*` (l
 check workflow dispatches the caller on the default branch (`workflow_dispatch`), through `reusable-wake-merge-bot.yml`; the caller
 runs queue and watch on that dispatch. Without a wake, queued PRs wait for the next gate or label event.
 
+**A queue that waited for `base` is woken by the watch (#418).** A queue run that holds a ready PR back because `base` is
+still being checked or is red leaves the marker branch `next-bot/queue-waiting/<base>`. The first watch run that finds
+`base` settled (green, or only known flakes) dispatches the caller workflow (from `GITHUB_WORKFLOW_REF`, no inputs, so
+queue and watch run) on the default branch and then deletes the marker; no marker, no dispatch. A failed dispatch is a
+warning in the run log and the marker stays for the next watch run. Needs: `workflow_dispatch` in the caller that runs the
+queue without inputs, a watch that runs on a `schedule` or a wake, and no ruleset that forbids `GITHUB_TOKEN` to create
+and delete `next-bot/*` branches. No extra permission.
+
 The bot dispatches the checks on `main` and `main-test/*` with no inputs, but the reusable requires `pr` as 1 to 9 digits (otherwise it
 only warns and wakes nothing), so pass `pr: '0'`:
 
