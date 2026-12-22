@@ -22,11 +22,15 @@ Env: GH_TOKEN, GH_REPO (used by gh).
 Exit 0 = every applicable gate passes, 1 = a gate failed (or anything could not be read).
 """
 import argparse
+import base64
 import fnmatch
+import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import urllib.parse
 
 from botvaerk_checks.lib.gates import ac_errors, is_qa_report, linked_issue_number
@@ -237,11 +241,68 @@ def _resolve_reviewed(api, pr_number, prefix):
     return hits.pop()
 
 
+MERGE_BLOB_LIMIT = 1_000_000            # bytes per version of a file that is merged again here
+MERGEABLE_MODES = ("100644", "100755")  # regular files only: no symlink or submodule
+
+
+def _blob(api, sha):
+    """The bytes of blob `sha`. Raises unless they are complete (they hash back to `sha`), text and within the size limit."""
+    repo = getattr(api, "repo", "") or "{repo}"
+    d = api.get(f"/repos/{repo}/git/blobs/{sha}")
+    if d.get("encoding") != "base64":
+        raise ValueError("unexpected blob answer")
+    data = base64.b64decode(d["content"])
+    if _blob_sha(data) != sha:
+        raise ValueError("blob content does not match its sha")
+    if len(data) > MERGE_BLOB_LIMIT or b"\0" in data:
+        raise ValueError("binary or too large to merge")
+    return data
+
+
+def _blob_sha(data):
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def _merge_file(ours, old, theirs):
+    """`git merge-file` of the three byte strings; raises on a conflict or any other non-zero exit. Runs in an empty
+    temporary directory without system or user git config; no checkout, and nothing of the PR is executed."""
+    with tempfile.TemporaryDirectory() as d:
+        for name, data in (("ours", ours), ("old", old), ("theirs", theirs)):
+            with open(os.path.join(d, name), "wb") as f:
+                f.write(data)
+        env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": d, "GIT_CONFIG_NOSYSTEM": "1",
+               "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CEILING_DIRECTORIES": os.path.dirname(d)}
+        r = subprocess.run(["git", "merge-file", "-p", "-q", "ours", "old", "theirs"], cwd=d, env=env,
+                           capture_output=True, timeout=30)
+    if r.returncode != 0:
+        raise ValueError("the two sides conflict")
+    return r.stdout
+
+
+def clean_merge_entry(api, old, reviewed, new):
+    """The (blob sha, mode, type) a clean three-way merge gives for a file that both sides have: `old` at the old merge-base,
+    `reviewed` at the reviewed commit, `new` at the new merge-base. Raises when there is none: added, removed or renamed on
+    a side, not a regular file, binary, or a content or mode conflict."""
+    if not all(e and e[2] == "blob" and e[1] in MERGEABLE_MODES for e in (old, reviewed, new)):
+        raise ValueError("added, removed or not a regular file on one side")
+    pick = []
+    for o, r, n in zip(old[:2], reviewed[:2], new[:2]):
+        pick.append(r if n in (o, r) else n if r == o else None)
+    sha, mode = pick
+    if mode is None:
+        raise ValueError("the file mode conflicts")
+    if sha is None:   # both sides changed the content differently
+        sha = _blob_sha(_merge_file(_blob(api, reviewed[0]), _blob(api, old[0]), _blob(api, new[0])))
+    return sha, mode, "blob"
+
+
 def base_merge_only(api, base, reviewed, head, pr_number=None):
-    """None when every commit after `reviewed` that is not on `base` is a merge whose second parent is on `base` and the PR's own
-    files are byte-for-byte unchanged (same paths and statuses against the base; for each such path the same blob and mode
-    at `reviewed` and `head`, and the same blob and mode at the old and the new merge-base, so the base did not change it and a
-    merge cannot have thrown a base change away); else the reason it is not. Any API problem is a reason (closed).
+    """None when every commit after `reviewed` that is not on `base` is a merge whose second parent is on `base` and those merges
+    added nothing to the PR's own files beyond what the base had; else the reason. Any API problem is a reason (closed).
+    That means: same paths and statuses against the base, and for each such path the blob and mode at `head` are those at
+    `reviewed` when the base left the path alone (same at the old and the new merge-base). When the base changed it too, they are
+    exactly the clean three-way merge of old merge-base, `reviewed` and new merge-base (`clean_merge_entry`), so a hand edit, a
+    conflict resolution or a thrown-away base change is refused.
     `reviewed` (a 7-40 hex prefix) is resolved only against the PR's own commits to a full sha, used everywhere after that.
     `base` is resolved once to a commit sha (`git/ref/heads/<base>`, so a tag of the same name cannot shadow it) and that sha is
     used in every compare. REST only, so no checkout of the PR is needed."""
@@ -274,16 +335,31 @@ def base_merge_only(api, base, reviewed, head, pr_number=None):
         if p_rev != p_head:
             return "a merge after the reviewed commit changed which files the PR touches"
         t_rev, t_head = _tree(api, reviewed_full), _tree(api, head)
-        for path in sorted(p_head):
-            if p_head[path][0] == "removed" and (path in t_rev or path in t_head):
-                return f"{path} is removed by the PR but present again"
-            if t_rev.get(path) != t_head.get(path):
-                return f"a merge after the reviewed commit changed the content or mode of {path}"
-        if mb_rev != mb_head:   # the base moved: it must not have touched any file the PR touches
+        m_old = m_new = {}
+        if mb_rev != mb_head:   # the base moved
             m_old, m_new = _tree(api, mb_rev), _tree(api, mb_head)
-            for path in sorted(p_head):
-                if m_old.get(path) != m_new.get(path):
-                    return f"base changed {path} since QA: re-run QA"
+        forward = False
+        for path in sorted(p_head):
+            status = p_head[path][0]
+            if status == "removed" and (path in t_rev or path in t_head):
+                return f"{path} is removed by the PR but present again"
+            if m_old.get(path) == m_new.get(path):
+                if t_rev.get(path) != t_head.get(path):
+                    return f"a merge after the reviewed commit changed the content or mode of {path}"
+                continue
+            refused = f"base changed {path} since QA: re-run QA"
+            if status != "modified":
+                return refused
+            try:
+                if not forward:   # merging is only meaningful when the new merge-base descends from the old one
+                    if _compare(api, f"{mb_rev}...{mb_head}")[2] != "ahead":
+                        raise ValueError("the new merge-base does not descend from the one QA saw")
+                    forward = True
+                expected = clean_merge_entry(api, m_old.get(path), t_rev.get(path), m_new.get(path))
+            except Exception as e:   # closed on anything
+                return f"{refused}; no clean merge to compare with: {e}"
+            if t_head.get(path) != expected:
+                return f"{refused}; the head is not the clean merge of the reviewed file and {base}'s"
     except Exception as e:   # closed on anything, including another client's error class
         return f"could not compare the reviewed commit with the head ({e})"
     return None
@@ -311,8 +387,9 @@ def check_qa(pr_body, comments, head_sha=None, api=None, base=None, pr_number=No
     With `head_sha` (the PR's current head, passed by the merge gate and the merge bot) the latest report must also carry
     `Reviewed head: <sha>` that is a prefix (7+ hex characters) of it, so a push after QA needs a new QA.
     Without it (offline lint of a report file) that one rule is skipped.
-    With `api`, `base` and `pr_number` a stale `Reviewed head:` is still accepted when only merges of `base` came after it and the PR's own
-    diff is unchanged (`base_merge_only`); any other difference, or an API error, keeps the "re-run QA" reason."""
+    With `api`, `base` and `pr_number` a stale `Reviewed head:` is still accepted when only merges of `base` came after it and they added
+    nothing to the PR's own files beyond the base's changes (`base_merge_only`); any other difference, or an API error, keeps the
+    "re-run QA" reason."""
     rep = latest_qa_report(comments)
     if rep is None:
         return ["no PR comment starting '### QA report' (one short role-tag line like '🔍 QA' may come first; post the QA report from the separate QA thread)"]

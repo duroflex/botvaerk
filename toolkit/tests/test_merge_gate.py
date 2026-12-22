@@ -1,6 +1,8 @@
 # Unit tests of botvaerk_gate.merge_gate (independent QA for claude -> next).
 # No network: the GitHub API is faked.
+import base64
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -9,6 +11,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from unittest import mock
 
 from botvaerk_gate import merge_gate as mg
 
@@ -711,6 +714,118 @@ class BaseMergeTest(unittest.TestCase):
         a.on("GET", "repos/{repo}/pulls/5", {"head": {"ref": "claude/feat-1-x", "sha": sha(self.M)}, "base": {"ref": "main"}, "body": BUILT})
         a.on("GET", "repos/{repo}/issues/5/comments", [comment(report(extra=f"Reviewed head: {self.REV}\n"))])
         self.assertEqual(mg.run(a, 5, lambda _: None, qa_bases=("main",)), 0)
+
+
+def bsha(data):
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def lines(**changed):
+    """A 20-line file; lines(l2="x") replaces line 2."""
+    return "".join(changed.get(f"l{i}", f"line {i}") + "\n" for i in range(1, 21)).encode()
+
+
+class CleanMergeTest(unittest.TestCase):
+    """#414: the base and the PR both changed a PR file. PR edits line 2, main edits line 18 (the same fixture unless said)."""
+    PATH = ".github/workflows/pr-checks.yml"
+    OLD, REVIEWED, MAIN = lines(), lines(l2="pr"), lines(l18="main")
+    CLEAN = lines(l2="pr", l18="main")
+
+    def run_gate(self, head=CLEAN, old=OLD, reviewed=REVIEWED, main=MAIN, modes=("100644",) * 4, status="modified",
+                 mb_status="ahead", blob=None):
+        base = BaseMergeTest()
+        f = [{"filename": self.PATH, "status": status, "changes": 1}]
+        entry = lambda data, mode: {} if data is None else {self.PATH: (bsha(data), mode)}
+        a = base.api(files_rev=f, files_head=f, mtree_old=entry(old, modes[0]), tree_rev=entry(reviewed, modes[1]),
+                     mtree_new=entry(main, modes[2]), tree_head=entry(head, modes[3]))
+        a.on("GET", f"/repos/o/r/compare/{sha(base.B1)}...{sha(base.B2)}", {"status": mb_status, "commits": [], "files": []})
+        for data in (old, reviewed, main):
+            if data is not None:
+                a.on("GET", f"/repos/o/r/git/blobs/{bsha(data)}",
+                     blob or {"encoding": "base64", "content": base64.encodebytes(data).decode()})
+        return base.check(a)
+
+    def assertVoid(self, text="base changed " + PATH, **kw):
+        errs = self.run_gate(**kw)
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn("re-run QA", errs[0])
+        self.assertIn(text, errs[0])
+
+    def test_ac1_clean_merge_keeps_the_pass(self):
+        self.assertEqual(self.run_gate(), [])
+
+    def test_ac2_one_extra_line_voids_the_pass(self):
+        self.assertVoid(head=self.CLEAN + b"extra\n", text="not the clean merge")
+
+    def test_ac2_any_other_result_voids_the_pass(self):
+        for head in (self.REVIEWED, self.MAIN, self.OLD, lines(l2="pr", l18="main", l10="hand"),
+                     self.CLEAN.replace(b"\n", b"\r\n"), self.CLEAN[:-1], None):
+            with self.subTest(head=head):
+                self.assertVoid(head=head)
+
+    def test_ac2_a_conflict_resolution_voids_the_pass(self):
+        main = lines(l2="main")
+        for head in (self.REVIEWED, main, lines(l2="both"), lines(l2="pr\nmain")):
+            with self.subTest(head=head):
+                self.assertVoid(head=head, main=main, text="conflict")
+
+    def test_same_change_on_both_sides_and_extra_base_change(self):
+        main = lines(l2="pr", l18="main")
+        self.assertEqual(self.run_gate(head=main, main=main), [])
+        self.assertVoid(head=main + b"x\n", main=main)
+
+    def test_modes_merge_like_content(self):
+        x = "100755"
+        self.assertEqual(self.run_gate(modes=("100644", "100644", x, x)), [])   # main made it executable
+        self.assertEqual(self.run_gate(modes=("100644", x, "100644", x)), [])   # the PR did
+        self.assertVoid(modes=("100644", "100644", "100644", x))                # the merge did
+        self.assertVoid(modes=("100644", "100644", x, "100644"))                # the merge dropped main's
+        for bad in ("120000", "160000"):
+            self.assertVoid(modes=(bad,) * 4, text="not a regular file")
+
+    def test_added_removed_renamed_and_binary_are_refused(self):
+        self.assertVoid(old=None)
+        self.assertVoid(main=None)
+        for status in ("added", "renamed"):
+            self.assertVoid(status=status)
+        nul = lambda data: b"\0" + data
+        self.assertVoid(old=nul(self.OLD), reviewed=nul(self.REVIEWED), main=nul(self.MAIN), head=nul(self.CLEAN), text="binary")
+
+    def test_merge_base_must_move_forward(self):
+        for status in ("diverged", "behind"):
+            self.assertVoid(mb_status=status, text="does not descend")
+
+    def test_bad_blob_answers_fail_closed(self):
+        self.assertVoid(blob=ApiError(500, "boom"))
+        self.assertVoid(blob={"encoding": "none", "content": ""})
+        self.assertVoid(blob={"encoding": "base64", "content": base64.encodebytes(b"other").decode()}, text="does not match")
+        with mock.patch.object(mg, "MERGE_BLOB_LIMIT", 10):
+            self.assertVoid(text="too large")
+        with mock.patch.object(mg.subprocess, "run", side_effect=FileNotFoundError("git")):
+            self.assertVoid()
+
+    def test_matches_a_real_git_merge(self):
+        """The expected result is what `git merge` itself writes for the fixture."""
+        with tempfile.TemporaryDirectory() as d:
+            env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t",
+                       GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+            git = lambda *args: subprocess.run(["git", *args], cwd=d, env=env, check=True, capture_output=True)
+
+            def commit(data):
+                with open(os.path.join(d, "f"), "wb") as f:
+                    f.write(data)
+                git("add", "f")
+                git("commit", "-qm", "c")
+            git("init", "-q", "-b", "main")
+            commit(self.OLD)
+            git("checkout", "-qb", "pr")
+            commit(self.REVIEWED)
+            git("checkout", "-q", "main")
+            commit(self.MAIN)
+            git("checkout", "-q", "pr")
+            git("merge", "-q", "--no-edit", "main")
+            with open(os.path.join(d, "f"), "rb") as f:
+                self.assertEqual(self.run_gate(head=f.read()), [])
 
 
 class MultiBuilderTest(unittest.TestCase):
