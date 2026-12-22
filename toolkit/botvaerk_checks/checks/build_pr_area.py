@@ -3,7 +3,8 @@
 An area is the CODEOWNERS rule that owns a file. Comment headers `# area: <name>` in CODEOWNERS name the area of
 the rules below them (until the next header), so several rules can form one area; a rule outside any header is its
 own area, named by its pattern. Files without an owner are left to build.codeowners-complete. The labels `area:*`
-are no longer read. SKIPs without a CODEOWNERS file.
+are no longer read. CODEOWNERS (rules and area headers) is read from the trusted base only, so a PR cannot redraw its
+own areas; files the base rules do not own are ignored. SKIPs without a CODEOWNERS file at the base.
 """
 import re
 
@@ -23,9 +24,9 @@ class PrArea:
     def run(self, ctx):
         if not ctx.pr:
             return Result(self.id, Status.SKIP, ("no pull request in context",))
-        path, text = co.locate(ctx.read)
+        path, text = co.locate(getattr(ctx, "trusted_read", ctx.read))
         if path is None:
-            return Result(self.id, Status.SKIP, ("no CODEOWNERS file, so there are no areas",))
+            return Result(self.id, Status.SKIP, ("no CODEOWNERS file at the trusted base, so there are no areas",))
         rules = co.parse(text)
         areas = {}
         for f in co.touched_paths(getattr(ctx, "pr_file_changes", None), ctx.changed_files):
