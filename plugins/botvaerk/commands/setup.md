@@ -19,7 +19,7 @@ Ask with the question tool, a few questions at a time, offering what you found a
 
 Quick mode, the essentials:
 1. Owner: name and how to address them; who merges (squash only).
-2. Areas: the `area:` labels for issues and PRs (suggest some from the folder structure).
+2. Areas: the areas of the product (suggest some from the folder structure; CODEOWNERS `# area: <name>` headers, not labels).
 3. Gates: keep the defaults (owner approves solution, spec, merge and prod release) or change them.
 4. Environments: which tiers exist today (local, test, staging, prod) and which are "not yet", with the reason.
 5. Compliance: does the project handle personal data or work in a regulated domain; which regimes apply (for example GDPR).

@@ -4,7 +4,7 @@ from botvaerk_checks.api import Status
 from botvaerk_checks.checks.any_issue_metadata import IssueMetadata
 from botvaerk_checks.context.fixture import FixtureContext
 
-GOOD = {"number": 1, "type": "Feature", "labels": ["area:ai", "stage:ready"], "assignees": ["dad"]}
+GOOD = {"number": 1, "type": "Feature", "labels": ["stage:ready"], "assignees": ["dad"]}
 
 
 def run(issue=None, config=None):
@@ -19,9 +19,9 @@ class IssueMetadataTest(unittest.TestCase):
         self.assertEqual(run({}).status, Status.PASS)
 
     def test_fail_one_finding_per_problem(self):
-        r = run({"type": None, "labels": ["area:a", "area:b"], "assignees": []})
+        r = run({"type": None, "labels": ["stage:new", "stage:ready"], "assignees": []})
         self.assertEqual(r.status, Status.FAIL)
-        self.assertEqual(len(r.findings), 4)
+        self.assertEqual(len(r.findings), 3)
 
     def test_fail_type_from_params(self):
         r = run({"type": "Task"}, {"params": {"any.issue-metadata": {"types": ["Bug"]}}})

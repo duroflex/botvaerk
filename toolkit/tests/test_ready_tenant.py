@@ -5,7 +5,9 @@ from botvaerk_checks.checks.ready_tenant import Tenant
 from botvaerk_checks.context.fixture import FixtureContext
 
 
-def run(body="", labels=("area:multi-tenant",), config=None):
+def run(body="", areas="multi-tenant", config=None, labels=()):
+    if areas:
+        body = f"Areas: {areas}\n\n{body}"
     d = {"issue": {"number": 8, "body": body, "labels": list(labels)}}
     if config:
         d["config"] = config
@@ -27,14 +29,15 @@ class TenantTest(unittest.TestCase):
         self.assertEqual(r.status, Status.FAIL)
         self.assertTrue(r.findings[0])
 
-    def test_skip_other_label(self):
-        r = run(labels=["area:ai"])
+    def test_skip_other_area_or_only_a_label(self):
+        self.assertEqual(run(areas="", labels=["area:multi-tenant"]).status, Status.SKIP)
+        r = run(areas="ai")
         self.assertEqual(r.status, Status.SKIP)
         self.assertTrue(r.findings[0])
 
-    def test_params_label(self):
-        cfg = {"params": {"ready.tenant": {"tenant_label": "mt"}}}
-        self.assertEqual(run(labels=["mt"], config=cfg).status, Status.FAIL)
+    def test_params_area(self):
+        cfg = {"params": {"ready.tenant": {"tenant_area": "mt"}}}
+        self.assertEqual(run(areas="mt", config=cfg).status, Status.FAIL)
 
     def test_fail_placeholders(self):
         for body in ["Tenant isolation: TBD", "Tenant isolation: TODO", "## Tenant isolation\n\nTBD\n",

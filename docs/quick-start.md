@@ -49,7 +49,7 @@ Or commit it to the project so everyone gets it, in `.claude/settings.json`:
 /botvaerk:setup
 ```
 
-Claude looks at the repository first, then asks a few questions with a suggested answer for each: who the owner is and who merges, the `area:` labels, which gates you keep, which environments exist, whether personal data or a regulated domain is involved, and which model does what. It writes `.botvaerk/profile.md`. Use `/botvaerk:setup full` to walk through every section.
+Claude looks at the repository first, then asks a few questions with a suggested answer for each: who the owner is and who merges, the areas of the product, which gates you keep, which environments exist, whether personal data or a regulated domain is involved, and which model does what. It writes `.botvaerk/profile.md`. Use `/botvaerk:setup full` to walk through every section.
 
 You can also copy `plugins/botvaerk/templates/profile.md` to `.botvaerk/profile.md` and fill it in by hand. Every skill reads the profile first, and the profile wins over the defaults. Product-specific things (threat model, personas, tone rules) go in your own skills, listed in the profile.
 
