@@ -156,7 +156,6 @@ CHECKS = [
                               and not close_ok(g, c["min_stage"]) and i["number"] not in c["waived"])),
     ("Flow manager", "stage label", "new", lambda i, t, g, c: stage_of(i) is not None),
     ("Metadata", "GitHub Type", "new", lambda i, t, g, c: bool(i.get("type"))),
-    ("Metadata", "area: label", "new", lambda i, t, g, c: any(l["name"].startswith("area:") for l in i["labels"])),
     ("Metadata", "assignee", "new", lambda i, t, g, c: bool(i.get("assignees"))),
 ]
 

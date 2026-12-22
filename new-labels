@@ -1,0 +1,514 @@
+{
+ "duroflex/botvaerk": {
+  "default": "intangible",
+  "items": 191,
+  "with_area": 48,
+  "unclassed": [
+   {
+    "n": 152,
+    "state": "open",
+    "reason": null,
+    "in28d": false,
+    "bug": false,
+    "title": "One source for the merge bot refuse list and the protected-path lists ",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 111,
+    "state": "open",
+    "reason": null,
+    "in28d": false,
+    "bug": false,
+    "title": "Doctor: role liveness check",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 259,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Portfolio kanban mover: one Project fed by outcome issues from several",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "validate"
+   },
+   {
+    "n": 213,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Mark the rc flow live on the proof page, with run links",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 203,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Write the pitch README, docs pages and demo fixture",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 201,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Docs that show, prove and pitch Botv\u00e6rk",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 199,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Release toolkit 0.3.0 as a VERSION-only commit",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "validate"
+   },
+   {
+    "n": 153,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Release toolkit 0.2.1 as a VERSION-only commit so the tag workflow can",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "validate"
+   },
+   {
+    "n": 149,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Toolkit tag workflow: creating the tag gets HTTP 403 with contents: wr",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "validate"
+   },
+   {
+    "n": 142,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Fix toolkit tag workflow: 404 body read as existing tag",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "validate"
+   },
+   {
+    "n": 112,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Fold environments and sandbox skills into Architect and DevSecOps",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "validate"
+   },
+   {
+    "n": 110,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Engine: every check has an owner role",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "validate"
+   },
+   {
+    "n": 70,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Toolkit: manifest schema v1, part validators and doctor",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "validate"
+   },
+   {
+    "n": 54,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Add WCAG 2.2 AA accessibility gate",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 53,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Add ux-research steps to discovery (synthetic users are hypotheses onl",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 52,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Add design-system skill: W3C tokens, components, style guide, raw-valu",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 51,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Extend ux skill: user journeys, wireframes, design-system-only rule, u",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 49,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Avoid shared append-points: changelog fragments and parallel-PR overla",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 47,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Evaluate two security-audit skills and fold their defensive parts into",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 42,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Scripts and hooks audit: turn deterministic playbook steps into script",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 41,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Secret hygiene defaults in setup, with a pre-commit secret scan",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 40,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Security design: AI guardrails checklist and tenant isolation as archi",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 39,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Testing: mutation and property tests as a Build gate, invariant hunt, ",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 32,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Auto-continue to the next stage after a gate passes",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 30,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Add testing skill: unit, integration, e2e levels and QA independence",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 23,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Make the New stage rigorous: repo first, attack the premise, one-quest",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 15,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Branch strategy: named owners and a reusable branch-policy check",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 12,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Sandboxes follow their PR via the GitOps PR generator",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 8,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Throw-away sandbox environments with guaranteed cleanup",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 7,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Environment tiers with stability targets (local, sandbox, test, stagin",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 6,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Six stages with Operate, roles per stage, gated hand-overs (shift-left",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   }
+  ],
+  "need": [],
+  "live": [
+   {
+    "window_classed": 159,
+    "intangible_share": 23.036028119507908,
+    "defect_share": 2.601054481546573,
+    "standard_share": 74.36291739894551,
+    "weighted": 32,
+    "band": [
+     317,
+     1000
+    ],
+    "small_items": 4,
+    "large_items": 0
+   },
+   [
+    "#382 has no class label: set exactly one of class:expedite, class:defect, class:standard, class:intangible"
+   ]
+  ],
+  "after_with_labels": [
+   {
+    "window_classed": 159,
+    "intangible_share": 23.036028119507908,
+    "defect_share": 2.601054481546573,
+    "standard_share": 74.36291739894551,
+    "weighted": 32,
+    "band": [
+     317,
+     1000
+    ],
+    "small_items": 4,
+    "large_items": 0
+   },
+   [
+    "#382 has no class label: set exactly one of class:expedite, class:defect, class:standard, class:intangible"
+   ]
+  ],
+  "open_area_ai_tenant": []
+ },
+ "duroflex/voresborn": {
+  "default": "standard",
+  "items": 425,
+  "with_area": 94,
+  "unclassed": [],
+  "need": [],
+  "live": [
+   {
+    "window_classed": 324,
+    "intangible_share": 94.81802041722148,
+    "defect_share": 0.0036987720076934456,
+    "standard_share": 5.178280810770824,
+    "weighted": 69,
+    "band": [
+     94,
+     855
+    ],
+    "small_items": 10,
+    "large_items": 10
+   },
+   [
+    "#278 is parked without a reason: comment a line 'Parked: <why>'",
+    "#246 is parked without a reason: comment a line 'Parked: <why>'",
+    "#244 has no class label: set exactly one of class:expedite, class:defect, class:standard, class:intangible",
+    "#229 is parked without a reason: comment a line 'Parked: <why>'",
+    "PR #792 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready",
+    "PR #496 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready",
+    "PR #335 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready",
+    "PR #334 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready",
+    "PR #333 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready",
+    "Build has 0 of 2 slots in use while 1 items are ready: pull the next item now (swarm the current goal first, then intangible)",
+    "intangible is 95%, over its 20% quota: pull defect or standard next"
+   ]
+  ],
+  "after_with_labels": [
+   {
+    "window_classed": 324,
+    "intangible_share": 94.81802041722148,
+    "defect_share": 0.0036987720076934456,
+    "standard_share": 5.178280810770824,
+    "weighted": 69,
+    "band": [
+     94,
+     855
+    ],
+    "small_items": 10,
+    "large_items": 10
+   },
+   [
+    "#278 is parked without a reason: comment a line 'Parked: <why>'",
+    "#246 is parked without a reason: comment a line 'Parked: <why>'",
+    "#244 has no class label: set exactly one of class:expedite, class:defect, class:standard, class:intangible",
+    "#229 is parked without a reason: comment a line 'Parked: <why>'",
+    "PR #792 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready",
+    "PR #496 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready",
+    "PR #335 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready",
+    "PR #334 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready",
+    "PR #333 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready",
+    "Build has 0 of 2 slots in use while 1 items are ready: pull the next item now (swarm the current goal first, then intangible)",
+    "intangible is 95%, over its 20% quota: pull defect or standard next"
+   ]
+  ],
+  "open_area_ai_tenant": []
+ }
+}

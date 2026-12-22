@@ -511,18 +511,20 @@ class RightSizeTest(unittest.TestCase):
 class DefaultClassTest(unittest.TestCase):
     def test_rule_order(self):
         d = flow.default_class
-        self.assertEqual(d(["class:defect", "area:ci", "bug"]), "defect")
-        self.assertEqual(d(["area:ci", "bug"]), "intangible")
-        for a in ("factory", "ci", "platform", "devsecops", "security"):
-            self.assertEqual(d([f"area:{a}"]), "intangible")
+        self.assertEqual(d(["class:defect", "bug"]), "defect")
+        self.assertEqual(d(["class:intangible", "bug"]), "intangible")
         self.assertEqual(d(["bug"]), "defect")
         self.assertEqual(d([]), "standard")
         self.assertEqual(d([], "intangible"), "intangible")
         self.assertEqual(d(["class:standard", "class:defect", "bug"]), "defect")  # two class labels: rules apply
-        self.assertEqual(d(["area:docs"]), "standard")
+
+    def test_area_labels_are_not_read(self):
+        for a in ("factory", "ci", "platform", "devsecops", "security"):
+            self.assertEqual(flow.default_class([f"area:{a}"]), "standard")
+            self.assertEqual(flow.default_class([f"area:{a}", "bug"]), "defect")
 
     def test_defaults_used_in_shares(self):
-        its = [item(1, labels=("area:ci",), state="closed", closed_ago=2), item(2, labels=("bug",), state="closed", closed_ago=2),
+        its = [item(1, labels=("class:intangible",), state="closed", closed_ago=2), item(2, labels=("bug",), state="closed", closed_ago=2),
                item(3, labels=(), state="closed", closed_ago=2), item(4, labels=("class:expedite",), state="closed", closed_ago=2)]
         m = flow.metrics(its, NOW, flow.DEFAULTS)
         self.assertEqual(m["window_classed"], 3)

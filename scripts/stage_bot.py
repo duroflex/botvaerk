@@ -14,7 +14,7 @@ Events (GITHUB_EVENT_NAME + GITHUB_EVENT_PATH), or `--issue N` to reconcile one 
                                  Only text as it stood at the merge counts: a PR body edited after the merge (or whose
                                  edit time cannot be read) is ignored, and the merge commit message has to say it.
   issues opened/reopened      -> metadata check.
-  Every path also checks metadata: GitHub Type, an `area:` label, an assignee. One comment lists
+  Every path also checks metadata: GitHub Type and an assignee. One comment lists
   what is missing (edited in place when the list changes).
 
 Environment: GITHUB_REPOSITORY, GITHUB_TOKEN, optional STAGE_BOT_OWNERS (comma list of logins allowed
@@ -60,8 +60,6 @@ def missing_metadata(issue):
     out = []
     if not issue.get("type"):
         out.append("GitHub Type (Feature, Bug or Task)")
-    if not any(l["name"].startswith("area:") for l in issue.get("labels", [])):
-        out.append("an `area:` label")
     if not issue.get("assignees"):
         out.append("an assignee")
     return out
@@ -180,7 +178,7 @@ def check_metadata(api, issue):
         text = f"{META_MARK}\nStage bot: this issue is missing " + ", ".join(miss) + \
             ". Set them so the flow report and the gates can find it."
     elif existing is not None:
-        text = f"{META_MARK}\nStage bot: Type, `area:` label and assignee are all set now."
+        text = f"{META_MARK}\nStage bot: Type and assignee are both set now."
     else:
         return
     if existing is None:

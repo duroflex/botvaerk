@@ -1,0 +1,1608 @@
+{
+ "duroflex/botvaerk": {
+  "default": "intangible",
+  "items": 191,
+  "with_area": 48,
+  "unclassed": [
+   {
+    "n": 152,
+    "state": "open",
+    "reason": null,
+    "in28d": false,
+    "bug": false,
+    "title": "One source for the merge bot refuse list and the protected-path lists ",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 111,
+    "state": "open",
+    "reason": null,
+    "in28d": false,
+    "bug": false,
+    "title": "Doctor: role liveness check",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 387,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": true,
+    "title": "Close guard reopens issues that a merged PR closed",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "validate"
+   },
+   {
+    "n": 259,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Portfolio kanban mover: one Project fed by outcome issues from several",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "validate"
+   },
+   {
+    "n": 215,
+    "state": "closed",
+    "reason": "not_planned",
+    "in28d": false,
+    "bug": true,
+    "title": "rc flow: the release PR fails repo checks (no 'How it was verified' se",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 213,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Mark the rc flow live on the proof page, with run links",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 203,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Write the pitch README, docs pages and demo fixture",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 201,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Docs that show, prove and pitch Botv\u00e6rk",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 199,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Release toolkit 0.3.0 as a VERSION-only commit",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "validate"
+   },
+   {
+    "n": 153,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Release toolkit 0.2.1 as a VERSION-only commit so the tag workflow can",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "validate"
+   },
+   {
+    "n": 149,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Toolkit tag workflow: creating the tag gets HTTP 403 with contents: wr",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "validate"
+   },
+   {
+    "n": 142,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Fix toolkit tag workflow: 404 body read as existing tag",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "validate"
+   },
+   {
+    "n": 138,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": true,
+    "title": "Bug: refresh-prs re-runs only repo checks, so a refreshed PR waits for",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "validate"
+   },
+   {
+    "n": 112,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Fold environments and sandbox skills into Architect and DevSecOps",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "validate"
+   },
+   {
+    "n": 110,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Engine: every check has an owner role",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "validate"
+   },
+   {
+    "n": 70,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Toolkit: manifest schema v1, part validators and doctor",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "validate"
+   },
+   {
+    "n": 54,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Add WCAG 2.2 AA accessibility gate",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 53,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Add ux-research steps to discovery (synthetic users are hypotheses onl",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 52,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Add design-system skill: W3C tokens, components, style guide, raw-valu",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 51,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Extend ux skill: user journeys, wireframes, design-system-only rule, u",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 49,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Avoid shared append-points: changelog fragments and parallel-PR overla",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 47,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Evaluate two security-audit skills and fold their defensive parts into",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 42,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Scripts and hooks audit: turn deterministic playbook steps into script",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 41,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Secret hygiene defaults in setup, with a pre-commit secret scan",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 40,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Security design: AI guardrails checklist and tenant isolation as archi",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 39,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Testing: mutation and property tests as a Build gate, invariant hunt, ",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 32,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Auto-continue to the next stage after a gate passes",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 30,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Add testing skill: unit, integration, e2e levels and QA independence",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 23,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Make the New stage rigorous: repo first, attack the premise, one-quest",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 15,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Branch strategy: named owners and a reusable branch-policy check",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 12,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Sandboxes follow their PR via the GitOps PR generator",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 8,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Throw-away sandbox environments with guaranteed cleanup",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 7,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Environment tiers with stability targets (local, sandbox, test, stagin",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 6,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Six stages with Operate, roles per stage, gated hand-overs (shift-left",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   }
+  ],
+  "need": [],
+  "live": [
+   {
+    "window_classed": 159,
+    "intangible_share": 18.05126765834035,
+    "defect_share": 2.77855739545327,
+    "standard_share": 79.17017494620639,
+    "weighted": 30,
+    "band": [
+     317,
+     1000
+    ],
+    "small_items": 4,
+    "large_items": 0
+   },
+   [
+    "#382 has no class label: set exactly one of class:expedite, class:defect, class:standard, class:intangible"
+   ]
+  ],
+  "after_with_labels": [
+   {
+    "window_classed": 159,
+    "intangible_share": 18.05126765834035,
+    "defect_share": 2.77855739545327,
+    "standard_share": 79.17017494620639,
+    "weighted": 30,
+    "band": [
+     317,
+     1000
+    ],
+    "small_items": 4,
+    "large_items": 0
+   },
+   [
+    "#382 has no class label: set exactly one of class:expedite, class:defect, class:standard, class:intangible"
+   ]
+  ],
+  "open_area_ai_tenant": []
+ },
+ "duroflex/voresborn": {
+  "default": "standard",
+  "items": 425,
+  "with_area": 94,
+  "unclassed": [
+   {
+    "n": 613,
+    "state": "open",
+    "reason": null,
+    "in28d": false,
+    "bug": false,
+    "title": "Re-pin the kanban workflows to a merged botvaerk main SHA",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "new"
+   },
+   {
+    "n": 580,
+    "state": "open",
+    "reason": null,
+    "in28d": false,
+    "bug": false,
+    "title": "Outcome: First paid release (20 paying strangers)",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "new"
+   },
+   {
+    "n": 579,
+    "state": "open",
+    "reason": null,
+    "in28d": false,
+    "bug": false,
+    "title": "Outcome: Friends test (real use by Dad's like-minded friends)",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "new"
+   },
+   {
+    "n": 314,
+    "state": "open",
+    "reason": null,
+    "in28d": false,
+    "bug": false,
+    "title": "Add SBOMs and daily vulnerability rescans",
+    "area": [
+     "area:security"
+    ],
+    "class": [],
+    "stage": "new"
+   },
+   {
+    "n": 278,
+    "state": "open",
+    "reason": null,
+    "in28d": false,
+    "bug": false,
+    "title": "Outcome: anonymous-safe customer care",
+    "area": [
+     "area:platform"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 243,
+    "state": "open",
+    "reason": null,
+    "in28d": false,
+    "bug": false,
+    "title": "Build internal customer care (ADR 0241)",
+    "area": [
+     "area:platform"
+    ],
+    "class": [],
+    "stage": "new"
+   },
+   {
+    "n": 148,
+    "state": "open",
+    "reason": null,
+    "in28d": false,
+    "bug": false,
+    "title": "Prepare AI pentesting (red team) of the voresb\u00f8rn AI",
+    "area": [
+     "area:devsecops"
+    ],
+    "class": [],
+    "stage": "new"
+   },
+   {
+    "n": 727,
+    "state": "closed",
+    "reason": "not_planned",
+    "in28d": false,
+    "bug": false,
+    "title": "Prove close-on-next on the first real PR into next",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 725,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Close issues when their PR merges into next, so the board shows progre",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 697,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Mover: treat sub-issues with an open or merged linked PR as building",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 644,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "setup/github-tokens.sh: detect duplicate Status option names; classic ",
+    "area": [
+     "area:devsecops"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 643,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Kanban mover: fail loudly on duplicate Status option names and log ids",
+    "area": [
+     "area:devsecops"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 632,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Kanban token: classic project+repo scope and prove private issue acces",
+    "area": [
+     "area:devsecops"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 627,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Kanban board for voresb\u00f8rn only: drop Botv\u00e6rk from the token script an",
+    "area": [
+     "area:devsecops"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 625,
+    "state": "closed",
+    "reason": "not_planned",
+    "in28d": false,
+    "bug": false,
+    "title": "Kanban token: classic by default, check private-repo access in the sam",
+    "area": [
+     "area:devsecops"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 605,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Fix stale phase and merge rules in CLAUDE.md and isms.md",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 599,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Token rotation for the Kanban mover: setup/github-tokens.sh --rotate k",
+    "area": [
+     "area:devsecops"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 593,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Runners self-heal when jobs are queued but none run",
+    "area": [
+     "area:ci"
+    ],
+    "class": [],
+    "stage": "new"
+   },
+   {
+    "n": 565,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Adopt the Botv\u00e6rk kanban board workflows (mover and alerts)",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 561,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Architect: adr_index.py --check requires a Dimensions heading",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 560,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "SRE: prove \"a red next opens one issue\" (replaces main-failure rule)",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 559,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "QA: enforce a Test plan per issue with ready.test-plan",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 558,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Flow: run any.issue-metadata weekly in its own workflow",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 557,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "QA: let merge_gate.py accept the trivial-fix exemption (#287)",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 556,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Clean up .botvaerk/rules.json after the rule audit (10 questions answe",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 398,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Reap stuck Docker-pool runners that never take a job",
+    "area": [
+     "area:ci"
+    ],
+    "class": [],
+    "stage": "new"
+   },
+   {
+    "n": 392,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "CI: fetch the trivy DB through the in-cluster ghcr cache; run the toke",
+    "area": [
+     "area:ci"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 389,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "ci-watch CronJob cannot read its token (Secret mode 0440 root, pod run",
+    "area": [
+     "area:ci"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 387,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Render Helm charts in CI instead of committing rendered manifests",
+    "area": [
+     "area:ci"
+    ],
+    "class": [],
+    "stage": "new"
+   },
+   {
+    "n": 304,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Re-pin the Botv\u00e6rk toolkit callers to the toolkit-v0.2.1 tag SHA",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 297,
+    "state": "closed",
+    "reason": "not_planned",
+    "in28d": false,
+    "bug": false,
+    "title": "Make the Botv\u00e6rk stage bot batch-aware, then adopt it in voresborn",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 293,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": true,
+    "title": "Bug: rc pre-release gets no files because the repo has immutable relea",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 291,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": true,
+    "title": "Bug: a dispatched merge gate cancels the PR's own merge gate run, and ",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 287,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Reword three process rules (coherent PRs, trivial-fix QA, rubric ACs)",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 286,
+    "state": "closed",
+    "reason": "not_planned",
+    "in28d": false,
+    "bug": true,
+    "title": "Gap: voresborn has no refresh-open-prs caller, so open PRs are not upd",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 285,
+    "state": "closed",
+    "reason": "not_planned",
+    "in28d": false,
+    "bug": true,
+    "title": "Bug: sub-issue stays open when its PR merges into a batch, so the batc",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 284,
+    "state": "closed",
+    "reason": "not_planned",
+    "in28d": false,
+    "bug": true,
+    "title": "Bug: Actions may not open PRs, so cut-rc, sync-batches and the rc->mai",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 279,
+    "state": "closed",
+    "reason": "not_planned",
+    "in28d": false,
+    "bug": false,
+    "title": "Outcome: website and C# app backend",
+    "area": [
+     "area:platform"
+    ],
+    "class": [],
+    "stage": "new"
+   },
+   {
+    "n": 274,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Adopt protected-path exception: re-pin, base_paths, release-sources ga",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 270,
+    "state": "closed",
+    "reason": "not_planned",
+    "in28d": false,
+    "bug": false,
+    "title": "Move all open voresborn PRs into batch branches",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 263,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Owner-only approvals can't tell Dad from an agent (shared GitHub login",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "new"
+   },
+   {
+    "n": 261,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Bot-opened PRs: dispatch their checks; sync main into batches with a m",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 258,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Fast local gitleaks: pinned, mirrored prebuilt binary instead of Go bu",
+    "area": [
+     "area:devsecops"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 255,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Release candidate flow: cut rc, RC build + report, batch sync, wiring",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 254,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Release batch refuses commits not from allowed PR sources",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 250,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "ADR: batch branches, release candidates and a merge bot",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 241,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "ADR: internal customer care system (staff login, roles, audit)",
+    "area": [
+     "area:platform"
+    ],
+    "class": [],
+    "stage": "new"
+   },
+   {
+    "n": 240,
+    "state": "closed",
+    "reason": "not_planned",
+    "in28d": false,
+    "bug": false,
+    "title": "Build local staging and prod that sleep when idle (ADR 0233)",
+    "area": [
+     "area:platform"
+    ],
+    "class": [],
+    "stage": "new"
+   },
+   {
+    "n": 233,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Decide where staging and prod run (ADR 0233)",
+    "area": [
+     "area:platform"
+    ],
+    "class": [],
+    "stage": "new"
+   },
+   {
+    "n": 225,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "ADR: website (TanStack + React) and C# backend",
+    "area": [
+     "area:platform"
+    ],
+    "class": [],
+    "stage": "new"
+   },
+   {
+    "n": 224,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Adopt the Botv\u00e6rk toolkit: manifest, pinned callers, project checks, A",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 214,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Output validator: show only relevant perspectives (rule of 2026-12-10)",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "new"
+   },
+   {
+    "n": 213,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Set the GitHub Type on issues that lack it",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 212,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Profile waiver: no Deliver/Operate artifacts until prod",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 211,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Back-fill Dimensions and considered-and-not-done in ADRs 0001-0004",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 210,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Check that PRs touching rag, prototype or security update the risk reg",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 209,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Require the 7 GDPR answers as Spec headings",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 207,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "ADR: native app stack (Swift + Kotlin, two native apps)",
+    "area": [
+     "area:platform"
+    ],
+    "class": [],
+    "stage": "ready"
+   },
+   {
+    "n": 166,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "New CI checks go in their own workflow file, not pr-checks.yml",
+    "area": [
+     "area:devsecops"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 164,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Ignore local settings, env files and key material in git",
+    "area": [
+     "area:devsecops"
+    ],
+    "class": [],
+    "stage": "ready"
+   },
+   {
+    "n": 162,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Add pinned Gitleaks pre-commit hook",
+    "area": [
+     "area:devsecops"
+    ],
+    "class": [],
+    "stage": "ready"
+   },
+   {
+    "n": 155,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Zero-trust input and output in prompt templates",
+    "area": [
+     "area:rag",
+     "area:devsecops"
+    ],
+    "class": [],
+    "stage": "new"
+   },
+   {
+    "n": 131,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Fix sandbox Job recipe: hook-only apps never sync",
+    "area": [
+     "area:platform"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 124,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Adopt Botv\u00e6rk 0.9.0 testing rules in the profile",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 120,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Agents read results of Jobs in their sandbox without Dad",
+    "area": [
+     "area:platform"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 116,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Write the ISO-shaped governance baseline (scope, risks, controls, supp",
+    "area": [
+     "area:devsecops"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 115,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Sandbox: a failed sync blocks the next push for up to 25 minutes",
+    "area": [
+     "area:platform"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 113,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Prove sandboxes end to end (ADR 0009 e2e test)",
+    "area": [
+     "area:platform"
+    ],
+    "class": [],
+    "stage": "validate"
+   },
+   {
+    "n": 111,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "cluster-check.ps1 snapshot prints usage instead of a report",
+    "area": [
+     "area:devsecops"
+    ],
+    "class": [],
+    "stage": null
+   },
+   {
+    "n": 108,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Use Botv\u00e6rk's shared branch-policy check",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 104,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Set up Botv\u00e6rk sandboxes on local k3s",
+    "area": [
+     "area:platform"
+    ],
+    "class": [],
+    "stage": "ready"
+   },
+   {
+    "n": 102,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Update Botv\u00e6rk profile for 0.3.0 (Operate, tiers, sandboxes, complianc",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 91,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "netcheck can run before the new pod's NetworkPolicy is enforced (false",
+    "area": [
+     "area:platform"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 83,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Move the agentic SDLC into its own plugin repo (Botv\u00e6rk)",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 79,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Alert watcher: protect run budget, dead man's switch",
+    "area": [
+     "area:platform"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 78,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Alerts: Job failures in all namespaces, quota nearly full, forgotten t",
+    "area": [
+     "area:platform"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 77,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Warn 14 days before laptop tokens expire",
+    "area": [
+     "area:platform"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 76,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Medic: first-aid rights in the test slot",
+    "area": [
+     "area:platform"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 75,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Argo: sync timeout + retry, alert on failed or long-running syncs",
+    "area": [
+     "area:platform"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 73,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Factory: pick the model per role and task (per-role table)",
+    "area": [
+     "area:factory"
+    ],
+    "class": [],
+    "stage": "build"
+   },
+   {
+    "n": 66,
+    "state": "closed",
+    "reason": "completed",
+    "in28d": true,
+    "bug": false,
+    "title": "Harden GitHub Actions: gate release on full checks, cut CI minutes",
+    "area": [
+     "area:platform"
+    ],
+    "class": [],
+    "stage": "build"
+   }
+  ],
+  "need": [],
+  "live": [
+   {
+    "window_classed": 324,
+    "intangible_share": 55.35931790499391,
+    "defect_share": 0.09135200974421437,
+    "standard_share": 44.54933008526188,
+    "weighted": 9,
+    "band": [
+     209,
+     483
+    ],
+    "small_items": 1,
+    "large_items": 1
+   },
+   [
+    "#278 is parked without a reason: comment a line 'Parked: <why>'",
+    "#246 is parked without a reason: comment a line 'Parked: <why>'",
+    "#244 has no class label: set exactly one of class:expedite, class:defect, class:standard, class:intangible",
+    "#229 is parked without a reason: comment a line 'Parked: <why>'",
+    "PR #792 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready",
+    "PR #496 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready",
+    "PR #335 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready",
+    "PR #334 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready",
+    "PR #333 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready",
+    "Build has 0 of 2 slots in use while 1 items are ready: pull the next item now (swarm the current goal first, then intangible)",
+    "intangible is 55%, over its 20% quota: pull defect or standard next"
+   ]
+  ],
+  "after_with_labels": [
+   {
+    "window_classed": 324,
+    "intangible_share": 55.35931790499391,
+    "defect_share": 0.09135200974421437,
+    "standard_share": 44.54933008526188,
+    "weighted": 9,
+    "band": [
+     209,
+     483
+    ],
+    "small_items": 1,
+    "large_items": 1
+   },
+   [
+    "#278 is parked without a reason: comment a line 'Parked: <why>'",
+    "#246 is parked without a reason: comment a line 'Parked: <why>'",
+    "#244 has no class label: set exactly one of class:expedite, class:defect, class:standard, class:intangible",
+    "#229 is parked without a reason: comment a line 'Parked: <why>'",
+    "PR #792 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready",
+    "PR #496 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready",
+    "PR #335 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready",
+    "PR #334 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready",
+    "PR #333 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready",
+    "Build has 0 of 2 slots in use while 1 items are ready: pull the next item now (swarm the current goal first, then intangible)",
+    "intangible is 55%, over its 20% quota: pull defect or standard next"
+   ]
+  ],
+  "open_area_ai_tenant": []
+ }
+}

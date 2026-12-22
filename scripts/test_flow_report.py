@@ -46,7 +46,7 @@ class Analyse(unittest.TestCase):
         self.assertEqual(skipped(rows, "QA", "QA report (`QA by:` line)"), ([3], 2))
         self.assertEqual(skipped(rows, "Metadata", "GitHub Type"), ([2], 3))
         self.assertEqual(skipped(rows, "Metadata", "assignee"), ([2], 3))
-        self.assertEqual(skipped(rows, "Metadata", "area: label"), ([2], 3))
+        self.assertNotIn("area: label", [r["what"] for r in rows])
 
     def test_new_issues_not_counted_for_later_roles(self):
         rows = fr.analyse([issue(1, ["stage:new", "area:x"])], {}, OWNERS)
