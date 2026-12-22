@@ -223,6 +223,8 @@ class LandProtected(unittest.TestCase):
         forge = Fake(runs=runs or [run_(1), run_(2, name="env-only", wf=2)], files=self.PATH, pr=pr)
         forge.comments = {7: [self.qa()] if comments is None else comments}
         forge.issues = issues or {}
+        forge.texts = {(".botvaerk/config.json", "batch/x"): LandProtectedEnvOnly.CONFIG,
+                       (".github/workflows/a.yml", self.HEAD): "on: push\njobs:\n  a:\n    runs-on: x\n"}
         cfg = dict(CFG, land_protected=on, protected_required_checks=list(extra))
         return bot.evaluate(forge, pr, cfg)
 
@@ -324,7 +326,7 @@ class LandProtectedEnvOnly(unittest.TestCase):
     GOOD = "on: push\njobs:\n  a:\n    runs-on: x\n"
     BAD = GOOD + "    environment: merge-bot\n"
 
-    def go(self, head=None, config=CONFIG, base_text=None, files=None, forge_error=None):
+    def go(self, head=None, config=CONFIG, base_text=None, files=None, forge_error=None, on_main=None):
         inner = LandProtected()
         files = [{"filename": self.PATH}] if files is None else files
         texts = {(".botvaerk/config.json", "batch/x"): config, (self.PATH, inner.HEAD): head,
@@ -336,7 +338,9 @@ class LandProtectedEnvOnly(unittest.TestCase):
                 raise forge_error
             forge.texts = {k: v for k, v in texts.items() if v is not None}
             return real(forge, path, ref)
-        with mock.patch.object(Fake, "file_text", file_text), mock.patch.object(inner, "PATH", files):
+        def reachable_from(forge, repo, branch, sha):
+            return on_main if (repo, branch, sha) == ("duroflex/botvaerk", "main", "1" * 40) else None
+        with mock.patch.object(Fake, "file_text", file_text), mock.patch.object(Fake, "reachable_from", reachable_from), mock.patch.object(inner, "PATH", files):
             return inner.go()   # QA PASS and the CI job `env-only` green
 
     def test_clean_workflow_lands(self):
@@ -352,6 +356,16 @@ class LandProtectedEnvOnly(unittest.TestCase):
         self.assertEqual(d, "refuse")
         self.assertIn("allowed_reusables", r[0])
 
+    def test_toolkit_path_entry_needs_a_commit_on_main(self):
+        path = "duroflex/botvaerk/.github/workflows/reusable-wake-merge-bot.yml"
+        config = json.dumps({"params": {"build.merge-bot-env-only": {"allowed_files": [], "allowed_reusables": [path]}}})
+        head = f"on: push\njobs:\n  a:\n    uses: {path}@{'1' * 40}\n"
+        self.assertEqual(self.go(head=head, config=config, on_main=True), ("merge", []))
+        for on_main in (False, None):
+            d, r = self.go(head=head, config=config, on_main=on_main)
+            self.assertEqual(d, "refuse")
+            self.assertIn("not confirmed to be on main", r[0])
+
     def test_unchanged_job_is_judged_against_the_base(self):
         self.assertEqual(self.go(head=self.BAD, base_text=self.BAD)[0], "merge")
 
@@ -365,6 +379,9 @@ class LandProtectedEnvOnly(unittest.TestCase):
         for kw, why in ((dict(head=None), "cannot be read"), (dict(head="not yaml"), "cannot be parsed"),
                         (dict(head=self.GOOD, config='{"params": []}'), "could not run"),
                         (dict(head=self.GOOD, files=[{"filename": self.PATH}] + [{"filename": f"s/{i}"} for i in range(2999)]),
+                         "3000 files or more"),
+                        # no workflow among the listed files: the check SKIPs, but one may be among the unlisted ones
+                        (dict(head=self.GOOD, files=[{"filename": ".github/CODEOWNERS"}] + [{"filename": f"s/{i}"} for i in range(2999)]),
                          "3000 files or more")):
             with self.subTest(why=why):
                 d, r = self.go(**kw)
@@ -375,9 +392,43 @@ class LandProtectedEnvOnly(unittest.TestCase):
         with self.assertRaises(ValueError):   # a config that is not JSON stops the bot before the check: no decision (#152)
             self.go(head=self.GOOD, config="{")
 
-    def test_off_without_allowed_files(self):
-        self.assertEqual(self.go(head=self.BAD, config=None)[0], "merge")
-        self.assertEqual(self.go(head=self.BAD, config="{}")[0], "merge")
+    def test_refused_without_allowed_files(self):
+        null = json.dumps({"params": {"build.merge-bot-env-only": {"allowed_files": None}}})
+        for config in (None, "{}", null):
+            with self.subTest(config=config):
+                d, r = self.go(head=self.GOOD, config=config)
+                self.assertEqual(d, "refuse")
+                text = " ".join(r)
+                self.assertIn("not configured, and land_protected needs it", text)
+                for part in (".botvaerk/config.json", "batch/x", '"build.merge-bot-env-only"', "allowed_files", "<job id>"):
+                    self.assertIn(part, text)
+
+    def test_the_refusal_shows_an_example_from_the_repos_bot_file(self):
+        pin = "duroflex/botvaerk/.github/workflows/reusable-next-bot.yml@" + "a" * 40
+        caller = f"on: push\njobs:\n  queue:\n    uses: {pin}\n  watch:\n    uses: {pin}\n  other:\n    runs-on: x\n"
+        for path, env in ((".github/workflows/merge-bot.yml", {}),
+                          (".github/workflows/my-bot.yml", {"GITHUB_WORKFLOW_REF": "o/r/.github/workflows/my-bot.yml@x"})):
+            with self.subTest(path=path), mock.patch.dict(os.environ, env), mock.patch.object(
+                    Fake, "file_text", lambda forge, p, ref: caller if p == path else None):
+                forge = Fake()
+                forge.repo = "o/r"
+                example = json.loads(bot.env_only_example(forge, "main"))
+                self.assertEqual(example["params"]["build.merge-bot-env-only"],
+                                 {"allowed_files": [{"file": path, "jobs": ["queue", "watch"]}], "allowed_reusables": [pin.partition("@")[0]]})
+
+    def test_configured_and_no_workflow_touched_lands(self):
+        self.assertEqual(self.go(files=[{"filename": ".botvaerk/x.json"}])[0], "merge")
+
+    def test_previous_name_of_a_file_is_judged(self):
+        files = [{"filename": ".github/workflows/copy.yml", "status": "copied", "previous_filename": self.PATH}]
+        with mock.patch.object(Fake, "file_text", lambda forge, path, ref: {
+                ".botvaerk/config.json": self.CONFIG, self.PATH: self.BAD if ref == LandProtected.HEAD else None,
+                ".github/workflows/copy.yml": self.GOOD if ref == LandProtected.HEAD else None}.get(path)):
+            inner = LandProtected()
+            with mock.patch.object(inner, "PATH", files):
+                d, r = inner.go()
+        self.assertEqual(d, "refuse")
+        self.assertIn(f"{self.PATH} job a: environment is merge-bot", " ".join(r))
 
     def test_refusal_takes_the_label_and_comments(self):
         pr = make_pr(body="Built by: dev | Sonnet 5.5", head={"sha": LandProtected.HEAD, "ref": "feat", "repo": {"full_name": REPO}})

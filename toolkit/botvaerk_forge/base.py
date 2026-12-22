@@ -50,6 +50,10 @@ class Forge:
         """Name of the repository's default branch (read once, then cached)."""
         raise NotImplementedError
 
+    def reachable_from(self, repo, branch, sha):
+        """True when `sha` is on `branch` of `repo` (any readable repository), False when it is not, None when unknown."""
+        raise NotImplementedError
+
     def compare(self, base, head):
         """How `head` relates to `base`: a dict with `status` (identical|ahead|behind|diverged) and `ahead_by`."""
         raise NotImplementedError

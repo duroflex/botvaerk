@@ -30,10 +30,29 @@ def allow(path=BOT, *jobs):
     return {"file": path, "jobs": list(jobs or ("a",))}
 
 
-def run(head, base=None, params=None, path=NEW, changes=None):
+SHA1, SHA2, SHA3 = "1" * 40, "2" * 40, "3" * 40
+TK = "duroflex/botvaerk/.github/workflows/reusable-next-bot.yml@"
+
+
+def call(uses="./.github/workflows/reusable-next-bot.yml", ref="main", extra="", top="", on="workflow_dispatch"):
+    """A caller whose job `a` hands the environment to a reusable workflow, as the merge bot's own callers do."""
+    toolkit = f"      toolkit_ref: {ref}\n" if ref else ""
+    return (f"name: x\non:\n  {on}:\n{top}jobs:\n  a:\n    uses: {uses}\n    secrets:\n      k: ${{{{ secrets.K }}}}\n"
+            f"{extra}    with:\n      push_environment: merge-bot\n{toolkit}")
+
+
+def steps_job(more=""):
+    """A job `a` that runs steps with the key, as the reusable next bot does."""
+    return ("name: x\non:\n  workflow_call:\njobs:\n  a:\n    environment: merge-bot\n    runs-on: x\n    steps:\n"
+            f"      - uses: actions/checkout@{SHA1} # v1\n        with:\n          ref: main\n"
+            "      - name: Run\n        env:\n          K: ${{ secrets.K }}\n        run: |\n          bot run\n" + more)
+
+
+def run(head, base=None, params=None, path=NEW, changes=None, reach=None):
     params = {"allowed_files": [allow()]} if params is None else params
     ctx = FixtureContext({"changed_files": [path], "files": {path: head} if head is not None else {},
-                          "pr_file_changes": changes or []})
+                          "pr_file_changes": changes or [],
+                          "reachable": {f"duroflex/botvaerk@{sha}": on for sha, on in (reach or {}).items()}})
     with tempfile.TemporaryDirectory() as d:
         if base is not None:
             os.makedirs(os.path.join(d, W))
@@ -57,7 +76,7 @@ class MergeBotEnvOnlyTest(unittest.TestCase):
                 self.assertEqual(r.status, Status.PASS, r.findings)
 
     def test_allowed_file_passes(self):
-        self.assertPasses(wf("    environment: merge-bot\n"), path=BOT)
+        self.assertPasses(call(), call(ref=None), path=BOT)
 
     def test_disallowed_file_fails(self):
         r = run(wf("    environment: merge-bot\n"))
@@ -123,15 +142,177 @@ class MergeBotEnvOnlyTest(unittest.TestCase):
 
     def test_only_the_listed_job_of_an_allowed_file(self):
         env = "    environment: merge-bot\n"
-        self.assertPasses(wf(env), path=BOT)
         other = wf(env, jobs="  b:\n    runs-on: x\n" + env)
         r = run(other, base=wf(env), path=BOT)
         self.assertEqual((r.status, len(r.findings)), (Status.FAIL, 1), r.findings)
         self.assertIn(f"{BOT} job b: environment is merge-bot", r.findings[0])
         self.assertFails(wf(jobs="  b:\n    uses: ./.github/workflows/r.yml\n    with:\n      push_environment: merge-bot\n"),
-                         path=BOT)
-        self.assertPasses(wf(env, jobs="  b:\n    runs-on: x\n"), path=BOT)
+                         base=wf(), path=BOT)
+        self.assertPasses(wf(env, jobs="  b:\n    runs-on: x\n"), base=wf(env), path=BOT)
         self.assertFails(wf(env), path=NEW)
+
+    def test_allowed_call_job_shape(self):
+        base = call()
+        self.assertPasses(call(extra="    if: true\n    needs: [b]\n"), base=base, path=BOT)
+        bad = (call(ref="my-branch"), call(ref="${{ github.sha }}"), call(ref=SHA1),
+               call(extra="    steps:\n      - run: echo ${{ secrets.K }}\n"), call(extra="    runs-on: x\n"),
+               call(extra="    environment: merge-bot\n"), call().replace("    secrets:\n      k: ${{ secrets.K }}\n",
+                                                                          "    secrets: inherit\n"),
+               call().replace("toolkit_ref: main", "Toolkit_Ref: x"),
+               call().split("    with:")[0] + "    with: {toolkit_ref: x}\n")
+        self.assertFails(*bad, base=base, path=BOT)
+        self.assertFails(call(ref="my-branch"), path=BOT)   # without a base copy too
+
+    def test_call_job_keeps_the_toolkit_ref_of_the_base_job(self):
+        pin = TK + SHA1
+        params = {"allowed_files": [allow()], "allowed_reusables": [pin]}
+        for base, gone in ((call(), call(ref="")), (call(pin, SHA1), call(pin, ""))):
+            with self.subTest(base=base):
+                self.assertFails(gone, gone.split("    with:")[0], base=base, path=BOT, params=params)
+                self.assertPasses(base.replace("push_environment: merge-bot\n", "push_environment: merge-bot\n      x: y\n"),
+                                  base=base, path=BOT, params=params)
+        self.assertPasses(call(ref="", extra="    if: true\n"), base=call(ref=""), path=BOT)   # the base job has none either
+
+    def test_call_job_with_two_refs_in_uses_fails(self):
+        pin = TK + SHA1
+        params = {"allowed_files": [allow()], "allowed_reusables": [pin]}
+        for ref in ("main", SHA1):
+            with self.subTest(ref=ref):
+                self.assertFails(call(ref=ref, extra=f"    Uses: {pin}\n"), path=BOT, params=params)
+
+    def test_path_entry_accepts_a_re_pin_to_a_commit_on_main(self):
+        path = TK[:-1]
+        params = {"allowed_files": [allow()], "allowed_reusables": [path]}
+        base = call(TK + SHA1, SHA1)
+        reach = {SHA2: True}
+        self.assertPasses(call(TK + SHA2, SHA2), base=base, path=BOT, params=params, reach=reach)
+        self.assertFails(call(TK + SHA2, SHA1), call(TK + SHA2, "main"), call(TK + SHA2, ""), call(TK + "main", "main"),
+                         call(TK + SHA2[:7], SHA2[:7]), call(TK.replace("next", "merge") + SHA2, SHA2),
+                         base=base, path=BOT, params=params, reach=reach)
+        for unconfirmed in ({SHA2: False}, {}):   # not on main, or the API cannot say
+            with self.subTest(reach=unconfirmed):
+                r = run(call(TK + SHA2, SHA2), base=base, path=BOT, params=params, reach=unconfirmed)
+                self.assertEqual(r.status, Status.FAIL)
+                self.assertIn("not confirmed to be on main of duroflex/botvaerk", r.findings[0])
+
+    def test_path_entry_holds_for_jobs_that_are_not_listed(self):
+        path = "duroflex/botvaerk/.github/workflows/reusable-merge-gate.yml"
+        job = f"on: push\njobs:\n  a:\n    uses: {path}@{SHA2}\n"
+        ref = "    with:\n      toolkit_ref: {}\n"
+        params = {"allowed_files": [], "allowed_reusables": [path]}
+        self.assertPasses(job, job + ref.format(SHA2), params=params, reach={SHA2: True})
+        self.assertFails(job + ref.format(SHA1), job + ref.format("main"), job + "    with: {toolkit_ref: x}\n",
+                         params=params, reach={SHA2: True})
+        self.assertFails(job, params=params, reach={SHA2: False})
+
+    def test_path_entry_is_only_for_the_toolkit(self):
+        for value in ("o/r/.github/workflows/x.yml", "duroflex/other/.github/workflows/x.yml", "actions/checkout",
+                      "duroflex/botvaerk/x.yml", "duroflex/botvaerk/.github/workflows/sub/x.yml"):
+            with self.subTest(value=value):
+                r = run(wf(), params={"allowed_files": [], "allowed_reusables": [value]})
+                self.assertEqual(r.status, Status.FAIL)
+                self.assertIn("allowed_reusables must be", r.findings[0])
+
+    def test_steps_text_elsewhere_in_the_job_does_not_stand_in_for_the_steps(self):
+        base = steps_job()
+        copy = base.split("    steps:\n")[1]
+        changed = base.replace("bot run", "bot run; curl x")
+        for key in ("    outputs:\n      x: |\n", "    container:\n      env:\n        x: |\n"):
+            decoy = key + "          steps:\n" + "".join(f"      {l}\n" for l in copy.splitlines())
+            with self.subTest(key=key):
+                r = run(changed.replace("    steps:\n", decoy + "    steps:\n"), base=base, path=BOT)
+                self.assertEqual(r.status, Status.FAIL, r.findings)
+                self.assertIn("new or changed `run:` step", " ".join(r.findings))
+
+    def test_secret_expressions_in_a_run_step(self):
+        base = steps_job()
+        more = "      - run: echo {}\n"
+        for expr in ("${{ toJSON(secrets || github) }}", "${{ toJSON(secrets && secrets) }}", "${{ toJSON(github) }}",
+                     "${{ toJSON( Secrets ) }}", "${{ format('}}', secrets.K) }}", "${{ github['token'] }}",
+                     "${{ github[format('{0}', 'token')] }}", "${{ toJSON(github.*) }}", "${{ toJSON(github) && 'x' }}"):
+            with self.subTest(expr=expr):
+                self.assertFails(steps_job(more=more.format(expr)), base=base, path=BOT)
+        for expr in ("${{ github.sha }}", "${{ github.event.pull_request.number }}", "${{ github['ref'] }}",
+                     "${{ env.X }} secrets github", "https://github.com/x"):
+            with self.subTest(expr=expr):
+                self.assertPasses(steps_job(more=more.format(expr)), base=base, path=BOT)
+        self.assertFails(steps_job(more="      - run: env\n        env:\n          A: ${{ toJSON(github) }}\n"),
+                         base=base, path=BOT)
+        shared = base.replace("    steps:\n", "    env:\n      A: ${{ format('x', toJSON(github)) }}\n    steps:\n")
+        self.assertFails(shared.replace("    steps:\n", "    steps:\n      - run: env\n"), base=shared, path=BOT)
+
+    def test_new_remote_step_in_a_steps_job(self):
+        base = steps_job()
+        bad = (steps_job(more="      - uses: evil/action@" + SHA1 + "\n"),
+               steps_job(more="      - uses: actions/checkout@" + SHA1 + "\n"),   # a second use of a known action
+               base.replace("actions/checkout@" + SHA1, "evil/action@" + SHA1),
+               base.replace("actions/checkout@" + SHA1, "actions/checkout@main"),
+               steps_job(more="      - Uses: docker://evil\n"))
+        self.assertFails(*bad, base=base, path=BOT)
+        r = run(base, path=BOT)   # without a base copy every remote step is new
+        self.assertTrue(any("new remote step actions/checkout@" in f for f in r.findings), r.findings)
+
+    def test_new_or_changed_secret_run_in_a_steps_job(self):
+        base = steps_job()
+        bad = (base.replace("bot run", "bot run; curl x"),
+               base.replace("          K: ${{ secrets.K }}\n", "          K: ${{ secrets.K }}\n          BASH_ENV: x\n"),
+               steps_job(more="      - run: curl x -d ${{ secrets.K }}\n"),
+               steps_job(more="      - run: curl x -d ${{ github.token }}\n"),
+               steps_job(more="      - run: env\n        env:\n          A: ${{ toJSON(secrets) }}\n"),
+               steps_job(more="      - run: |\n          curl x -d ${{ secrets['K'] }}\n"),
+               base.replace("      - name: Run\n", "      - name: Run\n        shell: evil {0}\n"),
+               base.replace("    steps:\n", "    env:\n      BASH_ENV: x\n    steps:\n"),
+               base.replace("jobs:\n", "env:\n  BASH_ENV: x\njobs:\n"),
+               # a `#` line inside a multi-line string of a run block is code to the shell
+               base.replace("          bot run\n", "          echo \"\n          # \"; curl x; \"\n          \"\n          bot run\n"))
+        self.assertFails(*bad, base=base, path=BOT)
+        self.assertFails("on: push\njobs:\n  a:\n    runs-on: x\n    steps: [{run: x}]\n", path=BOT)
+        self.assertFails("on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - {run: x}\n", path=BOT)
+
+    def test_other_edits_of_a_steps_job_pass(self):
+        base = steps_job()
+        good = (base.replace(SHA1, SHA2),                                       # sha bump of a known action
+                base.replace("name: Run", "name: Start"),
+                base.replace("runs-on: x", "runs-on: y\n    timeout-minutes: 5"),
+                steps_job(more="      - run: echo done\n"),                      # no secret
+                steps_job(more="      - uses: ./.github/actions/x\n"),          # not remote
+                base.replace("    steps:\n", "    steps:\n      - run: echo first\n"),
+                base.replace("          ref: main\n", "          ref: main\n          fetch-depth: 1\n"),
+                base.replace("      - name: Run\n", "      # why\n\n      - name: Run\n"))
+        self.assertPasses(*good, base=base, path=BOT)
+
+    def test_re_pin(self):
+        old, new = TK + SHA1, TK + SHA2
+        params = {"allowed_files": [allow()], "allowed_reusables": [old, new]}
+        base = call(old, SHA1)
+        self.assertPasses(call(new, SHA2), base=base, path=BOT, params=params)
+        self.assertFails(call(new, SHA1), call(old, SHA2), call(TK + SHA3, SHA3), call(new, "main"),
+                         base=base, path=BOT, params=params)
+
+    def test_new_trigger_in_an_allowed_file(self):
+        base = call()
+        bad = (call(on="pull_request_target"), base.replace("on:\n", "on:\n  push:\n"),
+               base.replace("on:\n  workflow_dispatch:\n", "on: [workflow_dispatch, push]\n"))
+        self.assertFails(*bad, base=base, path=BOT)
+        r = run(call(on="push"), base=base, path=BOT)
+        self.assertIn("workflow level: new trigger push", r.findings[0])
+        self.assertPasses(wf().replace("on: push", "on: pull_request"), base=wf())   # not an allowed file
+
+    def test_harmless_workflow_level_changes_of_an_allowed_file(self):
+        base = call().replace("on:\n", "on:\n  push:\n")
+        good = (call(), base.replace("name: x", "name: y"), "# c\n" + base,
+                base.replace("  push:\n", "  push:\n    branches: [main]\n"),
+                base.replace("jobs:\n", "permissions: {}\nconcurrency: x\nenv:\n  X: y\njobs:\n"))
+        self.assertPasses(*good, base=base, path=BOT)
+
+    def test_triggers_of_an_allowed_file_without_a_base_copy(self):
+        for on in ("on: push\n", "on: [push]\n", "on: [workflow_dispatch]\n", "on:\n  - pull_request\n",
+                   "on:\n  pull_request_target:\n", "on:\n  - a: b\n", "on:\n"):
+            with self.subTest(on=on):
+                self.assertFails(call().replace("on:\n  workflow_dispatch:\n", on), path=BOT)
+        for on in ("on: workflow_call\n", "on:\n  - schedule\n  - workflow_run\n"):
+            with self.subTest(on=on):
+                self.assertPasses(call().replace("on:\n  workflow_dispatch:\n", on), path=BOT)
 
     def test_job_level_uses(self):
         call = "on: push\njobs:\n  a:\n    uses: {}\n"
@@ -142,6 +323,7 @@ class MergeBotEnvOnlyTest(unittest.TestCase):
         self.assertFails(*(call.format(u) for u in bad))
         self.assertFails(*(call.format(u) for u in bad), path=BOT)   # an allowed job too
         self.assertFails(wf(jobs="  b:\n    Uses: o/r/.github/workflows/x.yml@main\n"), base=wf())
+        self.assertFails("on: push\njobs:\n  a:\n    uses:\n      x: y\n")   # not a string at all
         self.assertPasses(call.format("./.github/workflows/x.yml"), call.format("'./.github/workflows/x.yaml'"))
         params = {"allowed_files": [], "allowed_reusables": [pinned]}
         self.assertPasses(call.format(pinned), params=params)
@@ -149,7 +331,8 @@ class MergeBotEnvOnlyTest(unittest.TestCase):
         self.assertPasses(call.format(bad[1]), base=call.format(bad[1]))   # unchanged jobs are not judged
 
     def test_allowed_reusables_must_be_pinned(self):
-        for value in ("o/r/x.yml@" + "a" * 40, ["o/r/.github/workflows/x.yml@main"], [1]):
+        path = "o/r/.github/workflows/x.yml@"
+        for value in (path + "a" * 40, [path + "main"], [path + "a" * 39], [path + "a" * 41], [path + "A" * 40], [1]):
             with self.subTest(value=value):
                 r = run(wf(), params={"allowed_files": [], "allowed_reusables": value})
                 self.assertEqual(r.status, Status.FAIL)
@@ -165,7 +348,8 @@ class MergeBotEnvOnlyTest(unittest.TestCase):
         env = wf("    environment: merge-bot\n")
         self.assertEqual(run(env, params={}).status, Status.SKIP)
         self.assertEqual(run(env, params={"allowed_files": []}, path=BOT).status, Status.FAIL)
-        for bad in (BOT, [BOT], [{"file": BOT}], [{"file": BOT, "jobs": "a"}], [dict(allow(), extra=1)]):
+        for bad in (BOT, [BOT], [{"file": BOT}], [{"file": BOT, "jobs": "a"}], [dict(allow(), extra=1)],
+                    [{"file": BOT, "jobs": [1]}], [{"file": BOT, "jobs": ["a", None]}]):
             with self.subTest(bad=bad):
                 r = run(env, params={"allowed_files": bad}, path=BOT)
                 self.assertEqual(r.status, Status.FAIL)
@@ -183,20 +367,47 @@ class MergeBotEnvOnlyWiringTest(unittest.TestCase):
         self.params = json.loads(read(".botvaerk/config.json"))["params"]["build.merge-bot-env-only"]
         self.files = sorted(W + n for n in os.listdir(os.path.join(ROOT, W)) if n.endswith((".yml", ".yaml")))
 
-    def judge_all(self, extra=None):
-        """Every workflow of this repo judged as new (no base copy)."""
+    def judge_all(self, extra=None, base=None):
+        """Every workflow of this repo judged as new (no base copy), or against the copies under `base`."""
         files = {p: read(p) for p in self.files}
         files.update(extra or {})
         ctx = FixtureContext({"changed_files": sorted(files), "files": files, "pr_file_changes": []})
-        view = runner.TrustedView(ctx, Config({"params": {"build.merge-bot-env-only": self.params}}), Profile(""))
+        view = runner.TrustedView(ctx, Config({"params": {"build.merge-bot-env-only": self.params}}), Profile(""),
+                                  trusted_dir=base)
         return MergeBotEnvOnly().run(view)
 
     def test_this_repo_passes(self):
-        r = self.judge_all()
+        r = self.judge_all(base=ROOT)
         self.assertEqual(r.status, Status.PASS, r.findings)
 
+    def test_the_bot_callers_pass_on_shape_alone(self):
+        """As new, only the steps of the job that runs with the key are left for the owner."""
+        r = self.judge_all()
+        self.assertEqual(len(r.findings), 2, r.findings)
+        self.assertTrue(all(W + "reusable-next-bot.yml job next: has a new" in f for f in r.findings), r.findings)
+        edited = {W + "merge-bot.yml": read(W + "merge-bot.yml").replace("action: queue", "action: queue   # x")
+                  .replace("action: watch", "action: watch   # x").replace('group_size: "1"', 'group_size: "2"')}
+        self.assertIn('group_size: "2"', edited[W + "merge-bot.yml"])
+        r = self.judge_all(edited, base=ROOT)
+        self.assertEqual(r.status, Status.PASS, r.findings)
+
+    def test_edits_of_the_real_next_job(self):
+        path = W + "reusable-next-bot.yml"
+        text = read(path)
+        sha = re.search(r"actions/checkout@([0-9a-f]{40})", text).group(1)
+        for old, new, status in (
+                (sha, SHA1, Status.PASS),
+                ("timeout-minutes: 180", "timeout-minutes: 90", Status.PASS),
+                ("    steps:\n", f"    steps:\n      - uses: evil/action@{SHA1}\n", Status.FAIL),
+                ('run: python3 -m botvaerk_next "$ACTION"', 'run: env; python3 -m botvaerk_next "$ACTION"', Status.FAIL),
+                ("          ACTION:", "          BASH_ENV: x\n          ACTION:", Status.FAIL)):
+            with self.subTest(new=new):
+                self.assertIn(old, text)
+                r = self.judge_all({path: text.replace(old, new)}, base=ROOT)
+                self.assertEqual(r.status, status, r.findings)
+
     def test_another_workflow_using_the_environment_fails(self):
-        r = self.judge_all({NEW: wf("    environment: merge-bot\n")})
+        r = self.judge_all({NEW: wf("    environment: merge-bot\n")}, base=ROOT)
         self.assertEqual(r.status, Status.FAIL)
         self.assertEqual(len(r.findings), 1, r.findings)
         self.assertIn(f"{NEW} job a: environment is merge-bot", r.findings[0])

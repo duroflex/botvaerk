@@ -401,14 +401,46 @@ def protected_landing(forge, pr, cfg, jobs, runs_done):
 
 
 PR_FILES_CAP = 3000   # GitHub lists at most this many files of a PR
+NEXT_BOT = ".github/workflows/reusable-next-bot.yml"
+
+
+def env_only_example(forge, base):
+    """The `params` entry to add, built from the bot's caller workflow on the base branch (placeholders when none is readable)."""
+    from botvaerk_checks.checks.build_merge_bot_env_only import TOOLKIT_REUSABLE
+    from botvaerk_checks.lib import rules
+    repo, _, path = os.environ.get("GITHUB_WORKFLOW_REF", "").partition("@")[0].partition("/.github/")
+    paths = [".github/" + path] if repo == forge.repo and path else []
+    paths.append(".github/workflows/merge-bot.yml")
+    allowed, reusables = [], []
+    for path in dict.fromkeys(paths):
+        try:
+            jobs = rules.load_workflow(forge.file_text(path, base) or "").get("jobs") or {}
+            calls = {name: job["uses"] for name, job in jobs.items()
+                     if isinstance(job, dict) and str(job.get("uses")).partition("@")[0].endswith(NEXT_BOT)}
+        except Exception:   # only the example: the refusal stands either way
+            continue
+        if not calls:
+            continue
+        allowed.append({"file": path, "jobs": list(calls)})
+        # the toolkit's own reusables are listed by path, so a re-pin needs no config change
+        reusables += [u.partition("@")[0] if TOOLKIT_REUSABLE.fullmatch(u.partition("@")[0]) else u
+                      for u in calls.values() if "@" in u]
+        if "./" + NEXT_BOT in calls.values():
+            allowed.append({"file": NEXT_BOT, "jobs": ["next"]})
+        break
+    found = bool(allowed)
+    entry = {"allowed_files": allowed or [{"file": ".github/workflows/<bot workflow>.yml", "jobs": ["<job id>"]}]}
+    if reusables or not found:
+        entry["allowed_reusables"] = sorted(set(reusables)) or ["duroflex/botvaerk/.github/workflows/<reusable file>"]
+    return json.dumps({"params": {"build.merge-bot-env-only": entry}})
 
 
 def env_only_failures(forge, pr, files):
     """Run `build.merge-bot-env-only` here, with this (trusted) code, on the PR's head against its base.
 
     The PR's own CI job of that name is early feedback only: its definition comes from the PR head. Params come from
-    `.botvaerk/config.json` of the base branch; without `allowed_files` there the check is off (SKIP). Anything that keeps the
-    check from giving an answer is a failure; a forge error propagates, so nothing lands either."""
+    `.botvaerk/config.json` of the base branch; without `allowed_files` there the check is off, and then nothing lands (#408).
+    Anything that keeps the check from giving an answer is a failure; a forge error propagates, so nothing lands either."""
     from botvaerk_checks import strict_json
     from botvaerk_checks.api import Status
     from botvaerk_checks.checks.build_merge_bot_env_only import MergeBotEnvOnly
@@ -422,9 +454,15 @@ def env_only_failures(forge, pr, files):
             config=Config(strict_json.loads(text)) if text is not None else Config(),
             changed_files=[p for f in files for p in (f.get("filename"), f.get("previous_filename")) if p],
             pr_file_changes=files, read=lambda path: forge.file_text(path, head),
-            trusted_read=lambda path: forge.file_text(path, base))
+            trusted_read=lambda path: forge.file_text(path, base), reachable_from=forge.reachable_from)
+        if ctx.config.params(check.id).get("allowed_files") is None:
+            example = env_only_example(forge, base).replace("`", "")   # in a code span, so no @ in it mentions anyone
+            return [prefix + "not configured, and land_protected needs it. Missing in `.botvaerk/config.json` on the base "
+                    f'branch {code(base)}: `params` > `"build.merge-bot-env-only"` > `allowed_files` (the merge bot\'s own '
+                    "workflow files and job ids), and next to it `allowed_reusables` when a job calls a pinned reusable workflow: the "
+                    f"path without `@` for each duroflex/botvaerk reusable the repo calls, the exact `uses:` value for any other. The owner merges this into the existing JSON: `{example}`"]
         result = check.run(ctx)
-        if result.status is not Status.SKIP and len(files) >= PR_FILES_CAP:
+        if len(files) >= PR_FILES_CAP:   # also on SKIP: a workflow file may be among the unlisted ones
             return [prefix + f"the PR has {PR_FILES_CAP} files or more, so not all of them can be judged"]
     except ForgeError:
         raise

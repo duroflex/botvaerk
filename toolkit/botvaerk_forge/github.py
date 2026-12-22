@@ -104,6 +104,15 @@ class GitHubForge(Forge):
     def compare(self, base, head):
         return self._call(self.api.get, f"/repos/{self.repo}/compare/{urllib.parse.quote(base, safe='/')}...{head}")
 
+    def reachable_from(self, repo, branch, sha):
+        try:
+            status = self._call(self.api.get, f"/repos/{repo}/compare/{branch}...{sha}?per_page=1").get("status")
+        except ForgeError as e:
+            if e.status == 404:
+                return None
+            raise
+        return None if status is None else status in ("behind", "identical")
+
     def list_issues(self, state="open", label=None):
         q = f"state={state}" + (f"&labels={urllib.parse.quote(label)}" if label else "")
         return self._call(self.api.paged, f"/repos/{self.repo}/issues?{q}")
