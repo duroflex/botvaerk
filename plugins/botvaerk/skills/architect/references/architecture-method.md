@@ -51,7 +51,7 @@ The document lives at `docs/architecture/architecture-definition.md`.
 - Read the baseline from the shipped code and config, never from plans or memory. Say in the document that you did.
 - Planned things appear only as target.
 - Every SBB has a plain name and its real name.
-- Every element in a diagram is in a catalog, and every catalog entry is in a diagram.
+- Every element in a diagram is in a catalog. Every data entity, application, interface and technology in a catalog is in a diagram.
 - Every requirement has a number and a status: met, not met or not measured.
 - Every gap ends as kept, changed, new or removed, on purpose. It points to an issue or an owner decision.
 - Link owner decisions. Do not decide them again.
@@ -62,6 +62,7 @@ The document lives at `docs/architecture/architecture-definition.md`.
 ## Tailoring: left out by default
 | Left out | Why |
 |---|---|
+| Separate Architecture Vision, Architecture Requirements Specification and Architecture Roadmap | folded into the one document: sections 1, 8 and 9 |
 | Formal request for and statement of architecture work | the issue says what is asked and agreed |
 | Architecture contracts | one owner; review and checks govern the work |
 | Communications plan | the owner reads the document and the issues |
@@ -74,4 +75,4 @@ A project records any other omission in its document.
 ## Source and trademark
 TOGAF is a registered trademark of The Open Group in the United States and other countries.
 
-These files are Botværk's own wording, not official documentation. Botværk claims no certification and no conformance. Read the source at The Open Group: [the standard](https://pubs.opengroup.org/togaf-standard/) and [the pocket guide, chapter 7](https://pubs.opengroup.org/pocket-guides/togaf-pocket-guide/main/chap07.html). Commercial use of the standard itself has [its own licence](https://www.opengroup.org/licensing-commercial-and-non-commercial), which each project checks.
+These files are Botværk's own wording, not official documentation. Botværk claims no certification and no conformance. Read the source at The Open Group: [Architecture Content, contents](https://pubs.opengroup.org/togaf-standard/architecture-content/index.html), [core concepts](https://pubs.opengroup.org/togaf-standard/introduction/chap03.html) and [the pocket guide, chapter 7](https://pubs.opengroup.org/pocket-guides/togaf-pocket-guide/main/chap07.html). Commercial use of the standard itself has [its own licence](https://www.opengroup.org/licensing-commercial-and-non-commercial), which each project checks.

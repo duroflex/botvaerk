@@ -52,6 +52,8 @@ What information we hold; baseline first, then what changes in the target.
 | Data entity | Data component (where it lives) | Personal data | Retention |
 |---|---|---|---|
 
+**Data dissemination diagram:** every data entity above, inside the place it lives, with labelled arrows for where it is sent.
+
 **Application / data matrix** (C create, R read, U update, D delete)
 
 | Application | <entity> | <entity> |
@@ -89,7 +91,7 @@ What it runs on and where; baseline first, then what changes in the target.
 | Plain name | Real name | Version |
 |---|---|---|
 
-**Environments and locations diagram:** each environment, where it is, and what runs there.
+**Environments and locations diagram:** each environment, where it is, which technology it has, and what runs there.
 
 **Application / technology matrix**
 
