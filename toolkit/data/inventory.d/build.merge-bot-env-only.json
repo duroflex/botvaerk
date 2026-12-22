@@ -1,0 +1,9 @@
+{
+  "id": "build.merge-bot-env-only",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.merge-bot-env-only",
+  "stamp": null,
+  "planned": false,
+  "step": "Only the merge bot caller uses the environment that holds the push App key"
+}
