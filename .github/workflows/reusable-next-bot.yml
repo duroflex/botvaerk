@@ -96,7 +96,7 @@ on:
         description: "Must be true (the only mode; the input stays so that callers that pin it keep working). A protected base needs a ruleset bypass for the bot token."
         type: string
         required: false
-        default: "false"
+        default: "true"
       push_environment:
         description: "queue, watch: name of a GitHub environment (e.g. merge-bot, deployment branch policy: only the default branch) that holds the App secrets. Set, the job attaches it, mints a 1-hour App installation token and uses it ONLY to write the base branch (ref update, revert commit). Empty (default) = every write uses GITHUB_TOKEN as before."
         type: string

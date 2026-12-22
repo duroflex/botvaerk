@@ -103,7 +103,7 @@ def alert(forge, cfg, head, lines, write_failed=False):
 
 
 def freeze(forge, cfg, strict=False):
-    """None when the base branch may take a landing Else {"reason", "unblock"}: base is not verified green, so
+    """None when the base branch may take a landing. Else {"reason", "unblock"}: base is not verified green, so
     nothing lands on it (a revert target must not be buried and a second PR must not land on a red base).
 
     green                          free        known flake red       free (the watch never reverts it)

@@ -452,6 +452,61 @@ class TrunkTest(unittest.TestCase):
         self.assertNotIn("main-test/old", gh.branches)
 
 
+class LandGuardTest(unittest.TestCase):
+    """The last guards before base is written."""
+
+    def assert_nothing_landed(self, gh):
+        self.assertEqual(made(gh, "move_branch", "close_pr"), [])
+        self.assertEqual(gh.branches["main"], "base0")
+
+    def test_a_head_that_changed_while_the_group_was_tested_is_not_landed(self):
+        gh = FakeGh(prs=(3,))
+        inner = gh.dispatch_workflow
+
+        def dispatch_workflow(workflow, ref, inputs=None):   # a push to the PR while the checks run
+            inner(workflow, ref, inputs)
+            gh.prs[3]["head"] = {**gh.prs[3]["head"], "sha": "h03"}   # the gate is green on the new head too
+        gh.dispatch_workflow = dispatch_workflow
+        self.assertNotIn("merged", [r["decision"] for r in run_queue(gh)])
+        self.assert_nothing_landed(gh)
+
+    def sync_exempt_from(self, first_call):
+        """bot.evaluate marks the PR as a pure sync PR (no protected-path rule) from its `first_call`th call on."""
+        real, calls = bot.evaluate, []
+
+        def evaluate(forge, pr, c):
+            out = real(forge, pr, c)
+            calls.append(1)
+            if len(calls) >= first_call:
+                pr["_sync_exempt"] = True
+            return out
+        return mock.patch.object(bot, "evaluate", evaluate)
+
+    def test_the_queue_refuses_a_sync_pr(self):
+        gh = FakeGh(prs=(3,))
+        with self.sync_exempt_from(1):
+            rows = run_queue(gh)
+        self.assertEqual([r["decision"] for r in rows], ["refuse"])
+        self.assertIn("sync PR", rows[0]["reasons"][0])
+        self.assertEqual(made(gh, "merge_branch"), [])
+        self.assert_nothing_landed(gh)
+
+    def test_land_refuses_a_pr_that_became_a_sync_pr(self):
+        gh = FakeGh(prs=(3,))
+        with self.sync_exempt_from(2):
+            self.assertNotIn("merged", [r["decision"] for r in run_queue(gh)])
+        self.assert_nothing_landed(gh)
+
+    def test_a_head_whose_group_trailer_does_not_end_with_its_own_pr_is_not_reverted(self):
+        gh = FakeGh(prs=())
+        gh.commits = {"m1": {"commit": {"message": "Merge pull request #41 from o/claude/feat-41-x\n\nNext-group: 42"},
+                             "parents": [{"sha": "p1"}, {"sha": "p2"}]},
+                      "p1": {"commit": {"message": "x", "tree": {"sha": "tree-before"}}, "parents": []}}
+        numbers, tree, why, _ = watch.revert_plan(gh, cfg(), "m1")
+        self.assertEqual((numbers, tree), ([], None))
+        self.assertIn("not the last merge", why)
+
+
 class TrunkCloseIssuesTest(unittest.TestCase):
     """A ref update closes no issues by itself: the trunk queue closes the ones the landed PR names."""
 

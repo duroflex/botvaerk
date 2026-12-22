@@ -117,13 +117,12 @@ jobs:
           print(" ".join(v))
           PY
           )
-          args=()
-          if [ "$qa_bases" != "main" ]; then
-            # only a non-default value needs the toolkit option; a toolkit_ref from before it cannot enforce it, so fail closed
-            if ! python3 -m botvaerk_gate.merge_gate --help | grep -q -- '--qa-base'; then
-              echo "::error::merge_gate.qa_bases is $qa_bases but toolkit_ref has no --qa-base; pin a newer toolkit_ref"; exit 1
-            fi
-            read -ra words <<< "$qa_bases"   # no globbing; the script validates each name
-            for b in "${words[@]}"; do args+=(--qa-base "$b"); done
+          # always pass the bases: the requirement never depends on the default of the toolkit at toolkit_ref; a toolkit_ref
+          # from before --qa-base cannot enforce it, so fail closed
+          if ! python3 -m botvaerk_gate.merge_gate --help | grep -q -- '--qa-base'; then
+            echo "::error::merge_gate.qa_bases is $qa_bases but toolkit_ref has no --qa-base; pin a newer toolkit_ref"; exit 1
           fi
+          args=()
+          read -ra words <<< "$qa_bases"   # no globbing; the script validates each name
+          for b in "${words[@]}"; do args+=(--qa-base "$b"); done
           python3 -m botvaerk_gate.merge_gate --pr "$PR" "$qa" "${args[@]}"

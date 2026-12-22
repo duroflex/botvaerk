@@ -2,6 +2,7 @@
 import os
 import unittest
 
+from botvaerk_checks import inventory, runner
 from botvaerk_merge_bot import split_list
 from tests.test_merge_bot import CFG, Fake, decide
 
@@ -67,6 +68,21 @@ class NextFlowSwitch(unittest.TestCase):
             cond = load(name)["jobs"]["wake-next"]["if"]
             self.assertIn("github.ref_name == 'main'", cond, name)
             self.assertIn("'main-test/'", cond, name)
+
+
+class NextEraRemoved(unittest.TestCase):
+    def test_build_next_mergeable_is_gone_from_engine_inventory_and_merge_gate(self):
+        ids = {c.id for c in runner.discover(project_dir="/nonexistent")}
+        self.assertNotIn("build.next-mergeable", ids)
+        self.assertNotIn("build.next-mergeable", {s["id"] for s in inventory.load()})
+        with open(os.path.join(WF, "reusable-merge-gate.yml"), encoding="utf-8") as f:
+            self.assertNotIn("next-mergeable", f.read())
+
+    def test_the_next_example_files_are_gone(self):
+        examples = os.path.join(WF, "..", "..", "examples", "merge-bot")
+        self.assertTrue(os.path.isdir(examples))
+        for gone in ("next-bot-caller.yml", "next-wake-job.yml"):
+            self.assertFalse(os.path.exists(os.path.join(examples, gone)), gone)
 
 
 if __name__ == "__main__":

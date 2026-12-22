@@ -33,6 +33,8 @@ def queue(forge, cfg, dry_run):
     for p in plan.queue_order(listed):
         pr = forge.get_pr(p["number"])
         decision, reasons = bot.evaluate(forge, pr, pr_cfg)
+        if pr.get("_sync_exempt"):   # a sync PR skips the protected-path rule, so it is never tested-merged
+            decision, reasons = "refuse", ["a main sync PR is not merged by the tested-merge queue"]
         if decision == "refuse" and not dry_run:
             bot.refuse(forge, pr, reasons)
         if decision == "merge":
@@ -118,7 +120,7 @@ def land(forge, cfg, group, tested_base, tip):
     for pr in group:
         fresh = forge.get_pr(pr["number"])
         decision, _ = bot.evaluate(forge, fresh, pr_cfg)
-        if decision != "merge" or fresh["head"]["sha"] != pr["head"]["sha"]:
+        if decision != "merge" or fresh["head"]["sha"] != pr["head"]["sha"] or fresh.get("_sync_exempt"):
             return []
     try:
         pusher(forge, cfg).move_branch(cfg["base"], tip)

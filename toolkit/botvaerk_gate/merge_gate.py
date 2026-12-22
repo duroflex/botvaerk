@@ -382,7 +382,7 @@ def main(argv=None, api=None):
     p.add_argument("--require-qa", action=argparse.BooleanOptionalAction, default=True,
                    help="independent QA report for claude/* -> a QA base (default on)")
     p.add_argument("--qa-base", action="append", default=None, metavar="BASE",
-                   help="base branch that needs the QA report; repeatable (default: next; trunk projects: main)")
+                   help="base branch that needs the QA report; repeatable (default: main)")
     p.add_argument("--export-trusted-root", metavar="DIR")
     p.add_argument("--config", default=".botvaerk/config.json", help="with --export-trusted-root")
     p.add_argument("--drop-key", action="append", default=[], help="with --export-trusted-root; repeatable")
