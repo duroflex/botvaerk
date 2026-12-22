@@ -32,7 +32,8 @@ on:
         default: ubuntu-latest
   pull_request:
     types: [opened, edited, reopened, synchronize]
-  workflow_dispatch:   # the release-PR bot: a PR it opens with GITHUB_TOKEN starts no pull_request run (#225)
+  # refresh-open-prs (and the release PR bot, #225): a token push or token-opened PR starts no pull_request run
+  workflow_dispatch:
     inputs:
       pr:
         description: Pull request number (digits only)
