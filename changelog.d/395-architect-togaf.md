@@ -1,0 +1,1 @@
+- The architect role follows the TOGAF® Standard, 10th Edition, tailored: a method reference, an Architecture Definition Document template, more fields in the ADR template, and a PR review check that the document is updated (#395)

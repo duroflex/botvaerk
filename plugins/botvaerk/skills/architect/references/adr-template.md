@@ -9,6 +9,10 @@ File: `NNNN-short-title.md` in the ADR directory. Index line goes in that direct
 - Status: proposed | accepted | rejected | superseded by NNNN
 - Date: YYYY-MM-DD
 - Decided by: <the owner>
+- Domains touched: business / data / application / technology
+- Building blocks: added, changed or removed; each as ABB (the need) and SBB (real name), or none
+- Requirements and principles affected: <ids and names, or none>
+- Architecture Definition Document: updated in this PR / not affected because ...
 
 ## Context
 What problem, and why now. Plain words.
