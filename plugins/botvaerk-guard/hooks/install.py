@@ -4,7 +4,8 @@ Runs at SessionStart, and git_guard.py calls it before every command, so a remov
 cover the session folder, CLAUDE_PROJECT_DIR and the repos one level below them (a session may start above its repos).
 Idempotent. Uses the hooks directory git uses (core.hooksPath included). An existing pre-push hook is never
 overwritten: it is renamed to pre-push.local, which our hook runs afterwards. A hooks directory inside the working tree
-(tracked files, e.g. .githooks or husky) is left alone and reported.
+(tracked files, e.g. .githooks or husky) is left alone and reported, and so is the machine-wide one of cloud-setup.sh
+(../cloud-setup.sh), which already runs the guard.
 """
 import json
 import os
@@ -15,6 +16,7 @@ import prepush
 import optin
 
 MARKER = "# botvaerk-guard pre-push"
+MACHINE = ".botvaerk-machine"  # in the hooks directory cloud-setup.sh set for the whole machine
 WRAPPER = f"""#!/bin/sh
 {MARKER}. Installed by the plugin; do not edit, put your own checks in pre-push.local.
 dir=$(dirname "$0")
@@ -74,6 +76,10 @@ def ensure(where):
             return (f"git's hooks directory is inside the working tree ({hooks}, core.hooksPath); add a pre-push hook "
                     "there yourself or unset core.hooksPath")
         hook, script = os.path.join(hooks, "pre-push"), os.path.join(hooks, "pre-push.botvaerk.py")
+        if os.path.exists(os.path.join(hooks, MACHINE)):  # already guarded, and not ours to write to
+            if os.access(hook, os.X_OK):
+                return None
+            return f"the machine-wide hook {hook} is missing or not executable; run cloud-setup.sh again"
         source, content = read(prepush.__file__), read(content_guard.__file__)
         module = os.path.join(hooks, "content_guard.py")
         current = read(hook)
