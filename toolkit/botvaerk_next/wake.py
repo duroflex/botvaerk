@@ -2,7 +2,7 @@
 
 The queue answers `wait` while base is still being checked or is red, and nothing else starts it again when the checks end:
 runs the bot dispatches with GITHUB_TOKEN fire no `workflow_run`. So a queue run that holds a ready PR back leaves a marker,
-and the watch run that finds base settled dispatches the caller workflow once and removes the marker.
+and the watch run that finds base settled (or the freeze timed out) dispatches the caller workflow once and removes the marker.
 
 The marker is the branch `next-bot/queue-waiting/<base>`: it needs only the `contents: write` the jobs already hold (a commit
 status would need `statuses: write` in every caller), it costs no label, and no run starts from a ref made with GITHUB_TOKEN.
@@ -38,11 +38,12 @@ def mark(forge, cfg, held):
               file=sys.stderr)
 
 
-def wake(forge, cfg):
+def wake(forge, cfg, free=None):
     """Watch, base settled: start the caller workflow (no inputs: queue and watch) if the queue waits. The dispatch goes to
-    the default branch (= base in trunk mode), the only ref the callers accept. The marker is removed only after it."""
+    the default branch (= base in trunk mode), the only ref the callers accept. The marker is removed only after it.
+    `free` (checks still running) is asked only when the queue waits: wake only if it says base is no longer frozen (#420)."""
     try:
-        if not waiting(forge, cfg):
+        if not waiting(forge, cfg) or (free and not free()):
             return
         caller = cfg["workflow_ref"].split("@")[0].rsplit("/", 1)[-1]   # owner/repo/.github/workflows/x.yml@ref -> x.yml
         if not WORKFLOW_RE.fullmatch(caller):
