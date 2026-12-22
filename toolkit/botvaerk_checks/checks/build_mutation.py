@@ -15,8 +15,10 @@ committed in the PR is refused. The report must say
 {"scope": "changed-lines", "head_sha": "<sha of the PR head>", "files": [every changed non-test .py file it covered],
 "mutants": N, "killed": K}; a report for another sha, or that misses a changed file, fails.
 When the tool generated NO mutants the report must also say why: `"mutable_lines": M`, the number of changed lines of the covered
-files that are executable code (not docstrings, comments or blank lines; computed by the tool, e.g. with ast). `mutants: 0` and
-`mutable_lines: 0` is PASS ("no mutable lines changed: N changed lines are docstrings/comments", N = optional `non_mutable_lines`);
+files that the tool can mutate (some mutation operator of the tool applies to the line; computed by the tool). A line it cannot
+mutate is not only a docstring, comment or blank line: with the tool's operator set it can also be a string, an import or other
+code. `mutants: 0` and `mutable_lines: 0` is PASS ("no mutable lines changed: the tool has no mutation operator for any changed
+line", with the optional `non_mutable_lines` count);
 `mutants: 0` with `mutable_lines` above 0, or without the field, or with `total_candidates` above 0, or with an `error` key (any value, even empty or null), or with `capped: true`, is FAIL.
 The `error` and line-count checks also apply when there are mutants.
 What this does NOT stop: PR code that runs in the same job as the mutation tool can still write a forged report; the binding to
@@ -206,10 +208,10 @@ class Mutation:
             mutable = info.get("mutable_lines")
             if mutable == 0 and not info.get("total_candidates"):
                 n = info.get("non_mutable_lines")
-                what = f"{n} changed lines are docstrings/comments" if isinstance(n, int) and not isinstance(n, bool) else "only docstrings/comments/blank lines changed"
-                return Result(self.id, Status.PASS, evidence=f"no mutable lines changed: {what} ({len(files)} files)")
+                count = f"{n} lines, " if _count(n) else ""
+                return Result(self.id, Status.PASS, evidence=f"no mutable lines changed: the tool has no mutation operator for any changed line ({count}{len(files)} files)")
             why = ("the report does not say whether the changed lines are mutable (needs mutable_lines)" if mutable is None
-                   else f"{mutable} changed lines are mutable code but the tool generated no mutants" if mutable
+                   else f"{mutable} changed lines are lines the tool can mutate but it generated no mutants" if mutable
                    else "the report says no changed line is mutable but lists mutation candidates")
             return Result(self.id, Status.FAIL, (f"no mutants were generated for the changed lines: {why}; the tool did not run on them",),
                           f"{len(files)} changed Python files")
