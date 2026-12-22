@@ -249,6 +249,39 @@ class Guard(unittest.TestCase):
     def test_workflow_that_never_started_is_red(self):  # the PR 133 miss: a run with no jobs and conclusion failure
         self.assertEqual(self.judge(self.api([wrun(1, "startup_failure")]))["decision"], "drafted")
 
+    def startup_then(self, *later):
+        first = dict(wrun(1, "startup_failure"), head_sha="sha5")
+        return self.judge(self.api([first, *later]))["decision"]
+
+    def dispatched(self, i=2, conclusion="success", **kw):
+        return dict(wrun(i, conclusion, event="workflow_dispatch"), **{"head_sha": "sha5", "pull_requests": [], **kw})
+
+    def test_newer_green_dispatch_clears_a_startup_failure(self):  # #389, whoever started the dispatch
+        for login in ("github-actions[bot]", "someone"):
+            run = self.dispatched(actor={"login": login}, triggering_actor={"login": login})
+            self.assertEqual(self.startup_then(run), "ok", login)
+
+    def test_newer_green_pull_request_run_clears_a_startup_failure(self):
+        self.assertEqual(self.startup_then(dict(wrun(2), head_sha="sha5")), "ok")
+
+    def test_startup_failure_stays_red_without_a_matching_newer_green_run(self):
+        cases = {"older": self.dispatched(0), "other workflow": self.dispatched(workflow_id=2),
+                 "other sha": self.dispatched(head_sha="old"), "other branch": self.dispatched(head_branch="x"),
+                 "other repo": self.dispatched(head_repository={"full_name": "someone/else"}),
+                 "other event": self.dispatched(event="push"), "running": self.dispatched(status="in_progress"),
+                 "skipped": self.dispatched(conclusion="skipped"), "failed": self.dispatched(conclusion="failure")}
+        for name, run in cases.items():
+            self.assertEqual(self.startup_then(run), "drafted", name)
+
+    def test_the_newest_finished_dispatch_decides(self):
+        green, red = self.dispatched(2), self.dispatched(3, "failure")
+        self.assertEqual(self.startup_then(green, red), "drafted")
+        self.assertEqual(self.startup_then(self.dispatched(2, "failure"), self.dispatched(3)), "ok")
+
+    def test_a_green_dispatch_does_not_clear_a_failed_run(self):
+        first = dict(wrun(1, "failure"), head_sha="sha5")
+        self.assertEqual(self.judge(self.api([first, self.dispatched()]))["decision"], "drafted")
+
     def test_green_and_cancelled_stay_ready(self):
         api = self.api([wrun(1, "success"), wrun(2, "cancelled", wf=2, name="x")])
         self.assertEqual(self.judge(api)["decision"], "ok")

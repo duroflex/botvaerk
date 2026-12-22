@@ -1,0 +1,1 @@
+- Fix: the refresh guard no longer keeps a PR in draft for a `startup_failure` when a newer `workflow_dispatch` run of the same workflow on the same head commit (this repo, the PR branch) is green. A startup failure cannot be re-run, so it used to need a new push. A startup failure without such a run is still red, and the merge bot's rules are unchanged (#389).
