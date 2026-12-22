@@ -23,9 +23,7 @@ BUILTINS = {"add", "stage", "commit", "status", "log", "diff", "show", "push", "
 def hook_check(cmd, dirs):
     """Plain text match on the command (no shell parsing), for every configured repo among `dirs`."""
     text = re.sub(r"""['"\\]""", "", cmd.replace("\\\n", ""))
-    for where in dict.fromkeys(dirs):
-        if not install.configured(where):
-            continue
+    for where in install.opted_in(dirs):
         found = DISABLES.search(text)
         if found:
             raise Refuse(f"'{found.group(0)}' could bypass or switch off the git pre-push hook, which this repo relies "
