@@ -2,6 +2,9 @@
 import os
 import unittest
 
+from botvaerk_merge_bot import split_list
+from tests.test_merge_bot import CFG, Fake, decide
+
 try:
     import yaml
 except ImportError:  # pragma: no cover
@@ -49,6 +52,16 @@ class NextFlowSwitch(unittest.TestCase):
             self.assertNotIn("land_protected", job["with"], name)
         self.assertIn("branch policy", wf["jobs"]["queue"]["with"]["pr_checks"].splitlines())
         self.assertFalse(os.path.exists(os.path.join(WF, "botvaerk-release-pr.yml")))
+
+    def test_bot_refuses_prs_on_the_callers_protected_paths(self):
+        paths = split_list(load("botvaerk-next-bot.yml")["jobs"]["queue"]["with"]["protected_paths"])
+        cfg = dict(CFG, protected_paths=paths)
+        for f in ("plugins/botvaerk-guard/hooks/git_guard.py", "plugins/botvaerk-guard/hooks/hooks.json",
+                  "plugins/botvaerk-guard/.claude-plugin/plugin.json", "plugins/botvaerk/.claude-plugin/plugin.json",
+                  ".claude-plugin/marketplace.json", "scripts/check_versions.py", "scripts/check_new.py",
+                  ".github/workflows/x.yml", "toolkit/x.py"):
+            self.assertEqual(decide(Fake(files=[{"filename": f}]), cfg)[0], "refuse", f)
+        self.assertEqual(decide(Fake(files=[{"filename": "scripts/flow_report.py"}]), cfg)[0], "merge")
 
     def test_wake_next_jobs_follow_main(self):
         for name in ("repo-checks.yml", "changelog-fragments.yml", "secret-scan.yml"):
