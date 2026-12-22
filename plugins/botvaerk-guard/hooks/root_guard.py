@@ -84,10 +84,12 @@ def blanket(repo, sub, rest):
 class Guard:
     def __init__(self, session_dir):
         self.session_dir = session_dir
+        self.dirs = []  # where the command line cds to or runs git, when that is known
 
     def command(self, where, opts, sub, rest, depth=0):
         """Judge `git <opts> <sub> <rest>` run in `where` (None = unknown). Raises Refuse."""
         repo = Repo(where or self.session_dir, opts)
+        self.dirs += [where] if where else []
         if sub not in BUILTINS and depth < 5:
             alias = repo.git("config", "--get", f"alias.{sub}")[1].strip()
             if alias and repo.settings():

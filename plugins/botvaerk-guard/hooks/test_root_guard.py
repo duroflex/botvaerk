@@ -181,6 +181,33 @@ class Push(Base):
         git(self.repo, "config", "remote.origin.pushurl", other)
         self.assertIn("old.txt", self.sh("git push origin HEAD").stderr)
 
+    def test_a_separate_push_address_is_asked_what_it_has(self):
+        git(self.repo, "switch", "-q", "main")
+        commit(self.repo, "old.txt")
+        git(self.repo, "rm", "-q", "old.txt")
+        git(self.repo, "commit", "-q", "-m", "remove")
+        git(self.repo, "push", "-q", "--no-verify", "origin", "main")
+        git(self.repo, "switch", "-q", "-C", BRANCH)
+        commit(self.repo, "src/a")
+        url = "file://" + self.remote
+        other = os.path.join(self.tmp.name, "other")  # the target also lists a commit this clone does not have
+        subprocess.run(["git", "clone", "-q", self.remote, other], check=True)
+        commit(other, "src/b")
+        git(other, "push", "-q", "origin", "HEAD:claude/fix-9-o")
+        git(self.repo, "config", "remote.origin.pushurl", url)
+        self.assertSent("git push origin HEAD")
+        git(self.repo, "config", "--unset", "remote.origin.pushurl")
+        git(self.repo, "config", f"url.{url}.pushInsteadOf", self.remote)
+        self.assertSent("git push origin HEAD:claude/fix-2-y")
+        commit(self.repo, "notes.txt")
+        self.assertStopped("git push origin HEAD:claude/fix-3-z", "notes.txt")
+        # an insteadOf that would send the question elsewhere than the push goes is not trusted
+        decoy = os.path.join(self.tmp.name, "decoy.git")
+        subprocess.run(["git", "init", "-q", "--bare", decoy], check=True)
+        git(self.repo, "push", "-q", "--no-verify", decoy, "HEAD:claude/fix-1-x")
+        git(self.repo, "config", f"url.file://{decoy}.insteadOf", url)
+        self.assertStopped("git push origin HEAD:claude/fix-4-w", "notes.txt")
+
     def test_protected_branches(self):
         commit(self.repo, "src/a")
         for cmd in ("git push origin HEAD:main", "git push origin HEAD:refs/heads/release", "git push origin :main",
@@ -293,6 +320,43 @@ class Install(Base):
             r = subprocess.run([sys.executable, HOOK], input=json.dumps({"tool_input": {"file_path": path}}),
                                text=True, capture_output=True, env=self.env())
             self.assertEqual(r.returncode, code, path)
+
+
+class ParentFolder(Base):
+    """The session starts in the folder above the repo."""
+
+    HEREDOC = "cd {} && git commit --allow-empty -F - <<'EOF'\nDon't show it\nEOF\ngit push -u origin {}"
+
+    def installed(self, repo=None):
+        return os.path.exists(os.path.join(repo or self.repo, ".git", "hooks", "pre-push"))
+
+    def test_session_start_installs_below(self):
+        r = subprocess.run([sys.executable, INSTALL], input=json.dumps({"cwd": self.tmp.name}), text=True,
+                           capture_output=True, env=self.env())
+        self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
+        self.assertTrue(self.installed())
+
+    def test_any_command_installs_below(self):
+        for cmd in ("sh s.sh", "git status", "cd repo && git status"):
+            with self.subTest(cmd):
+                self.assertAllowed(cmd, self.tmp.name)
+                self.assertTrue(self.installed())
+                os.remove(os.path.join(self.repo, ".git", "hooks", "pre-push"))
+
+    def test_heredoc_push_to_main_is_stopped(self):
+        commit(self.repo, "src/a")
+        cmd = self.HEREDOC.format("repo", "HEAD:main")
+        self.assertAllowed(cmd, self.tmp.name)  # the parser cannot read it; the git hook has to
+        self.assertStopped(cmd, "never push to", self.tmp.name)
+        self.assertRefused(cmd + " --no-verify", self.tmp.name, "switch off")
+
+    def test_cd_into_a_deeper_repo(self):
+        deep = os.path.join(self.tmp.name, "group", "deep")
+        subprocess.run(["git", "clone", "-q", self.remote, deep], check=True)
+        cmd = self.HEREDOC.format(deep, "HEAD:main")
+        self.assertAllowed(cmd, self.tmp.name)
+        self.assertTrue(self.installed(deep))
+        self.assertStopped(cmd, "never push to", self.tmp.name)
 
 
 class BlanketStaging(Base):

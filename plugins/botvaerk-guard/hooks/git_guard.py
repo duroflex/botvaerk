@@ -175,12 +175,17 @@ def resolve(base: str | None, path: str) -> str | None:
     return full if os.path.isdir(full) else None
 
 
+def session_dirs(cwd: str | None) -> list:
+    return [cwd or os.getcwd(), os.environ.get("CLAUDE_PROJECT_DIR")]
+
+
 def check(cmd: str, cwd: str | None = None) -> None:
     """Apply the branch rules; then, for every push / PR creation that passed them, run the toolkit checks."""
     runs: list = []  # (working dir, extra toolkit args), one per push / PR creation
+    guard = root_guard.Guard(cwd or os.getcwd())
     try:
-        _check(cmd, cwd, runs, root_guard.Guard(cwd or os.getcwd()))
-        dirs = [cwd or os.getcwd(), os.environ.get("CLAUDE_PROJECT_DIR")] + [where for where, _ in runs]
+        _check(cmd, cwd, runs, guard)
+        dirs = root_guard.install.repos(session_dirs(cwd)) + guard.dirs + [where for where, _ in runs]
         try:
             root_guard.hook_check(cmd, dirs)
         except root_guard.Refuse as e:
@@ -377,6 +382,7 @@ def _check(cmd: str, cwd: str | None, runs: list, root: "root_guard.Guard") -> N
         if prog in ("cd", "pushd"):
             target = next((w for w in words[1:] if not w.startswith("-")), "~")
             here = resolve(here, target)
+            root.dirs += [here] if here else []
             continue
         if prog in SHELLS:  # bash -c '...' / sh -lc "...": check the inner command line too
             for i, w in enumerate(words[1:], 1):
@@ -498,6 +504,8 @@ def main() -> int:
     cmd = tool_input.get("command") or ""
     if re.search(r"git|\bgh\b|curl|wget", cmd):
         check(cmd, data.get("cwd"))
+    elif cmd:  # e.g. a script that pushes
+        root_guard.install.sweep(session_dirs(data.get("cwd")))
     return 0
 
 

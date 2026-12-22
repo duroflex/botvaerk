@@ -1,6 +1,7 @@
 """Install the botvaerk-guard pre-push hook (prepush.py) in a repo with `.botvaerk/root-files.json`.
 
-Runs at SessionStart, and git_guard.py calls ensure() before git commands, so a removed or outdated hook comes back.
+Runs at SessionStart, and git_guard.py calls it before every command, so a removed or outdated hook comes back. Both
+cover the session folder, CLAUDE_PROJECT_DIR and the repos one level below them (a session may start above its repos).
 Idempotent. Uses the hooks directory git uses (core.hooksPath included). An existing pre-push hook is never
 overwritten: it is renamed to pre-push.local, which our hook runs afterwards. A hooks directory inside the working tree
 (tracked files, e.g. .githooks or husky) is left alone and reported.
@@ -82,17 +83,38 @@ def ensure(where):
     return None
 
 
+def repos(dirs):
+    """Each of `dirs`, plus every repo or worktree one level below it."""
+    found = []
+    for d in filter(None, dirs):
+        found.append(d)
+        try:
+            with os.scandir(d) as entries:
+                found += sorted(e.path for e in entries if os.path.exists(os.path.join(e.path, ".git")))
+        except OSError:
+            pass
+    return list(dict.fromkeys(found))
+
+
+def sweep(dirs):
+    """Install in every opted-in repo of repos(dirs); (repo, why) for each where it cannot be."""
+    failed = []
+    for where in repos(dirs):
+        if configured(where):
+            why = ensure(where)
+            if why:
+                failed.append((where, why))
+    return failed
+
+
 def main():
     try:
         data = json.load(sys.stdin)
     except Exception:
         data = {}
-    for where in {data.get("cwd") or os.getcwd(), os.environ.get("CLAUDE_PROJECT_DIR")}:
-        if configured(where):
-            why = ensure(where)
-            if why:
-                print(f"botvaerk-guard: the git pre-push hook could NOT be installed in {where}: {why}. "
-                      "Pushes are refused until it is.")
+    for where, why in sweep([data.get("cwd") or os.getcwd(), os.environ.get("CLAUDE_PROJECT_DIR")]):
+        print(f"botvaerk-guard: the git pre-push hook could NOT be installed in {where}: {why}. "
+              "Pushes are refused until it is.")
     return 0
 
 

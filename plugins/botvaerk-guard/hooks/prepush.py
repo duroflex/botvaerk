@@ -25,11 +25,11 @@ class Repo:
     def __init__(self, where=None, opts=()):
         self.where, self.opts = where, list(opts)
 
-    def git(self, *args):
+    def git(self, *args, stdin=None):
         env = dict(os.environ, GIT_NO_REPLACE_OBJECTS="1")
         try:
             r = subprocess.run(["git", *self.opts, *args], cwd=self.where, env=env, capture_output=True, text=True,
-                               errors="surrogateescape", timeout=60)
+                               input=stdin, errors="surrogateescape", timeout=60)
         except (OSError, subprocess.TimeoutExpired) as e:
             raise Refuse(f"git did not run ({type(e).__name__}), so the push rules cannot be checked.")
         return r.returncode, r.stdout
@@ -112,12 +112,27 @@ def on_target(repo, remote, url):
     return []
 
 
-def check_commits(repo, allow, tips, have):
-    """Refuse when any commit reachable from `tips` but not from `have` adds a root entry that none of its parents has
+def advertised(repo, url):
+    """Object ids the push target itself lists, for when no remote-tracking refs describe it (a separate pushurl or
+    pushInsteadOf, a bare URL). [] when it cannot be asked: then the whole history is judged."""
+    # ls-remote applies insteadOf to its argument; it must ask the very address git is pushing to
+    if repo.git("ls-remote", "--get-url", url)[1].strip() != url:
+        return []
+    try:
+        code, out = repo.git("ls-remote", "--", url)
+    except Refuse:
+        return []
+    return [line.split("\t")[0] for line in out.splitlines()] if code == 0 else []
+
+
+def check_commits(repo, allow, tips, tracked, have):
+    """Refuse when any commit reachable from `tips` but not from `tracked` (rev-list arguments) or `have` (ids) adds a root entry that none of its parents has
     and `allow` lacks."""
     if not tips:
         return
-    code, out = repo.git("rev-list", "--parents", *tips, "--not", *have, "--")
+    # on stdin, as a target can list more refs than a command line holds; ids we do not have are skipped
+    code, out = repo.git("rev-list", "--parents", "--ignore-missing", "--stdin", *tips, "--not", *tracked, "--",
+                         stdin="".join(f"^{h}\n" for h in have if not h.startswith("-")))
     if code != 0:
         raise Refuse("git rev-list failed, so the pushed commits cannot be checked.")
     cache = {}
@@ -148,7 +163,7 @@ def check(remote, url, lines):
     if not found:
         return
     rules = branch_rules(repo, name)
-    tips, have = [], on_target(repo, remote, url)
+    tips, have, tracked = [], [], on_target(repo, remote, url)
     for line in lines:
         local_ref, local_sha, remote_ref, remote_sha = line.rsplit(" ", 3)
         check_ref(repo, rules, remote_ref, local_sha, remote_sha)
@@ -159,7 +174,9 @@ def check(remote, url, lines):
             if code != 0:
                 raise Refuse(f"'{local_ref}' is not a commit, so what it would publish cannot be checked.")
             tips.append(commit.strip())
-    check_commits(repo, found[0], tips, have)
+    if tips and not tracked:
+        have += advertised(repo, url)
+    check_commits(repo, found[0], tips, tracked, have)
 
 
 def main(argv):
