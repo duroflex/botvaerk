@@ -1,4 +1,4 @@
-# Botvaerk's own use of the merge gate (toolkit/docs/next-flow.md): required check `gate / merge-gate` of the next bot.
+# Botvaerk's own use of the merge gate (toolkit/docs/trunk-flow.md): required check `gate / merge-gate` of the merge bot.
 # Calls the reusable workflow of this repo by relative path (no pin); the toolkit scripts come from `main`.
 # `pull_request`, not pull_request_target: the job only reads, and takes the rules from the BASE commit.
 # `labeled` re-runs it when merge:ready is added, so QA comments are read again at merge request time.
@@ -30,6 +30,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      issues: read
     uses: ./.github/workflows/reusable-merge-gate.yml
     with:
       pr: ${{ inputs.pr || github.event.pull_request.number }}

@@ -4,7 +4,10 @@ import contextlib
 import io
 import json
 import os
+import subprocess
+import sys
 import tempfile
+import textwrap
 import unittest
 
 from botvaerk_gate import merge_gate as mg
@@ -16,11 +19,21 @@ def comment(body, n=1, at="2026-12-10T10:00:00Z", assoc="OWNER"):
     return {"id": n, "created_at": at, "body": body, "author_association": assoc}
 
 
-def report(verdict="PASS", qa="thread-qa | Opus 5", extra=""):
-    return f"### QA report\nQA by: {qa}\nVerdict: {verdict}\n{extra}"
+ROW = "| AC1 | PASS | ran it, 3 passed |\n"
+
+
+def report(verdict="PASS", qa="thread-qa | Opus 5", extra="", rows=ROW):
+    return f"### QA report\n{rows}QA by: {qa}\nVerdict: {verdict}\n{extra}"
 
 
 BUILT = "Built by: thread-build | Sonnet 5.5\n"
+
+
+def serve_issue(a, n=1):
+    """The issue the branch 'claude/feat-1-x' names: it must be readable, it has no plan and no criteria."""
+    a.on("GET", f"repos/{{repo}}/issues/{n}/comments", [])
+    a.on("GET", f"repos/{{repo}}/issues/{n}", {"body": ""})
+    return a
 
 
 class QaTest(unittest.TestCase):
@@ -59,7 +72,7 @@ class QaTest(unittest.TestCase):
                 self.assertTrue(mg.check_qa(BUILT, [comment(report(v))]))
 
     def test_bold_verdict_passes(self):
-        self.assertEqual(mg.check_qa(BUILT, [comment("### QA report\nQA by: t | Opus 5\n**Verdict:** **PASS**\n")]), [])
+        self.assertEqual(mg.check_qa(BUILT, [comment("### QA report\n" + ROW + "QA by: t | Opus 5\n**Verdict:** **PASS**\n")]), [])
 
     def test_overall_line_from_the_template_passes(self):
         t = "### QA report (#7)\n| AC1 | PASS | ok |\nOverall: PASS\nQA by: t | Opus 5\nReviewed head: abc\n"
@@ -111,17 +124,130 @@ class QaTest(unittest.TestCase):
         self.assertTrue(mg.check_qa("", [comment(report(extra="Built by: x | Gemini\n"))]))
 
 
+class AcRowsTest(unittest.TestCase):
+    """The per-criterion rows of validate.qa-report are required at merge time too (#296)."""
+    PLAN = {"body": "## Test plan\nAC1: unit\nAC2: e2e\n"}
+
+    def check(self, rows, **kw):
+        return mg.check_qa(BUILT, [comment(report(rows=rows))], **kw)
+
+    def test_pass_verdict_without_rows_fails_and_says_what_to_add(self):
+        errs = self.check("")
+        self.assertEqual(len(errs), 1)
+        self.assertIn("| AC1 | PASS | <pasted real output> |", errs[0])
+
+    def test_rows_need_real_evidence_and_no_fail(self):
+        for row in ("| AC1 | PASS | |\n", "| AC1 | PASS | <pasted output> |\n", "| AC1 | PASS | TBD |\n",
+                    "| AC1 | FAIL | 1 failed |\n", ROW + "| AC2 | PASS | |\n"):
+            with self.subTest(row=row):
+                self.assertTrue(self.check(row))
+        self.assertEqual(self.check("AC1: PASS - ran it, 3 passed\n"), [])
+
+    def test_every_criterion_of_the_plan_needs_a_row(self):
+        errs = self.check(ROW, issue=self.PLAN)
+        self.assertEqual(len(errs), 1)
+        self.assertIn("AC2", errs[0])
+        self.assertEqual(self.check(ROW + "| AC2 | PASS | clicked through, saved |\n", issue=self.PLAN), [])
+
+    def test_plan_from_a_trusted_comment_only(self):
+        plan = "## Test plan\nAC1: unit\nAC2: e2e\n"
+        self.assertTrue(self.check(ROW, issue={"body": ""}, issue_comments=[comment(plan, 3)]))
+        self.assertEqual(self.check(ROW, issue={"body": ""}, issue_comments=[comment(plan, 3, assoc="NONE")]), [])
+
+    def test_two_rows_for_one_criterion_are_refused(self):
+        for rows in ("| AC1 | FAIL | 1 failed |\n" + ROW, ROW + ROW, "AC1: FAIL - broke\n" + ROW):
+            with self.subTest(rows=rows):
+                self.assertIn("2 rows for AC1", " ".join(self.check(rows)))
+        self.assertIn("AC1 is FAIL", " ".join(self.check("| AC1 | FAIL | 1 failed |\n" + ROW)))
+
+    def test_a_row_outside_the_plan_is_refused(self):
+        both = ROW + "| AC2 | PASS | saved |\n"
+        for extra in ("| AC9 | FAIL | broken |\n", "| AC9 | PASS | ok |\n", "| AC1a | FAIL | broken |\n",
+                      "| `AC9` | FAIL | broken |\n", "AC9 | broken | x\n"):
+            with self.subTest(extra=extra):
+                errs = " ".join(self.check(both + extra, issue=self.PLAN))
+                self.assertIn("not in the test plan", errs)
+
+    def test_criteria_without_a_usable_plan_need_a_row_each(self):
+        criteria = "## Acceptance criteria\n- AC1: it works\n- AC2: it fails safely\n"
+        both = ROW + "| AC2 | PASS | saved |\n"
+        for plan in ("", "## Test plan\nmanual\n", "Test plan: by hand\n"):
+            with self.subTest(plan=plan):
+                issue = {"body": criteria + plan}
+                self.assertIn("AC2", " ".join(self.check(ROW, issue=issue)))
+                self.assertIn("AC77", " ".join(self.check(both + "| AC77 | PASS | ok |\n", issue=issue)))
+                self.assertEqual(self.check(both, issue=issue), [])
+
+    def test_a_criterion_the_plan_left_out_needs_a_row_too(self):
+        issue = {"body": "## Acceptance criteria\nAC1: a\nAC2: b\n## Test plan\nAC1: unit\n"}
+        self.assertIn("no PASS/FAIL verdict for AC2", " ".join(self.check(ROW, issue=issue)))
+        self.assertEqual(self.check(ROW + "| AC2 | PASS | saved |\n", issue=issue), [])
+
+    def test_checkbox_criteria_need_a_row_each(self):
+        for box in ("[ ]", "[x]", "[X]"):
+            with self.subTest(box=box):
+                issue = {"body": f"## Acceptance criteria\n- {box} AC1: a\n- {box} **AC2**: b\n"}
+                self.assertIn("no PASS/FAIL verdict for AC2", " ".join(self.check(ROW, issue=issue)))
+                self.assertEqual(self.check(ROW + "| AC2 | PASS | saved |\n", issue=issue), [])
+
+    def test_the_result_is_exactly_pass_or_fail(self):
+        for row in ("| AC1 | PASS / FAIL | ran |\n", "| AC1 | PASS (partly) | ran |\n", "| AC1 | PASSED | ran |\n",
+                    "| AC1 | | ran |\n", "| AC1 |\n", "AC1 | PASS / FAIL | ran\n", "AC1: PASS / FAIL\n",
+                    "AC1: PASS | FAIL\n", "AC1: PASS (partly) - ran\n", "AC1: PASS-ish - ran\n"):
+            with self.subTest(row=row):
+                self.assertIn("exactly PASS or FAIL", " ".join(self.check(row)))
+        for row in ("| AC1 | **PASS** | ran |\n", "| **AC1** | `PASS` | ran |\n", "| AC1 (login) | pass | ran |\n",
+                    "AC1 | PASS | ran\n", "- AC1: **PASS** - ran\n", "**AC1:** PASS: ran\n", "AC1: PASS | ran\n"):
+            with self.subTest(row=row):
+                self.assertEqual(self.check(row), [])
+
+    def test_prose_about_a_criterion_is_not_a_row(self):
+        self.assertEqual(self.check("- AC1: a report with a missing row fails.\n" + ROW), [])
+
+
+class LinkedIssueTest(unittest.TestCase):
+    def api(self, issue, head="claude/fix-9-x", body=BUILT):
+        a = FakeApi()
+        a.on("GET", "repos/{repo}/pulls/5", {"head": {"ref": head, "sha": "abc1234" + "0" * 33}, "base": {"ref": "main"}, "body": body})
+        a.on("GET", "repos/{repo}/issues/5/comments", [comment(report(extra="Reviewed head: abc1234\n"))])
+        a.on("GET", "repos/{repo}/issues/9/comments", [])
+        a.on("GET", "repos/{repo}/issues/9", issue)
+        return a
+
+    def run_gate(self, api):
+        out = []
+        return mg.run(api, 5, out.append, qa_bases=("main",)), "\n".join(out)
+
+    def test_the_plan_of_the_linked_issue_is_read(self):
+        plan = {"body": "## Test plan\nAC1: unit\nAC2: e2e\n"}
+        for head, body in (("claude/fix-9-x", BUILT), ("claude/x", BUILT + "Closes #9")):
+            code, out = self.run_gate(self.api(plan, head, body))
+            self.assertEqual(code, 1, out)
+            self.assertIn("AC2", out)
+
+    def test_an_unreadable_issue_fails_closed_404_too(self):
+        for status in (403, 404, 500):
+            with self.subTest(status=status):
+                code, out = self.run_gate(self.api(ApiError(status, "nope")))
+                self.assertEqual(code, 1, out)
+                self.assertIn("issues: read", out)
+
+    def test_a_pr_that_names_no_issue_reads_none(self):
+        api = self.api(ApiError(404, "Not Found"), head="claude/x")
+        self.assertEqual(self.run_gate(api)[0], 0)
+
+
 class GatesTest(unittest.TestCase):
-    def test_claude_to_next_needs_qa(self):
-        g = mg.evaluate("claude/feat-1-x", "next", BUILT, [])
+    def test_claude_to_main_needs_qa(self):
+        g = mg.evaluate("claude/feat-1-x", "main", BUILT, [])
         self.assertEqual(g[0][0], "independent-qa")
         self.assertTrue(g[0][1])
-        g = mg.evaluate("claude/feat-1-x", "next", BUILT, [comment(report())])
+        g = mg.evaluate("claude/feat-1-x", "main", BUILT, [comment(report())])
         self.assertEqual(g, [("independent-qa", [])])
-        self.assertEqual(mg.evaluate("claude/feat-1-x", "next-test/1", BUILT, []), [])
+        self.assertEqual(mg.evaluate("claude/feat-1-x", "main-test/1", BUILT, []), [])
 
     def test_other_pairs_have_no_extra_gate(self):
-        for h, b in (("next", "main"), ("dependabot/pip/x", "main"), ("main", "next"), ("claude/x", "main"),
+        for h, b in (("docs-site", "main"), ("dependabot/pip/x", "main"), ("main", "docs-site"), ("claude/x", "docs-site"),
                      ("claude/x", "batch/7-x")):
             with self.subTest(h=h, b=b):
                 self.assertEqual(mg.evaluate(h, b, "", []), [])
@@ -159,10 +285,11 @@ class FreshTest(unittest.TestCase):
 
     def test_evaluate_and_run_pass_the_head(self):
         c = self.rep("Reviewed head: 1111111\n")
-        self.assertTrue(mg.evaluate("claude/feat-1-x", "next", BUILT, c, head_sha=self.HEAD)[0][1])
+        self.assertTrue(mg.evaluate("claude/feat-1-x", "main", BUILT, c, head_sha=self.HEAD)[0][1])
         a = FakeApi()
-        a.on("GET", "repos/{repo}/pulls/5", {"head": {"ref": "claude/feat-1-x", "sha": self.HEAD}, "base": {"ref": "next"}, "body": BUILT})
+        a.on("GET", "repos/{repo}/pulls/5", {"head": {"ref": "claude/feat-1-x", "sha": self.HEAD}, "base": {"ref": "main"}, "body": BUILT})
         a.on("GET", "repos/{repo}/issues/5/comments", c)
+        serve_issue(a)
         self.assertEqual(mg.run(a, 5, lambda _: None), 1)
         a.first("GET", "repos/{repo}/issues/5/comments", self.rep("Reviewed head: abc1234\n"))
         self.assertEqual(mg.run(a, 5, lambda _: None), 0)
@@ -173,13 +300,13 @@ class RunTest(unittest.TestCase):
         a = FakeApi()
         a.on("GET", "repos/{repo}/pulls/5", {"head": {"ref": head, "sha": "abc1234" * 5}, "base": {"ref": base}, "body": body})
         a.on("GET", "repos/{repo}/issues/5/comments", list(comments))
-        return a
+        return serve_issue(a)
 
     def test_exit_codes(self):
         out = []
-        self.assertEqual(mg.run(self.pr_api("claude/feat-1-x", "next", [comment(report(extra="Reviewed head: abc1234\n"))]), 5, out.append), 0)
-        self.assertEqual(mg.run(self.pr_api("claude/feat-1-x", "next", []), 5, out.append), 1)
-        self.assertEqual(mg.run(self.pr_api("next", "main"), 5, out.append), 0)
+        self.assertEqual(mg.run(self.pr_api("claude/feat-1-x", "main", [comment(report(extra="Reviewed head: abc1234\n"))]), 5, out.append), 0)
+        self.assertEqual(mg.run(self.pr_api("claude/feat-1-x", "main", []), 5, out.append), 1)
+        self.assertEqual(mg.run(self.pr_api("docs-site", "main"), 5, out.append), 0)
         self.assertIn("[FAIL] independent-qa", out[1])
 
     def test_unreadable_pr_fails_closed(self):
@@ -190,17 +317,17 @@ class RunTest(unittest.TestCase):
 
 class SwitchesTest(unittest.TestCase):
     def test_qa_gate_can_be_switched_off(self):
-        self.assertEqual(mg.evaluate("claude/feat-1-x", "next", BUILT, [], require_qa=False), [])
+        self.assertEqual(mg.evaluate("claude/feat-1-x", "main", BUILT, [], require_qa=False), [])
 
     def test_unsafe_head_does_not_match_globs(self):
-        for h, b in (("xclaude/a", "next"), ("claude/a", "xnext")):
+        for h, b in (("xclaude/a", "main"), ("claude/a", "xmain")):
             self.assertEqual(mg.evaluate(h, b, BUILT, []), [], (h, b))
 
 
 class QaBasesTest(unittest.TestCase):
-    def test_default_is_next_only(self):
-        self.assertEqual([g for g, _ in mg.evaluate("claude/feat-1-x", "next", BUILT, [])], ["independent-qa"])
-        self.assertEqual(mg.evaluate("claude/feat-1-x", "main", BUILT, []), [])
+    def test_default_is_main_only(self):
+        self.assertEqual([g for g, _ in mg.evaluate("claude/feat-1-x", "main", BUILT, [])], ["independent-qa"])
+        self.assertEqual(mg.evaluate("claude/feat-1-x", "docs-site", BUILT, []), [])
 
     def test_trunk_base_needs_qa_when_listed(self):
         gates = mg.evaluate("claude/feat-1-x", "main", BUILT, [], qa_bases=("main",))
@@ -210,8 +337,8 @@ class QaBasesTest(unittest.TestCase):
         self.assertEqual(ok, [("independent-qa", [])])
 
     def test_listed_bases_only_and_other_heads_untouched(self):
-        self.assertEqual(mg.evaluate("claude/feat-1-x", "next", BUILT, [], qa_bases=("main",)), [])
-        self.assertEqual(mg.evaluate("next", "main", BUILT, [], qa_bases=("main",)), [])
+        self.assertEqual(mg.evaluate("claude/feat-1-x", "docs-site", BUILT, [], qa_bases=("main",)), [])
+        self.assertEqual(mg.evaluate("docs-site", "main", BUILT, [], qa_bases=("main",)), [])
         self.assertEqual(mg.evaluate("claude/feat-1-x", "main", BUILT, [], require_qa=False, qa_bases=("main",)), [])
 
     def test_cli_qa_base_repeatable_and_validated(self):
@@ -219,13 +346,13 @@ class QaBasesTest(unittest.TestCase):
         a.on("GET", "repos/{repo}/pulls/5", {"head": {"ref": "claude/feat-1-x", "sha": "abc1234"}, "base": {"ref": "main"}, "body": ""})
         a.on("GET", "repos/{repo}/issues/5/comments", [])
         with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(mg.main(["--pr", "5"], api=a), 0)
-            self.assertEqual(mg.main(["--pr", "5", "--qa-base", "main"], api=a), 1)
-            self.assertEqual(mg.main(["--pr", "5", "--qa-base", "next", "--qa-base", "main"], api=a), 1)
+            self.assertEqual(mg.main(["--pr", "5"], api=a), 1)
+            self.assertEqual(mg.main(["--pr", "5", "--qa-base", "docs-site"], api=a), 0)
+            self.assertEqual(mg.main(["--pr", "5", "--qa-base", "docs-site", "--qa-base", "main"], api=a), 1)
         for bad in ("a b", "../x", "-x", "main;id", "a..b", "$(x)", "", "x/"):
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(mg.main(["--pr", "5", f"--qa-base={bad}"], api=a), 2, bad)
-        for good in ("main", "next", "release/1.2", "trunk_1"):
+        for good in ("main", "docs-site", "release/1.2", "trunk_1"):
             self.assertTrue(mg.valid_base(good), good)
         for bad in ("a//b", "a/.b", "/a", "a/", "a.lock", "a.lock/b", "a."):
             self.assertFalse(mg.valid_base(bad), bad)
@@ -240,6 +367,39 @@ class QaBasesTest(unittest.TestCase):
             with open(p, "w") as f:
                 json.dump({"owner": "o", "merge_gate": {"qa_bases": ["main"]}}, f)
             self.assertEqual(mg.export_trusted_root(p, d), {"owner": "o"})
+
+
+class WorkflowQaBasesTest(unittest.TestCase):
+    """Runs the QA step's script of reusable-merge-gate.yml; a python3 shim records the arguments of the gate."""
+    SHIM = ('#!/bin/sh\nif [ "$1" = -m ] && [ "$3" != --help ]; then echo "$*" > "$ARGS"; exit 0; fi\n'
+            'exec "$REAL" "$@"\n')
+
+    def gate_args(self, config):
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+        with open(os.path.join(root, ".github", "workflows", "reusable-merge-gate.yml"), encoding="utf-8") as f:
+            step = f.read().split("- name: Independent QA")[1].split("        run: |\n")[1]
+        script = textwrap.dedent(step)
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "base", ".botvaerk"))
+            with open(os.path.join(d, "base", ".botvaerk", "config.json"), "w") as f:
+                json.dump(config, f)
+            shim = os.path.join(d, "python3")
+            with open(shim, "w") as f:
+                f.write(self.SHIM)
+            os.chmod(shim, 0o755)
+            out = os.path.join(d, "args")
+            env = {**os.environ, "PATH": d + os.pathsep + os.environ["PATH"], "REAL": sys.executable, "ARGS": out,
+                   "PR": "5", "REQUIRE_QA": "true", "PYTHONPATH": os.path.join(root, "toolkit")}
+            subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script], cwd=d, env=env, check=True)
+            with open(out) as f:
+                return f.read().split()
+
+    def test_qa_base_is_always_passed_also_for_main(self):
+        for config in ({}, {"merge_gate": {"qa_bases": ["main"]}}):
+            self.assertEqual(self.gate_args(config)[-2:], ["--qa-base", "main"], config)
+
+    def test_configured_bases_are_passed(self):
+        self.assertEqual(self.gate_args({"merge_gate": {"qa_bases": ["a", "b"]}})[-4:], ["--qa-base", "a", "--qa-base", "b"])
 
 
 class ExportTrustedRootTest(unittest.TestCase):
@@ -294,14 +454,14 @@ class ExportTrustedRootTest(unittest.TestCase):
         from botvaerk_checks.api import Status
         from botvaerk_checks.checks.build_base_allowed import BaseAllowed
         from botvaerk_checks.context.fixture import FixtureContext
-        rules = [{"head": "claude/*", "bases": ["next"]}, {"head": "next", "bases": ["main"]}]
+        rules = [{"head": "claude/*", "bases": ["docs-site"]}, {"head": "docs-site", "bases": ["main"]}]
         cfg = dict(self.CFG, params={"build.base-allowed": {"allowed_bases": rules}})
         with tempfile.TemporaryDirectory() as d:
             mg.export_trusted_root(self.write(d, cfg), d, ["release_sources"])
             with open(os.path.join(d, ".botvaerk", "config.json")) as f:
                 conf = json.load(f)
-            for head, base, want in (("claude/feat-1-x", "next", Status.PASS), ("claude/feat-1-x", "main", Status.FAIL),
-                                     ("next", "main", Status.PASS)):
+            for head, base, want in (("claude/feat-1-x", "docs-site", Status.PASS), ("claude/feat-1-x", "main", Status.FAIL),
+                                     ("docs-site", "main", Status.PASS)):
                 ctx = FixtureContext({"pr": {"head_ref": head, "base_ref": base, "user": "u", "body": ""}, "config": conf})
                 self.assertEqual(BaseAllowed().run(ctx).status, want, (head, base))
 
@@ -309,7 +469,7 @@ class ExportTrustedRootTest(unittest.TestCase):
 class MainTest(unittest.TestCase):
     def test_main_runs_the_gate_and_honours_no_require_qa(self):
         a = FakeApi()
-        a.on("GET", "repos/{repo}/pulls/5", {"head": {"ref": "claude/feat-1-x", "sha": "abc1234"}, "base": {"ref": "next"}, "body": ""})
+        a.on("GET", "repos/{repo}/pulls/5", {"head": {"ref": "claude/feat-1-x", "sha": "abc1234"}, "base": {"ref": "main"}, "body": ""})
         a.on("GET", "repos/{repo}/issues/5/comments", [])
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(mg.main(["--pr", "5"], api=a), 1)
@@ -353,6 +513,7 @@ class BaseMergeTest(unittest.TestCase):
         a = FakeApi()
         for n in (5, 7):
             a.on("GET", f"/repos/o/r/pulls/{n}/commits", [{"sha": c["sha"]} for c in pr_head] if pr_commits is None else pr_commits)
+        serve_issue(a)
         a.on("GET", "/repos/o/r/git/ref/heads/main", {"ref": "refs/heads/main", "object": {"type": "commit", "sha": sha(self.B2)}})
         a.on("GET", f"/repos/o/r/compare/{sha(self.R)}...{sha(self.M)}", {"status": status, "commits": after, "files": [], "total_commits": total or len(after),
                                                                         "base_commit": {"sha": sha(self.R)}})

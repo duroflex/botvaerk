@@ -31,6 +31,12 @@ class LintQaReportTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("Overall", out)
 
+    def test_missing_rows_are_reported_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            rc, out, _ = cli3("lint-qa-report", write(d, "c.md", GOOD.replace("| AC1 | PASS | ran the tests, 3 passed |\n", "")))
+        self.assertEqual(rc, 1)
+        self.assertEqual(out.count("per-criterion"), 1, out)
+
     def test_placeholder_evidence_fails(self):
         for ph in ("<pasted output>", "[pasted output]", "(pasted output)", "{output}", "TBD",
                    "<pasted real output, metric, log>"):

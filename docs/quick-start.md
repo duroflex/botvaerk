@@ -78,7 +78,7 @@ A passed gate is not a stopping point: Claude carries on into the next stage and
 /plugin install botvaerk-guard@botvaerk
 ```
 
-The guard is a hook that blocks commits on protected branches, pushes to them, plain `--force`, badly named branches and `gh pr merge`. It is a separate plugin so that `botvaerk` itself stays skills and templates only. Without it the branch rules still apply as instructions, backed by your GitHub branch protection.
+The guard is a hook that blocks commits on protected branches, pushes to them, plain `--force`, badly named branches and `gh pr merge`, and can keep stray files off the repo root ([allowlist](branch-policy-setup.md#repo-root-allowlist-botvaerkroot-filesjson)). It is a separate plugin so that `botvaerk` itself stays skills and templates only. Without it the branch rules still apply as instructions, backed by your GitHub branch protection.
 
 To change the defaults, copy `plugins/botvaerk/templates/config.json` to `.botvaerk/config.json`. A project that already has that file keeps working, because the guard reads the same one. Defaults: protected branches `main` and `release`, branch prefix `claude/`, types `feat,fix,chore,docs,eval,sec`, issue number required for `feat` and `fix`.
 
@@ -101,7 +101,7 @@ Your own checks go in `.botvaerk/checks/`, one file per rule, with an id that st
 
 When several agents open small PRs, merging each one becomes your bottleneck. In the trunk flow a merge bot does it: `claude/*` PRs branch from `main`; on the label `merge:ready` the bot checks that the PR is green and has an independent QA PASS, test-merges it on `main-test/<n>`, and fast-forwards `main` to the tested commit. A red `main` is re-run once, then the last landing is reverted. PRs on protected paths (workflows, `.botvaerk/`, `toolkit/` and the ones you list) stay yours to merge, unless you opt in to `land_protected`.
 
-Setup is in `toolkit/docs/next-flow.md`, section "Trunk mode (Release Flow)" (the file and workflow names say `next` for historical reasons). Botværk's own caller, `.github/workflows/merge-bot.yml`, is a working example. Set `merge_gate.qa_bases` to `["main"]` in `.botvaerk/config.json`.
+Setup is in `toolkit/docs/trunk-flow.md` (the reusable workflow's name says `next` for historical reasons). Botværk's own caller, `.github/workflows/merge-bot.yml`, is a working example. Set `merge_gate.qa_bases` to `["main"]` in `.botvaerk/config.json`.
 
 Caller workflows to copy are in `examples/merge-bot/` (for trunk mode, set `base: main` and `trunk: true`). Templates for per-PR sandboxes on Kubernetes (PR generator, project fence, guard-rails chart, alerts) are in `examples/sandbox/`.
 

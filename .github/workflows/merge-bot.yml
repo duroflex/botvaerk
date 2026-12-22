@@ -1,9 +1,9 @@
-# Botvaerk's own next bot caller in TRUNK mode (ADR 0889 as in voresborn's next-bot.yml; toolkit/docs/next-flow.md, #219, #370).
-# `claude/*` PRs target `main`; the queue test-merges each on `main-test/<n>` and fast-forwards `main`. No `next` branch, no sync, no release PR.
-# Until the repo variable NEXT_FLOW is 'on' every job below is skipped (no failed runs, no runner held).
+# Botvaerk's own next bot caller in TRUNK mode (ADR 0889 as in voresborn's next-bot.yml; toolkit/docs/trunk-flow.md, #370).
+# `claude/*` PRs target `main`; the queue test-merges each on `main-test/<n>` and fast-forwards `main`.
+# Off switch: disable this workflow under Actions.
 # The repo calls its own reusable workflow by relative path and takes the script from `main` (toolkit_ref), so there is no pin
 # to keep in step (same convention as merge-gate.yml). GitHub-hosted runners (the reusable workflow's default `ubuntu-latest`).
-# PUSH APP (toolkit/docs/next-flow.md, "Push with a GitHub App token"): landing on a protected `main` and the revert use a 1-hour token of
+# PUSH APP (toolkit/docs/trunk-flow.md, "Push with a GitHub App token"): landing on a protected `main` and the revert use a 1-hour token of
 # a GitHub App that is a bypass actor of the main ruleset. Its ID and key are ENVIRONMENT secrets PUSH_APP_ID / PUSH_APP_PRIVATE_KEY of the
 # environment `merge-bot` (deployment branches: main only); queue and watch run only on main and have no pull_request trigger.
 # workflow_run always runs the copy of this file on the default branch, so a PR cannot change the bot that judges it.
@@ -37,7 +37,7 @@ permissions: {}
 jobs:
   # A gate or label event or a wake wakes the queue. Runs on main (the watch's) and main-test/* are the bot's own: they must not wake it again.
   queue:
-    if: vars.NEXT_FLOW == 'on' && (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && github.event_name != 'push' && github.event_name != 'schedule' && github.event.workflow_run.head_branch != 'main' && !startsWith(github.event.workflow_run.head_branch, 'main-test/') && github.event.inputs.only != 'watch'
+    if: (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && github.event_name != 'push' && github.event_name != 'schedule' && github.event.workflow_run.head_branch != 'main' && !startsWith(github.event.workflow_run.head_branch, 'main-test/') && github.event.inputs.only != 'watch'
     permissions:
       contents: write
       pull-requests: write
@@ -53,7 +53,7 @@ jobs:
       action: queue
       toolkit_ref: main
       base: main
-      trunk: "true"   # ADR 0889: land on main, test on main-test/<n>; no sync
+      trunk: "true"   # ADR 0889: land on main, test on main-test/<n>
       pr_checks: |
         repo checks
         changelog fragments
@@ -67,18 +67,18 @@ jobs:
         pr-checks.yml
         security-secret-scan.yml
       group_size: "1"
-      # Path PREFIXES (not globs), added to the built-in ones. These run from the PR head or reach plugin users straight from `main`
-      # (the marketplace follows it). land_protected is off, so the bot refuses such a PR and Dad merges it.
-      protected_paths: |
-        plugins/botvaerk-guard/hooks/
-        plugins/botvaerk-guard/.claude-plugin/
-        plugins/botvaerk/.claude-plugin/
-        .claude-plugin/
-        scripts/check_
+      # Protected-path PRs land only after a deep-tier QA PASS of the current head and the job `merge-bot-env-only` (pr-checks.yml) green. The bot also runs
+      # build.merge-bot-env-only itself from `main`, because that job's definition comes from the PR head.
+      land_protected: "true"
+      protected_required_checks: |
+        merge-bot-env-only
+      # Extra protected paths, added to the built-in ones (workflows, `.botvaerk/`, `toolkit/`, ...): top-level `protected_paths` of
+      # .botvaerk/config.json (#152), read from main. They run from the PR head or reach plugin users straight from `main` (the
+      # marketplace follows it), so the protected landing rule covers them too.
   # Green or still running = nothing, red = re-run once, then revert the merge. Polled every 10 minutes (schedule) because
   # the checks the bot dispatches fire no workflow_run; a run is cheap and idempotent.
   watch:
-    if: vars.NEXT_FLOW == 'on' && (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main'))
+    if: (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main'))
     permissions:
       contents: write
       pull-requests: write
@@ -94,11 +94,10 @@ jobs:
       action: watch
       toolkit_ref: main
       base: main
-      trunk: "true"   # ADR 0889: land on main, test on main-test/<n>; no sync
+      trunk: "true"   # ADR 0889: land on main, test on main-test/<n>
       tested_checks: |
         repo checks
         gitleaks
       check_workflows: |
         pr-checks.yml
         security-secret-scan.yml
-  # No sync job and no release PR in trunk mode: main is the integration branch (ADR 0889).

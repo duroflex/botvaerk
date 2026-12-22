@@ -236,11 +236,8 @@ def findings(items, m):
     hours = policy["owner_wait_hours"]
     for w in m["waiting_over"]:  # no age in the text: the breach key stays stable while it waits
         n = w["number"]
-        if w["kind"] == "release":
-            out.append(f"release PR #{n} is green and waits for the owner to mark it ready")
-        else:
-            out.append(f"{'PR' if w['kind'] == 'pr' else 'issue'} #{n} waits on the owner for over {hours:g} hours: "
-                       "review it, or tell the owner why it is not ready")
+        out.append(f"{'PR' if w['kind'] == 'pr' else 'issue'} #{n} waits on the owner for over {hours:g} hours: "
+                   "review it, or tell the owner why it is not ready")
     if sum(1 for i in open_items if item_class(i) == "expedite" and not parked(i)) > 1:
         out.append("more than one class:expedite item is open: only one may pre-empt at a time")
     if m["wip_build"] > m["wip_cap"]:
@@ -307,10 +304,9 @@ def _green_runs(p, get):
 
 
 def owner_waits(pages, get, owners):
-    """[{number, kind: pr|release, since}] of open PRs that wait on an owner, one entry per PR: a non-draft PR with a review requested
+    """[{number, kind: pr, since}] of open PRs that wait on an owner, one entry per PR: a non-draft PR with a review requested
     from one (since the latest request or ready-for-review event); or a non-draft PR from a non-bot author that targets main (only the
-    owner merges main) with all checks green (since it was both ready and green); or the draft next-to-main release PR whose checks
-    are all green (since the last check completed). Best effort: any API error leaves the rest out."""
+    owner merges main) with all checks green (since it was both ready and green). Best effort: any API error leaves the rest out."""
     owners, out = {o.lower() for o in owners}, []
     try:
         for p in pages("pulls?state=open"):
@@ -330,10 +326,6 @@ def owner_waits(pages, get, owners):
                     ready = [e["created_at"] for e in pages(f"issues/{n}/events") if e.get("event") == "ready_for_review"]
                     out.append({"number": n, "kind": "pr",
                                 "since": max([max(ready) if ready else p["created_at"]] + [r["completed_at"] for r in runs])})
-            elif p["head"]["ref"] == "next" and p["base"]["ref"] == "main":
-                runs = _green_runs(p, get)
-                if runs:
-                    out.append({"number": n, "kind": "release", "since": max(r["completed_at"] for r in runs)})
     except Exception:  # best effort
         pass
     return out

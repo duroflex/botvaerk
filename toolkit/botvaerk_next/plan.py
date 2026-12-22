@@ -1,6 +1,6 @@
-"""Decision logic of the `next` flow as pure functions: no network, no clock. Standard library only.
+"""Decision logic of the merge bot (queue and watch) as pure functions: no network, no clock. Standard library only.
 
-The IO scripts (`next_bot`, `next_watch`, `next_sync`) read the facts from the GitHub API and only act on what these
+The IO scripts (`tested_merge`, `watch`) read the facts from the GitHub API and only act on what these
 functions return, so every rule here has a unit test that runs offline.
 """
 import re
@@ -34,7 +34,7 @@ def parse_flakes(text):
 
 
 def watch_decision(state, run_attempt, failed, flakes):
-    """What to do about `next` after a merge. `state` is green|wait|red for the required checks on next's head,
+    """What to do about the base branch after a merge. `state` is green|wait|red for the required checks on its head,
     `run_attempt` the highest attempt of the failed runs (1 = never re-run), `failed` the failed job names.
 
     ok      green, nothing to do      wait    checks still running
@@ -58,54 +58,18 @@ MERGE_MESSAGE = re.compile(r"^Merge pull request #(\d+) from ")
 
 def revert_target(commit):
     """(pr_number, reason). Only a pull request merge commit may be reverted: exactly two parents and GitHub's merge
-    message. Anything else on top of next (a person's push, an earlier revert) returns pr_number None and a reason:
+    message. Anything else on top of the base branch (a person's push, an earlier revert) returns pr_number None and a reason:
     the bot reports and stops instead of guessing."""
     m = MERGE_MESSAGE.match((commit.get("commit") or {}).get("message") or "")
     if not m or len(commit.get("parents") or []) != 2:
-        return None, "the head of next is not a pull request merge commit"
+        return None, "the head of the base branch is not a pull request merge commit"
     return int(m.group(1)), ""
-
-
-def is_sync_merge(commit, default, base):
-    """The merge commit `sync_main` makes: its own message and two parents (previous base head, a commit of main)."""
-    msg = (commit.get("commit") or {}).get("message") or ""
-    return msg.split("\n", 1)[0] == f"Merge {default} into {base}" and len(commit.get("parents") or []) == 2
 
 
 def is_revert_commit(commit):
     """The commit the watch makes (`Revert #N, #M`): one parent."""
     msg = (commit.get("commit") or {}).get("message") or ""
     return msg.startswith("Revert #") and len(commit.get("parents") or []) == 1
-
-
-def untouched_since(before, merged, now):
-    """(restore, touched) for three {path: (mode, sha)} maps of a PR merge's first parent, the merge and the current
-    head. restore: paths the merge changed. touched: those of them whose head version is no longer the merge's."""
-    restore = sorted(p for p in before.keys() | merged.keys() if before.get(p) != merged.get(p))
-    return restore, [p for p in restore if now.get(p) != merged.get(p)]
-
-
-SUBMODULE = "160000"
-
-
-def entry_type(mode):
-    """Tree entry type for a file mode: a submodule is a `commit` entry, everything else (also symlinks) a blob."""
-    return "commit" if mode == SUBMODULE else "blob"
-
-
-def unsafe_restore(before, merged, now):
-    """Why putting back the files a merge changed cannot be written safely, or "". The git data API may refuse a tree
-    that changes a submodule entry, or that turns a file into a directory (or back) at one path."""
-    restore = [p for p in before.keys() | merged.keys() if before.get(p) != merged.get(p)]
-    paths = before.keys() | merged.keys() | now.keys()
-    subs = sorted(p for p in restore if SUBMODULE in {v[0] for v in (before.get(p), merged.get(p), now.get(p)) if v})
-    if subs:
-        return "the merge changed a submodule entry (" + ", ".join(subs[:5]) + ")"
-    clash = sorted(p for p in restore if any(q.startswith(p + "/") for q in paths)
-                   or any(p.startswith(q + "/") for q in paths))
-    if clash:
-        return "the merge turned a file into a directory or back (" + ", ".join(clash[:5]) + ")"
-    return ""
 
 
 GROUP_TRAILER = re.compile(r"^Next-group: ([\d,]+)$", re.M)
@@ -116,9 +80,3 @@ def group_numbers(commit):
     just the PR itself for a merge without the trailer."""
     m = GROUP_TRAILER.search((commit.get("commit") or {}).get("message") or "")
     return [int(n) for n in m[1].split(",")] if m else []
-
-
-def sync_decision(compare_status):
-    """compare is `next...main`. merge: main has commits next lacks (ahead or diverged); none: next already contains
-    main (identical or behind); anything else is reported."""
-    return {"ahead": "merge", "diverged": "merge", "identical": "none", "behind": "none"}.get(compare_status, "report")

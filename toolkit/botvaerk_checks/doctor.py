@@ -2,13 +2,17 @@
 import argparse
 import dataclasses
 import datetime
+import fnmatch
 import os
+import re
 import sys
 
 from . import inventory as inv
 from . import manifest as mf
 from . import parts as parts_pkg
 from . import report, roles, runner
+from . import strict_json
+from .lib import protected
 from .lib import rules as rl
 from .parts import check_module
 from .api import Result, Status
@@ -122,6 +126,84 @@ def check_role_liveness(root, known_ids, today=None):
     return result
 
 
+_INPUT_RE = re.compile(r"^( *)protected_paths:[ \t]*(.*)$")
+
+
+def _workflow_protected_inputs(text):
+    """Entries of every `protected_paths:` caller input in one workflow text (block scalar or one-line value). An expression
+    cannot be read; the input declaration of a reusable workflow has no value and gives nothing."""
+    lines, out = text.splitlines(), []
+    for i, line in enumerate(lines):
+        m = _INPUT_RE.match(line)
+        if not m:
+            continue
+        value = m.group(2).split(" #")[0].strip()
+        if value[:1] in ("|", ">"):
+            block = []
+            for nxt in lines[i + 1:]:
+                if nxt.strip() and len(nxt) - len(nxt.lstrip(" ")) <= len(m.group(1)):
+                    break
+                if not nxt.strip().startswith("#"):
+                    block.append(nxt)
+            value = ",".join(block)
+        if "${{" in value:
+            continue
+        out += [e.strip().strip("\"'").lstrip("/") for e in value.split(",") if e.strip().strip("\"'").lstrip("/")]
+    return out
+
+
+def _overrides(config):
+    """[(where, globs)]: the lists in config.json that replace the protected paths for one check."""
+    params = config.get("params") if isinstance(config.get("params"), dict) else {}
+    out = []
+    for check in ("build.protected-path-pure", "build.ready-means-ready"):
+        value = (params.get(check) or {}).get("protected_paths")
+        if value and isinstance(value, list):
+            out.append((f"{check}.protected_paths", value))
+    for i, rule in enumerate((params.get("build.base-allowed") or {}).get("allowed_bases") or []):
+        for base, globs in (rule.get("base_paths") or {}).items() if isinstance(rule, dict) else ():
+            if isinstance(globs, list) and any(fnmatch.fnmatchcase(b, base) for b in ("main", "master")):
+                out.append((f"build.base-allowed rule #{i + 1} base_paths.{base}", globs))
+    return out
+
+
+def check_protected_paths(root):
+    """One source for protected paths (#152). Reads the PROPOSED files (data root) as data, so drift shows before the merge and
+    the PR that repairs it can pass. FAIL: an override list misses a top-level `protected_paths` entry. WARN: it misses a
+    built-in (with top-level set) or a deprecated workflow input, or an input entry is not in the top-level list. None when the
+    project has neither the key nor the input."""
+    data = getattr(root, "data", root)
+    text = data.read(protected.CONFIG_PATH)
+    try:
+        listed = protected.from_config_text(text)
+        config = strict_json.loads(text) if text is not None else {}
+    except ValueError as e:
+        return _result("doctor.protected-paths", [str(e)])
+    inputs = []
+    for path in data.list_code(".github/workflows/"):
+        if path.endswith((".yml", ".yaml")):
+            inputs += _workflow_protected_inputs(data.read(path) or "")
+    inputs = list(dict.fromkeys(inputs))
+    if not listed and not inputs:
+        return None
+    fails, warns = [], []
+    for where, globs in _overrides(config):
+        globs = [str(g).lstrip("/") for g in globs]
+        missing = [e for e in listed if not protected.covered(e, globs)]
+        if missing:
+            fails.append(f"{where} does not cover protected_paths {', '.join(missing)}: add them or remove the override.")
+        builtin = [e for e in protected.BUILTIN_GLOBS if listed and not protected.covered(e, globs)]
+        extra = [e for e in inputs if e not in listed and not protected.covered(e, globs)]
+        if builtin or extra:
+            warns.append(f"{where} does not cover {', '.join(builtin + extra)}, which the merge bot refuses.")
+    stray = [e for e in inputs if e not in listed]
+    if stray:
+        warns.append(f"Workflow input protected_paths is deprecated; move {', '.join(stray)} to the top-level "
+                     "protected_paths of .botvaerk/config.json (the checks do not read the input).")
+    result = _result("doctor.protected-paths", fails or warns, f"{len(listed)} listed, {len(inputs)} from workflow inputs")
+    return dataclasses.replace(result, status=Status.WARN) if warns and not fails else result
+
+
 def _unique(results):
     """Report ids must be unique; a repeat gets '#2', '#3', ... appended."""
     seen, out = {}, []
@@ -154,6 +236,7 @@ def diagnose(root, manifest_text, known_ids=(), inventory=None, mode="all", toda
             ids.update(check_module.check_ids(p["path"], root))
     results.append(check_inventory(m, root, ids, inventory))
     results.append(check_role_liveness(root, ids, today))
+    results += [r for r in (check_protected_paths(root),) if r]
     return _unique(results)
 
 

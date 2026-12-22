@@ -20,12 +20,105 @@ jobs:
     # optional: with: { toolkit_ref: "<the same commit sha>", prefix: "claude/", types: "feat,fix,chore,docs,eval,sec", require_issue_types: "feat,fix", runs_on: "ubuntu-latest" }
 ```
 `runs_on` is the runner label for the job (default `ubuntu-latest`, GitHub-hosted); set it to run on your own runner. The same optional `runs_on` input exists on `reusable-merge-bot.yml`, `reusable-wake-merge-bot.yml`, `reusable-toolkit-doctor.yml` and `reusable-refresh-open-prs.yml`.
-The status check is named "branch policy" (the job name; some setups show it as "branch-policy / branch policy"; copy the exact name from a PR before you set the ruleset). Dependabot branches pass. The workflow checks out Botværk at `toolkit_ref` (default `main` for now; pass the same commit sha as the workflow pin, making it a required sha is a follow-up) and runs the engine checks `build.branch-name` and `build.pr-closes` (the one copy of the rules, tested in `toolkit/tests/`). `prefix`, `types` and `require_issue_types` become the params of `build.branch-name`; the check reads the PR through the API, so the job needs no checkout of your repository. Heads `main` and `next` of this same repository are not judged.
+The status check is named "branch policy" (the job name; some setups show it as "branch-policy / branch policy"; copy the exact name from a PR before you set the ruleset). Dependabot branches pass. The workflow checks out Botværk at `toolkit_ref` (default `main` for now; pass the same commit sha as the workflow pin, making it a required sha is a follow-up) and runs the engine checks `build.branch-name` and `build.pr-closes` (the one copy of the rules, tested in `toolkit/tests/`). `prefix`, `types` and `require_issue_types` become the params of `build.branch-name`; the check reads the PR through the API, so the job needs no checkout of your repository. Head `main` of this same repository is not judged.
 
 ## Guard config keys (`.botvaerk/config.json`)
 Read by the `botvaerk-guard` hook; all optional, defaults in `plugins/botvaerk-guard/hooks/git_guard.py`:
 - `protected_branches` (default `["main","release"]`; entries may be globs such as `next-*`), `branch_prefix` (`"claude/"`), `allowed_types`, `require_issue_types` (`["feat","fix"]`): the branch rules.
 - `toolkit_path`: the toolkit directory (the one containing `botvaerk_checks/`), relative to `CLAUDE_PROJECT_DIR`; env `BOTVAERK_TOOLKIT` is the fallback. When set and found, a `git push` or `gh pr create` the branch rules allow also runs `python3 -m botvaerk_checks run --event local --format md` and is blocked (exit 2, findings on stderr) if it exits 1. Fail-open: no toolkit, any other exit code or a 60 s timeout only prints a warning and allows.
+
+## Repo root allowlist (`.botvaerk/root-files.json`)
+Opt-in, for the case where a stray file at the root must never be published. Without the file nothing changes.
+
+```json
+{"allow": [".botvaerk", ".github", "README.md", "src"], "block_blanket_staging": true}
+```
+
+- `allow`: exact names of the files and directories that may be at the repo root. List what is there today.
+- `block_blanket_staging` (default `false`): the guard also refuses `git add -A`, `git add .` and `git commit -a`.
+
+The `botvaerk-guard` plugin installs a git `pre-push` hook in such a repo (at session start, and again before every command if it is missing or outdated), in the session folder, the project folder and the repos one level below them, and in a repo the command `cd`s into or runs git in, when the guard can read that. git runs it for every push, however the push was typed, so it sees the real refs and commits. It refuses:
+
+- a push when any commit it sends adds an unlisted root entry, including one a later commit deletes. The list is read from the remote default branch once it is there, so an uncommitted edit does not widen it; before that from the working tree.
+- any update or deletion of a protected branch, and a non-fast-forward update of anything but `<branch_prefix>...` branches.
+- a push that would publish secrets or personal data: see [Content check](#content-check).
+
+It uses the hooks directory git uses (`core.hooksPath` included). An existing `pre-push` hook is renamed to `pre-push.local` and run afterwards, never overwritten. If the hook cannot be installed (both files already exist, or the hooks directory is inside the working tree, as with `.githooks` or husky) the plugin says so and refuses pushes. It also runs for pushes from your own terminal; to push to a protected branch yourself, use `git push --no-verify`.
+
+In the session, the guard refuses commands and file edits that would switch the hook off (`--no-verify`, `core.hooksPath`, `.git/hooks`, `git send-pack`). This is a plain text match, so it also refuses a commit message that mentions one of these; put the message in a file. The engine check `build.root-files` applies the same list in CI.
+
+Limits, so keep the CI check or a test as the second line (it runs after the content has already left the machine):
+
+- The text match can be evaded by a command that hides what it does (a script, a variable, an encoded string, `include.path`) and then removes or skips the hook.
+- A repo that is cloned or created and pushed within the same command has no hook yet. Nor has a repo deeper than one level, or elsewhere, that the guard cannot see the command going to (a variable, a script, quoting it cannot read).
+- In a session above several repos, the text match, and the refusal of pushes when a hook cannot be installed, apply as soon as one of them has opted in, also to commands meant for the others.
+- With a separate push address (`pushurl`, `pushInsteadOf`) or a bare URL, the hook asks the target what it already has (`git ls-remote`), as it does when the target holds none of the pushed branches. If it cannot, the whole history is judged. If the target's default branch or a branch the clone tracks is at a commit the clone lacks, the push is refused with only "run git fetch and push again".
+- git's own records are trusted: someone who edits the remote-tracking refs or `refs/remotes/<remote>/HEAD` changes what counts as already published and which list is read.
+- Uploads that are not a `git push` (the API, another tool, PR and issue text) are not seen.
+- `block_blanket_staging` still reads the command line, so unusual quoting or line breaks get past it; the push check does not depend on it.
+
+## Content check
+
+In the same repos, the `pre-push` hook also reads what a push would publish (`content_guard.py`) and refuses it on a finding. It reads every commit the target lacks: the lines each commit adds (not only the net diff), merge resolutions, file paths, commit and tag messages, author lines and the names of new refs.
+
+| Rule | Finds | Where |
+|---|---|---|
+| `private-key`, `token`, `assigned-secret`, `url-password` | private key blocks (also base64, as in a kubeconfig), common token prefixes (also Tailscale, age and Slack app), AWS secret keys, a password in a URL, and a literal of 8 or more characters with letters and digits given to a password, secret, token or key: `name = "value"` (also `env["name"]` and `name: str`), `name: value` or `name=value` on its own line (also after `#`, `//`, `>`, `-`, `*` or `1.`), `NAME_TOKEN=value` inside a line, `--password value`, a bold `**Password:**` label | every destination |
+| `cpr` | Danish CPR numbers with a valid date, with a dash or a space of any kind between the two parts, or with nothing | every destination |
+| `email`, `phone` | e-mail addresses (not `example.*`, `.test`, `.invalid` or noreply ones); Danish phone numbers: with +45 or (+45), in pairs (four groups of two digits), or eight digits after a word such as `tlf`, `mobilnr.` or `phone` | public |
+| `private-title`, `private-term` | titles of issues and PRs of private repos; your own extra terms | public |
+| `binary` | any file with a NUL byte, and Git LFS pointers | public |
+| `too-large` | a file over 20 MB, which is not read | every destination |
+
+**Destination.** `gh api repos/<owner>/<repo>` decides. Public is assumed when the lookup fails, for `internal` repos and for any address that is not github.com (a local path, another host, an SSH host alias).
+
+**Normalising.** Every rule and title is matched on the text as a reader sees it, made by one function and used on added lines, paths, ref names, messages, private titles and extra terms: `\uXXXX`, `\xXX`, octal and other backslash escapes, HTML entities and `%XX` resolved (also one inside another, 16 deep); bytes that are not UTF-8 read as Windows-1252 or Latin-1; Unicode compatibility forms folded (NFKC); invisible and control characters removed (which also reads UTF-16); every dash a `-` and every space a space. The secret and personal data rules also read the text as written. A value counts as a placeholder only as a whole (`${NAME}`, `<name>`, `{name}`) or when it says it is made up (`example`, `dummy`, `changeme` and the like).
+
+**Not found.** Anything inside base64 (except private keys) or a compressed file, text split or joined by code, look-alike letters of another alphabet, `ae`/`oe`/`aa` written for æ, ø and å, and an address written as `name (at) host`.
+
+**A new destination.** When the target holds none of the pushed branches, only what it lists itself counts as published, not the remote-tracking refs, so `git remote set-url` to a new repo has the whole history judged.
+
+**Binary files** are scanned byte for byte as text (which catches UTF-16). Nothing is decompressed, so a public destination refuses them until the exact file version is allowed.
+
+**Private sources.** The private repos among the clones beside the pushed repo (also beside the main checkout of a worktree) and in `CLAUDE_PROJECT_DIR`, plus those listed in `~/.config/botvaerk-guard/private.json` (or under `$XDG_CONFIG_HOME`; `BOTVAERK_PRIVATE_SOURCES=<file>` overrides). Keep that file outside every repo:
+
+```json
+{"private_repos": ["OWNER/REPO"], "extra_terms": ["a project code name"]}
+```
+
+Titles are fetched at push time, kept in memory and never written or printed. Titles and terms match word for word, ignoring case, spacing, line breaks and punctuation (so also in `a-branch-name` or `a_file_name`). A title counts only with at least 3 words, 15 letters and digits, and a word that is not generic (`update`, `fix`, `docs` and the like). A title that the public destination itself already has as an issue or PR title passes.
+
+**Output** names rule, commit, file and line, never the matched text. A file name with a finding is withheld too, also by the root allowlist rule, which names an unlisted entry only when the content check passed.
+
+**It fails closed.** An invalid sources or allow file, a failed or cut-off title lookup, a nearby clone whose visibility cannot be looked up, a git error or a bug refuses the push.
+
+**False positives** go in `.botvaerk/content-allow.json`. Only the version on the remote default branch counts, so an entry needs its own reviewed and merged change before the push; the working tree and the pushed commits are ignored. An entry names one rule and either one version of one file or one commit or tag (for its message and author lines). There are no wildcards, private titles and terms cannot be allowed, and a finding in a ref name means renaming the ref.
+
+```json
+{"allow": [
+  {"rule": "binary", "path": "docs/logo.png", "blob": "<full id: git rev-parse HEAD:docs/logo.png>", "reason": "logo"},
+  {"rule": "phone", "commit": "<full commit id>", "reason": "a public switchboard number"}
+]}
+```
+
+**What it cannot catch.** It is a net for mistakes, not proof that a push is clean.
+
+- Anything published without `git push`: PR, issue, comment and release text, gists, the API, the web UI.
+- Repos without `.botvaerk/root-files.json`; `git push --no-verify` and the other ways around the hook listed above.
+- Names, addresses, health or family details and any other personal data without one of the shapes above.
+- Secrets without a known prefix or an assignment: a bare random string, a split, compressed or otherwise encoded one, a passphrase with spaces or without digits, a value under 8 characters. An unquoted value with dots, slashes, quotes or `(`, `[`, or starting like a reference (`$`, `<`, `{`, `*`, `&`, `|`, `>`, `%`); a password in a table cell, in plain prose, in a function argument or list (`setdefault("API_TOKEN", "...")`, `["--password", "..."]`), or after a short flag such as `-p`.
+- A real secret whose value says it is made up, such as one that contains `example` or `fake`.
+- A CPR number written without the hyphen right after a letter, `#`, `.` or `/`, and no "cpr" beside it, or with a dot or a slash between the two parts. Foreign phone numbers, and eight digits with no label. Obfuscated addresses.
+- Other encodings: base64 (except private keys), quoted-printable, UTF-16 text outside ASCII and Western European letters, look-alike letters from other alphabets, ROT13 and the like.
+- Author and committer e-mail addresses (your git identity is published as it is).
+- Private content other than a title said word for word: a paraphrase, translation, part of a title, its body, comments, code or file names, repo names (add them to `extra_terms`), short or generic titles, discussions and milestones.
+- Private repos that are neither listed nor cloned where it looks (deeper folders, non-GitHub remotes).
+- Text inside images, PDFs, archives, LFS objects and submodules, also once a binary is allowed.
+- A repo that is private today and made public later: its history was never checked for the public-only rules.
+- Someone working against it: a different `gh` on `PATH`, `XDG_CONFIG_HOME` pointed elsewhere or the sources file edited, forged remote-tracking refs, or first creating an issue with the same title in the destination.
+- When the target holds one of the pushed branches, commits a remote-tracking ref says it has are not read again, also if they were since removed there or the address now points at another repo. The other way round, a branch the clone does not track may have moved, and then old commits can be judged again.
+
+A push takes one lookup per nearby clone and one call per 100 issues and PRs of each private repo. A repo with more than GitHub lets you page through refuses public pushes.
 
 ## One-time ruleset (owner)
 For repos whose plan allows rulesets (public repos on Free do). Run once as a repo admin, after the check has run on one PR so the name exists. Replace `OWNER/REPO`:

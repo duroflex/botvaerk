@@ -46,9 +46,8 @@ jobs:
       required_checks: |
         repo checks
         changelog fragments
-      # Optional extra prefixes the bot must never merge (added to workflows, actions, CODEOWNERS, .botvaerk, toolkit):
-      protected_paths: |
-        scripts/check_fragments.py
+      # Extra paths the bot must never merge (added to workflows, actions, CODEOWNERS, .botvaerk, toolkit) belong in the
+      # top-level "protected_paths" of .botvaerk/config.json, e.g. ["scripts/check_fragments.py"]; the input of that name is deprecated.
       post_merge_workflow: batch.yml
       # Optional: merge method per base/head glob pair, first match wins, default squash (only squash or merge):
       # merge_methods: |

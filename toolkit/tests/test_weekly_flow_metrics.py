@@ -68,18 +68,6 @@ class OwnerWaitTest(unittest.TestCase):
     def test_pr_without_owner_review_is_ignored(self):
         self.assertEqual(self.pulls([self.pr(requested_reviewers=[{"login": "other"}])]), [])
 
-    def test_release_pr_green_and_red(self):
-        rel = self.pr(draft=True, head={"ref": "next", "sha": "abc"}, base={"ref": "main"}, requested_reviewers=[])
-        ok = [{"status": "completed", "conclusion": "success", "completed_at": hrs(4)},
-              {"status": "completed", "conclusion": "skipped", "completed_at": hrs(3)}]
-        w = self.pulls([rel], runs=ok)
-        self.assertEqual(w, [{"number": 5, "kind": "release", "since": hrs(3)}])
-        self.assertEqual(self.over(w)[1], ["release PR #5 is green and waits for the owner to mark it ready"])
-        self.assertEqual(self.pulls([rel], runs=ok + [{"status": "completed", "conclusion": "failure", "completed_at": hrs(3)}]), [])
-        self.assertEqual(self.pulls([rel], runs=ok + [{"status": "in_progress", "conclusion": None}]), [])
-        self.assertEqual(self.pulls([rel], runs=[]), [])
-        self.assertEqual(self.pulls([{**rel, "head": {"ref": "other", "sha": "a"}}], runs=ok), [])
-
     def main_pr(self, **kw):
         return self.pr(**{"base": {"ref": "main"}, "requested_reviewers": [], "user": {"login": "someone", "type": "User"}, **kw})
 
@@ -121,12 +109,6 @@ class OwnerWaitTest(unittest.TestCase):
             w = self.pulls([self.pr()], [old, {"event": "ready_for_review", "created_at": hrs(h)}])
             self.assertEqual(w, [{"number": 5, "kind": "pr", "since": hrs(h)}])
             self.assertEqual(bool(self.over(w)[0]), breach)
-
-    def test_release_pr_checks_just_finished_is_not_a_breach(self):
-        rel = self.pr(draft=True, head={"ref": "next", "sha": "abc"}, base={"ref": "main"}, requested_reviewers=[])
-        w = self.pulls([rel], runs=[{"status": "completed", "conclusion": "success", "completed_at": hrs(1)}])
-        self.assertEqual(w, [{"number": 5, "kind": "release", "since": hrs(1)}])
-        self.assertEqual(self.over(w), ([], []))
 
     def test_owner_wait_hours_is_fractional(self):
         p = flow.policy_from_profile(Profile("## Flow policy\n- Owner wait hours: 1.5\n"))

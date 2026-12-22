@@ -1,4 +1,4 @@
-# Reusable "wake the merge bot" (toolkit/docs/next-flow.md, section "Waking the bot").
+# Reusable "wake the merge bot" (toolkit/docs/trunk-flow.md, section "Waking the bot").
 # Checks of a bot-opened PR are started by workflow_dispatch runs (GITHUB_TOKEN). Those runs fire no workflow_run event,
 # so the merge bot is never woken when the last check ends, and GitHub drops scheduled runs. A dispatched check workflow
 # therefore ends with a `wake` job that calls this file, which dispatches the bot caller (workflow_dispatch) WITHOUT `pr`:
