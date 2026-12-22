@@ -60,7 +60,9 @@ class Base(unittest.TestCase):
     def env(self):
         env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_PROJECT_DIR", "BOTVAERK_TOOLKIT")}
         env.update(CLAUDE_PROJECT_DIR=self.tmp.name, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
-                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t",
+                   XDG_CONFIG_HOME=os.path.join(self.tmp.name, "xdg"))
+        env.pop("BOTVAERK_PRIVATE_SOURCES", None)
         return env
 
     def install(self):
@@ -309,7 +311,7 @@ class Install(Base):
                     "git -c core.hooksPath=/dev/null push", "git config core.hookspath /x",
                     "GIT_CONFIG_KEY_0=core.hooksPath git push", "rm .git/hooks/pre-push",
                     "echo exit 0 > .git/hooks/pre-push", 'rm "$(git rev-parse --git-path hooks)"/x',
-                    "git send-pack origin HEAD", "git commit --no-verify -m x"):
+                    "BOTVAERK_PRIVATE_SOURCES=/tmp/x git push", "git send-pack origin HEAD", "git commit --no-verify -m x"):
             with self.subTest(cmd):
                 self.assertRefused(cmd, why="switch off")
         self.assertAllowed("git push --no-verbose origin x")

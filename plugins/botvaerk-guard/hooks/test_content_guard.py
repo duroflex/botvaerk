@@ -1,0 +1,454 @@
+"""Tests for content_guard.py: real pushes through the installed pre-push hook, with `gh` and ssh stubbed.
+Run: python3 -m unittest test_content_guard
+
+Every name, title and value here is invented. Values that look like a secret or personal data are put together at run
+time, so this file passes the check it tests (test_the_plugins_own_files_are_clean).
+"""
+import glob
+import json
+import os
+import subprocess
+import sys
+import unittest
+
+HOOKS = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HOOKS)
+import content_guard  # noqa: E402
+import test_root_guard as root  # noqa: E402
+from test_root_guard import BRANCH, commit, git, write  # noqa: E402
+
+TOKEN = "gh" + "p_" + "a1B2" * 9
+PEM = "-----BEGIN " + "PRIVATE KEY-----"
+CPR = "010190" + "-" + "1234"
+EMAIL = "someone@" + "postkasse.dk"
+PHONE = "+45 " + "12 34 56 78"
+
+TITLES = ["Zebra invoices vanish after the lunar export", "Teach the toaster to speak fluent Walrus",
+          "Purple ledger rounding drifts on Tuesdays"]
+
+GH = """#!/usr/bin/env python3
+import json, os, re, sys
+state = json.load(open(os.environ["GH_STATE"]))
+path = sys.argv[-1]
+with open(os.environ["GH_STATE"] + ".log", "a") as log:
+    log.write(" ".join(sys.argv[1:]) + "\\n")
+m = re.fullmatch(r"repos/([^/]+/[^/?]+)(/issues\\?state=all&per_page=(\\d+)&page=(\\d+))?", path)
+repo = state.get(m.group(1)) if m else None
+if repo is None:
+    sys.exit("not found")
+if not m.group(2):
+    print(json.dumps({"private": repo["private"], "visibility": "private" if repo["private"] else "public"}))
+elif "answer" in repo:
+    print(repo["answer"])
+else:
+    size, page = int(m.group(3)), int(m.group(4))
+    print(json.dumps([{"title": t} for t in repo["titles"][(page - 1) * size:page * size]]))
+"""
+
+SSH = """#!/usr/bin/env python3
+import os, shlex, sys
+service, path = shlex.split(sys.argv[-1])
+where = os.path.join(os.environ["SSH_ROOT"], path.strip("/").removesuffix(".git"))
+os.execvp("git", ["git", service.removeprefix("git-"), where])
+"""
+
+ALLOW = {"allow": [".botvaerk", "README.md", "src", "scratch-notes.txt"]}
+
+
+class Content(root.Base):
+    config = ALLOW
+    PUSH = f"git push origin {BRANCH}"
+
+    def setUp(self):
+        super().setUp()
+        self.state = {"pub/app": {"private": False, "titles": []},
+                      "me/own": {"private": True, "titles": []},
+                      "acme/hidden": {"private": True, "titles": list(TITLES)}}
+        self.save()
+        self.stub("bin/gh", GH)
+        self.stub("bin/ssh", SSH)
+        os.makedirs(os.path.join(self.tmp.name, "served", "pub"))
+        os.makedirs(os.path.join(self.tmp.name, "served", "me"))
+        os.symlink(self.remote, os.path.join(self.tmp.name, "served", "pub", "app"))
+        os.symlink(self.remote, os.path.join(self.tmp.name, "served", "me", "own"))
+        self.destination("pub/app")
+        self.install()
+
+    def stub(self, name, text):
+        write(self.tmp.name, name, text)
+        os.chmod(os.path.join(self.tmp.name, name), 0o755)
+
+    def save(self):
+        write(self.tmp.name, "gh.json", json.dumps(self.state))
+
+    def env(self):
+        # no config of the machine: a url rewrite there would send the pushes elsewhere
+        env = {k: v for k, v in super().env().items() if not k.startswith("GIT_CONFIG")}
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        env.update(PATH=os.path.join(self.tmp.name, "bin") + os.pathsep + env["PATH"],
+                   GH_STATE=os.path.join(self.tmp.name, "gh.json"), SSH_ROOT=os.path.join(self.tmp.name, "served"),
+                   GIT_SSH_COMMAND=os.path.join(self.tmp.name, "bin", "ssh"), GIT_SSH_VARIANT="simple")
+        return env
+
+    def destination(self, repo):
+        git(self.repo, "remote", "set-url", "origin", f"git@github.com:{repo}.git")
+
+    def clone(self, name="hidden", repo="acme/hidden"):
+        where = os.path.join(self.tmp.name, name)
+        subprocess.run(["git", "init", "-q", where], check=True)
+        git(where, "remote", "add", "origin", f"git@github.com:{repo}.git")
+        return where
+
+    def sources(self, data):
+        write(self.tmp.name, "xdg/botvaerk-guard/private.json", data if isinstance(data, str) else json.dumps(data))
+
+    def fresh(self):
+        git(self.repo, "reset", "-q", "--hard", "main")
+
+    def message(self, text, path="src/a"):
+        write(self.repo, path, f"{os.urandom(6).hex()}\n")
+        git(self.repo, "add", path)
+        git(self.repo, "commit", "-q", "-m", text)
+
+    def refused(self, *expected, cmd=None, hidden=()):
+        before = self.remote_refs()
+        r = self.sh(cmd or self.PUSH)
+        self.assertIn("Blocked by botvaerk-guard", r.stderr, r.stderr)
+        for text in expected:
+            self.assertIn(text, r.stderr)
+        for text in (*hidden, TOKEN, CPR, EMAIL, PHONE, *TITLES):
+            self.assertNotIn(text.lower(), (r.stdout + r.stderr).lower())
+        self.assertEqual(self.remote_refs(), before)
+        return r.stderr
+
+    def passes(self, cmd=None):
+        self.assertSent(cmd or self.PUSH)
+
+
+class Leak(Content):
+    """Scratch files at the repo root that list the titles of a private repo's issues."""
+
+    def test_scratch_file_with_private_titles(self):
+        self.clone()
+        text = "open items:\n" + "".join(f"- #{n} {t.upper()}\n" for n, t in enumerate(TITLES, 1))
+        commit(self.repo, "scratch-notes.txt", text=text)
+        out = self.refused("private-title", "file scratch-notes.txt, line 2", "line 4")
+        self.assertNotIn("zebra", out.lower())
+        # deleting it in a later commit does not help
+        git(self.repo, "rm", "-q", "scratch-notes.txt")
+        git(self.repo, "commit", "-q", "-m", "tidy")
+        self.refused("private-title")
+
+    def test_an_unlisted_root_file_is_stopped_by_the_root_list_first(self):
+        self.clone()
+        commit(self.repo, "other-scratch.txt", text=TITLES[0] + "\n")
+        self.refused("repo root")
+
+    def test_titles_are_never_written_to_disk(self):
+        self.clone()
+        commit(self.repo, "src/a", text=TITLES[0] + "\n")
+        self.refused("private-title")
+        for path in glob.glob(os.path.join(self.repo, ".git", "**"), recursive=True):
+            if os.path.isfile(path):
+                with open(path, "rb") as f:
+                    self.assertNotIn(b"Zebra", f.read(), path)
+
+
+class Titles(Content):
+    def test_where_and_how_a_title_is_found(self):
+        self.clone()
+        for label, make in (
+            ("wrapped and punctuated", lambda: commit(self.repo, "src/a", text="see: zebra   invoices vanish,\nafter the\n> lunar export.\n")),
+            ("commit message", lambda: self.message("notes\n\n" + TITLES[1])),
+            ("file name", lambda: commit(self.repo, "src/zebra-invoices-vanish-after-the-lunar-export.md")),
+            ("author", lambda: (commit(self.repo, "src/a", text="q\n"),
+                                git(self.repo, "-c", f"user.name={TITLES[1]}", "commit", "-q", "--amend", "--no-edit", "--reset-author"))),
+        ):
+            with self.subTest(label):
+                self.fresh()
+                make()
+                env = {"author": "author line", "file name": "in its name", "commit message": "commit message"}
+                out = self.refused("private-title", env.get(label, "file src/a"))
+                self.assertNotIn("zebra-invoices", out)
+
+    def test_ref_name_and_tag_message(self):
+        self.clone()
+        self.refused("new ref number 1", cmd="git push origin HEAD:claude/fix-2-purple-ledger-rounding-drifts-on-tuesdays",
+                     hidden=("purple-ledger",))
+        git(self.repo, "tag", "-a", "-m", TITLES[2], "v1", "main")
+        self.refused("private-title", "tag message", cmd="git push origin v1")
+
+    def test_merge_resolution(self):
+        self.clone()
+        git(self.repo, "switch", "-q", "-c", "side", "main")
+        commit(self.repo, "src/side")
+        git(self.repo, "switch", "-q", BRANCH)
+        commit(self.repo, "src/a")
+        git(self.repo, "merge", "-q", "--no-ff", "--no-commit", "side")
+        commit(self.repo, "src/a", text=TITLES[0] + "\n")
+        self.refused("private-title", "file src/a, line 1")
+
+    def test_a_private_destination_may_carry_them_an_unknown_one_may_not(self):
+        self.clone()
+        commit(self.repo, "src/a", text=f"{TITLES[0]}\n{EMAIL}\n{PHONE}\n")
+        self.refused("private-title", "email", "phone", cmd=f"git push {self.remote} HEAD:claude/fix-3-z")
+        self.destination("me/own")
+        self.passes()
+
+    def test_failed_visibility_lookup_of_the_destination_means_public(self):
+        del self.state["me/own"]
+        self.save()
+        self.destination("me/own")
+        commit(self.repo, "src/a", text=EMAIL + "\n")
+        self.refused("email")
+
+    def test_generic_and_short_titles_are_ignored(self):
+        self.clone()
+        self.state["acme/hidden"]["titles"] = ["Update the docs", "Fix bug", "Walrus toaster", "chore: update version"]
+        self.save()
+        commit(self.repo, "src/a", text="Update the docs\nFix bug\nwalrus toaster\nchore: update version\n")
+        self.passes()
+
+    def test_a_title_the_public_destination_already_has_passes(self):
+        self.clone()
+        self.state["pub/app"]["titles"] = [TITLES[0]]
+        self.save()
+        commit(self.repo, "src/a", text=TITLES[0] + "\n")
+        self.passes()
+
+    def test_old_content_is_not_judged_again(self):
+        self.clone()
+        commit(self.repo, "src/a", text=TITLES[0] + "\none\n")
+        subprocess.run(["git", "-C", self.repo, "push", "-q", "--no-verify", "origin", BRANCH], check=True, env=self.env())
+        commit(self.repo, "src/a", text=TITLES[0] + "\none\ntwo\n")
+        git(self.repo, "mv", "src/a", "src/b")
+        git(self.repo, "commit", "-q", "-m", "rename")
+        self.passes()
+
+    def test_every_page_is_read(self):
+        self.clone()
+        self.state["acme/hidden"]["titles"] = [f"Filler entry number {n} of the list" for n in range(150)] + [TITLES[0]]
+        self.save()
+        commit(self.repo, "src/a", text=TITLES[0] + "\n")
+        self.refused("private-title")
+
+    def test_configured_repos_and_extra_terms(self):
+        self.sources({"private_repos": ["acme/hidden"], "extra_terms": ["Project Quokka"]})
+        commit(self.repo, "src/a", text=f"{TITLES[0]}\nabout project\nquokka\n")
+        out = self.refused("private-title", "private-term", "line 2")
+        self.assertNotIn("quokka", out.lower())
+
+    def test_public_clones_are_not_sources(self):
+        self.clone(repo="pub/lib")
+        self.state["pub/lib"] = {"private": False, "titles": [TITLES[0]]}
+        self.save()
+        commit(self.repo, "src/a", text=TITLES[0] + "\n")
+        self.passes()
+
+    def test_clones_beside_a_worktree_and_the_session_folder(self):
+        self.clone()
+        wt = os.path.join(self.tmp.name, "deeper", "wt")
+        git(self.repo, "worktree", "add", "-q", wt, "-b", "claude/fix-4-w")
+        commit(wt, "src/a", text=TITLES[0] + "\n")
+        self.refused("private-title", cmd=f"cd {wt} && git push origin HEAD")
+
+
+class Data(Content):
+    def test_secrets_and_cpr_are_refused_everywhere(self):
+        self.destination("me/own")
+        for rule, text in (("token", TOKEN), ("private-key", PEM), ("cpr", "born " + CPR), ("cpr", "cpr: " + CPR[:6] + CPR[7:]),
+                           ("assigned-secret", "pass" + 'word = "hunter2-' + 'Kd93"'),
+                           ("assigned-secret", "DB_PASS" + "WORD=hunter2Kd93xq"),
+                           ("token", "aws_secret_" + "access_key = " + "aB3/dE5+" * 5),
+                           ("url-password", "postgres://admin:" + "s3cretpw" + "@db.internal/x")):
+            with self.subTest(rule):
+                self.fresh()
+                commit(self.repo, "src/a", text=f"first\n{text}\n")
+                self.refused(rule, "file src/a, line 2")
+
+    def test_an_intermediate_commit_counts(self):
+        commit(self.repo, "src/a", text=TOKEN + "\n")
+        commit(self.repo, "src/a", text="clean\n")
+        self.refused("token")
+
+    def test_messages_names_and_refs(self):
+        self.message("call " + PHONE)
+        self.refused("phone", "commit message, line 1")
+        self.fresh()
+        commit(self.repo, f"src/{CPR}.txt")
+        self.refused("cpr", "<name withheld")
+        self.fresh()
+        self.refused("cpr", "new ref number 1", cmd=f"git push origin HEAD:claude/fix-2-{CPR}")
+        self.refused("cpr", "new ref number 1", cmd=f"git push origin HEAD:claude/fix-{CPR[:6]}{CPR[7:]}")
+        git(self.repo, "tag", "-a", "-m", "to " + EMAIL, "v1", "main")
+        git(self.repo, "tag", "-a", "-m", "outer", "v2", "v1")
+        self.refused("email", "tag message", cmd="git push origin v2")
+
+    def test_the_authors_own_address_is_fine(self):
+        git(self.repo, "-c", f"user.email={EMAIL}", "commit", "-q", "--allow-empty", "-m",
+            "x\n\nCo-Authored-By: Bot <noreply@anthropic.com>")
+        self.passes()
+
+    def test_harmless_values_pass(self):
+        commit(self.repo, "src/a", text="\n".join([
+            "a@example.com b@mail.example.org 1+x@users.noreply.github.com git@github.com:o/r.git",
+            "uses actions/checkout@v7.0.1, logo@2x.png, @types/node",
+            "issuecomment-7949231315 run 20261222093000 id 1766400000 date 2026-12-22 at 10 20 30",
+            'password = "<your-password>"', 'token = os.environ["GH_TOKEN"]', "token: ${{ github.token }}",
+            "password: str", "TOKEN_TTL=3600", "postgres://user:${DB_PASSWORD}@host/db", ""]))
+        self.passes()
+
+    def test_binary_files(self):
+        def make(data):
+            self.fresh()
+            os.makedirs(os.path.join(self.repo, "src"), exist_ok=True)
+            with open(os.path.join(self.repo, "src", "b"), "wb") as f:
+                f.write(data)
+            git(self.repo, "add", "src/b")
+            git(self.repo, "commit", "-q", "-m", "b")
+
+        make(b"\0\1\2 harmless")
+        self.refused("binary", "file src/b")
+        write(self.repo, ".git/info/attributes", "* -diff\n")
+        self.destination("me/own")
+        make(b"\0\1\n" + TOKEN.encode() + b"\n")
+        self.refused("token")
+        make((CPR + "\n").encode("utf-16"))
+        self.refused("cpr")
+        make(b"\0\1\2 harmless")
+        self.passes()
+
+    def test_a_large_first_push(self):
+        for n in range(150):
+            write(self.repo, f"src/f{n % 10}", "".join(f"line {i} of revision {n}\n" for i in range(400)))
+            git(self.repo, "add", "src")
+            git(self.repo, "commit", "-q", "-m", f"revision {n}")
+        self.clone()
+        start = __import__("time").monotonic()
+        self.passes()
+        self.assertLess(__import__("time").monotonic() - start, 60)
+
+
+class AllowFile(Content):
+    def allow(self, *entries, push=True):
+        text = json.dumps({"allow": list(entries)})
+        git(self.repo, "switch", "-q", "main")
+        commit(self.repo, content_guard.ALLOWFILE, text=text)
+        if push:
+            subprocess.run(["git", "-C", self.repo, "push", "-q", "--no-verify", "origin", "main"], check=True,
+                           env=self.env())
+        git(self.repo, "switch", "-q", BRANCH)
+
+    def blob(self, path):
+        return git(self.repo, "rev-parse", f"HEAD:{path}").strip()
+
+    def test_a_merged_entry_allows_exactly_that_file_version(self):
+        commit(self.repo, "src/a", text=EMAIL + "\n")
+        self.allow({"rule": "email", "path": "src/a", "blob": self.blob("src/a"), "reason": "public contact"})
+        self.passes()
+        commit(self.repo, "src/a", text=EMAIL + "\nmore\n" + "other@" + "postkasse.dk\n")
+        self.refused("email", "line 3")
+
+    def test_a_merged_entry_for_a_commit_message(self):
+        self.message("ring " + PHONE)
+        self.allow({"rule": "phone", "commit": git(self.repo, "rev-parse", "HEAD").strip()})
+        self.passes()
+
+    def test_an_entry_that_is_not_merged_does_nothing(self):
+        commit(self.repo, "src/a", text=EMAIL + "\n")
+        entry = {"rule": "email", "path": "src/a", "blob": self.blob("src/a")}
+        write(self.repo, content_guard.ALLOWFILE, json.dumps({"allow": [entry]}))
+        self.refused("email")
+        git(self.repo, "add", content_guard.ALLOWFILE)
+        git(self.repo, "commit", "-q", "-m", "allow myself")
+        self.refused("email")
+
+    def test_private_titles_cannot_be_allowed_and_wildcards_do_not_exist(self):
+        commit(self.repo, "src/a", text="x1\n")
+        for entry in ({"rule": "private-title", "path": "src/a", "blob": self.blob("src/a")},
+                      {"rule": "private-term", "commit": "a" * 40}, {"rule": "email", "path": "src/a"},
+                      {"rule": "email", "path": "src/a", "blob": "*"}, {"rule": "*", "commit": "a" * 40}):
+            with self.subTest(entry):
+                git(self.repo, "switch", "-q", "main")
+                write(self.repo, content_guard.ALLOWFILE, json.dumps({"allow": [entry]}))
+                git(self.repo, "add", content_guard.ALLOWFILE)
+                git(self.repo, "commit", "-q", "-m", "allow")
+                git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+                git(self.repo, "switch", "-q", BRANCH)
+                self.refused("is not valid")
+
+
+class FailClosed(Content):
+    def setUp(self):
+        super().setUp()
+        commit(self.repo, "src/a", text="nothing to see\n")
+
+    def test_clean_push_passes_and_asks_github_com(self):
+        self.clone()
+        self.passes()
+        with open(os.path.join(self.tmp.name, "gh.json.log")) as f:
+            self.assertTrue(all("--hostname github.com" in line for line in f))
+
+    def test_title_lookups(self):
+        self.clone()
+        for answer in ('{"message": "rate limited"}', "not json", '[{"number": 1}]'):
+            with self.subTest(answer):
+                self.state["acme/hidden"]["answer"] = answer
+                self.save()
+                self.refused("could not be fetched")
+        # never an empty page: cut off
+        self.state["acme/hidden"]["answer"] = '[{"title": "a"}]'
+        self.save()
+        self.refused("cut short")
+
+    def test_visibility_lookup_of_a_nearby_clone(self):
+        self.clone(repo="acme/gone")
+        self.refused("visibility", "could not be looked up")
+
+    def test_a_configured_repo_that_cannot_be_read(self):
+        self.sources({"private_repos": ["acme/gone"]})
+        self.refused("could not be fetched")
+
+    def test_unreadable_sources_file(self):
+        for data in ("{", '{"private_repo": []}', '{"private_repos": ["not a repo"]}', '{"extra_terms": [""]}'):
+            with self.subTest(data):
+                self.sources(data)
+                self.refused("private sources file")
+
+    def test_sources_env_override(self):
+        write(self.tmp.name, "mine.json", json.dumps({"extra_terms": ["nothing to see"]}))
+        self.refused("private-term", cmd=f"BOTVAERK_PRIVATE_SOURCES={self.tmp.name}/mine.json {self.PUSH}")
+        self.refused("cannot be used", cmd=f"BOTVAERK_PRIVATE_SOURCES={self.tmp.name}/none.json {self.PUSH}")
+        write(self.repo, "inside.json", "{}")
+        self.refused("inside the repository", cmd=f"BOTVAERK_PRIVATE_SOURCES={self.repo}/inside.json {self.PUSH}")
+
+    def test_a_missing_or_crashing_module(self):
+        module = os.path.join(self.repo, ".git", "hooks", "content_guard.py")
+        for text in ("def check(*a):\n    raise KeyError('" + "do-not-print')\n", "this is not python\n", None):
+            with self.subTest(text):
+                if text is None:
+                    os.remove(module)
+                else:
+                    with open(module, "w") as f:
+                        f.write(text)
+                self.refused("content check could not run", hidden=("do-not-print",))
+        self.install()
+        self.passes()
+
+    def test_deleting_a_branch_needs_no_lookup(self):
+        self.passes()
+        self.state = {}
+        self.save()
+        self.passes(f"git push origin :{BRANCH}")
+
+
+class Self(unittest.TestCase):
+    def test_the_plugins_own_files_are_clean(self):
+        docs = os.path.join(HOOKS, "..", "..", "..", "docs", "branch-policy-setup.md")
+        for path in glob.glob(os.path.join(HOOKS, "*.py")) + [docs]:
+            with open(path, encoding="utf-8") as f:
+                self.assertEqual(list(content_guard.matches(f.read(), public=True)), [], path)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -41,6 +41,7 @@ The `botvaerk-guard` plugin installs a git `pre-push` hook in such a repo (at se
 
 - a push when any commit it sends adds an unlisted root entry, including one a later commit deletes. The list is read from the remote default branch once it is there, so an uncommitted edit does not widen it; before that from the working tree.
 - any update or deletion of a protected branch, and a non-fast-forward update of anything but `<branch_prefix>...` branches.
+- a push that would publish secrets or personal data: see [Content check](#content-check).
 
 It uses the hooks directory git uses (`core.hooksPath` included). An existing `pre-push` hook is renamed to `pre-push.local` and run afterwards, never overwritten. If the hook cannot be installed (both files already exist, or the hooks directory is inside the working tree, as with `.githooks` or husky) the plugin says so and refuses pushes. It also runs for pushes from your own terminal; to push to a protected branch yourself, use `git push --no-verify`.
 
@@ -53,8 +54,63 @@ Limits, so keep the CI check or a test as the second line (it runs after the con
 - In a session above several repos, the text match, and the refusal of pushes when a hook cannot be installed, apply as soon as one of them has opted in, also to commands meant for the others.
 - With a separate push address (`pushurl`, `pushInsteadOf`) or a bare URL, the hook asks the target what it already has (`git ls-remote`). If it cannot, the whole history is judged.
 - git's own records are trusted: someone who edits the remote-tracking refs or `refs/remotes/<remote>/HEAD` changes what counts as already published and which list is read.
-- Uploads that are not a `git push` (the API, another tool) are not seen.
+- Uploads that are not a `git push` (the API, another tool, PR and issue text) are not seen.
 - `block_blanket_staging` still reads the command line, so unusual quoting or line breaks get past it; the push check does not depend on it.
+
+## Content check
+
+In the same repos, the `pre-push` hook also reads what a push would publish (`content_guard.py`) and refuses it on a finding. It reads every commit the target lacks: the lines each commit adds (not only the net diff), merge resolutions, file paths, commit and tag messages, author lines and the names of new refs.
+
+| Rule | Finds | Where |
+|---|---|---|
+| `private-key`, `token`, `assigned-secret`, `url-password` | private key blocks, common token prefixes, AWS secret keys, a password, secret, token or key assigned a literal with letters and digits, a password in a URL | every destination |
+| `cpr` | Danish CPR numbers with a valid date | every destination |
+| `email`, `phone` | e-mail addresses (not `example.*`, `.test`, `.invalid` or noreply ones); Danish phone numbers: with +45, in pairs (four groups of two digits), or eight digits after a word such as `tlf` or `phone` | public |
+| `private-title`, `private-term` | titles of issues and PRs of private repos; your own extra terms | public |
+| `binary` | any file with a NUL byte, and Git LFS pointers | public |
+| `too-large` | a file over 20 MB, which is not read | every destination |
+
+**Destination.** `gh api repos/<owner>/<repo>` decides. Public is assumed when the lookup fails, for `internal` repos and for any address that is not github.com (a local path, another host, an SSH host alias).
+
+**Binary files** are scanned byte for byte as text (also with NUL bytes removed, which catches UTF-16). Nothing is decompressed, so a public destination refuses them until the exact file version is allowed.
+
+**Private sources.** The private repos among the clones beside the pushed repo (also beside the main checkout of a worktree) and in `CLAUDE_PROJECT_DIR`, plus those listed in `~/.config/botvaerk-guard/private.json` (or under `$XDG_CONFIG_HOME`; `BOTVAERK_PRIVATE_SOURCES=<file>` overrides). Keep that file outside every repo:
+
+```json
+{"private_repos": ["OWNER/REPO"], "extra_terms": ["a project code name"]}
+```
+
+Titles are fetched at push time, kept in memory and never written or printed. Titles and terms match word for word, ignoring case, spacing, line breaks and punctuation (so also in `a-branch-name` or `a_file_name`). A title counts only with at least 3 words, 15 letters and digits, and a word that is not generic (`update`, `fix`, `docs` and the like). A title that the public destination itself already has as an issue or PR title passes.
+
+**Output** names rule, commit, file and line, never the matched text. A file name with a finding is withheld too.
+
+**It fails closed.** An invalid sources or allow file, a failed or cut-off title lookup, a nearby clone whose visibility cannot be looked up, a git error or a bug refuses the push.
+
+**False positives** go in `.botvaerk/content-allow.json`. Only the version on the remote default branch counts, so an entry needs its own reviewed and merged change before the push; the working tree and the pushed commits are ignored. An entry names one rule and either one version of one file or one commit or tag (for its message and author lines). There are no wildcards, private titles and terms cannot be allowed, and a finding in a ref name means renaming the ref.
+
+```json
+{"allow": [
+  {"rule": "binary", "path": "docs/logo.png", "blob": "<full id: git rev-parse HEAD:docs/logo.png>", "reason": "logo"},
+  {"rule": "phone", "commit": "<full commit id>", "reason": "a public switchboard number"}
+]}
+```
+
+**What it cannot catch.** It is a net for mistakes, not proof that a push is clean.
+
+- Anything published without `git push`: PR, issue, comment and release text, gists, the API, the web UI.
+- Repos without `.botvaerk/root-files.json`; `git push --no-verify` and the other ways around the hook listed above.
+- Names, addresses, health or family details and any other personal data without one of the shapes above.
+- Secrets without a known prefix or an assignment: a bare random string, an encoded, split or compressed one, a passphrase without digits, an unquoted value with dots or slashes.
+- A CPR number written without the hyphen right after a letter, `#`, `.` or `/`, or with a space and no "cpr" beside it. Foreign phone numbers, and eight digits with no label. Obfuscated addresses.
+- Author and committer e-mail addresses (your git identity is published as it is).
+- Private content other than a title said word for word: a paraphrase, translation, part of a title, its body, comments, code or file names, repo names (add them to `extra_terms`), short or generic titles, discussions and milestones.
+- Private repos that are neither listed nor cloned where it looks (deeper folders, non-GitHub remotes).
+- Text inside images, PDFs, archives, LFS objects and submodules, also once a binary is allowed.
+- A repo that is private today and made public later: its history was never checked for the public-only rules.
+- Someone working against it: a different `gh` on `PATH`, `XDG_CONFIG_HOME` pointed elsewhere or the sources file edited, forged remote-tracking refs, or first creating an issue with the same title in the destination.
+- Commits a remote-tracking ref says the target has are not read again, also if they were since removed there.
+
+A push takes one lookup per nearby clone and one call per 100 issues and PRs of each private repo. A repo with more than GitHub lets you page through refuses public pushes.
 
 ## One-time ruleset (owner)
 For repos whose plan allows rulesets (public repos on Free do). Run once as a repo admin, after the check has run on one PR so the name exists. Replace `OWNER/REPO`:
