@@ -135,15 +135,16 @@ def advertised(repo, url):
 
 def check_commits(repo, allow, tips, tracked, have):
     """Refuse when any commit reachable from `tips` but not from `tracked` (rev-list arguments) or `have` (ids) adds a root entry that none of its parents has
-    and `allow` lacks. Returns those commits as [(sha, parents)]."""
+    and `allow` lacks. Returns those commits as [(sha, parents)] and, for the first that does, (sha, names) else
+    None; the names may be private, so the content check has its say before they are printed."""
     if not tips:
-        return []
+        return [], None
     # on stdin, as a target can list more refs than a command line holds; ids we do not have are skipped
     code, out = repo.git("rev-list", "--parents", "--ignore-missing", "--stdin", *tips, "--not", *tracked, "--",
                          stdin="".join(f"^{h}\n" for h in have if not h.startswith("-")))
     if code != 0:
         raise Refuse("git rev-list failed, so the pushed commits cannot be checked.")
-    cache, commits = {}, []
+    cache, commits, stray = {}, [], None
 
     def root(sha):
         if sha not in cache:
@@ -159,11 +160,9 @@ def check_commits(repo, allow, tips, tracked, have):
         added = root(sha) - allow
         for p in parents:
             added -= root(p)
-        if added:
-            raise Refuse(f"commit {sha[:12]} adds {', '.join(repr(a) for a in sorted(added))} at the repo root, which "
-                         f"is not on the allowlist in {PATH}. Rewrite the commit so it never contains it (a later "
-                         "deletion still publishes it), or have the allowlist changed first.")
-    return commits
+        if added and not stray:
+            stray = sha, sorted(added)
+    return commits, stray
 
 
 def check_content(repo, remote, url, new_refs, sent, commits):
@@ -181,7 +180,7 @@ def check_content(repo, remote, url, new_refs, sent, commits):
     if found:
         raise Refuse("the content check found things that must not be published (the text itself is not shown):\n"
                      f"{found}\nRemove it from every commit (rewrite them; a later deletion still publishes it) or "
-                     f"rename the ref. A false positive needs an entry in {content_guard.ALLOWFILE}, merged to the "
+                     f"rename the ref. If the target already has the commit, run git fetch and push again. A false positive needs an entry in {content_guard.ALLOWFILE}, merged to the "
                      "default branch before this push; private titles and terms cannot be allowed.")
 
 
@@ -207,11 +206,25 @@ def check(remote, url, lines):
             if code != 0:
                 raise Refuse(f"'{local_ref}' is not a commit, so what it would publish cannot be checked.")
             tips.append(commit.strip())
-    if tips and not tracked:
+    if tips and not (tracked and have):
+        # a target that holds none of the pushed branches may not be the repo the tracking refs describe (set-url from
+        # a private to a new public repo): then only what it lists itself counts
+        if not have:
+            tracked = []
         have += advertised(repo, url)
-    commits = check_commits(repo, found[0], tips, tracked, have)
+    commits, stray = check_commits(repo, found[0], tips, tracked, have)
     if sent:
-        check_content(repo, name, url, new_refs, sent, commits)
+        try:
+            check_content(repo, name, url, new_refs, sent, commits)
+        except Refuse as e:
+            if not stray:
+                raise
+            raise Refuse(f"{e}\nAlso, commit {stray[0][:12]} adds a file or directory at the repo root that is not on "
+                         f"the allowlist in {PATH} (name withheld).")
+    if stray:
+        raise Refuse(f"commit {stray[0][:12]} adds {', '.join(map(repr, stray[1]))} at the repo root, which is not on "
+                     f"the allowlist in {PATH}. Rewrite the commit so it never contains it (a later deletion still "
+                     "publishes it), or have the allowlist changed first.")
 
 
 def main(argv):

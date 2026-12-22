@@ -4,12 +4,14 @@ Run: python3 -m unittest test_content_guard
 Every name, title and value here is invented. Values that look like a secret or personal data are put together at run
 time, so this file passes the check it tests (test_the_plugins_own_files_are_clean).
 """
+import base64
 import glob
 import json
 import os
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 HOOKS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HOOKS)
@@ -139,7 +141,7 @@ class Leak(Content):
         git(self.repo, "commit", "-q", "-m", "tidy")
         self.refused("private-title")
 
-    def test_an_unlisted_root_file_is_stopped_by_the_root_list_first(self):
+    def test_an_unlisted_root_file_is_refused_too(self):
         self.clone()
         commit(self.repo, "other-scratch.txt", text=TITLES[0] + "\n")
         self.refused("repo root")
@@ -327,6 +329,229 @@ class Data(Content):
         start = __import__("time").monotonic()
         self.passes()
         self.assertLess(__import__("time").monotonic() - start, 60)
+
+
+# invented; put together at run time like the values above
+VALUE = "hunter2" + "Kd93xq"
+NAME = "pass" + "word"
+
+
+class Pure(unittest.TestCase):
+    def rules(self, text, public=True):
+        found = set()
+        for form in (text, content_guard.unescaped(text)):
+            found |= {rule for rule, _ in content_guard.matches(form, public)}
+        return found
+
+    def found(self, rule, *texts):
+        for text in texts:
+            with self.subTest(text):
+                self.assertIn(rule, self.rules(text))
+
+    def clean(self, *texts):
+        for text in texts:
+            with self.subTest(text):
+                self.assertEqual(self.rules(text), set())
+
+    def test_secrets_in_ordinary_code(self):
+        upper = NAME.upper()
+        self.found("assigned-secret",
+                   f"{NAME}: {VALUE}  # the staging one",
+                   f"  api_token: {VALUE} // note",
+                   f"MY_TOKEN={VALUE} ./deploy --now",
+                   f"docker run -e DB_{upper}={VALUE} image",
+                   f"run: env API_TOKEN={VALUE}; make",
+                   f"tool --{NAME} {VALUE} --verbose",
+                   f"tool --api-token={VALUE}",
+                   f"tool --client-secret '{VALUE}'",
+                   f'os.environ["API_TOKEN"] = "{VALUE}"',
+                   f'{NAME}: str = "{VALUE}"',
+                   f'def login({NAME}: Optional[str] = "{VALUE}"):',
+                   f'{NAME}: str | None = "{VALUE}"',
+                   f"**{NAME.title()}:** {VALUE}",
+                   f"- **Admin {NAME}**: `{VALUE}`",
+                   f"the {NAME}: `{VALUE}`")
+        self.clean(f"tool --{NAME} $DB_{upper}", "tool --token-file /run/secrets/t0ken-file", f"{NAME}: str",
+                   "API_TOKEN=$OTHER_TOKEN make", "token=self.token_v2 # reused", f"**{NAME.title()}:** see the vault",
+                   'os.environ["API_TOKEN"] = os.environ["OTHER_TOKEN2"]')
+
+    def test_strong_passwords_are_not_placeholders(self):
+        for char in "$*<>{}":
+            value = "Hunter2" + char + "kd93Xq"
+            with self.subTest(char):
+                self.found("assigned-secret", f'{NAME} = "{value}"', f"{NAME} = '{value}'", f"{NAME}: {value}")
+                self.found("url-password", "postgres://admin:" + value + "@db.internal/x")
+        self.found("assigned-secret", f'{NAME} = "Hunter2...kd93"', f"""{NAME} = "Hunter2'kd93xq" """)
+        for slot in ("${DB_PASS_V2}", "$DB_PASS_V2", "<name-2>", "{password2}", "{{ secrets.pw2 }}", "%(pw2)s",
+                     "${A1}-${B2}", "$(cat /run/pw2)", "********"):
+            with self.subTest(slot):
+                self.clean(f'{NAME} = "{slot}"')
+
+    def test_cpr_with_the_dashes_and_spaces_of_word_and_web_pages(self):
+        day, serial = CPR[:6], CPR[7:]
+        for sep in ("-", "\u2013", "\u2014", "\u2011", "\u00a0", "\u202f", " - ", " \u2013 ", "\u00a0-\u00a0",
+                    "&ndash;", "&nbsp;", "\\u2013"):
+            with self.subTest(sep=sep):
+                self.found("cpr", f"born {day}{sep}{serial}.")
+        self.found("cpr", f"nr{CPR}", f"{CPR}x", f"cpr {day} \u2013 {serial}")
+        self.clean("id 0fbc1d2a-4b7e-4c1d-9a2f-0123456789ab", f"range {day}-{serial}-7", f"991399-{serial}")
+
+    def test_danish_phone_numbers_as_written(self):
+        four = "22" + "33 44" + "55"
+        self.found("phone", f"tlf. {four}", f"telefonnr. {four}", f"mobilnr. {four.replace(' ', '')}",
+                   f"tlf.nr.: {four}", f"(+45) {four}", f"+45\u00a0{four}", "tlf. " + four.replace(" ", "\u00a0"))
+        self.clean("tlf. 123456789012", "model 2233 4455")
+
+    def test_fixed_start_keys_and_tokens(self):
+        pem = base64.b64encode(("-----BEGIN " + "RSA PRIVATE KEY-----\nMIIabc\n").encode()).decode()
+        cert = base64.b64encode(("-----BEGIN " + "CERTIFICATE-----\nMIIabc\n-----END\n").encode()).decode()
+        self.found("private-key", "    client-key-data: " + pem, "AGE-SECRET-" + "KEY-1" + "Q7" * 29)
+        self.clean("    client-certificate-data: " + cert)
+        self.found("token", "tskey-" + "auth-kAbc123CNTRL-" + "a1B2" * 6, "xapp-" + "1-A0123-456-" + "ab12" * 8)
+
+
+class Encodings(Content):
+    def title(self, title):
+        self.state["acme/hidden"]["titles"] = [title]
+        self.save()
+        self.clone()
+
+    def raw(self, data):
+        self.fresh()
+        os.makedirs(os.path.join(self.repo, "src"), exist_ok=True)
+        with open(os.path.join(self.repo, "src", "a"), "wb") as f:
+            f.write(data)
+        git(self.repo, "add", "src/a")
+        git(self.repo, "commit", "-q", "-m", "a")
+
+    def test_titles_after_ordinary_conversion(self):
+        title = "R\u00f8dgr\u00f8d & fl\u00f8de p\u00e5 l\u00f8rdagsbordet"
+        self.title(title)
+        for label, data in (
+            ("json", json.dumps([{"title": title}]).encode()),
+            ("json after a newline escape", json.dumps("list:\n" + title).encode()),
+            ("latin-1", f"- {title}\n".encode("latin-1")),
+            ("html", title.replace("&", "&amp;").encode()),
+            ("escaped twice", title.replace("&", "&amp;amp;").encode()),
+            ("entities", title.replace("\u00f8", "&oslash;").replace("\u00e5", "&#229;").encode()),
+            ("percent", __import__("urllib.parse").parse.quote(title).encode()),
+        ):
+            with self.subTest(label):
+                self.raw(data)
+                self.refused("private-title", hidden=(title, "dagsbordet"))
+
+    def test_a_latin_1_commit_message(self):
+        title = "Bl\u00e5b\u00e6r \u00f8delagde hele syltet\u00f8jet"
+        self.title(title)
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "x")
+        path = os.path.join(self.tmp.name, "msg")
+        with open(path, "wb") as f:
+            f.write(title.encode("latin-1"))
+        tree = git(self.repo, "rev-parse", "HEAD^{tree}").strip()
+        raw = (f"tree {tree}\nparent {git(self.repo, 'rev-parse', 'HEAD').strip()}\n"
+               "author a <a@example.com> 1 +0000\ncommitter a <a@example.com> 1 +0000\n\n").encode()
+        self.write_object("commit", raw + title.encode("latin-1") + b"\n")
+        self.refused("private-title", "commit message", hidden=(title,))
+
+    def write_object(self, kind, data):
+        sha = subprocess.run(["git", "-C", self.repo, "hash-object", "-t", kind, "-w", "--stdin", "--literally"],
+                             input=data, capture_output=True, check=True, env=self.env()).stdout.decode().strip()
+        git(self.repo, "reset", "-q", "--soft", sha)
+
+    def test_extra_headers_of_a_commit_are_read(self):
+        tree = git(self.repo, "rev-parse", "HEAD^{tree}").strip()
+        parent = git(self.repo, "rev-parse", "HEAD").strip()
+        self.write_object("commit", (f"tree {tree}\nparent {parent}\nauthor a <a@example.com> 1 +0000\n"
+                                     f"committer a <a@example.com> 1 +0000\nx-note {TOKEN}\n\nx\n").encode())
+        self.refused("token", "commit header")
+
+
+class RootNames(Content):
+    def test_a_root_entry_named_after_a_private_title_is_not_printed(self):
+        self.clone()
+        for path in (TITLES[0] + ".md", TITLES[1] + "/notes.md"):
+            with self.subTest(path):
+                self.fresh()
+                commit(self.repo, path)
+                out = self.refused("private-title", "<name withheld", "repo root", "name withheld")
+                self.assertNotIn("zebra", out.lower())
+                self.assertNotIn("toaster", out.lower())
+
+    def test_also_when_the_content_check_cannot_run(self):
+        self.clone(repo="acme/gone")
+        commit(self.repo, TITLES[0] + ".md")
+        self.refused("could not be looked up", "name withheld")
+
+    def test_an_ordinary_name_is_still_named(self):
+        commit(self.repo, "stray.txt")
+        self.refused("'stray.txt'", "repo root")
+
+
+class History(Content):
+    def test_the_first_commit_of_a_repo_is_read(self):
+        git(self.repo, "switch", "-q", "--orphan", "claude/fix-9-orphan")
+        commit(self.repo, "src/a", text=TOKEN + "\n")
+        self.assertEqual(git(self.repo, "rev-list", "--count", "HEAD").strip(), "1")
+        self.refused("token", "file src/a", cmd="git push origin HEAD")
+
+    def test_set_url_to_a_new_public_repo_judges_the_history_again(self):
+        self.destination("me/own")
+        commit(self.repo, "src/a", text=EMAIL + "\n")
+        self.passes()  # to the private repo; the tracking ref now holds the commit
+        empty = os.path.join(self.tmp.name, "served", "pub", "new")
+        subprocess.run(["git", "init", "-q", "--bare", empty], check=True)
+        self.state["pub/new"] = {"private": False, "titles": []}
+        self.save()
+        self.destination("pub/new")
+        commit(self.repo, "src/b")
+        r = self.sh(self.PUSH)
+        self.assertIn("Blocked by botvaerk-guard", r.stderr, r.stderr)
+        self.assertIn("email", r.stderr)
+        self.assertEqual(subprocess.run(["git", "-C", empty, "for-each-ref"], capture_output=True).stdout, b"")
+
+    def test_a_title_that_runs_from_an_old_line_into_a_new_one(self):
+        self.clone()
+        commit(self.repo, "src/a", text="zebra invoices vanish\n")
+        subprocess.run(["git", "-C", self.repo, "push", "-q", "--no-verify", "origin", BRANCH], check=True,
+                       env=self.env())
+        commit(self.repo, "src/a", text="zebra invoices vanish\nafter the lunar export\n")
+        self.refused("private-title", "line 2")
+
+
+class Edges(Content):
+    def test_a_file_over_the_limit_is_a_finding(self):
+        commit(self.repo, "src/a", text="x\n" * (content_guard.MAX_BLOB // 2 + 1))
+        self.refused("too-large")
+
+    def test_an_internal_repo_is_public(self):
+        self.stub("bin/gh", GH.replace('"private" if repo["private"] else "public"', '"internal"'))
+        self.destination("me/own")
+        commit(self.repo, "src/a", text=EMAIL + "\n")
+        self.refused("email")
+
+    def test_a_git_lfs_pointer_is_refused(self):
+        commit(self.repo, "src/a", text="version https://git-lfs.github.com/spec/v1\noid sha256:ab\nsize 1\n")
+        self.refused("binary")
+
+    def test_the_session_folder_is_searched_for_private_clones(self):
+        session = os.path.join(self.tmp.name, "session")
+        os.makedirs(session)
+        self.clone(name=os.path.join("session", "hidden"))
+        commit(self.repo, "src/a", text=TITLES[0] + "\n")
+        self.refused("private-title", cmd=f"CLAUDE_PROJECT_DIR={session} {self.PUSH}")
+
+
+class Unexpected(unittest.TestCase):
+    def test_the_text_of_an_unexpected_error_is_not_printed(self):
+        import prepush
+        repo = mock.Mock()
+        repo.git.return_value = (0, "")
+        repo.read_published.return_value = None
+        with mock.patch.object(content_guard, "check", side_effect=ValueError("read: " + TOKEN)):
+            with self.assertRaises(prepush.Refuse) as caught:
+                prepush.check_content(repo, None, "url", [], [], [])
+        self.assertIn("ValueError", str(caught.exception))
+        self.assertNotIn(TOKEN, str(caught.exception))
 
 
 class AllowFile(Content):

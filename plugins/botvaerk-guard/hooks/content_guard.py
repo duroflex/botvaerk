@@ -11,12 +11,15 @@ copies both files to the hooks directory. It reads what the push adds to the tar
 A finding names rule, commit, file and line, never the matched text. Titles are held in memory only. Anything that
 keeps the check from running refuses the push. Limits: docs/branch-policy-setup.md, "Content check".
 """
+import base64
 import bisect
+import html
 import json
 import os
 import re
 import subprocess
 import unicodedata
+import urllib.parse
 
 ALLOWFILE = ".botvaerk/content-allow.json"
 SOURCES_ENV = "BOTVAERK_PRIVATE_SOURCES"
@@ -45,38 +48,79 @@ class Error(Exception):
 
 # ---------------------------------------------------------------- text rules
 
-PLACEHOLDER = re.compile(r"[$<>{}*]|\.\.\.|example|dummy|fake|changeme|change[-_]me|placeholder|redacted|xxxx|"
-                         r"your[-_]|not[-_]a[-_]real", re.I)
+# a value is left alone when it says it is made up, or is nothing but slots to be filled in
+MADE_UP = re.compile(r"example|dummy|fake|changeme|change[-_]me|placeholder|redacted|xxxx|^your[-_]|not[-_]a[-_]real|"
+                     r"^\.\.\.|\.\.\.$", re.I)
+SLOT = (r"(?:\$\{\{[^{}]*\}\}|\$\{[^{}]*\}|\$\([^()]*\)|\$[A-Za-z_]\w*|<[^<>]*>|\{\{[^{}]*\}\}|\{[\w.\[\]:!]*\}|"
+        r"%\(\w+\)s|%\w+%|%s|\*{3,})")
+ONLY_SLOTS = re.compile(rf"(?:[-_.:/@=+,]*{SLOT})+[-_.:/@=+,]*")
+
+
+def placeholder(value):
+    return bool(MADE_UP.search(value) or ONLY_SLOTS.fullmatch(value))
+
 
 SECRETS = [
     ("token", re.compile(r"""aws_secret_access_key["']?[ \t]*[:=][ \t]*["']?[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+])""", re.I)),
-    ("private-key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|PuTTY-User-Key-File-\d")),
+    ("private-key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|PuTTY-User-Key-File-\d|"
+                               r"AGE-SECRET-KEY-1[0-9A-Z]{58}")),
     ("token", re.compile(
         r"(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,}|glpat-[A-Za-z0-9_-]{20,}|"
-        r"(?:AKIA|ASIA)[0-9A-Z]{16}(?![0-9A-Z])|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|"
+        r"(?:AKIA|ASIA)[0-9A-Z]{16}(?![0-9A-Z])|xox[abposr]-[A-Za-z0-9-]{10,}|xapp-\d-[A-Za-z0-9-]{10,}|"
+        r"tskey-(?:auth|api|client|scim|webhook)-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|"
         r"sk-(?:ant-|proj-|svcacct-)[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|[sr]k_live_[A-Za-z0-9]{16,}|"
         r"npm_[A-Za-z0-9]{36}|pypi-AgEIcHlwaS[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{30,}|"
         r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})")),
 ]
+PEM_BASE64 = re.compile(r"LS0tLS1CRUdJTi[A-Za-z0-9+/]{30,}")  # "-----BEGIN " as base64, e.g. in a kubeconfig
+
 KEYWORD = r"(?:password|passwd|pwd|secret|api[-_]?key|access[-_]?key|private[-_]?key|token)"
-QUOTED = re.compile(KEYWORD + r"""[A-Za-z0-9_-]{0,40}["']?[ \t]*(?::=|=>|[:=])[ \t]*(["'])([^"'\n]{8,200})\1""", re.I)
-BARE = re.compile(r"^[ \t]*(?:-[ \t]+)?(?:export[ \t]+)?[A-Za-z0-9_-]{0,60}?" + KEYWORD +
-                  r"""[A-Za-z0-9_-]{0,40}[ \t]*[:=][ \t]*([^\s"'$<{(\[./]{8,200})[ \t]*\r?$""", re.I | re.M)
+# an unquoted value: no quote, call, index, path or attribute, and not starting like a reference or a YAML marker
+VALUE = r"""([^\s"'`$<{(\[./|>&*%][^\s"'`(\[./]{7,199})"""
+# each pattern holds the value in its last group
+ASSIGNED = [
+    # name = "value", name: "value", env["name"] = "value", name: str = "value"
+    re.compile(KEYWORD + r"""[A-Za-z0-9_-]{0,40}["'`]?\]?"""
+               r"(?:[ \t]*:[ \t]*[A-Za-z_][\w.\[\]]{0,30}(?:[ \t]*\|[ \t]*[\w.]{1,30}){0,3}(?=[ \t]*=))?"
+               r"""[ \t]*(?::=|=>|[:=])[ \t]*(?:[rbf]{1,2}(?=["']))?(["'`])((?:\\.|(?!\1)[^\n\\]){8,200})\1""", re.I),
+    # name: value or NAME=value on a line of its own, a comment may follow
+    re.compile(r"^[ \t]*(?:-[ \t]+)?(?:export[ \t]+)?[A-Za-z0-9_-]{0,60}?" + KEYWORD +
+               r"[A-Za-z0-9_-]{0,40}[ \t]*[:=][ \t]*" + VALUE + r"(?=[ \t]*\r?$|[ \t]+(?:#|//))", re.I | re.M),
+    # NAME_TOKEN=value anywhere in a line, as in `NAME_TOKEN=value command`
+    re.compile(r"(?<![A-Za-z0-9_])[A-Z0-9_]{0,60}?(?:PASSWORD|PASSWD|PWD|SECRET|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|"
+               r"""TOKEN)[A-Z0-9_]{0,40}=""" + VALUE + r"""(?=[\s;&|)"'`,]|$)""", re.M),
+    # --password value, --api-token=value
+    re.compile(r"(?<![\w-])--?(?:[A-Za-z0-9]{1,20}-){0,4}(?:password|passwd|pwd|secret|token|api-?key|access-key|"
+               r"""private-key)(?:[ \t]+|=)(["']?)([^\s"'$<{(\[./-][^\s"']{7,199})\1(?![^\s"';&|)`,])""", re.I),
+    # **Password:** value
+    re.compile(r"(\*\*|__)[^*\n]{0,40}?" + KEYWORD + r"""[^*\n]{0,30}?(?::[ \t]*\1|\1[ \t]*:)[ \t]*[`"']?"""
+               r"""([^\s`"']{8,200})""", re.I),
+]
 URLPASS = re.compile(r"(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{1,20}://[^\s:/@'\"]{1,100}:([^\s/@'\"]{3,200})@[A-Za-z0-9\[]")
 
 
 def secretish(value):
-    return (not PLACEHOLDER.search(value) and not any(c.isspace() for c in value)
+    return (not placeholder(value) and not any(c.isspace() for c in value)
             and any(c.isdigit() for c in value) and any(c.isalpha() for c in value))
 
 
-CPR = [re.compile(r"(?<![0-9A-Za-z])(?<!\d-)(\d{6})-\d{4}(?![0-9A-Za-z])(?!-\d)"),
+def private_key_base64(value):
+    head = value[:80]
+    return b"PRIVATE KEY" in base64.b64decode(head[:len(head) // 4 * 4])
+
+
+# Word and web pages write other dashes and spaces than the keyboard does
+SPACES, DASHES = "\u00a0\u2007\u2009\u202f", "\u2010\u2011\u2012\u2013\u2014\u2015\u2212"
+PLAIN = str.maketrans(SPACES + DASHES, " " * len(SPACES) + "-" * len(DASHES))
+SPACE, DASH = f"[ \\t{SPACES}]", f"[-{DASHES}]"
+CPR_SEP = f"(?:{SPACE}{{0,2}}{DASH}{SPACE}{{0,2}}|[{SPACES}])"
+CPR = [re.compile(rf"(?<!\d)(?<!\d-)(\d{{6}}){CPR_SEP}\d{{4}}(?!\d)(?!-\d)(?!-[0-9a-f]{{4}}-)"),
        re.compile(r"(?<![0-9A-Za-z./#_-])(\d{6})\d{4}(?![0-9A-Za-z_])"),
-       re.compile(r"cpr[^\d\n]{0,20}(\d{6})[ -]?\d{4}(?!\d)", re.I)]
+       re.compile(rf"cpr[^\d\n]{{0,20}}(\d{{6}})(?:{CPR_SEP}| )?\d{{4}}(?!\d)", re.I)]
 
 
 # in a file or ref name, where _ and - join everything ("fix-2-<number>"), any such group counts
-NAME_CPR = re.compile(r"(?<!\d)(\d{6})[-_ ]?\d{4}(?!\d)")
+NAME_CPR = re.compile(rf"(?<!\d)(\d{{6}})(?:{CPR_SEP}|[-_ ])?\d{{4}}(?!\d)")
 
 
 def is_date(ddmmyy):
@@ -98,10 +142,10 @@ def real_address(local, domain):
                 or (local == "git" and domain in ("github.com", "gitlab.com", "bitbucket.org", "ssh.github.com")))
 
 
-PHONE = [re.compile(r"(?<![\w+])(?:\+45|0045)(?:[ .-]?\d){8}(?!\d)"),
+PHONE = [re.compile(r"(?<![\w+])\(?(?:\+45|0045)\)?(?:[ .-]?\d){8}(?!\d)"),
          re.compile(r"(?<![\d.,:-])(?<!\d )[2-9]\d(?: \d\d){3}(?! ?\d)(?![.,:-]\d)"),
-         re.compile(r"(?<![A-Za-z])(?:tlf|telefon(?:nummer)?|mobil(?:nummer)?|phone|tel|mob)(?![A-Za-z])"
-                    r"[^\d\n]{0,10}\d{8}(?!\d)", re.I)]
+         re.compile(r"(?<![A-Za-z])(?:tlf|telefon|mobil|phone|tel|mob)(?:\.?[ -]?(?:nr|nummer|no|number))?(?![A-Za-z])"
+                    r"[^\d\n]{0,10}(?<!\d)\d(?: ?\d){7}(?! ?\d)", re.I)]
 
 
 def matches(text, public):
@@ -109,14 +153,15 @@ def matches(text, public):
     for rule, pattern in SECRETS:
         for m in pattern.finditer(text):
             yield rule, m.start()
-    for m in QUOTED.finditer(text):
-        if secretish(m.group(2)):
-            yield "assigned-secret", m.start()
-    for m in BARE.finditer(text):
-        if secretish(m.group(1)):
-            yield "assigned-secret", m.start(1)
+    for m in PEM_BASE64.finditer(text):
+        if private_key_base64(m.group()):
+            yield "private-key", m.start()
+    for pattern in ASSIGNED:
+        for m in pattern.finditer(text):
+            if secretish(m.group(pattern.groups)):
+                yield "assigned-secret", m.start(pattern.groups)
     for m in URLPASS.finditer(text):
-        if not PLACEHOLDER.search(m.group(1)) and m.group(1).lower() not in ("password", "pass", "token", "secret"):
+        if not placeholder(m.group(1)) and m.group(1).lower() not in ("password", "pass", "token", "secret"):
             yield "url-password", m.start()
     for pattern in CPR:
         for m in pattern.finditer(text):
@@ -128,9 +173,43 @@ def matches(text, public):
         for m in EMAIL.finditer(text):
             if real_address(m.group(1), m.group(2)):
                 yield "email", m.start()
+    plain = text.translate(PLAIN)  # one character for one, so offsets stay
     for pattern in PHONE:
-        for m in pattern.finditer(text):
+        for m in pattern.finditer(plain):
             yield "phone", m.start()
+
+
+# ---------------------------------------------------------------- encodings
+
+ESCAPE = re.compile(r"\\(?:u([0-9a-fA-F]{4})|U(000[0-9a-fA-F]{5}|0010[0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|([nrt/]))")
+
+
+def as_text(raw):
+    """One line of bytes: UTF-8, else read as Windows-1252 or Latin-1."""
+    for codec in ("utf-8", "cp1252"):
+        try:
+            return raw.decode(codec)
+        except UnicodeDecodeError:
+            pass
+    return raw.decode("latin-1")
+
+
+def unescaped(line):
+    """`line` with backslash escapes (Python, JSON), HTML entities and %XX resolved, also when applied twice."""
+    for _ in range(3):
+        new = line
+        if "\\" in new:
+            new = ESCAPE.sub(lambda m: ("/" if m[4] == "/" else " ") if m[4] else chr(int(m[1] or m[2] or m[3], 16)), new)
+        if "&" in new:
+            new = html.unescape(new)
+        if "%" in new:
+            new = urllib.parse.unquote(new)
+        if new == line:
+            break
+        line = new
+    # join \ud83d\ude00 style pairs; a lone half is replaced
+    line = line.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+    return line.replace("\n", " ").replace("\r", " ")
 
 
 # ---------------------------------------------------------------- titles and terms
@@ -264,7 +343,7 @@ def titles(repo, what):
             raise Error(f"the issue and PR titles of {what} could not be fetched")
         if not data:
             return found
-        found += [tuple(words(i["title"])) for i in data]
+        found += [tuple(words(t)) for i in data for t in {i["title"], unescaped(i["title"])}]
     raise Error(f"{what} has more issues and PRs than can be fetched, so the list would be cut short")
 
 
@@ -328,7 +407,9 @@ def private_terms(git, top, target):
     repos, extra = sources_file(top)
     terms = Terms()
     for term in extra:
-        terms.add(words(term), "private-term")
+        for form in {term, unescaped(term)}:
+            if words(form):
+                terms.add(words(form), "private-term")
     sources = {r: f"private repo number {i} of the private sources file" for i, r in enumerate(repos, 1)}
     for repo, folder in nearby_clones(git, top).items():
         if repo == target or repo in sources:
@@ -388,14 +469,22 @@ class Scan:
         self.findings.append((rule, sha, what, path, blob, line, term))
 
     def text(self, lines, sha, what, path=None, blob=None, context=None, public=None):
-        """Judge `lines` [(number, text)]; `context` holds the lines a title may run into."""
+        """Judge `lines` [(number, text)], as written and with escapes resolved; `context` holds the lines a title may
+        run into."""
+        public = self.public if public is None else public
+        self.judge(lines, sha, what, path, blob, context, public)
+        plain = [(n, unescaped(t)) for n, t in lines]
+        around = context and [(n, unescaped(t)) for n, t in context]
+        if plain != lines or around != context:
+            self.judge(plain, sha, what, path, blob, around, public)
+
+    def judge(self, lines, sha, what, path, blob, context, public):
         if not lines:
             return
         joined, starts, offset = "\n".join(t for _, t in lines), [], 0
         for _, t in lines:
             starts.append(offset)
             offset += len(t) + 1
-        public = self.public if public is None else public
         for rule, at in matches(joined, public):
             self.add(rule, sha, what, path, blob, lines[bisect.bisect_right(starts, at) - 1][0])
         if self.terms:
@@ -405,8 +494,9 @@ class Scan:
 
     def name(self, name, sha, what, path=None, blob=None):
         """A file or ref name (titles and terms match across - _ / . as they do across spaces)."""
+        name = as_text(name.encode("utf-8", "surrogateescape"))
         self.text([(0, name)], sha, what, path, blob)
-        if any(is_date(m.group(1)) for m in NAME_CPR.finditer(name)):
+        if any(is_date(m.group(1)) for form in (name, unescaped(name)) for m in NAME_CPR.finditer(form)):
             self.add("cpr", sha, what, path, blob)
 
     def blob(self, commit, path, new, olds):
@@ -429,7 +519,7 @@ class Scan:
             return
 
         def decode(i):
-            return lines[i].decode("utf-8", "replace").rstrip("\r")
+            return as_text(lines[i]).rstrip("\r")
 
         numbered = [(i + 1, decode(i)) for i in added]
         context = None
@@ -480,8 +570,11 @@ class Scan:
         head, _, body = data.partition(b"\n\n")
         encoding = re.search(rb"^encoding (\S+)$", head, re.M)
         try:
-            codec = encoding.group(1).decode() if encoding else "utf-8"
-            body, head = body.decode(codec, "replace"), head.decode(codec, "replace")
+            if encoding:
+                codec = encoding.group(1).decode()
+                body, head = body.decode(codec, "replace"), head.decode(codec, "replace")
+            else:
+                body, head = ("\n".join(map(as_text, part.split(b"\n"))) for part in (body, head))
         except LookupError:
             raise Error(f"{what} {sha[:12]} uses an unknown text encoding")
         self.text(list(enumerate(body.split("\n"), 1)), sha, f"{what} message")
