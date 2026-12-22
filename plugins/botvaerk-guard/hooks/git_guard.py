@@ -22,15 +22,16 @@ Blocks (exit 2, reason on stderr, which Claude sees):
     behind `git --no-pager`, `command git`, `bash -c '...'`, `gh -R o/r pr create`, `gh api -X POST .../pulls`).
     Blocks on exit 1 (findings) and on exit 2 with `error:` on stderr (broken repo config/checks). Tooling
     problems fail open with one warning line: no toolkit, python missing, 60 s timeout, a traceback, other exits.
-  - in a repo with `.botvaerk/root-files.json`: a push that would send an unlisted file at the repo root and,
-    opt-in, blanket staging (see root_guard.py; that part fails closed)
+  - in a repo with `.botvaerk/root-files.json`: commands that could switch off the git pre-push hook, any push while
+    that hook is not installed, and, opt-in, blanket staging (see root_guard.py). What a push may send is judged by
+    the hook itself (prepush.py), not here
 The branch is read from the working tree each git command actually runs in: its own -C path, or the
 directory an earlier `cd`/`pushd` in the same command line moved to (so a worktree on a claude/ branch
 can commit while the main checkout sits on main). If that directory can't be worked out, it falls back
 to the session's directory.
 Optional config: $CLAUDE_PROJECT_DIR/.botvaerk/config.json with protected_branches, branch_prefix,
 allowed_types, require_issue_types, toolkit_path (toolkit dir, relative to CLAUDE_PROJECT_DIR; env
-BOTVAERK_TOOLKIT is the fallback; neither set = no pre-push checks). Everything else passes. The owner's own terminal is not affected; GitHub branch
+BOTVAERK_TOOLKIT is the fallback; neither set = no pre-push checks). Everything else passes. This hook does not affect the owner's own terminal (the git pre-push hook of a repo with the root list does); GitHub branch
 protection covers that.
 """
 
@@ -179,6 +180,11 @@ def check(cmd: str, cwd: str | None = None) -> None:
     runs: list = []  # (working dir, extra toolkit args), one per push / PR creation
     try:
         _check(cmd, cwd, runs, root_guard.Guard(cwd or os.getcwd()))
+        dirs = [cwd or os.getcwd(), os.environ.get("CLAUDE_PROJECT_DIR")] + [where for where, _ in runs]
+        try:
+            root_guard.hook_check(cmd, dirs)
+        except root_guard.Refuse as e:
+            refuse_root(e)
         seen = set()
         for where, extra in runs:
             key = (where, tuple(extra))
@@ -469,8 +475,12 @@ def _check(cmd: str, cwd: str | None, runs: list, root: "root_guard.Guard") -> N
         try:
             root.command(where, opts, sub, rest)
         except root_guard.Refuse as e:
-            print(f"Blocked by the repo root guard: {e}", file=sys.stderr)
-            sys.exit(2)
+            refuse_root(e)
+
+
+def refuse_root(why) -> None:
+    print(f"Blocked by the repo root guard: {why}", file=sys.stderr)
+    sys.exit(2)
 
 
 def main() -> int:
@@ -478,7 +488,14 @@ def main() -> int:
         data = json.load(sys.stdin)
     except Exception:
         return 0
-    cmd = (data.get("tool_input") or {}).get("command") or ""
+    tool_input = data.get("tool_input") or {}
+    target = tool_input.get("file_path") or tool_input.get("notebook_path")
+    if target:  # Write / Edit: keep hands off the hooks of a configured repo
+        inside = re.search(r"^(.*?)[/\\]\.git[/\\](hooks[/\\]|config$)", str(target))
+        if inside and root_guard.install.configured(inside.group(1)):
+            refuse_root(f"{target} belongs to git's hooks or config, which the pre-push guard relies on.")
+        return 0
+    cmd = tool_input.get("command") or ""
     if re.search(r"git|\bgh\b|curl|wget", cmd):
         check(cmd, data.get("cwd"))
     return 0

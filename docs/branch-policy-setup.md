@@ -37,9 +37,22 @@ Opt-in, for the case where a stray file at the root must never be published. Wit
 - `allow`: exact names of the files and directories that may be at the repo root. List what is there today.
 - `block_blanket_staging` (default `false`): the guard also refuses `git add -A`, `git add .` and `git commit -a`.
 
-The `botvaerk-guard` hook refuses a `git push` when any commit it would send adds an unlisted root entry, including one a later commit deletes. It reads the list from the remote default branch once it is there, so an uncommitted edit does not widen it; before that it reads the working tree. It fails closed: it also refuses a push it cannot inspect, such as one that follows `git commit` in the same command line (run the push on its own). The engine check `build.root-files` applies the same list in CI.
+The `botvaerk-guard` plugin installs a git `pre-push` hook in such a repo (at session start, and again before any git command if it is missing). git runs it for every push, however the push was typed, so it sees the real refs and commits. It refuses:
 
-The hook sees only the command the agent types. It does not see a push made by a script, a shell alias, a shell variable set earlier, or an API upload, and it does not run in your own terminal. Keep the CI check or a test as the second line, and remember that CI runs after the content has already left the machine.
+- a push when any commit it sends adds an unlisted root entry, including one a later commit deletes. The list is read from the remote default branch once it is there, so an uncommitted edit does not widen it; before that from the working tree.
+- any update or deletion of a protected branch, and a non-fast-forward update of anything but `<branch_prefix>...` branches.
+
+It uses the hooks directory git uses (`core.hooksPath` included). An existing `pre-push` hook is renamed to `pre-push.local` and run afterwards, never overwritten. If the hook cannot be installed (both files already exist, or the hooks directory is inside the working tree, as with `.githooks` or husky) the plugin says so and refuses pushes. It also runs for pushes from your own terminal; to push to a protected branch yourself, use `git push --no-verify`.
+
+In the session, the guard refuses commands and file edits that would switch the hook off (`--no-verify`, `core.hooksPath`, `.git/hooks`, `git send-pack`). This is a plain text match, so it also refuses a commit message that mentions one of these; put the message in a file. The engine check `build.root-files` applies the same list in CI.
+
+Limits, so keep the CI check or a test as the second line (it runs after the content has already left the machine):
+
+- The text match can be evaded by a command that hides what it does (a script, a variable, an encoded string, `include.path`) and then removes or skips the hook.
+- A repo that is cloned or created and pushed within the same command, or one that no session or push command has touched, has no hook yet.
+- git's own records are trusted: someone who edits the remote-tracking refs or `refs/remotes/<remote>/HEAD` changes what counts as already published and which list is read.
+- Uploads that are not a `git push` (the API, another tool) are not seen.
+- `block_blanket_staging` still reads the command line, so unusual quoting or line breaks get past it; the push check does not depend on it.
 
 ## One-time ruleset (owner)
 For repos whose plan allows rulesets (public repos on Free do). Run once as a repo admin, after the check has run on one PR so the name exists. Replace `OWNER/REPO`:
