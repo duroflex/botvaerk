@@ -8,6 +8,7 @@ import base64
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -339,7 +340,7 @@ NAME = "pass" + "word"
 class Pure(unittest.TestCase):
     def rules(self, text, public=True):
         found = set()
-        for form in (text, content_guard.unescaped(text)):
+        for form in (text, content_guard.normalise(text)):
             found |= {rule for rule, _ in content_guard.matches(form, public)}
         return found
 
@@ -408,6 +409,145 @@ class Pure(unittest.TestCase):
         self.found("private-key", "    client-key-data: " + pem, "AGE-SECRET-" + "KEY-1" + "Q7" * 29)
         self.clean("    client-certificate-data: " + cert)
         self.found("token", "tskey-" + "auth-kAbc123CNTRL-" + "a1B2" * 6, "xapp-" + "1-A0123-456-" + "ab12" * 8)
+
+
+def every(text, form):
+    return "".join(form(c) for c in text)
+
+
+def bytes_of(text, codec, form):
+    return "".join(form % b for b in text.encode(codec))
+
+
+def between(text, extra):
+    """`extra` after every second character, so no word or number survives as written."""
+    return "".join(c + (extra if i % 2 else "") for i, c in enumerate(text))
+
+
+def fullwidth(text):
+    return every(text, lambda c: chr(ord(c) + 0xFEE0) if "!" <= c <= "~" else "\u3000" if c == " " else c)
+
+
+ENCODINGS = {
+    "as written": lambda t: t,
+    "\\u": lambda t: every(t, lambda c: "\\u%04x" % ord(c)),
+    "\\U": lambda t: every(t, lambda c: "\\U%08x" % ord(c)),
+    "\\x utf-8": lambda t: bytes_of(t, "utf-8", "\\x%02x"),
+    "\\x latin-1": lambda t: bytes_of(t, "latin-1", "\\x%02x"),
+    "octal": lambda t: bytes_of(t, "utf-8", "\\%03o"),
+    "json": json.dumps,
+    "json of json": lambda t: json.dumps(json.dumps(t)),
+    "markdown": lambda t: re.sub(r"([^\w\s])", r"\\\1", t),
+    "percent utf-8": lambda t: bytes_of(t, "utf-8", "%%%02X"),
+    "percent latin-1": lambda t: bytes_of(t, "latin-1", "%%%02x"),
+    "percent twice": lambda t: bytes_of(t, "utf-8", "%%%02X").replace("%", "%25"),
+    "decimal entities": lambda t: every(t, lambda c: "&#%d;" % ord(c)),
+    "hex entities": lambda t: every(t, lambda c: "&#x%x;" % ord(c)),
+    "nested entities": lambda t: every(t, lambda c: "&amp;amp;#%d;" % ord(c)),
+    "percent in entities": lambda t: bytes_of(t, "utf-8", "%%%02X").replace("%", "&#37;"),
+    "fullwidth": fullwidth,
+    "fullwidth percent": lambda t: fullwidth(bytes_of(t, "utf-8", "%%%02X")),
+    "zero-width space": lambda t: between(t, "\u200b"),
+    "zero-width joiner": lambda t: between(t, "\u200d"),
+    "soft hyphen": lambda t: between(t, "\u00ad"),
+    "byte order mark": lambda t: between(t, "\ufeff"),
+    "variation selector": lambda t: between(t, "\ufe0f"),
+    "invisible as entity": lambda t: between(t, "&shy;"),
+    "nuls": lambda t: between(t, "\0"),
+}
+# bytes of a file
+BYTES = {
+    "latin-1": lambda t: t.encode("latin-1"),
+    "windows-1252": lambda t: t.encode("cp1252"),
+    "utf-8 with a mark": lambda t: t.encode("utf-8-sig"),
+    "utf-16": lambda t: t.encode("utf-16"),
+    "utf-16 big endian": lambda t: t.encode("utf-16-be"),
+}
+DASH_FORMS = ["\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015", "\u2212", "\u2043", "\u2e3a", "\ufe58",
+              "\ufe63", "\uff0d", "&ndash;", "&mdash;", "&minus;", "%E2%80%93", "\\u2011"]
+SPACE_FORMS = ["\t", "\u00a0", "\u1680", "\u2000", "\u2002", "\u2003", "\u2007", "\u2009", "\u200a", "\u202f",
+               "\u205f", "\u3000", "\u2028", "\u2800", "&nbsp;", "&thinsp;", "%20", "%C2%A0", "\\u00a0", "\\t"]
+
+TITLE = "Gr\u00f8d-bordet p\u00e5 l\u00f8rdage f\u00e5r vinger"
+TERM = "Projekt Bl\u00e5-Vombat"
+SAMPLES = [
+    ("token", TOKEN),
+    ("token", "sk-" + "ant-" + "a1B2-" * 6),
+    ("private-key", PEM),
+    ("assigned-secret", "pass" + 'word = "hunter2-' + 'Kd93"'),
+    ("url-password", "postgres://admin:" + "s3cretpw" + "@db.internal/x"),
+    ("cpr", "born " + CPR),
+    ("cpr", "born " + CPR.replace("-", " - ")),
+    ("cpr", "born " + CPR.replace("-", " ")),
+    ("email", "write " + EMAIL),
+    ("phone", "call " + PHONE),
+    ("phone", "tlf. 22" + "33 44" + "55"),
+    ("private-title", "see " + TITLE),
+    ("private-term", "about " + TERM),
+]
+
+
+class Variants(unittest.TestCase):
+    """Every rule through every encoding and separator, on both sides of a title comparison."""
+
+    def found(self, text, title=TITLE, term=TERM):
+        terms = content_guard.Terms()
+        terms.add(content_guard.words(content_guard.normalise(title)), "private-title")
+        terms.add(content_guard.words(content_guard.normalise(term)), "private-term")
+        scan = content_guard.Scan(None, True, terms)
+        scan.text([(7, text)], "0" * 40, "file", "src/a")
+        return {(f[0], f[5]) for f in scan.findings}
+
+    def check(self, rule, text, **kw):
+        self.assertIn((rule, 7), self.found(text, **kw), ascii(text))
+
+    def test_encodings(self):
+        for label, encode in ENCODINGS.items():
+            for rule, sample in SAMPLES:
+                with self.subTest(label, rule=rule, sample=sample[:8]):
+                    self.check(rule, encode(sample))
+
+    def test_bytes_that_are_not_utf_8(self):
+        for label, encode in BYTES.items():
+            for rule, sample in SAMPLES:
+                with self.subTest(label, rule=rule, sample=sample[:8]):
+                    self.check(rule, content_guard.as_text(encode(sample)))
+
+    def test_dashes_and_spaces(self):
+        for plain, forms in (("-", DASH_FORMS), (" ", SPACE_FORMS)):
+            for form in forms:
+                for rule, sample in SAMPLES:
+                    # a quoted value with a space in it is a sentence, not a password
+                    if plain in sample:
+                        with self.subTest(form=ascii(form), rule=rule, sample=sample[:8]):
+                            self.check(rule, sample.replace(plain, form))
+
+    def test_encoded_titles_and_terms(self):
+        for label, encode in ENCODINGS.items():
+            with self.subTest(label):
+                self.check("private-title", TITLE, title=encode(TITLE))
+                self.check("private-term", TERM, term=encode(TERM))
+
+    def test_names(self):
+        for label, name in (("percent", bytes_of("src/" + CPR, "utf-8", "%%%02X")), ("dash", CPR.replace("-", "\u2013")),
+                            ("underscore", CPR.replace("-", "_")), ("surrogate", "\udcf8-" + CPR)):
+            with self.subTest(label):
+                scan = content_guard.Scan(None, True, None)
+                scan.name(name, "0" * 40, "file name", name)
+                self.assertIn("cpr", {f[0] for f in scan.findings})
+
+    def test_line_numbers_stay(self):
+        scan = content_guard.Scan(None, True, None)
+        scan.text([(3, "a\\nb\\n\\nc\u2028d"), (4, "x\\n" + "pass" + "word: " + VALUE), (9, "born " + CPR)],
+                  "0" * 40, "file", "src/a")
+        self.assertEqual({(f[0], f[5]) for f in scan.findings}, {("assigned-secret", 4), ("cpr", 9)})
+
+    def test_what_only_the_text_as_written_shows(self):
+        for rule, text in (("assigned-secret", "pass" + 'word = "Hunter2' + '\\tkd93Xq"'),
+                           ("url-password", "postgres://admin:" + "ab%40" + "cd9" + "@db.internal/x")):
+            with self.subTest(rule):
+                self.assertNotIn(rule, {r for r, _ in content_guard.matches(content_guard.normalise(text), True)})
+                self.check(rule, text)
 
 
 class Encodings(Content):

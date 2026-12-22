@@ -8,18 +8,20 @@ copies both files to the hooks directory. It reads what the push adds to the tar
   public destination  also e-mail addresses, Danish phone numbers, binary files, titles of issues and PRs of private
                       repos, and the extra terms of the local config
 
+Every rule reads the text through normalise() (the secret and data rules also read it as written).
 A finding names rule, commit, file and line, never the matched text. Titles are held in memory only. Anything that
 keeps the check from running refuses the push. Limits: docs/branch-policy-setup.md, "Content check".
 """
 import base64
 import bisect
+import codecs
+import functools
 import html
 import json
 import os
 import re
 import subprocess
 import unicodedata
-import urllib.parse
 
 ALLOWFILE = ".botvaerk/content-allow.json"
 SOURCES_ENV = "BOTVAERK_PRIVATE_SOURCES"
@@ -44,6 +46,82 @@ ALLOWABLE = frozenset({"private-key", "token", "assigned-secret", "url-password"
 
 class Error(Exception):
     """Why the check cannot run. The message must be safe to print."""
+
+
+# ---------------------------------------------------------------- normalising
+
+def _windows(error):
+    """Bytes that are not UTF-8, read as Windows-1252, else Latin-1."""
+    bad = error.object[error.start:error.end]
+    return "".join(bytes([b]).decode("cp1252", "ignore") or chr(b) for b in bad), error.end
+
+
+codecs.register_error("botvaerk-windows", _windows)
+
+
+def as_text(raw):
+    """Bytes as text: UTF-8, and Windows-1252 or Latin-1 where they are not."""
+    if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        raw = raw[2:]
+    return raw.decode("utf-8", "botvaerk-windows")
+
+
+# runs of \xXX or \ooo bytes, \uXXXX, \UXXXXXXXX, one-letter and punctuation (also Markdown) escapes
+ESCAPE = re.compile(r"""((?:\\x[0-9a-fA-F]{2}|\\[0-3][0-7]{2})+)|\\u([0-9a-fA-F]{4})|"""
+                    r"""\\U(000[0-9a-fA-F]{5}|0010[0-9a-fA-F]{4})|\\([nrtbf]|[!-/:-@\[-`{-~])""")
+BYTE = re.compile(r"\\(?:x([0-9a-fA-F]{2})|([0-7]{3}))")
+PERCENT = re.compile(r"(?:%[0-9a-fA-F]{2})+")
+ODD = re.compile(r"[^ -~]")  # everything but printable ASCII
+ROUNDS = 16  # of decoding one inside another
+# not of category Cf, yet they show as nothing
+INVISIBLE = frozenset([0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x3164, 0xFFA0, *range(0xFE00, 0xFE10),
+                       *range(0xE0100, 0xE01F0)])
+MORE_DASHES = frozenset([0x02D7, 0x2043, 0x2212, 0x2796])  # not of category Pd
+
+
+def _escape(m):
+    run, short, long, letter = m.groups()
+    if run:
+        return as_text(bytes(int(h, 16) if h else int(o, 8) for h, o in BYTE.findall(run)))
+    if letter:
+        return "\n" if letter in "nr" else " " if letter in "tbf" else letter
+    return chr(int(short or long, 16))
+
+
+@functools.lru_cache(maxsize=4096)
+def _plain_char(c):
+    if c in "\r\n":
+        return "\n"
+    if c.isspace() or c == "\u2800":  # the blank Braille pattern
+        return " "
+    kind = unicodedata.category(c)
+    if kind in ("Cc", "Cf") or ord(c) in INVISIBLE:
+        return ""
+    return "-" if kind == "Pd" or ord(c) in MORE_DASHES else c
+
+
+def normalise(text):
+    """`text` as a reader sees it, which is what every rule and title is matched on: backslash (Python, JSON) escapes,
+    HTML entities and %XX resolved, however they are nested; compatibility forms (NFKC) folded; invisible and control
+    characters gone (so also the NULs of UTF-16); every dash a "-" and every space a " ". A line stays one entry, but
+    an escaped line break in it becomes a real one."""
+    for _ in range(ROUNDS):
+        new = text
+        if "\\" in new:
+            new = ESCAPE.sub(_escape, new)
+        if "&" in new:
+            new = html.unescape(new)
+        if "%" in new:
+            new = PERCENT.sub(lambda m: as_text(bytes.fromhex(m.group().replace("%", ""))), new)
+        if not new.isascii():
+            # join \ud83d\ude00 style pairs; a lone half is replaced
+            new = new.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+            new = unicodedata.normalize("NFKC", new)
+        new = ODD.sub(lambda m: _plain_char(m.group()), new)
+        if new == text:
+            break
+        text = new
+    return text
 
 
 # ---------------------------------------------------------------- text rules
@@ -109,18 +187,15 @@ def private_key_base64(value):
     return b"PRIVATE KEY" in base64.b64decode(head[:len(head) // 4 * 4])
 
 
-# Word and web pages write other dashes and spaces than the keyboard does
-SPACES, DASHES = "\u00a0\u2007\u2009\u202f", "\u2010\u2011\u2012\u2013\u2014\u2015\u2212"
-PLAIN = str.maketrans(SPACES + DASHES, " " * len(SPACES) + "-" * len(DASHES))
-SPACE, DASH = f"[ \\t{SPACES}]", f"[-{DASHES}]"
-CPR_SEP = f"(?:{SPACE}{{0,2}}{DASH}{SPACE}{{0,2}}|[{SPACES}])"
+# on normalised text, where every dash is "-" and every space " "
+CPR_SEP = "(?: {0,2}- {0,2}| )"
 CPR = [re.compile(rf"(?<!\d)(?<!\d-)(\d{{6}}){CPR_SEP}\d{{4}}(?!\d)(?!-\d)(?!-[0-9a-f]{{4}}-)"),
        re.compile(r"(?<![0-9A-Za-z./#_-])(\d{6})\d{4}(?![0-9A-Za-z_])"),
-       re.compile(rf"cpr[^\d\n]{{0,20}}(\d{{6}})(?:{CPR_SEP}| )?\d{{4}}(?!\d)", re.I)]
+       re.compile(rf"cpr[^\d\n]{{0,20}}(\d{{6}}){CPR_SEP}?\d{{4}}(?!\d)", re.I)]
 
 
 # in a file or ref name, where _ and - join everything ("fix-2-<number>"), any such group counts
-NAME_CPR = re.compile(rf"(?<!\d)(\d{{6}})(?:{CPR_SEP}|[-_ ])?\d{{4}}(?!\d)")
+NAME_CPR = re.compile(rf"(?<!\d)(\d{{6}})(?:{CPR_SEP}|_)?\d{{4}}(?!\d)")
 
 
 def is_date(ddmmyy):
@@ -173,43 +248,9 @@ def matches(text, public):
         for m in EMAIL.finditer(text):
             if real_address(m.group(1), m.group(2)):
                 yield "email", m.start()
-    plain = text.translate(PLAIN)  # one character for one, so offsets stay
     for pattern in PHONE:
-        for m in pattern.finditer(plain):
+        for m in pattern.finditer(text):
             yield "phone", m.start()
-
-
-# ---------------------------------------------------------------- encodings
-
-ESCAPE = re.compile(r"\\(?:u([0-9a-fA-F]{4})|U(000[0-9a-fA-F]{5}|0010[0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|([nrt/]))")
-
-
-def as_text(raw):
-    """One line of bytes: UTF-8, else read as Windows-1252 or Latin-1."""
-    for codec in ("utf-8", "cp1252"):
-        try:
-            return raw.decode(codec)
-        except UnicodeDecodeError:
-            pass
-    return raw.decode("latin-1")
-
-
-def unescaped(line):
-    """`line` with backslash escapes (Python, JSON), HTML entities and %XX resolved, also when applied twice."""
-    for _ in range(3):
-        new = line
-        if "\\" in new:
-            new = ESCAPE.sub(lambda m: ("/" if m[4] == "/" else " ") if m[4] else chr(int(m[1] or m[2] or m[3], 16)), new)
-        if "&" in new:
-            new = html.unescape(new)
-        if "%" in new:
-            new = urllib.parse.unquote(new)
-        if new == line:
-            break
-        line = new
-    # join \ud83d\ude00 style pairs; a lone half is replaced
-    line = line.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
-    return line.replace("\n", " ").replace("\r", " ")
 
 
 # ---------------------------------------------------------------- titles and terms
@@ -218,9 +259,7 @@ WORD = re.compile(r"[^\W_]+")
 
 
 def words(text):
-    """Case, spacing, punctuation and invisible characters do not count."""
-    if not text.isascii():
-        text = "".join(c for c in unicodedata.normalize("NFKC", text) if unicodedata.category(c) != "Cf")
+    """The words of normalised text: case, spacing and punctuation do not count."""
     return WORD.findall(text.casefold())
 
 
@@ -343,7 +382,7 @@ def titles(repo, what):
             raise Error(f"the issue and PR titles of {what} could not be fetched")
         if not data:
             return found
-        found += [tuple(words(t)) for i in data for t in {i["title"], unescaped(i["title"])}]
+        found += [tuple(words(normalise(i["title"]))) for i in data]
     raise Error(f"{what} has more issues and PRs than can be fetched, so the list would be cut short")
 
 
@@ -367,7 +406,7 @@ def sources_file(top):
         repos, terms = data.get("private_repos", []), data.get("extra_terms", [])
         if not all(isinstance(x, list) and all(isinstance(v, str) for v in x) for x in (repos, terms)):
             raise ValueError
-        if not all(re.fullmatch(NAME, r) for r in repos) or not all(words(t) for t in terms):
+        if not all(re.fullmatch(NAME, r) for r in repos) or not all(words(normalise(t)) for t in terms):
             raise ValueError
     except (OSError, ValueError, RecursionError) as e:
         raise Error(f"the private sources file {path} cannot be used ({type(e).__name__}); it must be "
@@ -407,9 +446,7 @@ def private_terms(git, top, target):
     repos, extra = sources_file(top)
     terms = Terms()
     for term in extra:
-        for form in {term, unescaped(term)}:
-            if words(form):
-                terms.add(words(form), "private-term")
+        terms.add(words(normalise(term)), "private-term")
     sources = {r: f"private repo number {i} of the private sources file" for i, r in enumerate(repos, 1)}
     for repo, folder in nearby_clones(git, top).items():
         if repo == target or repo in sources:
@@ -469,34 +506,34 @@ class Scan:
         self.findings.append((rule, sha, what, path, blob, line, term))
 
     def text(self, lines, sha, what, path=None, blob=None, context=None, public=None):
-        """Judge `lines` [(number, text)], as written and with escapes resolved; `context` holds the lines a title may
-        run into."""
-        public = self.public if public is None else public
-        self.judge(lines, sha, what, path, blob, context, public)
-        plain = [(n, unescaped(t)) for n, t in lines]
-        around = context and [(n, unescaped(t)) for n, t in context]
-        if plain != lines or around != context:
-            self.judge(plain, sha, what, path, blob, around, public)
-
-    def judge(self, lines, sha, what, path, blob, context, public):
+        """Judge `lines` [(number, text)]; `context` holds the lines a title may run into."""
         if not lines:
             return
+        public = self.public if public is None else public
+        plain = [(n, normalise(t)) for n, t in lines]
+        self.judge(plain, sha, what, path, blob, public)
+        if plain != lines:
+            # decoding can also break a match, e.g. a %40 or \t inside a password
+            self.judge(lines, sha, what, path, blob, public)
+        if self.terms:
+            wanted = {n for n, _ in lines}
+            around = [(n, normalise(t)) for n, t in context] if context else plain
+            for rule, line, term in self.terms.find(around, wanted):
+                self.add(rule, sha, what, path, blob, line, term)
+
+    def judge(self, lines, sha, what, path, blob, public):
         joined, starts, offset = "\n".join(t for _, t in lines), [], 0
         for _, t in lines:
             starts.append(offset)
             offset += len(t) + 1
         for rule, at in matches(joined, public):
             self.add(rule, sha, what, path, blob, lines[bisect.bisect_right(starts, at) - 1][0])
-        if self.terms:
-            wanted = {n for n, _ in lines}
-            for rule, line, term in self.terms.find(context or lines, wanted):
-                self.add(rule, sha, what, path, blob, line, term)
 
     def name(self, name, sha, what, path=None, blob=None):
         """A file or ref name (titles and terms match across - _ / . as they do across spaces)."""
         name = as_text(name.encode("utf-8", "surrogateescape"))
         self.text([(0, name)], sha, what, path, blob)
-        if any(is_date(m.group(1)) for form in (name, unescaped(name)) for m in NAME_CPR.finditer(form)):
+        if any(is_date(m.group(1)) for form in (name, normalise(name)) for m in NAME_CPR.finditer(form)):
             self.add("cpr", sha, what, path, blob)
 
     def blob(self, commit, path, new, olds):
@@ -527,8 +564,6 @@ class Scan:
             near = sorted({j for i in added for j in range(max(0, i - WRAP), min(len(lines), i + WRAP + 1))})
             context = [(j + 1, decode(j)) for j in near]
         self.text(numbered, commit, "file", path, new, context)
-        if b"\0" in data:  # UTF-16 and the like
-            self.text([(n, t.replace("\0", "")) for n, t in numbered], commit, "file", path, new)
 
     def commits(self, commits):
         """`commits` = [(sha, parents)]."""

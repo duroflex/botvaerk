@@ -64,7 +64,7 @@ In the same repos, the `pre-push` hook also reads what a push would publish (`co
 | Rule | Finds | Where |
 |---|---|---|
 | `private-key`, `token`, `assigned-secret`, `url-password` | private key blocks (also base64, as in a kubeconfig), common token prefixes (also Tailscale, age and Slack app), AWS secret keys, a password in a URL, and a literal of 8 or more characters with letters and digits given to a password, secret, token or key: `name = "value"` (also `env["name"]` and `name: str`), `name: value` or `name=value` on its own line, `NAME_TOKEN=value` inside a line, `--password value`, a bold `**Password:**` label | every destination |
-| `cpr` | Danish CPR numbers with a valid date, with any dash or non-breaking space between the two parts | every destination |
+| `cpr` | Danish CPR numbers with a valid date, with a dash or a space of any kind between the two parts, or with nothing | every destination |
 | `email`, `phone` | e-mail addresses (not `example.*`, `.test`, `.invalid` or noreply ones); Danish phone numbers: with +45 or (+45), in pairs (four groups of two digits), or eight digits after a word such as `tlf`, `mobilnr.` or `phone` | public |
 | `private-title`, `private-term` | titles of issues and PRs of private repos; your own extra terms | public |
 | `binary` | any file with a NUL byte, and Git LFS pointers | public |
@@ -72,11 +72,13 @@ In the same repos, the `pre-push` hook also reads what a push would publish (`co
 
 **Destination.** `gh api repos/<owner>/<repo>` decides. Public is assumed when the lookup fails, for `internal` repos and for any address that is not github.com (a local path, another host, an SSH host alias).
 
-**Escapes and encodings.** Each line is also judged with `\uXXXX` and `\xXX` escapes, HTML entities and `%XX` resolved (also applied twice), and a line that is not UTF-8 is read as Windows-1252 or Latin-1. A value counts as a placeholder only as a whole (`${NAME}`, `<name>`, `{name}`) or when it says it is made up (`example`, `dummy`, `changeme` and the like).
+**Normalising.** Every rule and title is matched on the text as a reader sees it, made by one function and used on added lines, paths, ref names, messages, private titles and extra terms: `\uXXXX`, `\xXX`, octal and other backslash escapes, HTML entities and `%XX` resolved (also one inside another, 16 deep); bytes that are not UTF-8 read as Windows-1252 or Latin-1; Unicode compatibility forms folded (NFKC); invisible and control characters removed (which also reads UTF-16); every dash a `-` and every space a space. The secret and personal data rules also read the text as written. A value counts as a placeholder only as a whole (`${NAME}`, `<name>`, `{name}`) or when it says it is made up (`example`, `dummy`, `changeme` and the like).
+
+**Not found.** Anything inside base64 (except private keys) or a compressed file, text split or joined by code, look-alike letters of another alphabet, `ae`/`oe`/`aa` written for æ, ø and å, and an address written as `name (at) host`.
 
 **A new destination.** When the target holds none of the pushed branches, only what it lists itself counts as published, not the remote-tracking refs, so `git remote set-url` to a new repo has the whole history judged.
 
-**Binary files** are scanned byte for byte as text (also with NUL bytes removed, which catches UTF-16). Nothing is decompressed, so a public destination refuses them until the exact file version is allowed.
+**Binary files** are scanned byte for byte as text (which catches UTF-16). Nothing is decompressed, so a public destination refuses them until the exact file version is allowed.
 
 **Private sources.** The private repos among the clones beside the pushed repo (also beside the main checkout of a worktree) and in `CLAUDE_PROJECT_DIR`, plus those listed in `~/.config/botvaerk-guard/private.json` (or under `$XDG_CONFIG_HOME`; `BOTVAERK_PRIVATE_SOURCES=<file>` overrides). Keep that file outside every repo:
 
