@@ -288,9 +288,9 @@ class LandProtected(unittest.TestCase):
 
     def test_input_plumbing(self):
         from botvaerk_next import common
-        cfg = common.load_cfg({"INPUT_BASE": "next", "INPUT_LAND_PROTECTED": "true", "INPUT_PROTECTED_REQUIRED_CHECKS": "a, b"})
+        cfg = common.load_cfg({"INPUT_BASE": "main", "INPUT_TRUNK": "true", "INPUT_LAND_PROTECTED": "true", "INPUT_PROTECTED_REQUIRED_CHECKS": "a, b"})
         self.assertEqual((cfg["land_protected"], cfg["protected_required_checks"]), (True, ["a", "b"]))
-        self.assertFalse(common.load_cfg({"INPUT_BASE": "next"})["land_protected"])
+        self.assertFalse(common.load_cfg({"INPUT_BASE": "main", "INPUT_TRUNK": "true"})["land_protected"])
         import tempfile
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
             json.dump({"pull_request": {"number": 7}}, f)

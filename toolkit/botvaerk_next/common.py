@@ -1,4 +1,4 @@
-"""Shared config and check-reading code of the `next` flow. Standard library only; reuses the rules of botvaerk_merge_bot."""
+"""Shared config and check-reading code of the merge bot (queue and watch). Standard library only; reuses the rules of botvaerk_merge_bot."""
 import os
 import re
 import time
@@ -48,20 +48,13 @@ def load_cfg(env=None):
             raise ValueError(f"{key} must be a whole number, got {raw!r}") from None
         if cfg[key] < 1:
             raise ValueError(f"{key} must be at least 1")
-    raw = env.get("INPUT_FREEZE_WHILE_RELEASE_PR_READY", "").strip().lower()
-    if raw not in ("", "true", "false"):
-        raise ValueError(f"freeze_while_release_pr_ready must be true or false, got {raw!r}")
-    cfg["freeze_while_release_pr_ready"] = raw != "false"   # default on
-    raw = env.get("INPUT_TRUNK", "").strip().lower()
-    if raw not in ("", "true", "false"):
-        raise ValueError(f"trunk must be true or false, got {raw!r}")
-    cfg["trunk"] = raw == "true"   # default off: base is an integration branch, never main
-    blocked = ("release",) if cfg["trunk"] else bot.HARD_BLOCKED
-    if not BRANCH_RE.fullmatch(cfg["base"]) or cfg["base"] in blocked:
-        raise ValueError("base must be an integration branch name (never release, and main only with trunk: true)")
+    if env.get("INPUT_TRUNK", "").strip().lower() != "true":   # the integration-branch mode was removed: never guess it
+        raise ValueError("trunk must be true: only trunk mode exists (base is the branch PRs land on)")
+    if not BRANCH_RE.fullmatch(cfg["base"]) or cfg["base"] == "release":
+        raise ValueError("base must be a branch name (never release)")
     if ".." in cfg["base"] or cfg["base"].endswith(".lock"):   # not a valid git ref name; never build a ref path from it
         raise ValueError("base must not contain '..' or end in '.lock'")
-    cfg["test_prefix"] = f"{cfg['base']}-test/" if cfg["trunk"] else "next-test/"   # non-trunk: unchanged, whatever the base
+    cfg["test_prefix"] = f"{cfg['base']}-test/"
     for wf in cfg["check_workflows"]:
         if not WORKFLOW_RE.fullmatch(wf):
             raise ValueError(f"check_workflows: {wf!r} is not a workflow file name like checks.yml")
@@ -112,7 +105,7 @@ def commit_state(forge, sha, branch, required, check_workflows=()):
     anything: `missing` is True, the watch only reports it (never re-runs, never reverts) and `reasons` says why.
     "checks_since" is the oldest start of a bot run of a check workflow (None while there is none)."""
     runs = [r for r in forge.check_runs(sha)
-            if r.get("event") == "workflow_dispatch"]   # never a pull_request run (e.g. of a next -> main PR)
+            if r.get("event") == "workflow_dispatch"]   # never a pull_request run (e.g. of a PR from this branch)
     in_scope = [r for r in runs if bot.in_scope(r, forge.repo, None, branch, True)]
     latest = bot.latest_runs(runs, forge.repo, None, branch, True)
     replaced = [r for r in latest if bot.superseded(r, in_scope)]

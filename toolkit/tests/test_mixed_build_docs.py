@@ -4,7 +4,7 @@ import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 RULE = "avoid mixed-model builds"
-FILES = ("plugins/botvaerk/skills/qa/SKILL.md", "toolkit/docs/next-flow.md", "docs/how-it-works.md")
+FILES = ("plugins/botvaerk/skills/qa/SKILL.md", "toolkit/docs/trunk-flow.md", "docs/how-it-works.md")
 
 
 class MixedBuildDocsTest(unittest.TestCase):
