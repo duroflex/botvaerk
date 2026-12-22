@@ -211,6 +211,32 @@ class HttpApiTest(unittest.TestCase):
         self.assertEqual((c.exception.status, str(c.exception)), (404, "HTTP 404: gone"))
 
 
+class FilePathQuotingTest(unittest.TestCase):
+    """A workflow name with `?` or `#` must not change which file (or ref) is read."""
+
+    def test_file_text_encodes_the_path(self):
+        seen = []
+
+        class Api:
+            repo = "o/r"
+
+            def get(self, path):
+                seen.append(path)
+                return {"content": ""}
+        GitHubForge(api=Api()).file_text(".github/workflows/a?b#c d.yml", "s")
+        self.assertEqual(seen, ["/repos/o/r/contents/.github/workflows/a%3Fb%23c%20d.yml?ref=s"])
+
+    def test_context_read_encodes_the_path(self):
+        from botvaerk_checks.context.github import GitHubContext
+        seen = []
+
+        def gh(path):
+            seen.append(path)
+            return {"head": {"sha": "s"}} if path.endswith("/pulls/1") else None
+        GitHubContext("o/r", 1, gh=gh).read(".github/workflows/a?b.yml")
+        self.assertEqual(seen[-1], "repos/o/r/contents/.github/workflows/a%3Fb.yml?ref=s")
+
+
 class FakeForgeTest(unittest.TestCase):
     def test_follows_the_interface(self):
         for name in vars(Forge):

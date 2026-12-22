@@ -26,8 +26,12 @@ def wf(env="", extra="", jobs=""):
     return f"name: x\non: push\n{extra}jobs:\n  a:\n    runs-on: x\n{env}    steps:\n      - run: echo hi\n{jobs}"
 
 
+def allow(path=BOT, *jobs):
+    return {"file": path, "jobs": list(jobs or ("a",))}
+
+
 def run(head, base=None, params=None, path=NEW, changes=None):
-    params = {"allowed_files": [BOT]} if params is None else params
+    params = {"allowed_files": [allow()]} if params is None else params
     ctx = FixtureContext({"changed_files": [path], "files": {path: head} if head is not None else {},
                           "pr_file_changes": changes or []})
     with tempfile.TemporaryDirectory() as d:
@@ -117,11 +121,55 @@ class MergeBotEnvOnlyTest(unittest.TestCase):
         r = run(None, changes=[{"filename": NEW, "status": "removed"}])
         self.assertEqual(r.status, Status.SKIP)
 
+    def test_only_the_listed_job_of_an_allowed_file(self):
+        env = "    environment: merge-bot\n"
+        self.assertPasses(wf(env), path=BOT)
+        other = wf(env, jobs="  b:\n    runs-on: x\n" + env)
+        r = run(other, base=wf(env), path=BOT)
+        self.assertEqual((r.status, len(r.findings)), (Status.FAIL, 1), r.findings)
+        self.assertIn(f"{BOT} job b: environment is merge-bot", r.findings[0])
+        self.assertFails(wf(jobs="  b:\n    uses: ./.github/workflows/r.yml\n    with:\n      push_environment: merge-bot\n"),
+                         path=BOT)
+        self.assertPasses(wf(env, jobs="  b:\n    runs-on: x\n"), path=BOT)
+        self.assertFails(wf(env), path=NEW)
+
+    def test_job_level_uses(self):
+        call = "on: push\njobs:\n  a:\n    uses: {}\n"
+        sha = "a" * 40
+        pinned = f"o/r/.github/workflows/x.yml@{sha}"
+        bad = (f"duroflex/botvaerk/.github/workflows/evil.yml@{sha}", "attacker/repo/.github/workflows/x.yml@main",
+               "./.github/workflows/../x.yml", "./elsewhere/x.yml", f"./.github/workflows/x.yml@{sha}", "[x]")
+        self.assertFails(*(call.format(u) for u in bad))
+        self.assertFails(*(call.format(u) for u in bad), path=BOT)   # an allowed job too
+        self.assertFails(wf(jobs="  b:\n    Uses: o/r/.github/workflows/x.yml@main\n"), base=wf())
+        self.assertPasses(call.format("./.github/workflows/x.yml"), call.format("'./.github/workflows/x.yaml'"))
+        params = {"allowed_files": [], "allowed_reusables": [pinned]}
+        self.assertPasses(call.format(pinned), params=params)
+        self.assertFails(call.format(pinned[:-1] + "b"), call.format(pinned.replace("x.yml", "y.yml")), params=params)
+        self.assertPasses(call.format(bad[1]), base=call.format(bad[1]))   # unchanged jobs are not judged
+
+    def test_allowed_reusables_must_be_pinned(self):
+        for value in ("o/r/x.yml@" + "a" * 40, ["o/r/.github/workflows/x.yml@main"], [1]):
+            with self.subTest(value=value):
+                r = run(wf(), params={"allowed_files": [], "allowed_reusables": value})
+                self.assertEqual(r.status, Status.FAIL)
+                self.assertIn("allowed_reusables must be", r.findings[0])
+
+    def test_a_rewritten_path_that_is_also_a_rename_source_is_judged(self):
+        changes = [{"filename": W + "b.yml", "status": "renamed", "previous_filename": NEW},
+                   {"filename": NEW, "status": "added"}]
+        r = run(wf("    environment: merge-bot\n"), changes=changes)
+        self.assertEqual(r.status, Status.FAIL, r.findings)
+
     def test_params(self):
         env = wf("    environment: merge-bot\n")
         self.assertEqual(run(env, params={}).status, Status.SKIP)
         self.assertEqual(run(env, params={"allowed_files": []}, path=BOT).status, Status.FAIL)
-        self.assertEqual(run(env, params={"allowed_files": BOT}).status, Status.FAIL)
+        for bad in (BOT, [BOT], [{"file": BOT}], [{"file": BOT, "jobs": "a"}], [dict(allow(), extra=1)]):
+            with self.subTest(bad=bad):
+                r = run(env, params={"allowed_files": bad}, path=BOT)
+                self.assertEqual(r.status, Status.FAIL)
+                self.assertIn("allowed_files must be", r.findings[0])
         self.assertEqual(run(env, params={"allowed_files": [], "environment": ""}).status, Status.FAIL)
         prod = {"allowed_files": [], "environment": "prod"}
         self.assertEqual(run(env, params=prod).status, Status.PASS)
@@ -154,10 +202,20 @@ class MergeBotEnvOnlyWiringTest(unittest.TestCase):
         self.assertIn(f"{NEW} job a: environment is merge-bot", r.findings[0])
 
     def test_allowed_files_exist_and_are_protected(self):
-        self.assertEqual(self.params["allowed_files"], [W + "merge-bot.yml", W + "reusable-next-bot.yml"])
-        for path in self.params["allowed_files"]:
+        allowed = self.params["allowed_files"]
+        self.assertEqual(allowed, [allow(W + "merge-bot.yml", "queue", "watch"), allow(W + "reusable-next-bot.yml", "next")])
+        for path in [a["file"] for a in allowed]:
             self.assertIn(path, self.files)
             self.assertTrue(path.startswith(PROTECTED_PREFIXES), path)
+
+    def test_job_compares_the_live_head_on_both_events(self):
+        job = re.search(r"(?ms)^  merge-bot-env-only:\n.*?(?=^  # |\Z)", read(W + "pr-checks.yml")).group(0)
+        step = job.split("- name: Read the PR\n")[1].split("- name: ")[0]
+        self.assertNotIn("\n        if:", step)
+        self.assertIn("RUN_SHA: ${{ github.event.pull_request.head.sha || github.sha }}", step)
+        self.assertIn("PR: ${{ github.event.pull_request.number || inputs.pr }}", step)
+        self.assertRegex(step, r'if \[ "\$head" != "\$RUN_SHA" \]; then\n.*\n +fi')
+        self.assertIn("exit 1", step.split('"$head" != "$RUN_SHA"')[1].split("fi\n")[0])
 
     def test_job_runs_the_base_engine_and_fails_closed(self):
         job = re.search(r"(?ms)^  merge-bot-env-only:\n.*?(?=^  # |\Z)", read(W + "pr-checks.yml")).group(0)

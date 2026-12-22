@@ -67,7 +67,8 @@ jobs:
         pr-checks.yml
         security-secret-scan.yml
       group_size: "1"
-      # Protected-path PRs land only after a deep-tier QA PASS of the current head and the job `merge-bot-env-only` (pr-checks.yml) green.
+      # Protected-path PRs land only after a deep-tier QA PASS of the current head and the job `merge-bot-env-only` (pr-checks.yml) green. The bot also runs
+      # build.merge-bot-env-only itself from `main`, because that job's definition comes from the PR head.
       land_protected: "true"
       protected_required_checks: |
         merge-bot-env-only

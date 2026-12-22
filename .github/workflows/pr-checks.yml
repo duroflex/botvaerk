@@ -136,21 +136,21 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - name: Read the PR (dispatch)
+      # Both events: the engine reads the PR's LIVE head, so it must still be the commit this run reports on.
+      - name: Read the PR
         id: pr
-        if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          RUN_SHA: ${{ github.sha }}
-          PR: ${{ inputs.pr }}
+          RUN_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
         run: |
           if ! [[ "$PR" =~ ^[0-9]+$ ]]; then echo "::error::input pr must be digits only"; exit 1; fi
           info=$(gh api "repos/$REPO/pulls/$PR" --jq '[.state, .base.sha, .head.sha] | @tsv')
           IFS=$'\t' read -r state base head <<< "$info"
           if [ "$state" != "open" ]; then echo "::error::PR #$PR is not open ($state)"; exit 1; fi
           if [ "$head" != "$RUN_SHA" ]; then
-            echo "::error::stale dispatch: PR #$PR head is $head but this run is on $RUN_SHA"; exit 1
+            echo "::error::stale run: PR #$PR head is $head but this run is on $RUN_SHA"; exit 1
           fi
           echo "base=$base" >> "$GITHUB_OUTPUT"
       - name: Checkout base commit (trusted rules and engine)
