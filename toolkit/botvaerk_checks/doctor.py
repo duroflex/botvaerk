@@ -10,6 +10,7 @@ import sys
 from . import inventory as inv
 from . import manifest as mf
 from . import parts as parts_pkg
+from . import pin_age
 from . import report, roles, runner
 from . import strict_json
 from .lib import protected
@@ -213,6 +214,13 @@ def _unique(results):
     return out
 
 
+def check_pin_age(root, mode):
+    """Only in a run that may use the API: a repo is named (--repo) and this is not the tokenless step."""
+    if mode == "skip-token" or not getattr(root, "repo", None):
+        return []
+    return [r for r in (pin_age.check(root),) if r]
+
+
 def diagnose(root, manifest_text, known_ids=(), inventory=None, mode="all", today=None):
     """Return the list of Results. Raises ManifestError for an unreadable or invalid manifest.
     mode: "all"; "skip-token" (parts needing the token report SKIP, nothing reads the repo API);
@@ -223,7 +231,8 @@ def diagnose(root, manifest_text, known_ids=(), inventory=None, mode="all", toda
     if mode == "token-only":
         kinds = {k: v for k, v in kinds.items() if getattr(v, "NEEDS_TOKEN", False)}
         m = {**m, "parts": [p for p in m["parts"] if p["kind"] in kinds]}
-        return _unique([check_part(p, kinds, root) for p in m["parts"]] + check_groups(m["parts"], kinds, root))
+        return _unique([check_part(p, kinds, root) for p in m["parts"]] + check_groups(m["parts"], kinds, root)
+                       + check_pin_age(root, mode))
     results = [_result("doctor.config", (), f"owner {root.config.owner or '(none)'}"), check_stages(m)]
     if root.config.owner and root.config.owner != m["owner"]:
         results[0] = _result("doctor.config", [f"Owner '{m['owner']}' in the manifest differs from '{root.config.owner}' in config.json; make them equal."])
@@ -237,6 +246,7 @@ def diagnose(root, manifest_text, known_ids=(), inventory=None, mode="all", toda
     results.append(check_inventory(m, root, ids, inventory))
     results.append(check_role_liveness(root, ids, today))
     results += [r for r in (check_protected_paths(root),) if r]
+    results += check_pin_age(root, mode)
     return _unique(results)
 
 

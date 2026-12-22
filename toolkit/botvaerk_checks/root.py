@@ -28,6 +28,10 @@ class Root:
         """Sorted paths of files under `prefix`, as read_code sees them (the trusted side for a split root)."""
         raise NotImplementedError
 
+    def api(self, path):
+        """Parsed JSON of a read-only REST GET; raises when it cannot be read."""
+        raise RuntimeError("this root has no API access")
+
     def required_status_checks(self):
         """Names of required status checks, or None when unreadable (see status_checks_note)."""
         return None
@@ -89,6 +93,9 @@ class FsRoot(Root):
             return []
         return sorted(os.path.relpath(os.path.join(d, f), self.dir).replace(os.sep, "/") for d, _, fs in os.walk(base) for f in fs)
 
+    def api(self, path):
+        return self._gh([path])
+
     def required_status_checks(self):
         if not self.repo:
             self.status_checks_note = "no --repo given, so branch rules were not read"
@@ -141,6 +148,9 @@ class SplitRoot(Root):
     @property
     def status_checks_note(self):
         return self.trusted.status_checks_note
+
+    def api(self, path):
+        return self.trusted.api(path)
 
     def required_status_checks(self):
         return self.trusted.required_status_checks()
