@@ -1,7 +1,7 @@
 """A waiver label on the PR or its linked issue was set by an allowed actor.
 
 Params: labels (default ["gate:waived"], prefix match, so gate:waived:<check> counts) and
-owners (default the repo owner login). Reads the issue events: for each waiver label that is
+owners (default `owner` from config.json, else the repo owner login). Both are lists; a bare string is a config error. Reads the issue events: for each waiver label that is
 on the PR or issue, the LATEST "labeled" event per thread must be by an owner; a label that was
 removed and re-added by someone else fails, and so does a label with no event.
 
@@ -9,6 +9,7 @@ Known gap: an agent that acts with the owner's own token looks like the owner in
 Only a separate bot identity for agents closes this; this check cannot.
 """
 from ..api import Result, Status
+from ..lib.params import ParamError, str_list
 
 
 class WaiverActor:
@@ -20,9 +21,12 @@ class WaiverActor:
 
     def run(self, ctx):
         params = ctx.config.params(self.id)
-        prefixes = tuple(params.get("labels") or ["gate:waived"])
-        repo_owner = (ctx.repo or "").split("/")[0]
-        owners = {o.casefold() for o in (params.get("owners") or ([repo_owner] if repo_owner else [])) if isinstance(o, str)}
+        owner = ctx.config.owner or (ctx.repo or "").split("/")[0]
+        try:
+            prefixes = tuple(str_list(self.id, params, "labels", ["gate:waived"]))
+            owners = {o.casefold() for o in str_list(self.id, params, "owners", [owner] if owner else [])}
+        except ParamError as e:
+            return Result(self.id, Status.FAIL, (str(e),))
         present = list(dict.fromkeys(l for l in [*(ctx.labels or []), *((ctx.pr or {}).get("labels") or [])] if l.startswith(prefixes)))
         if not present:
             return Result(self.id, Status.PASS, evidence="no waiver label")

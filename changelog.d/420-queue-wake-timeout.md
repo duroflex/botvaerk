@@ -1,0 +1,1 @@
+- Next bot: the watch also wakes a waiting queue when the freeze times out (checks on `base` open for longer than `freeze_timeout_minutes`), not only when `base` settles. No caller or permission change.

@@ -4,6 +4,10 @@ Excluded from both counts: files matching params generated_globs (default none) 
 `linguist-generated` in `.gitattributes` (read from the trusted root, so a PR cannot mark its own files).
 Exclusion needs the per-file stats of diff_stat (`per_file`); without them the PR's additions + deletions and
 changed-file count are used as they are.
+
+Only the root `.gitattributes` of the trusted root is read. Without a full base checkout there, `linguist-generated`
+marks do not apply and those files count: the local run (pre-push hook) has no `.gitattributes` in its trusted root,
+and neither does a sparse base checkout that leaves it out. Use generated_globs (from config.json) to exclude them there too.
 """
 import fnmatch
 

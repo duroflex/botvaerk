@@ -126,6 +126,27 @@ class LocalContextTest(unittest.TestCase):
             self.assertEqual(sorted(os.listdir(os.path.join(root, ".github/workflows"))), ["ci.yml"])
             self.assertEqual(open(os.path.join(root, ".github/workflows/ci.yml")).read(), "base: 1\n")
 
+    def test_trusted_root_holds_base_codeowners_from_every_location(self):
+        for path in (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"):
+            d = tempfile.mkdtemp()
+            git(d, "init", "-q", "-b", "main")
+            write(d, path, "# area: base\n* @o\n")
+            git(d, "add", "."); git(d, "commit", "-qm", "base")
+            git(d, "checkout", "-qb", "claude/feat-3-y")
+            write(d, path, "# area: head\n* @o\n")
+            git(d, "add", "."); git(d, "commit", "-qm", "head")
+            with local.trusted_root_from_merge_base("main", cwd=d) as root:
+                with open(os.path.join(root, path)) as f:
+                    self.assertEqual(f.read(), "# area: base\n* @o\n")
+
+    def test_linguist_generated_does_not_apply_without_it_in_the_trusted_root(self):
+        d = tempfile.mkdtemp()
+        git(d, "init", "-q", "-b", "main")
+        write(d, ".gitattributes", "gen.txt linguist-generated\n")
+        git(d, "add", "."); git(d, "commit", "-qm", "base")
+        with local.trusted_root_from_merge_base("main", cwd=d) as root:
+            self.assertFalse(os.path.exists(os.path.join(root, ".gitattributes")))
+
 
 if __name__ == "__main__":
     unittest.main()
