@@ -1,0 +1,123 @@
+import os
+import tempfile
+import unittest
+
+from botvaerk_checks import runner
+from botvaerk_checks.api import Status
+from botvaerk_checks.checks.build_merge_bot_env_only import MergeBotEnvOnly
+from botvaerk_checks.config import Config, Profile
+from botvaerk_checks.context.fixture import FixtureContext
+
+W = ".github/workflows/"
+BOT = W + "bot.yml"
+NEW = W + "new.yml"
+
+
+def wf(env="", extra="", jobs=""):
+    return f"name: x\non: push\n{extra}jobs:\n  a:\n    runs-on: x\n{env}    steps:\n      - run: echo hi\n{jobs}"
+
+
+def run(head, base=None, params=None, path=NEW, changes=None):
+    params = {"allowed_files": [BOT]} if params is None else params
+    ctx = FixtureContext({"changed_files": [path], "files": {path: head} if head is not None else {},
+                          "pr_file_changes": changes or []})
+    with tempfile.TemporaryDirectory() as d:
+        if base is not None:
+            os.makedirs(os.path.join(d, W))
+            with open(os.path.join(d, path), "w", encoding="utf-8") as f:
+                f.write(base)
+        view = runner.TrustedView(ctx, Config({"params": {"build.merge-bot-env-only": params}}), Profile(""), trusted_dir=d)
+        return MergeBotEnvOnly().run(view)
+
+
+class MergeBotEnvOnlyTest(unittest.TestCase):
+    def assertFails(self, *texts, **kw):
+        for text in texts:
+            with self.subTest(text=text):
+                r = run(text, **kw)
+                self.assertEqual(r.status, Status.FAIL, r.findings)
+
+    def assertPasses(self, *texts, **kw):
+        for text in texts:
+            with self.subTest(text=text):
+                r = run(text, **kw)
+                self.assertEqual(r.status, Status.PASS, r.findings)
+
+    def test_allowed_file_passes(self):
+        self.assertPasses(wf("    environment: merge-bot\n"), path=BOT)
+
+    def test_disallowed_file_fails(self):
+        r = run(wf("    environment: merge-bot\n"))
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn(f"{NEW} job a: environment is merge-bot", r.findings[0])
+        self.assertFails(wf("    environment: ' Merge-Bot '\n"), wf('    "environment": "merge-bot"  # x\n'),
+                         wf("    Environment: MERGE-BOT\n"), wf("    environment: >-\n      merge-bot\n"),
+                         "\ufeff" + wf("    environment: merge-bot\n"))
+
+    def test_mapping_form_fails(self):
+        self.assertFails(wf("    environment:\n      name: merge-bot\n      url: x\n"),
+                         wf("    environment:\n      url: x\n      Name: merge-bot\n"),
+                         wf("    environment: {name: merge-bot}\n"), wf("    environment:\n      url: x\n"),
+                         wf("    environment:\n      - merge-bot\n"))
+
+    def test_expression_fails(self):
+        self.assertFails(wf("    environment: ${{ vars.E }}\n"), wf("    environment:\n      name: ${{ inputs.e }}\n"),
+                         wf("    environment:\n"))
+
+    def test_push_environment(self):
+        call = "on: push\njobs:\n  a:\n    uses: ./.github/workflows/next-bot.yml\n    with:\n      push_environment: {}\n"
+        self.assertFails(call.format("merge-bot"), call.format("${{ vars.E }}"), call.format("x").replace(
+            "with:\n      push_environment: x", "with: {push_environment: merge-bot}"))
+        self.assertPasses(call.format("staging"), call.format("''"))
+
+    def test_other_environments_pass(self):
+        self.assertPasses(wf(), wf("    environment: production\n"), wf("    environment:\n      name: staging\n"),
+                          wf("    # environment: merge-bot\n"))
+
+    def test_malformed_and_unreadable_fail_closed(self):
+        env = "    environment: merge-bot\n"
+        self.assertFails(
+            "jobs: [\n", "not yaml at all\n", "on: push\n", "jobs: {a: {environment: merge-bot}}\n",
+            "jobs:\n  a: {environment: merge-bot}\n", "x: &e merge-bot\njobs:\n  a:\n    environment: *e\n",
+            wf() + "---\n" + wf(env), wf("    environment: a\n    environment: merge-bot\n"),
+            # a quote or bracket left open, to make the reader and YAML disagree about where a job starts
+            wf("    if: 'x''\n  z: |\n      '\n" + env), wf("    if: [a,\n  z: |\n      ]\n" + env),
+            wf("    if: ['a'',\n  z: |\n      ']\n" + env),
+            wf(extra="x:\n  - - 'a\n  y: |\n    '\n"))
+        r = run(None)
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("cannot be read", r.findings[0])
+
+    def test_unchanged_job_is_not_judged(self):
+        base = wf("    environment: ${{ inputs.e }}\n")
+        other = "  b:\n    runs-on: x\n"
+        self.assertPasses(base, base + other, "# top\n" + base, base=base)
+        self.assertFails(base + "  b:\n    runs-on: x\n    environment: merge-bot\n",
+                         base.replace("echo hi", "echo ${{ secrets.K }}"),
+                         base.replace("jobs:", "env:\n  BASH_ENV: x\njobs:"), base=base)
+        self.assertFails(base, base="not yaml\n")
+
+    def test_indentation_change_inside_a_script_counts(self):
+        base = wf("    environment: merge-bot\n").replace("run: echo hi", "run: |\n          if x:\n            y()\n          z()")
+        self.assertPasses(base, base=base)
+        self.assertFails(base.replace("          z()", "            z()"), base=base)
+
+    def test_unchanged_workflows_and_removed_files(self):
+        r = run("x", path="src/a.py")
+        self.assertEqual(r.status, Status.SKIP)
+        r = run(None, changes=[{"filename": NEW, "status": "removed"}])
+        self.assertEqual(r.status, Status.SKIP)
+
+    def test_params(self):
+        env = wf("    environment: merge-bot\n")
+        self.assertEqual(run(env, params={}).status, Status.SKIP)
+        self.assertEqual(run(env, params={"allowed_files": []}, path=BOT).status, Status.FAIL)
+        self.assertEqual(run(env, params={"allowed_files": BOT}).status, Status.FAIL)
+        self.assertEqual(run(env, params={"allowed_files": [], "environment": ""}).status, Status.FAIL)
+        prod = {"allowed_files": [], "environment": "prod"}
+        self.assertEqual(run(env, params=prod).status, Status.PASS)
+        self.assertEqual(run(wf("    environment: Prod\n"), params=prod).status, Status.FAIL)
+
+
+if __name__ == "__main__":
+    unittest.main()
