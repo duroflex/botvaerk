@@ -60,5 +60,30 @@ class WaiverActorTest(unittest.TestCase):
         self.assertEqual(run(["ok:x"], [ev("ok:x", "own")], cfg).status, Status.FAIL)
         self.assertEqual(run(["gate:waived"], [ev("gate:waived", "eve")], cfg).status, Status.PASS)  # label not configured
 
+    def test_owners_default_is_config_owner(self):
+        cfg = {"owner": "Dad"}
+        self.assertEqual(run(["gate:waived"], [ev("gate:waived", "dad")], cfg).status, Status.PASS)
+        self.assertEqual(run(["gate:waived"], [ev("gate:waived", "own")], cfg).status, Status.FAIL)  # repo owner is only the fallback
+        self.assertEqual(run(["gate:waived"], [ev("gate:waived", "dad")], cfg, repo=None).status, Status.PASS)
+
+    def test_owners_default_falls_back_to_repo_owner(self):
+        self.assertEqual(run(["gate:waived"], [ev("gate:waived", "own")], {"owner": ""}).status, Status.PASS)
+
+    def test_explicit_owners_beat_config_owner(self):
+        cfg = {"owner": "dad", "params": {"build.waiver-actor": {"owners": ["boss"]}}}
+        self.assertEqual(run(["gate:waived"], [ev("gate:waived", "dad")], cfg).status, Status.FAIL)
+
+    def test_wrong_param_types_are_config_errors(self):
+        for key in ("owners", "labels"):
+            for bad in ("boss", "", 3, {"a": 1}, ["ok", 1], [""]):
+                r = run([], [], {"params": {"build.waiver-actor": {key: bad}}})
+                self.assertEqual(r.status, Status.FAIL, (key, bad))
+                self.assertIn(f"config error: param '{key}' of build.waiver-actor", r.findings[0])
+
+    def test_null_and_empty_lists_mean_default(self):
+        cfg = {"params": {"build.waiver-actor": {"owners": [], "labels": None}}}
+        self.assertEqual(run(["gate:waived"], [ev("gate:waived", "own")], cfg).status, Status.PASS)
+        self.assertEqual(run(["gate:waived"], [ev("gate:waived", "eve")], cfg).status, Status.FAIL)
+
     def test_no_owner_known_fails(self):
         self.assertEqual(run(["gate:waived"], [ev("gate:waived", "own")], repo=None).status, Status.FAIL)

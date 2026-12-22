@@ -8,10 +8,10 @@ from botvaerk_checks.context.fixture import FixtureContext
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
 
 
-def run(days=None, config=None, repo="o/r", commits=None):
+def run(days=None, config=None, repo="o/r", commits=None, head="claude/feat-1-x"):
     if commits is None:
         commits = [] if days is None else [{"sha": "a", "author_date": (NOW - timedelta(days=days)).isoformat()}]
-    ctx = FixtureContext({"pr": {}, "commits": commits, "config": config, "repo": repo})
+    ctx = FixtureContext({"pr": {"head_ref": head}, "commits": commits, "config": config, "repo": repo})
     return BranchAge(now=lambda: NOW).run(ctx)
 
 
@@ -50,12 +50,40 @@ class BranchAgeTest(unittest.TestCase):
         self.assertEqual(run(6, cfg).status, Status.WARN)
         self.assertEqual(run(11, cfg).status, Status.FAIL)
 
-    def test_local_default_only_warns_unless_configured(self):
+    def test_local_only_warns_unless_block_local(self):
         self.assertEqual(run(30, repo=None).status, Status.WARN)
         cfg = {"params": {"build.branch-age": {"block_days": 3}}}
+        self.assertEqual(run(30, cfg, repo=None).status, Status.WARN)  # block_days is not the local opt-in
+        cfg = {"params": {"build.branch-age": {"block_local": True}}}
         self.assertEqual(run(30, cfg, repo=None).status, Status.FAIL)
+        self.assertEqual(run(2, cfg, repo=None).status, Status.WARN)
+        cfg = {"params": {"build.branch-age": {"block_local": False}}}
+        self.assertEqual(run(30, cfg, repo=None).status, Status.WARN)
+        self.assertEqual(run(30, cfg).status, Status.FAIL)  # CI blocks regardless
+
+    def test_only_matching_branches_are_aged(self):
+        for head in ("release", "main", "next", "sync/main-into-next", "dependabot/pip/x", ""):
+            r = run(30, head=head)
+            self.assertEqual(r.status, Status.SKIP, head)
+            self.assertIn("claude/*", r.findings[0])
+        self.assertEqual(run(30).status, Status.FAIL)
+
+    def test_branches_param(self):
+        for value in ("feature/*", ["x/*", "feature/*"]):
+            cfg = {"params": {"build.branch-age": {"branches": value}}}
+            self.assertEqual(run(30, cfg, head="feature/a").status, Status.FAIL)
+            self.assertEqual(run(30, cfg).status, Status.SKIP)
+
+    def test_wrong_param_types_are_config_errors(self):
+        cases = [("warn_days", "1"), ("warn_days", None), ("block_days", "three"), ("block_days", True), ("block_days", [3]),
+                 ("block_days", float("nan")), ("block_local", "false"), ("block_local", 1), ("branches", 3), ("branches", ""), ("branches", [1])]
+        for key, bad in cases:
+            for days in (30, None):  # reported even when there is nothing to measure
+                r = run(days, {"params": {"build.branch-age": {key: bad}}})
+                self.assertEqual(r.status, Status.FAIL, (key, bad))
+                self.assertIn(f"config error: param '{key}' of build.branch-age", r.findings[0])
 
     def test_default_clock_is_real_now(self):
         old = [{"author_date": "2020-01-01T00:00:00Z"}]
-        r = BranchAge().run(FixtureContext({"commits": old, "repo": "o/r"}))
+        r = BranchAge().run(FixtureContext({"pr": {"head_ref": "claude/x"}, "commits": old, "repo": "o/r"}))
         self.assertEqual(r.status, Status.FAIL)
