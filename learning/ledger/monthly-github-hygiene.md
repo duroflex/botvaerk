@@ -2,7 +2,7 @@
 id: monthly-github-hygiene
 role: flow-steward
 area: hygiene
-files: .github/workflows/monthly-cleanup.yml
+files: .github/workflows/reusable-monthly-cleanup.yml
 failure_type: stale-items
 status: proposed
 usefulness: 0

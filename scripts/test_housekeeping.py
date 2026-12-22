@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 import housekeeping as hk
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-WF = open(os.path.join(ROOT, ".github", "workflows", "housekeeping.yml"), encoding="utf-8").read()
+WF = open(os.path.join(ROOT, ".github", "workflows", "reusable-housekeeping.yml"), encoding="utf-8").read()
 NOW = datetime(2026, 12, 12, tzinfo=timezone.utc)
 
 

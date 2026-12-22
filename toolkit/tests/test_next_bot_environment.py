@@ -1,4 +1,4 @@
-"""`next-bot.yml`: a caller without `push_environment` attaches no environment (no deployment record).
+"""`reusable-next-bot.yml`: a caller without `push_environment` attaches no environment (no deployment record).
 
 Text checks only, standard library only (no YAML parser in CI). Assumption, NOT tested against GitHub: GitHub treats an
 `environment:` expression that evaluates to the empty string as no environment, so the job creates no deployment record.
@@ -10,7 +10,7 @@ import re
 import unittest
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
-WORKFLOW = os.path.join(ROOT, ".github", "workflows", "next-bot.yml")
+WORKFLOW = os.path.join(ROOT, ".github", "workflows", "reusable-next-bot.yml")
 EXPRESSION = "${{ inputs.push_environment }}"
 
 

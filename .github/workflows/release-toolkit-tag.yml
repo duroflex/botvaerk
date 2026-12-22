@@ -1,7 +1,7 @@
 # Tags a toolkit release: merging a change to toolkit/VERSION on main creates the tag toolkit-v<version> at the last commit
 # that changed toolkit/VERSION (not at the pushed head, so a manual run can back-fill a missing tag).
 # Never moves or deletes a tag. Children pin the tag's full commit SHA, not the tag name.
-name: toolkit tag
+name: "Release: Toolkit tag"
 
 on:
   push:

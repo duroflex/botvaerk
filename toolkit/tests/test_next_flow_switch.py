@@ -22,24 +22,24 @@ def load(name):
 @unittest.skipIf(yaml is None, "PyYAML not installed")
 class NextFlowSwitch(unittest.TestCase):
     def test_next_bot_jobs_check_the_switch(self):
-        jobs = load("botvaerk-next-bot.yml")["jobs"]
+        jobs = load("merge-bot.yml")["jobs"]
         self.assertTrue(jobs)
         for name, job in jobs.items():
-            self.assertIn(SWITCH, str(job.get("if", "")), f"botvaerk-next-bot.yml job {name}")
+            self.assertIn(SWITCH, str(job.get("if", "")), f"merge-bot.yml job {name}")
 
     def test_wake_next_jobs_check_the_switch(self):
-        for wf in ("repo-checks.yml", "changelog-fragments.yml", "secret-scan.yml"):
+        for wf in ("pr-checks.yml", "pr-changelog-fragments.yml", "security-secret-scan.yml"):
             job = load(wf)["jobs"].get("wake-next")
             self.assertIsNotNone(job, f"{wf} has no wake-next job")
             self.assertIn(SWITCH, str(job.get("if", "")), f"{wf} wake-next")
 
     def test_dispatch_is_default_branch_only(self):
-        jobs = load("botvaerk-next-bot.yml")["jobs"]
+        jobs = load("merge-bot.yml")["jobs"]
         for name in ("queue", "watch"):
             self.assertIn("default_branch", jobs[name]["if"], name)
 
     def test_caller_is_trunk_mode_without_sync_or_release_pr(self):
-        wf = load("botvaerk-next-bot.yml")
+        wf = load("merge-bot.yml")
         self.assertEqual(set(wf["jobs"]), {"queue", "watch"})
         on = wf.get("on", wf.get(True))
         self.assertNotIn("push", on)
@@ -54,7 +54,7 @@ class NextFlowSwitch(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(WF, "botvaerk-release-pr.yml")))
 
     def test_bot_refuses_prs_on_the_callers_protected_paths(self):
-        paths = split_list(load("botvaerk-next-bot.yml")["jobs"]["queue"]["with"]["protected_paths"])
+        paths = split_list(load("merge-bot.yml")["jobs"]["queue"]["with"]["protected_paths"])
         cfg = dict(CFG, protected_paths=paths)
         for f in ("plugins/botvaerk-guard/hooks/git_guard.py", "plugins/botvaerk-guard/hooks/hooks.json",
                   "plugins/botvaerk-guard/.claude-plugin/plugin.json", "plugins/botvaerk/.claude-plugin/plugin.json",
@@ -64,7 +64,7 @@ class NextFlowSwitch(unittest.TestCase):
         self.assertEqual(decide(Fake(files=[{"filename": "scripts/flow_report.py"}]), cfg)[0], "merge")
 
     def test_wake_next_jobs_follow_main(self):
-        for name in ("repo-checks.yml", "changelog-fragments.yml", "secret-scan.yml"):
+        for name in ("pr-checks.yml", "pr-changelog-fragments.yml", "security-secret-scan.yml"):
             cond = load(name)["jobs"]["wake-next"]["if"]
             self.assertIn("github.ref_name == 'main'", cond, name)
             self.assertIn("'main-test/'", cond, name)

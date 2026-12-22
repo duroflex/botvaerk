@@ -1,5 +1,5 @@
 # Dogfood: runs scripts/stage_bot.py on this repo. Its own file, so parallel PRs never share it.
-name: stage bot
+name: "Chore: Stage bot"
 
 on:
   push:   # a merge to the default branch; pull_request_target is blocked by default in public repos (2026-12-02)

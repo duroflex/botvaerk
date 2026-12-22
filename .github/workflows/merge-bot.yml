@@ -2,25 +2,25 @@
 # `claude/*` PRs target `main`; the queue test-merges each on `main-test/<n>` and fast-forwards `main`. No `next` branch, no sync, no release PR.
 # Until the repo variable NEXT_FLOW is 'on' every job below is skipped (no failed runs, no runner held).
 # The repo calls its own reusable workflow by relative path and takes the script from `main` (toolkit_ref), so there is no pin
-# to keep in step (same convention as botvaerk-merge-gate.yml). GitHub-hosted runners (the reusable workflow's default `ubuntu-latest`).
+# to keep in step (same convention as merge-gate.yml). GitHub-hosted runners (the reusable workflow's default `ubuntu-latest`).
 # PUSH APP (toolkit/docs/next-flow.md, "Push with a GitHub App token"): landing on a protected `main` and the revert use a 1-hour token of
 # a GitHub App that is a bypass actor of the main ruleset. Its ID and key are ENVIRONMENT secrets PUSH_APP_ID / PUSH_APP_PRIVATE_KEY of the
 # environment `merge-bot` (deployment branches: main only); queue and watch run only on main and have no pull_request trigger.
 # workflow_run always runs the copy of this file on the default branch, so a PR cannot change the bot that judges it.
 # No pull_request or pull_request_target. The merge:ready label arrives through merge-request.yml.
 # Required checks are the real job names of this repo's workflows:
-#   pr_checks (green on the PR head)        repo checks, changelog fragments  repo-checks.yml, changelog-fragments.yml
-#                                           gitleaks                          secret-scan.yml
-#                                           gate / merge-gate                 botvaerk-merge-gate.yml (job `gate`) calling merge-gate.yml
-#                                           branch policy                     branch-policy.yml (the App's bypass skips the ruleset check, so the bot requires it)
+#   pr_checks (green on the PR head)        repo checks, changelog fragments  pr-checks.yml, pr-changelog-fragments.yml
+#                                           gitleaks                          security-secret-scan.yml
+#                                           gate / merge-gate                 merge-gate.yml (job `gate`) calling reusable-merge-gate.yml
+#                                           branch policy                     pr-branch-policy.yml (the App's bypass skips the ruleset check, so the bot requires it)
 #   tested_checks (green on main-test/<n>)  repo checks and gitleaks (changelog fragments is PR-level: a dispatch has no pr); each workflow has workflow_dispatch
 # Their wake-next jobs wake this file when the checks on main or main-test/<n> end (workflow_dispatch). The schedule below is the safety net:
 # checks the bot dispatches with GITHUB_TOKEN fire no workflow_run for this caller, so the watch polls main every 10 minutes.
-name: botvaerk next bot
+name: "Merge: Bot"
 
 on:
   workflow_run:   # zizmor: ignore[dangerous-triggers] runs the default-branch copy, never checks out PR code
-    workflows: ["merge gate", "merge request", "repo checks", "changelog fragments", "secret scan", "branch policy"]
+    workflows: ["Merge: Gate", "Merge: Request", "PR: Checks", "PR: Changelog fragments", "Security: Secret scan", "PR: Branch policy"]
     types: [completed]
   workflow_dispatch:   # the wake: runs the queue and the watch
     inputs:
@@ -43,12 +43,12 @@ jobs:
       pull-requests: write
       issues: write
       actions: write
-    uses: ./.github/workflows/next-bot.yml
+    uses: ./.github/workflows/reusable-next-bot.yml
     secrets:
       push_app_id: ${{ secrets.PUSH_APP_ID }}   # ENVIRONMENT secrets of `merge-bot` (deployment branch main only); passed by name, no repository secrets of these names
       push_app_private_key: ${{ secrets.PUSH_APP_PRIVATE_KEY }}
     with:
-      push_environment: merge-bot   # the job inside next-bot.yml declares this environment; only the landing and the revert use the App token
+      push_environment: merge-bot   # the job inside reusable-next-bot.yml declares this environment; only the landing and the revert use the App token
       bot_login: botvaerk-merge[bot]   # the App's bot user: its own push or workflow_run is skipped (loop guard)
       action: queue
       toolkit_ref: main
@@ -64,8 +64,8 @@ jobs:
         repo checks
         gitleaks
       check_workflows: |
-        repo-checks.yml
-        secret-scan.yml
+        pr-checks.yml
+        security-secret-scan.yml
       group_size: "1"
       # Path PREFIXES (not globs), added to the built-in ones. These run from the PR head or reach plugin users straight from `main`
       # (the marketplace follows it). land_protected is off, so the bot refuses such a PR and Dad merges it.
@@ -84,7 +84,7 @@ jobs:
       pull-requests: write
       issues: write
       actions: write
-    uses: ./.github/workflows/next-bot.yml
+    uses: ./.github/workflows/reusable-next-bot.yml
     secrets:
       push_app_id: ${{ secrets.PUSH_APP_ID }}   # ENVIRONMENT secrets of `merge-bot` (deployment branch main only); passed by name, no repository secrets of these names
       push_app_private_key: ${{ secrets.PUSH_APP_PRIVATE_KEY }}
@@ -99,6 +99,6 @@ jobs:
         repo checks
         gitleaks
       check_workflows: |
-        repo-checks.yml
-        secret-scan.yml
+        pr-checks.yml
+        security-secret-scan.yml
   # No sync job and no release PR in trunk mode: main is the integration branch (ADR 0889).

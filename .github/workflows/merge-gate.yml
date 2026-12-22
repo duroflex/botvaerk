@@ -4,9 +4,9 @@
 # `labeled` re-runs it when merge:ready is added, so QA comments are read again at merge request time.
 # `workflow_dispatch`: PRs opened by the merge bot get no pull_request run, so the next bot dispatches this on the PR's head
 # branch with input `pr`. The run-name names the PR: the dispatch helper skips a dispatch only if a run already judged THIS PR.
-name: merge gate
+name: "Merge: Gate"
 
-run-name: "merge gate #${{ inputs.pr || github.event.pull_request.number }}"
+run-name: "Merge: Gate #${{ inputs.pr || github.event.pull_request.number }}"
 
 on:
   pull_request:
@@ -30,7 +30,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: ./.github/workflows/merge-gate.yml
+    uses: ./.github/workflows/reusable-merge-gate.yml
     with:
       pr: ${{ inputs.pr || github.event.pull_request.number }}
       toolkit_ref: main

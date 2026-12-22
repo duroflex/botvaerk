@@ -13,7 +13,7 @@
 # Dispatch: PRs the bot opens itself get no pull_request run, so the bot dispatches the CALLER workflow (workflow_dispatch,
 # input `pr`) on the PR's head branch. Then there is no pull_request event, so the first step reads the PR through the
 # API and refuses a stale dispatch (head sha != this run's sha) or a PR that is not open.
-name: merge gate
+name: "Reusable: Merge gate"
 
 on:
   workflow_call:

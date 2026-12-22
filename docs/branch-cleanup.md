@@ -1,6 +1,6 @@
 # Branch cleanup
 
-Reusable workflow `.github/workflows/branch-cleanup.yml` deletes branches in YOUR repo. It is a dry run until you say otherwise. Pin the toolkit by full commit SHA.
+Reusable workflow `.github/workflows/reusable-branch-cleanup.yml` deletes branches in YOUR repo. It is a dry run until you say otherwise. Pin the toolkit by full commit SHA.
 
 ```yaml
 name: branch cleanup
@@ -28,7 +28,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: read
-    uses: duroflex/botvaerk/.github/workflows/branch-cleanup.yml@<botvaerk-commit-sha> # pin to a full commit SHA
+    uses: duroflex/botvaerk/.github/workflows/reusable-branch-cleanup.yml@<botvaerk-commit-sha> # pin to a full commit SHA
     with:
       branches: ${{ inputs.branches }}
       stale: ${{ inputs.stale }}
