@@ -4,6 +4,7 @@ Run: python3 -m unittest test_content_guard
 Every name, title and value here is invented. Values that look like a secret or personal data are put together at run
 time, so this file passes the check it tests (test_the_plugins_own_files_are_clean).
 """
+import ast
 import base64
 import glob
 import json
@@ -805,6 +806,51 @@ class FailClosed(Content):
         self.state = {}
         self.save()
         self.passes(f"git push origin :{BRANCH}")
+
+
+class ReadOnlyForge(unittest.TestCase):
+    """content_guard.py may call `gh` itself only to read (ADR 0285, amendment of 2026-12-22)."""
+
+    def test_gh_runs_a_plain_get(self):
+        # no flag at all: `gh api <path>` is a GET; --method, -X, -f, -F, --field and --input would change that
+        with mock.patch.object(content_guard.subprocess, "run") as run:
+            run.return_value = mock.Mock(returncode=0, stdout=b"{}")
+            content_guard.gh("repos/o/r")
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args, (["gh", "api", "--hostname", "github.com", "repos/o/r"],))
+        self.assertEqual(set(run.call_args.kwargs), {"capture_output", "timeout"})
+
+    def test_nothing_else_in_the_file_can_reach_github(self):
+        with open(content_guard.__file__, encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        nodes = list(ast.walk(tree))
+        helper = next(n for n in nodes if isinstance(n, ast.FunctionDef) and n.name == "gh")
+        strings = [n for n in nodes if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+        named = [n for n in strings if re.match(r"\s*gh(\s|$)|.*[|&;/]\s*gh\s", n.value)]
+        self.assertEqual(len(named), 1, "one `gh` in the file")
+        self.assertIn(named[0], list(ast.walk(helper)))
+        self.assertFalse([n.value for n in strings if "api." + "github.com" in n.value])
+        # every other program started is git, written out where it is started
+        for n in nodes:
+            if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "subprocess":
+                self.assertIn(n.attr, ("run", "Popen", "PIPE", "TimeoutExpired"))
+            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("run", "Popen")
+                    and isinstance(n.func.value, ast.Name) and n.func.value.id == "subprocess"
+                    and n not in list(ast.walk(helper))):
+                self.assertIsInstance(n.args[0], ast.List)
+                self.assertEqual(ast.literal_eval(n.args[0].elts[0]), "git")
+        imported = {a.name for n in nodes if isinstance(n, ast.Import) for a in n.names}
+        imported |= {n.module for n in nodes if isinstance(n, ast.ImportFrom)}
+        self.assertEqual(imported, {"base64", "bisect", "codecs", "functools", "html", "json", "os", "re",
+                                    "subprocess", "unicodedata"})
+        self.assertFalse([n.attr for n in nodes if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
+                          and n.value.id == "os" and n.attr.startswith(("system", "popen", "exec", "spawn", "posix_"))])
+        # the helper is only called, and only with a REST path under repos/ ("graphql" would be a POST)
+        calls = [n for n in nodes if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "gh"]
+        self.assertEqual(sum(isinstance(n, ast.Name) and n.id == "gh" for n in nodes), len(calls))
+        for call in calls:
+            self.assertIsInstance(call.args[0], ast.JoinedStr)
+            self.assertTrue(call.args[0].values[0].value.startswith("repos/"))
 
 
 class Self(unittest.TestCase):
