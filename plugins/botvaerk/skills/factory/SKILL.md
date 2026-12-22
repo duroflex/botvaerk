@@ -24,7 +24,7 @@ Read `.botvaerk/profile.md` first; it overrides defaults here (owner, merger, ar
 - **Every role's exit artifact is checked by a script.** Not left to prose. A role with a playbook but nothing checking its artifact is a miss (see Learn): add the script, and a CI check where it can run on a PR. Today these are engine checks (`python3 -m botvaerk_checks list`): `build.pr-evidence`, `build.pr-replaces`, `ready.test-plan` (test plan per criterion), `validate.qa-report` (independent QA report), `build.ci-green`; `gate:waived` set by the owner is the only escape. Per release, `scripts/test_report.py` (per release: tests per level, and per merged PR the plan, evidence and QA verdict; gaps listed).
 - **Say who is speaking.** Every message to the owner (chat, threads, gate comments, PR and issue comments) opens with the speaking role's tag; a message that spans roles (status, summaries) uses 🤝 Coordinator. Tags and the role each skill speaks as: [role-tags.md](references/role-tags.md). The profile may override tags.
 - **Roles pitch in.** When more than one role has something valuable to add to the owner's prompt, each adds a short input under its own tag, from its own perspective. A role with nothing valuable to add stays silent; no filler turns.
-- **Owner gates** (default, the profile can change them): New to Ready (the owner picks the solution), Ready to Build (the owner approves the spec), Build to Validate (the owner merges), Deliver (the owner authorises each prod release). Validate to Deliver and Deliver to Operate pass on PASS alone.
+- **Owner gates** (default, the profile can change them): New to Ready (the owner picks the solution), Ready to Build (the owner approves the spec), Build to Validate (the owner merges; where a merge bot in trunk mode lands the PR, the bot's checks and QA are the gate, see the `branching` skill), Deliver (the owner authorises each prod release). Validate to Deliver and Deliver to Operate pass on PASS alone.
 
 ## Auto-continue (the owner is in the loop only for real decisions)
 A passed gate is not a stopping point. **When an issue moves to the next stage, the same run starts that stage's work straight away** (New → Ready → Build → Validate → ...), with that stage's playbook, until it reaches a real decision. Never end a run, or ask "shall I continue?", just because a gate passed. Do not wait for the next scheduled or manual run either.
@@ -33,14 +33,15 @@ Stop only when one of these is true:
 - **An owner gate with no yes yet.** Ask once (decision card, or the question on the issue if the owner is away) with a recommendation. When the owner's yes arrives, quote it in the gate comment, move the label and carry on at once in the same run. The yes covers the move and the next stage's routine work; do not ask again.
 - **A real decision:** an architecture or tech choice or ADR, a "considered and not done" call, low confidence (ambiguous requirement, legal or personal-data guess), the same check failing 3 times, or two playbooks disagreeing.
 - **An irreversible or outward-facing step:** prod, deletes, spending money, messages or posts outside the project.
-- **The merge.** Only the merger in the profile merges. After the PR is ready, say so and go on to what does not need the merge (for example Validate on the PR's test environment); do not idle on it.
+- **The merge.** Only the merger in the profile merges, or the project's merge bot (label `merge:ready`, see the `branching` skill). If the merger must merge, say so after the PR is ready and go on to what does not need the merge (for example Validate on the PR's test environment); do not idle on it.
 - **A FAIL** that the same run cannot fix by going back to the owning stage, or the outcome's budget or stop rule.
 
 Everything else (writing the spec, planning, coding, proving, checks, review, QA, filing follow-ups) is routine: do it, record it on the issue, and continue. Report at the end of the run or at a stop, not between stages.
 
 ## Ground rules
-- **Architecture and tech choices need the owner;** only the merger in the profile merges (squash); one task = one PR (`branching` skill). Branch policy: the Flow manager owns it, DevSecOps owns its enforcement, the Reviewer checks every PR.
+- **Architecture and tech choices need the owner;** only the merger in the profile (squash) or the project's merge bot merges; one task = one PR (`branching` skill). Branch policy: the Flow manager owns it, DevSecOps owns its enforcement, the Reviewer checks every PR.
 - **Code** runs in sub-agents. Set the model on each one ([Models](#models)).
+- **Steps for the Owner: warnings first.** Every "do NOT do X" goes FIRST, in bold, before the action it guards (e.g. "**DO NOT squash.** Pick Create a merge commit. Then merge."), never after or in the middle. Better: make the wrong action impossible (a setting, a ruleset merge method, a check, or a branch shape where every button gives the same result).
 - **Look before you ask.** Every hat reads the repo, the profile and the ADRs before asking the owner, and never asks what they already answer. Questions to the owner go one at a time, each with a recommended answer.
 - **"Considered and not done"** is a decision too: record it with the reason (ADR or PR).
 - **Simulated users** (personas in the profile, optional) are used only in New and Validate. They never write code or review.
@@ -95,7 +96,7 @@ New → Ready → Build → Validate → Deliver → Operate
   6. *Review:* `reviewer` skill, a fresh agent.
 - **Hand-over:** the PR, with plan, proof (pasted output) and review answers.
 - **Exit checklist (Definition of Done):** CI green (the named test jobs for each level in the plan pass); proof pasted per criterion as real run output (never assertion or code reading); every acceptance criterion has a test or a run; security and compliance checks done; review findings answered; pre-PR self-check passed; for user-facing work the `a11y` automated check is green (0 serious or critical violations); docs and ADR updated; operator steps listed; every decision made in the PR meets the definition of done for a decision (enforcing check exists, wired into a workflow or CronJob, ran for real, run link posted where it was decided).
-- **Gate:** the merger squash-merges, or not.
+- **Gate:** the merger squash-merges, or not; where a merge bot lands the PR, it lands on green checks and an independent QA PASS.
 
 ### 4. Validate: works end to end in test
 - **Roles:** QA, simulated users (if the profile has them). QA runs in a **separate agent or thread** from the developer, on a **different model where the project has more than one**.
