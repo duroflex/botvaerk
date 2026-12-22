@@ -67,7 +67,7 @@ QA by: <thread> | <model>
 Reviewed head: <full sha of the PR head you checked>
 ```
 
-This one template is accepted by `validate.qa-report`, the merge gate (`Verdict:` works there as an alias for `Overall:`) and the release report. `python3 -m botvaerk_checks lint-qa-report <comment-file>` checks all of them, so lint before posting; add `--issue-file` and `--pr-body-file` (the `Built by:` line) to check independence too. Recurring first-pass failures, each now an engine check:
+The merge gate applies the same row rules as `validate.qa-report`: a report with `Overall: PASS` but no rows, or a row without real evidence, fails the merge. This one template is accepted by `validate.qa-report`, the merge gate (`Verdict:` works there as an alias for `Overall:`) and the release report. `python3 -m botvaerk_checks lint-qa-report <comment-file>` checks all of them, so lint before posting; add `--issue-file` and `--pr-body-file` (the `Built by:` line) to check independence too. Recurring first-pass failures, each now an engine check:
 - [ ] bare `@mentions` wrapped in backticks (`build.no-bare-mentions`)
 - [ ] actions pinned to commits that are on the other repo's main (`build.pin-on-main`)
 - [ ] `Built by:` line present (`build.built-by`)

@@ -19,6 +19,15 @@ SELF_CHECK_NAMES = ("stage-gates", "stage gates", "toolkit pr")
 PENDING = ("queued", "in_progress", "waiting", "pending", "requested")
 PLAN_HEAD = re.compile(r"test\s*plan", re.I)
 AC_HEAD = re.compile(r"acceptance\s*criteria", re.I)
+BRANCH_ISSUE = re.compile(r"^claude/[A-Za-z]+-(\d+)(?:-|$)")
+BODY_CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)", re.IGNORECASE)
+AC_ROW = "'| AC1 | PASS | <pasted real output> |'"
+
+
+def linked_issue_number(head_ref, pr_body):
+    """The PR's issue: the number in the branch name wins, else the first 'Closes #N' (or Fixes/Resolves) in the body."""
+    m = BRANCH_ISSUE.match(head_ref or "") or BODY_CLOSES.search(pr_body or "")
+    return int(m.group(1)) if m else None
 
 
 def norm_ac(s):
@@ -203,6 +212,25 @@ def parse_verdicts(body):
     return out
 
 
+def ac_errors(issue, comments, body):
+    """Per-criterion findings of the QA report `body` (the one rule validate.qa-report and the merge gate share): every
+    criterion of the test plan (without a plan: every row of the report, at least one) has a PASS row with real evidence."""
+    plan, _ = find_test_plan(issue, comments)
+    verdicts, errs = parse_verdicts(body), []
+    for ac in (list(plan) or list(verdicts)):
+        v = verdicts.get(ac)
+        if not v:
+            errs.append(f"QA report has no PASS/FAIL verdict for {ac}: add a table row {AC_ROW.replace('AC1', ac)}")
+        else:
+            if not real_text(v[1]):
+                errs.append(f"QA report has no evidence for {ac}: paste the real output in its row")
+            if v[0] == "FAIL":
+                errs.append(f"QA report verdict for {ac} is FAIL")
+    if not plan and not verdicts:
+        errs.append(f"QA report has no per-criterion verdicts: add one table row per acceptance criterion, {AC_ROW}")
+    return errs
+
+
 def qa_summary(issue, comments, pr_body=None):
     """Facts about the QA report: dict with verdict (PASS/FAIL/MISSING), independent (True/False/None), errs."""
     rep = latest_qa_report(comments)
@@ -226,19 +254,7 @@ def qa_summary(issue, comments, pr_body=None):
         msg = f"QA report 'Overall:' must be exactly PASS or FAIL, found '{found[-1].strip()}' (template placeholder left in?)"
     if msg:
         errs.append(msg)
-    plan, _ = find_test_plan(issue, comments)
-    verdicts = parse_verdicts(body)
-    for ac in (list(plan) or list(verdicts)):
-        v = verdicts.get(ac)
-        if not v:
-            errs.append(f"QA report has no PASS/FAIL verdict for {ac}")
-        else:
-            if not real_text(v[1]):
-                errs.append(f"QA report has no evidence for {ac}")
-            if v[0] == "FAIL":
-                errs.append(f"QA report verdict for {ac} is FAIL")
-    if not plan and not verdicts:
-        errs.append("QA report has no per-criterion verdicts (| AC1 | PASS | evidence |)")
+    errs += ac_errors(issue, comments, body)
     qa, builders = QA_BY.search(body), parse_all_built_by(issue, comments, pr_body)
     independent = None
     if not qa:

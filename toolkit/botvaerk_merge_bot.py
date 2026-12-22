@@ -370,8 +370,14 @@ def protected_landing(forge, pr, cfg, jobs, runs_done):
     from botvaerk_gate import merge_gate as mg, qa_model   # lazy: only this opt-in path needs the gate's QA parser
     fails, waits = [], []
     comments = forge.list_comments(pr["number"])
+    try:
+        issue, issue_comments = mg.linked_issue((pr.get("head") or {}).get("ref"), pr.get("body"),
+                                                forge.get_issue, forge.list_comments)
+    except Exception as e:   # closed on anything
+        return ["protected-path PR: " + mg.unreadable_issue(e)], waits
     problems = mg.check_qa(pr.get("body"), comments, (pr.get("head") or {}).get("sha") or "",
-                          getattr(forge, "api", None), (pr.get("base") or {}).get("ref"), pr.get("number"))
+                          getattr(forge, "api", None), (pr.get("base") or {}).get("ref"), pr.get("number"),
+                          issue, issue_comments)
     if problems:
         fails += ["protected-path PR: " + p for p in problems]
     else:

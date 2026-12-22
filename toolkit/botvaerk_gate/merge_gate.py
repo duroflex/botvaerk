@@ -8,7 +8,9 @@ the PR head, so a PR cannot change the rules that judge it. The workflow first r
   claude/* -> a QA base (default `next`; set with --qa-base, repeatable; the workflow takes it from `merge_gate.qa_bases` in the base config, a trunk project sets ["main"];
      only with --require-qa): independent QA. A comment on the PR must start with `### QA report` (one short role-tag line before it is fine)
      and carry `QA by: <thread> | <model>` and a verdict line `Overall: PASS` (the QA template) or `Verdict: PASS` (alias), every verdict line exactly PASS; the QA model must differ from the model
-     on the `Built by: <thread> | <model>` line (PR body or a comment). Only the LATEST report counts; only comments whose author_association is OWNER, MEMBER or
+     on the `Built by: <thread> | <model>` line (PR body or a comment). It must have the per-criterion rows of `validate.qa-report` (same code,
+     `gates.ac_errors`): a PASS row with real evidence for every criterion of the linked issue's test plan (branch number, else `Closes #N`),
+     without a plan at least one row and no empty or FAIL row. The issue and its comments must be readable (`issues: read`). Only the LATEST report counts; only comments whose author_association is OWNER, MEMBER or
      COLLABORATOR count, for reports and for `Built by:` comments alike (the PR body is the PR author's). The template
      placeholder `PASS | FAIL` does not pass. The report must also carry `Reviewed head: <sha>` (7+ hex characters) that is a prefix of the PR's current head, else it is stale: re-run QA. Limit: when every agent posts as the same GitHub login this proves a
      report exists and names another model, not who wrote it.
@@ -27,7 +29,7 @@ import re
 import sys
 import urllib.parse
 
-from botvaerk_checks.lib.gates import is_qa_report
+from botvaerk_checks.lib.gates import ac_errors, is_qa_report, linked_issue_number
 
 from .gh_rest import ApiError, GhApi
 
@@ -287,9 +289,31 @@ def base_merge_only(api, base, reviewed, head, pr_number=None):
     return None
 
 
-def check_qa(pr_body, comments, head_sha=None, api=None, base=None, pr_number=None):
+def linked_issue(head_ref, pr_body, get_issue, list_comments):
+    """(issue, its comments) of the PR's linked issue for `check_qa`; (None, []) when the PR names none or it does not
+    exist (404). Any other read error is raised: the caller fails closed."""
+    n = linked_issue_number(head_ref, pr_body)
+    if n is None:
+        return None, []
+    try:
+        issue = get_issue(n)
+    except Exception as e:
+        if getattr(e, "status", None) == 404:
+            return None, []
+        raise
+    return issue, list_comments(n)
+
+
+def unreadable_issue(e):
+    return (f"cannot read the linked issue and its comments, where the test plan is ({e}): give the job 'issues: read' "
+            "and re-run; failing closed")
+
+
+def check_qa(pr_body, comments, head_sha=None, api=None, base=None, pr_number=None, issue=None, issue_comments=()):
     """[problem] for the independent QA stopgap; [] = pass.
 
+    The report needs the per-criterion rows of `gates.ac_errors`; `issue` and `issue_comments` (from `linked_issue`) give
+    the test plan, read from the issue body, then trusted PR comments, then trusted issue comments.
     With `head_sha` (the PR's current head, passed by the merge gate and the merge bot) the latest report must also carry
     `Reviewed head: <sha>` that is a prefix (7+ hex characters) of it, so a push after QA needs a new QA.
     Without it (offline lint of a report file) that one rule is skipped.
@@ -308,6 +332,8 @@ def check_qa(pr_body, comments, head_sha=None, api=None, base=None, pr_number=No
         shown = "; ".join(f"'{k}: {v}'" for k, v in found)
         errs.append(f"the latest QA report says {shown}: every 'Overall:'/'Verdict:' line must be exactly PASS "
                     "(the template line 'PASS | FAIL' does not count, and two lines must not disagree)")
+    plan_comments = [c for c in list(comments) + list(issue_comments) if trusted(c)]
+    errs += [f"the latest {e}" for e in ac_errors(issue, plan_comments, body)]
     qa = QA_BY.search(body)
     if not qa or placeholder(qa.group(1)) or placeholder(qa.group(2)):
         errs.append("the latest QA report has no real 'QA by: <thread> | <model>' line")
@@ -345,7 +371,15 @@ def evaluate(head, base, pr_body, comments, require_qa=True, qa_bases=DEFAULT_QA
     if isinstance(qa_bases, str):
         qa_bases = (qa_bases,)
     if require_qa and fnmatch.fnmatchcase(head, "claude/*") and base in qa_bases:
-        gates.append(("independent-qa", check_qa(pr_body, comments, head_sha, api, base, pr_number)))
+        issue, issue_comments, unread = None, [], []
+        if api is not None:
+            try:
+                issue, issue_comments = linked_issue(head, pr_body, lambda n: api.get(f"repos/{{repo}}/issues/{n}"),
+                                                     lambda n: api.paged(f"repos/{{repo}}/issues/{n}/comments"))
+            except Exception as e:   # closed on anything
+                unread = [unreadable_issue(e)]
+        gates.append(("independent-qa", unread + check_qa(pr_body, comments, head_sha, api, base, pr_number,
+                                                          issue, issue_comments)))
     return gates
 
 

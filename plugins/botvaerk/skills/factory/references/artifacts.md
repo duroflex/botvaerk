@@ -61,6 +61,7 @@ Checks planned: security | compliance | UX
 Environment and version:
 | Acceptance criterion | Verdict (PASS / FAIL) | Evidence (pasted real output, metric, log) |
 |---|---|---|
+| AC1 | PASS | <pasted output> |
 Bugs filed: #...
 Regression checks:
 Overall: PASS | FAIL   <- keep exactly one word: PASS or FAIL (the gate rejects the placeholder)

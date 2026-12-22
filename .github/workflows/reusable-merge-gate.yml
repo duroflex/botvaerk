@@ -47,6 +47,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read   # PR, comments
+      issues: read          # the linked issue and its comments (test plan for the QA report's AC rows)
     env:
       PR: ${{ inputs.pr }}
     steps:

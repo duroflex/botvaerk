@@ -16,8 +16,11 @@ def comment(body, n=1, at="2026-12-10T10:00:00Z", assoc="OWNER"):
     return {"id": n, "created_at": at, "body": body, "author_association": assoc}
 
 
-def report(verdict="PASS", qa="thread-qa | Opus 5", extra=""):
-    return f"### QA report\nQA by: {qa}\nVerdict: {verdict}\n{extra}"
+ROW = "| AC1 | PASS | ran it, 3 passed |\n"
+
+
+def report(verdict="PASS", qa="thread-qa | Opus 5", extra="", rows=ROW):
+    return f"### QA report\n{rows}QA by: {qa}\nVerdict: {verdict}\n{extra}"
 
 
 BUILT = "Built by: thread-build | Sonnet 5.5\n"
@@ -59,7 +62,7 @@ class QaTest(unittest.TestCase):
                 self.assertTrue(mg.check_qa(BUILT, [comment(report(v))]))
 
     def test_bold_verdict_passes(self):
-        self.assertEqual(mg.check_qa(BUILT, [comment("### QA report\nQA by: t | Opus 5\n**Verdict:** **PASS**\n")]), [])
+        self.assertEqual(mg.check_qa(BUILT, [comment("### QA report\n" + ROW + "QA by: t | Opus 5\n**Verdict:** **PASS**\n")]), [])
 
     def test_overall_line_from_the_template_passes(self):
         t = "### QA report (#7)\n| AC1 | PASS | ok |\nOverall: PASS\nQA by: t | Opus 5\nReviewed head: abc\n"
@@ -109,6 +112,64 @@ class QaTest(unittest.TestCase):
 
     def test_built_by_in_the_report_itself_is_not_trusted(self):
         self.assertTrue(mg.check_qa("", [comment(report(extra="Built by: x | Gemini\n"))]))
+
+
+class AcRowsTest(unittest.TestCase):
+    """The per-criterion rows of validate.qa-report are required at merge time too (#296)."""
+    PLAN = {"body": "## Test plan\nAC1: unit\nAC2: e2e\n"}
+
+    def check(self, rows, **kw):
+        return mg.check_qa(BUILT, [comment(report(rows=rows))], **kw)
+
+    def test_pass_verdict_without_rows_fails_and_says_what_to_add(self):
+        errs = self.check("")
+        self.assertEqual(len(errs), 1)
+        self.assertIn("| AC1 | PASS | <pasted real output> |", errs[0])
+
+    def test_rows_need_real_evidence_and_no_fail(self):
+        for row in ("| AC1 | PASS | |\n", "| AC1 | PASS | <pasted output> |\n", "| AC1 | PASS | TBD |\n",
+                    "| AC1 | FAIL | 1 failed |\n", ROW + "| AC2 | PASS | |\n"):
+            with self.subTest(row=row):
+                self.assertTrue(self.check(row))
+        self.assertEqual(self.check("AC1: PASS - ran it, 3 passed\n"), [])
+
+    def test_every_criterion_of_the_plan_needs_a_row(self):
+        errs = self.check(ROW, issue=self.PLAN)
+        self.assertEqual(len(errs), 1)
+        self.assertIn("AC2", errs[0])
+        self.assertEqual(self.check(ROW + "| AC2 | PASS | clicked through, saved |\n", issue=self.PLAN), [])
+
+    def test_plan_from_a_trusted_comment_only(self):
+        plan = "## Test plan\nAC1: unit\nAC2: e2e\n"
+        self.assertTrue(self.check(ROW, issue={"body": ""}, issue_comments=[comment(plan, 3)]))
+        self.assertEqual(self.check(ROW, issue={"body": ""}, issue_comments=[comment(plan, 3, assoc="NONE")]), [])
+
+
+class LinkedIssueTest(unittest.TestCase):
+    def api(self, issue, head="claude/fix-9-x", body=BUILT):
+        a = FakeApi()
+        a.on("GET", "repos/{repo}/pulls/5", {"head": {"ref": head, "sha": "abc1234" + "0" * 33}, "base": {"ref": "main"}, "body": body})
+        a.on("GET", "repos/{repo}/issues/5/comments", [comment(report(extra="Reviewed head: abc1234\n"))])
+        a.on("GET", "repos/{repo}/issues/9/comments", [])
+        a.on("GET", "repos/{repo}/issues/9", issue)
+        return a
+
+    def run_gate(self, api):
+        out = []
+        return mg.run(api, 5, out.append, qa_bases=("main",)), "\n".join(out)
+
+    def test_the_plan_of_the_linked_issue_is_read(self):
+        plan = {"body": "## Test plan\nAC1: unit\nAC2: e2e\n"}
+        for head, body in (("claude/fix-9-x", BUILT), ("claude/x", BUILT + "Closes #9")):
+            code, out = self.run_gate(self.api(plan, head, body))
+            self.assertEqual(code, 1, out)
+            self.assertIn("AC2", out)
+
+    def test_missing_issue_falls_back_to_the_rows_other_errors_fail_closed(self):
+        self.assertEqual(self.run_gate(self.api(ApiError(404, "Not Found")))[0], 0)
+        code, out = self.run_gate(self.api(ApiError(403, "Resource not accessible by integration")))
+        self.assertEqual(code, 1)
+        self.assertIn("issues: read", out)
 
 
 class GatesTest(unittest.TestCase):
