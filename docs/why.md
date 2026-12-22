@@ -5,7 +5,7 @@ Each choice is here because the cheaper option fails in a predictable way once a
 ## The choices
 
 - **One agent, many hats, not a swarm.** One agent loads the playbook for the role it is playing. That keeps one line of context and one point of accountability, and it saves the tokens that agents spend talking to each other. Independence comes where it matters: a fresh sub-agent that did not write the code reviews it, QA runs on a different model, and a different hat checks each gate.
-- **Human gates at the decisions that are expensive to undo.** Solution, spec, merge and prod release need you. Everything between runs by itself, so you decide without babysitting.
+- **Human gates at the decisions that are expensive to undo.** Solution, spec, merge and prod release need you (with the merge bot on, merging tested and QA-passed agent PRs is its job; protected paths stay yours). Everything between runs by itself, so you decide without babysitting.
 - **Rules are scripts, not prose.** A step with a deterministic expected result (a name pattern, a version match, "this section exists") is a script or a blocking hook. Prose costs tokens every session and the agent can still get it wrong. Playbooks are kept for judgement.
 - **A decision is done when it runs.** Not when it is written down. See "Every rule must be alive" in [how-it-works.md](how-it-works.md).
 - **Shift left.** Security, privacy, compliance, testability, UX and operability are raised in New, answered in Ready and checked in Build. A finding that first shows up in Validate or Operate counts as a process defect, and the missing check moves earlier.
@@ -23,7 +23,7 @@ Each choice is here because the cheaper option fails in a predictable way once a
 
 - **Several agents, one per role.** More setup and more loss at each hand-off. One agent switching hats is enough.
 - **Another tracker.** A second source of truth drifts. GitHub issues only.
-- **Auto-merge to `main`.** The merge bot lands PRs on an integration branch. What reaches `main` and prod stays a human decision.
+- **Auto-release.** The merge bot may land tested, QA-passed PRs on `main`. What reaches prod stays a human decision.
 - **Sprints and estimates.** Kanban pull with WIP limits gives flow without the ceremony.
 - **Committing hand-over documents.** They go stale in the repository. The issue is the record, and only ADRs are files.
 
