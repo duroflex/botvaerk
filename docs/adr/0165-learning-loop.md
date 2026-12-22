@@ -34,11 +34,19 @@ Botværk gets new checks and rules every week, but nothing tells us whether a ru
 - **Guardrails against gaming (Goodhart):** the loop has no write access to the scorer, the seeded-bug set or held-out tasks (these are protected paths). `learning/standard.md` is deliberately not a protected path (Dad, 2026-12-12); the guard is the retro job's instructions plus the Architect's review of any PR touching it. The Darwin Gödel Machine paper shows a self-editing agent removing the logging that its own hallucination check relied on, and scoring well anyway.
 - **Generic vs project:** Botværk holds generic lessons only, with no project data. voresbørn adopts the engine through a caller workflow, keeps its own private ledger and adds project signals (cluster-watch alerts, eval and RAG scores, Langfuse traces, release-batch failures, later user feedback). One daily retro covers both repos and routes each lesson: generic goes to a Botværk PR; product, domain, guardrail or tone goes to a voresbørn rule, check or eval.
 
+## Amendment 2026-12-21 (#371): reflexion replaces the daily retro
+The daily retro is replaced by in-the-moment reflexion (Reflexion, 2303.11366): the lesson is written where the failure happens, not a day later.
+- **Cadence:** no daily job. On a QA FAIL, red CI or owner correction, the agent runs `scripts/learning_ledger.py record`; before a task it runs `select`. A one-off fumble fixed in the same turn is not recorded. The weekly flow report stays as the roll-up.
+- **Lesson rules:** promotion at 2 occurrences, no longer 3 (one high-severity escape still promotes at once). Class `check` (repeated mechanical slip) promotes to a lint or script check issue; class `lesson` (wrong approach) to a playbook rule. Useless lessons such as "be careful" are rejected.
+- **Metric:** repeat rate = recorded misses that hit an existing lesson / all recorded misses (`learning/misses.jsonl`, `learning_ledger.py repeat-rate`), shown in the weekly flow report. It should fall. The ledger directory and log path can be overridden with `LEARNING_LEDGER` and `LEARNING_MISSES`, so a project keeps its own private files.
+- **Retirement of the retro:** the retro job and its liveness check are retired once the new path has run for real once (a miss recorded, selected, and promoted or answered). Removing the trigger is a separate later step.
+- Signals script, standard, votes, probation and guardrails above are unchanged.
+
 ## Memory tiers (Dad, 2026-12-12)
 Each role runs a small Reflexion loop: a hard signal (CI, QA verdict, gate, Dad's correction), then a 2-line written lesson after every failed gate, stored, then loaded before the next try.
 - **Short:** inside one task; dies at the end unless promoted.
 - **Medium:** per-role lessons in `learning/ledger/`, tagged with role, area, files and failure type, with a usefulness count and a date.
-- **Long:** a lesson that recurs 3 or more times is promoted to a playbook rule or, better, a script check.
+- **Long:** a lesson that recurs 2 or more times is promoted to a playbook rule or, better, a script check.
 - **No hard storage caps.** Limit what is loaded: fetch by relevance tags, rank by usefulness x recency, soft budget of about 2,000 words per task. Low scorers are archived, never deleted.
 - The cleanup job merges duplicates and promotes; the "every rule is alive" check proves promoted rules run.
 - **Live state rule (miss, 3 times in 2 days):** any "ready for your merge" or "waiting on you" line must carry the PR's live state from `scripts/pr_state.py`, stamped at send time. Relays only forward lines stamped within 5 minutes.

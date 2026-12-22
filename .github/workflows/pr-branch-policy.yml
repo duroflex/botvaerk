@@ -1,0 +1,110 @@
+# Reusable branch policy check. Callers pin this file by commit SHA:
+#   uses: duroflex/botvaerk/.github/workflows/pr-branch-policy.yml@<commit sha>
+# Rules: plugins/botvaerk/skills/branching/SKILL.md
+# A reusable workflow cannot read its own repo's files, so the job checks out duroflex/botvaerk at toolkit_ref and
+# runs the engine checks build.branch-name and build.pr-closes (the one copy of the rules). Docs: docs/branch-policy-setup.md
+name: "PR: Branch policy"
+
+on:
+  workflow_call:
+    inputs:
+      toolkit_ref:
+        description: "Commit SHA (or ref) of duroflex/botvaerk that provides the check engine. Pin it to the same commit as this workflow."
+        type: string
+        required: false
+        default: main
+      prefix:
+        description: Branch prefix
+        type: string
+        default: "claude/"
+      types:
+        description: Allowed types, comma separated
+        type: string
+        default: "feat,fix,chore,docs,eval,sec"
+      require_issue_types:
+        description: Types that must name an issue, comma separated
+        type: string
+        default: "feat,fix"
+      runs_on:
+        description: "Runner label for the job(s), e.g. a self-hosted runner scale set name. Default: GitHub-hosted ubuntu-latest."
+        type: string
+        required: false
+        default: ubuntu-latest
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+  # refresh-open-prs (and the release PR bot, #225): a token push or token-opened PR starts no pull_request run
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number (digits only)
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  branch-policy:
+    name: branch policy
+    # On pull_request (this repo's own run) there are no inputs, so fall back to the hosted runner.
+    runs-on: ${{ inputs.runs_on || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      pull-requests: read   # private caller repos need it to read the PR through the API
+      issues: read          # the engine's github context reads repos/<repo>/issues/<n>; private callers got HTTP 403
+    timeout-minutes: 10
+    steps:
+      - name: Validate inputs
+        env:
+          TOOLKIT_REF: ${{ inputs.toolkit_ref || 'main' }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+        run: |
+          printf '%s' "$TOOLKIT_REF" | grep -Eq '^[0-9A-Za-z._/-]{1,100}$' || { echo "::error::toolkit_ref has characters a commit SHA or ref name does not"; exit 1; }
+          [[ "$PR" =~ ^[0-9]{1,9}$ ]] || { echo "::error::pr must be digits only"; exit 1; }
+
+      # A PR whose head is main itself is never claude/*; which base it may target is judged by build.base-allowed.
+      # Exempt only when the head lives in this repository: a fork's own main is still judged. The PR is read through the REST API, which also serves the dispatch trigger
+      # (a PR opened with GITHUB_TOKEN starts no pull_request run, #225).
+      # Needs contents: read, pull-requests: read and issues: read (a private caller repo cannot read the PR or issue
+      # otherwise); a reusable workflow cannot ask for more than its caller grants, so the caller must grant all three.
+      - name: Read the pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+        run: |
+          read -r head same < <(gh api "repos/$REPO/pulls/$PR" --jq '[.head.ref, (.head.repo.full_name == "'"$REPO"'")] | @tsv')
+          if [ "$same" = "true" ] && [ "$head" = main ]; then
+            echo "head $head: not judged here"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout the check engine
+        if: steps.pr.outputs.skip != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ inputs.toolkit_ref || 'main' }}
+          path: toolkit-src
+          persist-credentials: false
+
+      # The engine takes its parameters from a trusted .botvaerk/config.json, so build one from the inputs
+      # (env vars only, never interpolated into the script). Neither the PR nor the caller's checkout is used.
+      - name: Check branch name and PR description
+        if: steps.pr.outputs.skip != 'true'
+        env:
+          PYTHONPATH: ${{ github.workspace }}/toolkit-src/toolkit
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+          PREFIX: ${{ inputs.prefix || 'claude/' }}
+          TYPES: ${{ inputs.types || 'feat,fix,chore,docs,eval,sec' }}
+          REQUIRE_ISSUE_TYPES: ${{ inputs.require_issue_types || 'feat,fix' }}
+        run: |
+          trusted="$RUNNER_TEMP/trusted"
+          mkdir -p "$trusted/.botvaerk"
+          python3 -c 'import json,os;print(json.dumps({"params":{"build.branch-name":{"prefix":os.environ["PREFIX"],"types":os.environ["TYPES"],"require_issue_types":os.environ["REQUIRE_ISSUE_TYPES"]}}}))' > "$trusted/.botvaerk/config.json"
+          cd toolkit-src/toolkit
+          # one id per run: a toolkit_ref older than the comma list in --only would select nothing
+          python3 -m botvaerk_checks run --event pr --context github --repo "$REPO" --pr "$PR" --trusted-root "$trusted" --only build.branch-name
+          python3 -m botvaerk_checks run --event pr --context github --repo "$REPO" --pr "$PR" --trusted-root "$trusted" --only build.pr-closes

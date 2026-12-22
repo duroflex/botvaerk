@@ -50,7 +50,7 @@ def check_pr(head_ref, labels, changed, directory):
     m = BRANCH.match(head_ref)
     release = bool(RELEASE.match(head_ref))
     errors = []
-    # the main -> next sync after a release carries CHANGELOG.md from the release
+    # a PR from main itself carries CHANGELOG.md from the release
     if "CHANGELOG.md" in changed and not release and head_ref != "main" and "changelog-edit" not in labels:
         errors.append("CHANGELOG.md is edited only on a release branch; add a fragment in changelog.d/ instead")
     if not m or release:

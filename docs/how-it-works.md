@@ -26,7 +26,7 @@ One GitHub issue is one work item and one pull request. The issue carries a `sta
 |---|---|---|---|
 | New | Researcher, Skeptic, Product owner | Problem & Premise Brief | Owner picks the approach |
 | Ready | Spec writer, UX, Architect, Compliance | Spec with measurable acceptance criteria and a test plan | Owner approves the spec |
-| Build | Developer, Architect, DevSecOps, Compliance, Reviewer | The PR: plan, pasted proof, review answers | Merger merges |
+| Build | Developer, Architect, DevSecOps, Compliance, Reviewer | The PR: plan, pasted proof, review answers | Merger or merge bot merges |
 | Validate | QA, in a separate thread and on a different model where there is one | QA report with a verdict per criterion | Passes on PASS |
 | Deliver | Release manager | Release note, rollback step, ops hand-over | Owner authorises prod |
 | Operate | DevSecOps in the SRE hat | Incident report, SLO review | None; it feeds New |
@@ -49,7 +49,7 @@ Eight roles each own a domain and every check has exactly one owner role:
 | 🎨 UX | ux | Journeys, accessibility, design system |
 | 🛠 Dev | developer | Code, plan, proof, PR hygiene |
 | 🛡 DevSecOps | sre | Pipeline, security, release, operation |
-| 🏛 Architect | architect | Tech choices and ADRs |
+| 🏛 Architect | architect | Tech choices, ADRs and architecture documents |
 | ⚖ Compliance | compliance | Privacy, regulation, AI guardrails |
 | 🔍 QA | qa | Test plan, independent validation |
 | 🌊 Flow | flow | Branching, WIP, the flow report |
@@ -95,26 +95,27 @@ A project lists its agreed rules in `.botvaerk/rules.json`. The `any.rules-alive
 
 ## Independent QA
 
-The model that wrote the code is the worst judge of it. In Validate, QA runs in a separate agent or thread, on a different model where the project has more than one. The QA report carries `Built by:` and `QA by:` lines and a verdict per acceptance criterion with observed output. The merge gate and the `validate.qa-report` check read the report and compare the names on those two lines, and the next bot will not land a `claude/*` PR on `next` without a passing report (on by default). This proves that the report names a different model, not who wrote it.
+The model that wrote the code is the worst judge of it. In Validate, QA runs in a separate agent or thread, on a different model where the project has more than one. The QA report carries `Built by:` and `QA by:` lines and a verdict per acceptance criterion with observed output. The merge gate and the `validate.qa-report` check read the report and compare the names on those two lines, and the merge bot will not land a `claude/*` PR without a passing report (on by default). This proves that the report names a different model, not who wrote it. The report must also carry `Reviewed head: <sha>` naming the PR's current head, so a push after QA needs a new QA (`lint-qa-report` flags a missing line). Every `Built by:` line is read and QA must differ from all of them. Process rule: avoid mixed-model builds. If the orchestrating thread must edit, a builder subagent applies the change instead. Never rewrite or hide a `Built by:` line to pass a gate. If several models did build, list each as its own `Built by:` line: QA must differ from all of them in model (the merge gate checks the model; `validate.qa-report` also checks the thread), and on a deep diff the QA model must be the strongest of Opus, Sonnet and Haiku that did not build (builders Opus and Sonnet: Haiku or Fable), with a finding that names the weaker-than-ideal trade-off.
 
-## From many small PRs to one release PR
+## From many small PRs to main
 
-Agents open small PRs faster than a person can review them. The release flows move the human review to where it matters.
+Agents open small PRs faster than a person can review them. In the trunk flow a merge bot lands them on `main`, so human review goes to where it matters.
 
 ```mermaid
 flowchart LR
     P1[claude/fix-12-...] --> MB{Merge bot<br/>checks green<br/>QA PASS<br/>label merge:ready}
     P2[claude/feat-14-...] --> MB
     P3[claude/chore-15-...] --> MB
-    MB --> I[Integration branch<br/>next]
-    I -->|one release PR| O[Owner reviews and merges to main]
+    MB --> T[Test merge<br/>main-test/n]
+    T -->|green: fast-forward| M[main]
+    P4[PR on protected paths] --> O[Owner reviews and merges] --> M
 ```
 
 - The merge bot treats the `merge:ready` label as a request, not a permission. It re-reads the checks and refuses with a comment that names the reason.
-- PRs that touch workflows, `.botvaerk/` or `toolkit/` are refused by the bot and go straight to the owner.
-- In the next flow each group is tested on a temporary branch first, and the integration branch moves only to the exact commit the checks ran on. If the integration branch still goes red, the bot reverts the merge and labels the PR.
+- PRs that touch workflows, `.botvaerk/`, `toolkit/` or other protected paths are refused by the bot and go to the owner (unless the project opted in to `land_protected`).
+- Each group is tested on a temporary branch first, and `main` moves only to the exact commit the checks ran on. If `main` still goes red, the bot re-runs the checks once, then reverts the merge and labels the PR.
 
-The flow is `next` (`toolkit/docs/next-flow.md`).
+Details are in `toolkit/docs/trunk-flow.md`.
 
 ## Models by task
 

@@ -24,7 +24,7 @@ Read `.botvaerk/profile.md` first; it overrides defaults here (owner, merger, ar
 - **Every role's exit artifact is checked by a script.** Not left to prose. A role with a playbook but nothing checking its artifact is a miss (see Learn): add the script, and a CI check where it can run on a PR. Today these are engine checks (`python3 -m botvaerk_checks list`): `build.pr-evidence`, `build.pr-replaces`, `ready.test-plan` (test plan per criterion), `validate.qa-report` (independent QA report), `build.ci-green`; `gate:waived` set by the owner is the only escape. Per release, `scripts/test_report.py` (per release: tests per level, and per merged PR the plan, evidence and QA verdict; gaps listed).
 - **Say who is speaking.** Every message to the owner (chat, threads, gate comments, PR and issue comments) opens with the speaking role's tag; a message that spans roles (status, summaries) uses 🤝 Coordinator. Tags and the role each skill speaks as: [role-tags.md](references/role-tags.md). The profile may override tags.
 - **Roles pitch in.** When more than one role has something valuable to add to the owner's prompt, each adds a short input under its own tag, from its own perspective. A role with nothing valuable to add stays silent; no filler turns.
-- **Owner gates** (default, the profile can change them): New to Ready (the owner picks the solution), Ready to Build (the owner approves the spec), Build to Validate (the owner merges), Deliver (the owner authorises each prod release). Validate to Deliver and Deliver to Operate pass on PASS alone.
+- **Owner gates** (default, the profile can change them): New to Ready (the owner picks the solution), Ready to Build (the owner approves the spec), Build to Validate (the owner merges; where a merge bot in trunk mode lands the PR, the bot's checks and QA are the gate, see the `branching` skill), Deliver (the owner authorises each prod release). Validate to Deliver and Deliver to Operate pass on PASS alone.
 
 ## Auto-continue (the owner is in the loop only for real decisions)
 A passed gate is not a stopping point. **When an issue moves to the next stage, the same run starts that stage's work straight away** (New → Ready → Build → Validate → ...), with that stage's playbook, until it reaches a real decision. Never end a run, or ask "shall I continue?", just because a gate passed. Do not wait for the next scheduled or manual run either.
@@ -33,14 +33,15 @@ Stop only when one of these is true:
 - **An owner gate with no yes yet.** Ask once (decision card, or the question on the issue if the owner is away) with a recommendation. When the owner's yes arrives, quote it in the gate comment, move the label and carry on at once in the same run. The yes covers the move and the next stage's routine work; do not ask again.
 - **A real decision:** an architecture or tech choice or ADR, a "considered and not done" call, low confidence (ambiguous requirement, legal or personal-data guess), the same check failing 3 times, or two playbooks disagreeing.
 - **An irreversible or outward-facing step:** prod, deletes, spending money, messages or posts outside the project.
-- **The merge.** Only the merger in the profile merges. After the PR is ready, say so and go on to what does not need the merge (for example Validate on the PR's test environment); do not idle on it.
+- **The merge.** Only the merger in the profile merges, or the project's merge bot (label `merge:ready`, see the `branching` skill). If the merger must merge, say so after the PR is ready and go on to what does not need the merge (for example Validate on the PR's test environment); do not idle on it.
 - **A FAIL** that the same run cannot fix by going back to the owning stage, or the outcome's budget or stop rule.
 
 Everything else (writing the spec, planning, coding, proving, checks, review, QA, filing follow-ups) is routine: do it, record it on the issue, and continue. Report at the end of the run or at a stop, not between stages.
 
 ## Ground rules
-- **Architecture and tech choices need the owner;** only the merger in the profile merges (squash); one task = one PR (`branching` skill). Branch policy: the Flow manager owns it, DevSecOps owns its enforcement, the Reviewer checks every PR.
+- **Architecture and tech choices need the owner;** only the merger in the profile (squash) or the project's merge bot merges; one task = one PR (`branching` skill). Branch policy: the Flow manager owns it, DevSecOps owns its enforcement, the Reviewer checks every PR.
 - **Code** runs in sub-agents. Set the model on each one ([Models](#models)).
+- **Steps for the Owner: warnings first.** Every "do NOT do X" goes FIRST, in bold, before the action it guards (e.g. "**DO NOT squash.** Pick Create a merge commit. Then merge."), never after or in the middle. Better: make the wrong action impossible (a setting, a ruleset merge method, a check, or a branch shape where every button gives the same result).
 - **Look before you ask.** Every hat reads the repo, the profile and the ADRs before asking the owner, and never asks what they already answer. Questions to the owner go one at a time, each with a recommended answer.
 - **"Considered and not done"** is a decision too: record it with the reason (ADR or PR).
 - **Simulated users** (personas in the profile, optional) are used only in New and Validate. They never write code or review.
@@ -95,7 +96,7 @@ New → Ready → Build → Validate → Deliver → Operate
   6. *Review:* `reviewer` skill, a fresh agent.
 - **Hand-over:** the PR, with plan, proof (pasted output) and review answers.
 - **Exit checklist (Definition of Done):** CI green (the named test jobs for each level in the plan pass); proof pasted per criterion as real run output (never assertion or code reading); every acceptance criterion has a test or a run; security and compliance checks done; review findings answered; pre-PR self-check passed; for user-facing work the `a11y` automated check is green (0 serious or critical violations); docs and ADR updated; operator steps listed; every decision made in the PR meets the definition of done for a decision (enforcing check exists, wired into a workflow or CronJob, ran for real, run link posted where it was decided).
-- **Gate:** the merger squash-merges, or not.
+- **Gate:** the merger squash-merges, or not; where a merge bot lands the PR, it lands on green checks and an independent QA PASS.
 
 ### 4. Validate: works end to end in test
 - **Roles:** QA, simulated users (if the profile has them). QA runs in a **separate agent or thread** from the developer, on a **different model where the project has more than one**.
@@ -108,10 +109,10 @@ New → Ready → Build → Validate → Deliver → Operate
 ### 5. Deliver: to prod, safely
 - **Role:** Release manager (`deploy` skill), with `devsecops` and `compliance` records.
 - **In:** validated work on `main`.
-- **Does:** the release batch moves `release`; the GitOps controller syncs. The agent prepares the release but holds no prod credentials. Rollback is one rehearsed step.
+- **Does:** the release batch moves `release`; the GitOps controller syncs. The agent prepares the release; it ships only through Git, and any prod access is short-lived and narrow, with no credentials stored in the repo. Rollback is one rehearsed step.
 - **Hand-over:** Release note, rollback step, and Ops hand-over (what to watch, SLO, runbook link, data and compliance records updated).
 - **Exit checklist (Definition of Done):** release note written; rollback step named; ops hand-over complete; records updated; the owner authorised the release; live and healthy; every rule decided in this release is alive (see Definition of done for a decision below).
-- **Gate:** the owner authorises each prod release and runs any cluster command. The issue closes when the Deliver to Operate gate passes.
+- **Gate:** the owner authorises each prod release and does the operator steps only they can do; agents may use `kubectl` beyond read-only checks only where the profile grants it (see `devsecops`). The issue closes when the Deliver to Operate gate passes.
 
 ### 6. Operate: run it, learn from it
 - **Role:** DevSecOps in the SRE hat; Compliance for breach handling and access reviews.
@@ -140,6 +141,13 @@ Stages or gates the project does not use are listed in the profile.
 AI features walk six guardrail layers and multi-user systems answer tenant isolation: `guardrails` skill and the `architect` dimensions.
 Where each stage runs (local, sandbox, test, staging, prod) and what stability each tier promises: `architect` skill (`references/environments.md`).
 A throw-away environment for a spike, an e2e run across parts, or a destructive test: `devsecops` skill (`references/sandbox.md`).
+
+## Learning at the point of failure
+Reflexion loop (ADR 0165; ledger format in `learning/ledger/README.md`). Every thread brief and every QA retry carries these steps:
+- **Before starting:** `python3 scripts/learning_ledger.py select --role R --area <task kind> [--files F1,F2]`. Read the result (soft budget about 2,000 words).
+- **At a QA FAIL, red CI or an owner correction:** `python3 scripts/learning_ledger.py record --id ID --role R --area A --trigger {qa-fail,ci-red,correction} --class {lesson,check} --what "..." --why "..." --next "..."`. Use the same id for the same problem, so the count rises. `--next` must be a concrete step (4+ words, not "be careful"). A project sets `LEARNING_LEDGER` and `LEARNING_MISSES` to use its own private files.
+- **Triage:** a repeated mechanical slip (wrong flag, broken snippet, bad path, quoting) is class `check`: it ends as a lint or script check. A wrong approach is class `lesson`: it ends as a playbook rule. A one-off fumble fixed in the same turn is recorded as nothing. A lesson that only says "be careful" or "double-check" is rejected: name the concrete step to do differently.
+- At 2 occurrences `python3 scripts/learning_ledger.py promote` prints the next step (a ready lint/check issue, or a playbook rule).
 
 ## Token cost
 Every wake re-reads the whole thread, so cost grows with thread length and wake count.

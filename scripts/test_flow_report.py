@@ -1,8 +1,10 @@
 """Tests for flow_report.py. Run: python3 -m unittest discover -s scripts"""
 import datetime
+import json
 import os
 import re
 import sys
+import tempfile
 import unittest
 import unittest.mock
 import urllib.error
@@ -67,6 +69,30 @@ class Analyse(unittest.TestCase):
         self.assertEqual(skipped(fr.analyse([i], {}, OWNERS), "Flow manager", what), ([1], 1))
         self.assertEqual(skipped(fr.analyse([i], {1: [c("### Gate: Validate → Deliver\nVerdict: PASS\n")]}, OWNERS), "Flow manager", what), ([], 1))
         self.assertEqual(skipped(fr.analyse([i], {}, OWNERS, "build"), "Flow manager", what), ([], 1))
+
+
+class FlowDefaultClassEnv(unittest.TestCase):
+    def _policy(self, env):
+        from botvaerk_checks.lib import flow
+        seen = {}
+
+        def call(method, path):
+            raise urllib.error.HTTPError(path, 404, "nf", {}, None)
+        api = unittest.mock.Mock(_call=call, paginate=lambda *a, **k: [])
+        real = flow.metrics
+
+        def spy(items, now, policy, *a):
+            seen.update(policy)
+            return real(items, now, policy, *a)
+        with unittest.mock.patch.dict(os.environ, env), unittest.mock.patch.object(flow, "metrics", spy), \
+                unittest.mock.patch.object(flow, "fetch", return_value={"items": [], "prs": [], "runner_queue": None, "waiting": []}):
+            fr.flow_data(api, datetime.datetime(2026, 12, 14, tzinfo=datetime.timezone.utc))
+        return seen["default_class"]
+
+    def test_env_validated(self):
+        self.assertEqual(self._policy({"FLOW_DEFAULT_CLASS": "intangible"}), "intangible")
+        self.assertEqual(self._policy({"FLOW_DEFAULT_CLASS": "bogus"}), "standard")
+        self.assertEqual(self._policy({"FLOW_DEFAULT_CLASS": ""}), "standard")
 
 
 class GateRules(unittest.TestCase):
@@ -265,6 +291,35 @@ class Post(unittest.TestCase):
         self.assertEqual(fr.post(api, "b", "2026-W50"), 9)
 
 
+class FlowDataOwners(unittest.TestCase):
+    PR_WAIT = {"number": 7, "kind": "pr", "since": "2026-12-13T00:00:00Z"}
+
+    def _run(self, env):
+        from botvaerk_checks.lib import flow
+        seen = {}
+
+        def fetch(pages, get, now, size_cap, owners):
+            seen["owners"] = owners
+            return {"items": [], "prs": [], "runner_queue": None, "waiting": [self.PR_WAIT]}
+        api = unittest.mock.Mock(_call=lambda m, p: (_ for _ in ()).throw(urllib.error.HTTPError(p, 404, "nf", {}, None)),
+                                 paginate=lambda *a, **k: [])
+        with unittest.mock.patch.dict(os.environ, env, clear=False), unittest.mock.patch.object(flow, "fetch", fetch):
+            for k in ("STAGE_BOT_OWNERS", "GITHUB_REPOSITORY"):
+                if k not in env:
+                    os.environ.pop(k, None)
+            m, found, _ = fr.flow_data(api, datetime.datetime(2026, 12, 14, tzinfo=datetime.timezone.utc))
+        return seen["owners"], found
+
+    def test_owners_reach_fetch_and_wait_is_a_finding(self):
+        owners, found = self._run({"STAGE_BOT_OWNERS": "Dad, Mom"})
+        self.assertEqual(sorted(owners), ["dad", "mom"])
+        self.assertTrue(any("PR #7 waits on the owner for over 2 hours" in f for f in found), found)
+
+    def test_owners_fall_back_to_repo_owner(self):
+        owners, _ = self._run({"GITHUB_REPOSITORY": "Acme/app"})
+        self.assertEqual(list(owners), ["acme"])
+
+
 class FlowSection(unittest.TestCase):
     class A:
         """Fake API: one open Build issue without a class label, no profile file."""
@@ -278,6 +333,10 @@ class FlowSection(unittest.TestCase):
             if path.startswith("contents/"):
                 raise urllib.error.HTTPError(path, 404, "nf", {}, None)
             return {"total_count": 0}
+
+    def test_render_embeds_repeat_rate(self):
+        text = fr.render(fr.analyse([], {}, OWNERS), [], datetime.date(2026, 12, 10), misses="Repeat rate: 50% (1 repeats of 2 recorded misses)")
+        self.assertIn("Learning (ADR 0165): Repeat rate: 50%", text)
 
     def test_section_lists_breach_and_render_embeds_it(self):
         lines = fr.flow_section(self.A(), NOW)
@@ -305,8 +364,12 @@ class Changes(unittest.TestCase):
         b = self.keys(["#5 (standard) is 13 days old, over its 10 days: finish it"])
         self.assertEqual(a, b)
 
-    def test_waiting_on_owner_is_a_breach(self):
-        self.assertEqual(self.keys([], waiting_on_owner=2), ["2 items waiting on the owner"])
+    def test_waiting_on_owner_is_no_count_breach(self):
+        self.assertEqual(self.keys([], waiting_on_owner=2), [])
+
+    def test_owner_wait_breach_key_has_no_age(self):
+        f = "PR #7 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready"
+        self.assertEqual(self.keys([f], waiting_on_owner=1), [f])
 
     def test_first_breach_posts_then_same_set_posts_nothing(self):
         keys = self.keys(["#1 has no class label: x"])
@@ -376,6 +439,37 @@ class Changes(unittest.TestCase):
     def test_mode_must_be_known(self):
         with unittest.mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "tok", "FLOW_REPORT_MODE": "weekly"}):
             self.assertEqual(fr.main([]), 2)
+
+    def test_full_mode_passes_seven_day_since(self):
+        env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "tok", "FLOW_REPORT_MODE": "full"}
+        today = datetime.datetime.now(datetime.timezone.utc).date()
+        seen = []
+        with unittest.mock.patch.dict(os.environ, env), \
+                unittest.mock.patch.object(fr, "stage_owners", return_value=OWNERS), \
+                unittest.mock.patch.object(fr, "merged_prs", return_value=[]), \
+                unittest.mock.patch.object(fr, "flow_section", return_value=""), \
+                unittest.mock.patch.object(fr, "post"), \
+                unittest.mock.patch.object(fr.Api, "paginate", return_value=[]), \
+                unittest.mock.patch.object(fr.learning_ledger, "repeat_rate_line", side_effect=lambda since=None: seen.append(since) or "x"):
+            self.assertEqual(fr.main([]), 0)
+        self.assertEqual(seen, [(today - datetime.timedelta(days=7)).isoformat()])
+
+    def test_full_mode_reads_misses_from_env(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = os.path.join(tmp, "own.jsonl")
+            today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+            with open(log, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"date": today, "id": "a", "trigger": "ci-red", "class": "check", "repeat": True}) + "\n")
+            env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "tok", "FLOW_REPORT_MODE": "full", "LEARNING_MISSES": log}
+            bodies = []
+            with unittest.mock.patch.dict(os.environ, env), \
+                    unittest.mock.patch.object(fr, "stage_owners", return_value=OWNERS), \
+                    unittest.mock.patch.object(fr, "merged_prs", return_value=[]), \
+                    unittest.mock.patch.object(fr, "flow_section", return_value=""), \
+                    unittest.mock.patch.object(fr, "post", side_effect=lambda api, body, week: bodies.append(body)), \
+                    unittest.mock.patch.object(fr.Api, "paginate", return_value=[]):
+                self.assertEqual(fr.main([]), 0)
+        self.assertIn("Repeat rate: 100% (1 repeats of 1 recorded misses)", bodies[0])
 
 
 if __name__ == "__main__":

@@ -1,1 +1,0 @@
-- Branch cleanup: `run()` takes an optional `now` (passed to `Cleanup`), and its tests pass their fixed clock. Before, two tests read the real clock and turned red after 2026-12-12 22:00 UTC.

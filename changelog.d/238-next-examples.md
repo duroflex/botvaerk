@@ -1,1 +1,0 @@
-- docs: generic examples and the default `build.base-allowed` hint now use `next`, not `batch/*` (#238).

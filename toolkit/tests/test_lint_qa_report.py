@@ -4,7 +4,7 @@ import unittest
 
 from .helpers import cli3
 
-GOOD = "### QA report\nQA by: qa | Sonnet\nOverall: PASS\n| AC1 | PASS | ran the tests, 3 passed |\n"
+GOOD = "### QA report\nQA by: qa | Sonnet\nOverall: PASS\nReviewed head: abcdef1\n| AC1 | PASS | ran the tests, 3 passed |\n"
 ISSUE = "## Acceptance criteria\nAC1: it works\nBuilt by: build | Opus\n"
 
 
@@ -30,6 +30,12 @@ class LintQaReportTest(unittest.TestCase):
             rc, out, _ = cli3("lint-qa-report", write(d, "c.md", "### QA report\nOverall: <PASS|FAIL>\n"))
         self.assertEqual(rc, 1)
         self.assertIn("Overall", out)
+
+    def test_missing_rows_are_reported_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            rc, out, _ = cli3("lint-qa-report", write(d, "c.md", GOOD.replace("| AC1 | PASS | ran the tests, 3 passed |\n", "")))
+        self.assertEqual(rc, 1)
+        self.assertEqual(out.count("per-criterion"), 1, out)
 
     def test_placeholder_evidence_fails(self):
         for ph in ("<pasted output>", "[pasted output]", "(pasted output)", "{output}", "TBD",
@@ -58,6 +64,16 @@ class LintQaReportTest(unittest.TestCase):
             rc, out, _ = cli3("lint-qa-report", write(d, "c.md", tpl), "--issue-file", write(d, "i.md", ISSUE),
                               "--pr-body-file", write(d, "b.md", "Built by: build | Opus 5.5\n"))
         self.assertEqual((rc, out.strip()), (0, "QA report lint: no findings"))
+
+    def test_missing_or_invalid_reviewed_head_is_flagged(self):
+        for bad in ("", "Reviewed head:\n", "Reviewed head: abc\n", "Reviewed head: zzzzzzzz\n"):
+            with tempfile.TemporaryDirectory() as d:
+                rc, out, _ = cli3("lint-qa-report", write(d, "c.md", GOOD.replace("Reviewed head: abcdef1\n", bad)))
+            self.assertEqual(rc, 1, bad)
+            self.assertIn("Reviewed head", out)
+        with tempfile.TemporaryDirectory() as d:
+            rc, out, _ = cli3("lint-qa-report", write(d, "c.md", GOOD.replace("Reviewed head: abcdef1", "**Reviewed head:** `ABCDEF1`")))
+        self.assertEqual(rc, 0, out)
 
     def test_missing_qa_by_fails_without_duplicates(self):
         with tempfile.TemporaryDirectory() as d:

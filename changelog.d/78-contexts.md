@@ -1,1 +1,0 @@
-- Check engine: `GitHubContext` (lazy REST via `gh api`, one injectable `gh_json`) and `LocalContext` (git working tree), with `run --repo/--pr/--base/--body-file`.

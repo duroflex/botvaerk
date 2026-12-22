@@ -1,1 +1,0 @@
-Ported the stage-gate logic (test plan per AC, QA report, CI green) from `scripts/stage_gates.py` into three engine checks, `ready.test-plan`, `validate.qa-report` and `build.ci-green`, sharing `botvaerk_checks/lib/gates.py` (#92). The script itself is unchanged until a later PR.

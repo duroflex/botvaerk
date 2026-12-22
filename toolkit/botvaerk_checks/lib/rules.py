@@ -309,15 +309,46 @@ def _key(raw):
     return raw
 
 
+_QUOTED = re.compile("'(?:[^']|'')*'|\"[^\"]*\"")
+
+
+def _flow_closes(val):
+    """True when the flow collection `val` closes its last bracket at its very end, outside every quoted string."""
+    depth, i, node_start = 0, 0, True
+    while i < len(val):
+        ch = val[i]
+        if node_start and ch in "'\"":
+            m = _QUOTED.match(val, i)
+            if not m or (ch == '"' and "\\" in m.group(0)):
+                return False
+            i, node_start = m.end(), False
+            continue
+        if ch in "[{":
+            depth += 1
+        elif ch in "]}":
+            depth -= 1
+            if depth == 0:
+                return i == len(val) - 1
+        if not ch.isspace():
+            node_start = ch in "[{,:"
+        i += 1
+    return False
+
+
 def _scalar(val):
-    """A plain or quoted one-line scalar. Rejected: anchors, aliases, tags, an unclosed quote, escapes in double quotes."""
+    """A plain, quoted or flow value on one line. Rejected: anchors, aliases, tags, a quote or bracket that does not close on
+    its line (YAML would read the next lines as part of it), a nested `- ` or `? ` indicator, escapes in double quotes."""
     if val[:1] in "&*!%@`":
         raise WorkflowError(f"anchor, alias or tag: {val[:20]!r}")
+    if val[:2] in ("- ", "? "):
+        raise WorkflowError(f"nested indicator: {val[:20]!r}")
+    if val[:1] in "[{" and not _flow_closes(val):
+        raise WorkflowError("flow collection that does not close on its line")
     if val[:1] in "'\"":
-        if len(val) < 2 or val[-1] != val[0]:
-            raise WorkflowError("quoted scalar that does not close on its line")
         if val[0] == '"' and "\\" in val:
             raise WorkflowError("escape in a double-quoted scalar")
+        if not _QUOTED.fullmatch(val):
+            raise WorkflowError("quoted scalar that does not close on its line")
         return val[1:-1]
     return val
 
@@ -406,7 +437,7 @@ def load_workflow(text):
                 else:
                     out[key] = block(ind + 1)
             else:
-                out[key] = val if val[0] in "[{" else _scalar(val)
+                out[key] = _scalar(val)
                 no_continuation(ind)
         return out
 
@@ -424,10 +455,10 @@ def _id_tokens(value):
 
 STRICT_TRIGGERS = {"pr": {"pull_request", "pull_request_target", "merge_group", "workflow_call"},
                    "weekly": {"schedule", "workflow_dispatch", "workflow_call"}}
-_REUSABLE = re.compile(r"^([A-Za-z0-9_.-]+)/botvaerk/\.github/workflows/toolkit-pr\.yml@([0-9a-f]{40})$")
+_REUSABLE = re.compile(r"^([A-Za-z0-9_.-]+)/botvaerk/\.github/workflows/reusable-toolkit-pr\.yml@([0-9a-f]{40})$")
 _SHA = re.compile(r"^[0-9a-f]{40}$")
-_REUSABLE_INPUTS = {"toolkit_ref", "event"}  # the inputs toolkit-pr.yml declares; it has no `only`
-_LOCAL_REUSABLE = "./.github/workflows/toolkit-pr.yml"
+_REUSABLE_INPUTS = {"toolkit_ref", "event"}  # the inputs reusable-toolkit-pr.yml declares; it has no `only`
+_LOCAL_REUSABLE = "./.github/workflows/reusable-toolkit-pr.yml"
 _PYTHON_FLAGS = {"-I", "-P", "-B", "-u"}
 _FLAGS = {"--event", "--only", "--stage", "--context", "--repo", "--pr", "--base", "--body-file", "--trusted-root",
           "--data-root", "--format"}
@@ -546,7 +577,7 @@ def _has_shell(node):
 def _reusable_event(job, check_id, check, repo):
     """The event when the job `uses:` the toolkit-pr workflow of this repo's owner pinned by 40-hex sha (or the local copy when the repo
     is botvaerk itself), `with.toolkit_ref` is the same sha (any 40-hex sha for the local copy), and `with` holds only toolkit_ref and
-    event (toolkit-pr.yml has no `only` input, so the workflow runs every check of the event). Else None."""
+    event (reusable-toolkit-pr.yml has no `only` input, so the workflow runs every check of the event). Else None."""
     uses, with_ = job.get("uses"), job.get("with")
     if not isinstance(uses, str) or not isinstance(with_, dict) or set(with_) - _REUSABLE_INPUTS:
         return None
@@ -588,7 +619,7 @@ def _job_event(job, check_id, check, repo, shell_off):
 def wired_workflows(check_id, check, workflows, repo=None):
     """Workflow paths that really run the check. workflows: {path: text}; repo: "owner/name" of the project (None: unknown, so no
     reusable-workflow form counts). A workflow is wired for a check only through one of two structured forms:
-    1. a job that `uses:` exactly `<owner of repo>/botvaerk/.github/workflows/toolkit-pr.yml@<40-hex sha>` (or the local file when the
+    1. a job that `uses:` exactly `<owner of repo>/botvaerk/.github/workflows/reusable-toolkit-pr.yml@<40-hex sha>` (or the local file when the
        repo is botvaerk itself; a toolkit-v* tag is mutable and not accepted), `with.toolkit_ref` the same sha, `with.event` an event the
        check handles (default pr); `with` may hold nothing else (the workflow has no `only` input), so it runs every check of the event;
     2. a step whose `run:` is the one line `python3 -P -m botvaerk_checks run --event E --only <id> --context github --trusted-root R`

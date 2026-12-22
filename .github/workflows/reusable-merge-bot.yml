@@ -1,0 +1,89 @@
+# Reusable merge bot. Callers trigger it on workflow_run (completed) (the label arrives through merge-request.yml, whose completion is a workflow_run) and pin this file's ref. Optional sweep: schedule / workflow_dispatch (see below). Never on pull_request: that would run the PR's own copy of the caller.
+# Decision logic: toolkit/botvaerk_merge_bot.py (merge of a PR labelled merge:ready when all checks hold; squash by default, per-rule via merge_methods).
+# Wake events of the caller: workflow_run (the label arrives via a workflow whose completion is that run), and optionally schedule / workflow_dispatch (sweep of
+# every open PR labelled merge:ready, or the PR in the dispatch input `pr`). The reusable workflow itself has no trigger of its own.
+# Callers must grant the job `contents: write`, `pull-requests: write`, `issues: write` and `actions: write` (their top-level is
+# `permissions: {}`, and a called workflow cannot hold more than its caller grants). `issues: write` is what closes the issues
+# named by `Closes #N` after a merge into a batch branch; without it that step gets a 403 and only logs a warning.
+name: "Reusable: Merge bot"
+
+on:
+  workflow_call:
+    inputs:
+      target_branches:
+        description: Comma or newline separated base-branch globs, e.g. batch/*. main, release and the default branch are never merged.
+        type: string
+        required: true
+      required_checks:
+        description: Comma or newline separated exact job names that must be green on the head SHA (every job with that name in every latest workflow run).
+        type: string
+        required: true
+      protected_paths:
+        description: DEPRECATED, use the top-level protected_paths of .botvaerk/config.json (entries here are still added). Optional comma or newline separated path prefixes (e.g. scripts/check_fragments.py) that stop the bot from merging a PR touching them. Added to the built-in list (workflows, actions, CODEOWNERS at root, docs/ and .github/, .botvaerk/, toolkit/).
+        type: string
+        required: false
+        default: ""
+      post_merge_workflow:
+        description: Workflow file name dispatched on the base branch after a merge (a token merge triggers nothing itself).
+        type: string
+        required: false
+        default: ""
+      merge_methods:
+        description: 'Optional JSON list of {"base": "<glob>", "head": "<glob>", "method": "squash|merge"}. First rule matching the PR base and head ref wins; no match or empty means squash. Rebase is not allowed.'
+        type: string
+        required: false
+        default: ""
+      accept_dispatch_runs:
+        description: 'Opt-in. Also count workflow_dispatch runs of this repo on the PR head branch and head SHA, but only runs dispatched with the GITHUB_TOKEN of a workflow in this repository (actor github-actions[bot]); a human dispatch and a local `gh`/script run with a personal login (actor is a human) are ignored, so the bot waits. A human re-run (run_attempt > 1) of a run the bot dispatched counts: `actor` stays the original starter and the re-run uses the same sha. Residual risk: any workflow in this repo with actions: write can dispatch, so required checks must not take caller-chosen inputs that change what is judged, and never for a workflow that has a pull_request run on this head SHA (that workflow is judged on its pull_request runs only, so a dispatch run cannot hide a failing one). For PRs the bot opened itself with GITHUB_TOKEN, which start no pull_request runs, so the bot dispatches the required workflows on the head branch. Note: a dispatch run tests the branch head, not the merge result with the base branch. Default false keeps only pull_request and pull_request_target runs.'
+        type: boolean
+        required: false
+        default: false
+      toolkit_ref:
+        description: Ref of duroflex/botvaerk to take the script from. Set it to the same ref the caller pins this workflow at.
+        type: string
+        required: true
+      runs_on:
+        description: "Runner label for the job(s), e.g. a self-hosted runner scale set name. Default: GitHub-hosted ubuntu-latest."
+        type: string
+        required: false
+        default: ubuntu-latest
+
+permissions: {}
+# Checks are read through the Actions runs API (actions scope), so no `checks` permission is needed.
+
+jobs:
+  merge:
+    name: merge bot
+    # One bot run at a time per repository: a workflow_run event can cover several PRs and merges move the base branch.
+    # Per repo (not per PR) because no PR number is reliably available inside workflow_call. GitHub keeps one running
+    # and ONE pending run, a newer queued run replaces the pending one. Nothing is lost by that because EVERY run
+    # (workflow_run, labeled, schedule, dispatch) evaluates all open merge:ready PRs, not only the event's own.
+    concurrency:
+      group: merge-bot-${{ github.repository }}
+      cancel-in-progress: false
+    runs-on: ${{ inputs.runs_on }}
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write   # close the issues a merged PR names (Closes #N) and comment on them: PATCH/POST issues/N
+      actions: write
+    steps:
+      # The script comes from botvaerk itself, never from the caller's checkout (a PR cannot change it).
+      # GitHub exposes no context for "the ref this reusable workflow was called at", hence the toolkit_ref input.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ inputs.toolkit_ref }}
+          path: .botvaerk-toolkit
+          persist-credentials: false
+      - name: Decide and merge
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          INPUT_TARGET_BRANCHES: ${{ inputs.target_branches }}
+          INPUT_REQUIRED_CHECKS: ${{ inputs.required_checks }}
+          INPUT_PROTECTED_PATHS: ${{ inputs.protected_paths }}
+          INPUT_POST_MERGE_WORKFLOW: ${{ inputs.post_merge_workflow }}
+          INPUT_MERGE_METHODS: ${{ inputs.merge_methods }}
+          INPUT_ACCEPT_DISPATCH_RUNS: ${{ inputs.accept_dispatch_runs }}
+        run: python3 .botvaerk-toolkit/toolkit/botvaerk_merge_bot.py

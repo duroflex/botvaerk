@@ -1,1 +1,0 @@
-- `testing`, `qa`: platform to e2e tool table (Playwright for web and PWA; Maestro, Appium, XCUITest and Espresso for native mobile; iOS needs macOS runners); no single default, the profile picks.

@@ -71,7 +71,7 @@ Two Argo AppProjects, one per Application:
 5. When the work is finished: merge or close the PR, or remove the label.
 6. Verify it is gone, then post the proof.
 
-The agent never applies to the cluster itself and never deletes a sandbox because a run failed. Changes to the ApplicationSet, AppProject, guard-rails chart and alerts go through a normal PR and GitOps, and the operator applies the one-time bootstrap (follow `devsecops`).
+The agent does not apply sandbox changes to the cluster by hand (they ship through GitOps) and never deletes a sandbox because a run failed; `kubectl` for diagnosis and healing follows the profile's `Cluster access` grant. Changes to the ApplicationSet, AppProject, guard-rails chart and alerts go through a normal PR and GitOps, and the operator applies the one-time bootstrap (follow `devsecops`).
 
 ## Prove clean
 Run each check with read-only commands and paste the output on the issue:

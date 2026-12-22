@@ -11,7 +11,7 @@ name: refresh open prs
 
 on:
   push:
-    branches: [main, next]
+    branches: [main]
   workflow_run:  # a check finished on a PR head: judge that PR (red, conflict or no QA PASS -> draft)
     workflows: ["repo checks"]   # the PR-check workflows
     types: [completed]
@@ -27,7 +27,7 @@ jobs:
       contents: write
       pull-requests: write
       actions: write
-    uses: duroflex/botvaerk/.github/workflows/refresh-open-prs.yml@<pinned-sha-or-tag>
+    uses: duroflex/botvaerk/.github/workflows/reusable-refresh-open-prs.yml@<pinned-sha-or-tag>
     with:
       toolkit_ref: <same-pinned-sha-or-tag>
       dispatch_workflows: |

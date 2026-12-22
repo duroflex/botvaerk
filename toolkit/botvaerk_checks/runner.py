@@ -192,13 +192,16 @@ def lint_qa_report(path, issue_file=None, pr_body_file=None):
     if not (issue_file or pr_body_file):
         errs = [e for e in errs if "Built by" not in e]
     # the merge gate must accept it too; drop what the rules above already said and Built by without a PR body
-    merge = merge_gate.check_qa(pr_body or "", [{"body": body, "author_association": "OWNER"}])
+    merge = merge_gate.check_qa(pr_body or "", [{"body": body, "author_association": "OWNER"}], issue=issue)
     for e in merge:
         if ("Built by" in e and pr_body is None) or ("QA by" in e and any("QA by" in x for x in errs)) \
                 or (("Overall" in e or "Verdict" in e) and any("Overall" in x for x in errs)):
             continue
-        if e not in errs:
+        if e not in errs and e.removeprefix("the latest ") not in errs:
             errs.append(e)
+    problem = merge_gate.reviewed_format_problem(body)
+    if problem and problem not in errs:
+        errs.append(problem)
     print("\n".join(errs) if errs else "QA report lint: no findings")
     return 1 if errs else 0
 

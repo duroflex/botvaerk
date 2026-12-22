@@ -47,6 +47,7 @@ Input: the question and its options.
 - Irreversible steps are flagged as such.
 - The words are plain; no jargon the owner has not used.
 - Opens with the speaking role's tag.
+- Steps for the owner: every "do NOT do X" is first, in bold, before the action it guards.
 
 ## ADR or architecture choice
 Input: the ADR.
@@ -83,3 +84,4 @@ Input: the message.
 - No raw internal ids (use titles or links).
 - A proposed action says exactly what will be done and to what (for example "close #113 with comment X"), not just "close them?".
 - A result is judged against its target with a plain verdict (good, bad, not enough), not only numbers.
+- Steps for the owner: every "do NOT do X" is first, in bold, before the action it guards, never after or in the middle; a way to make the wrong action impossible was looked for.

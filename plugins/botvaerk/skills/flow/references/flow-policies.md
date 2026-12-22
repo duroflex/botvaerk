@@ -14,6 +14,8 @@ Every issue from `stage:ready` on carries exactly one label.
 
 **Class quotas:** `class:intangible` gets a 20% quota (`Intangible quota`, percent) of the finished work, by size and not by count (issues closed as completed, with a class label other than expedite, in the last 28 days), within a tolerance of 5 points (`Quota tolerance`). The quota is both a floor and a cap. Defect has no quota and takes what it needs; standard is the rest, about 80% minus the defects. Expedite is outside all quotas and excluded from the shares. An issue weighs `min(Size cap, max(1, additions + deletions + 10 * changed files + 20 * (complexity - 1)))` of the merged PR that closes it (`Closes #N` in its title or body); complexity is the number of distinct areas (first two path segments) the PR touches plus 5 per file under a merge-bot protected path (1 when the files cannot be read); the cap defaults to 1000, and an issue with no such PR, or whose PR cannot be read, weighs 1. The hourly flow report enforces it: with at least 5 such issues it flags an intangible share below quota minus tolerance (the next pull is intangible, when one is ready) or above quota plus tolerance (the next pull is defect or standard). It reports the intangible, defect and standard shares; defect and standard are never flagged.
 
+**Default class:** the shares need data, so finished work is classed by rule: an existing single `class:*` label wins; else any of `area:factory`, `area:ci`, `area:platform`, `area:devsecops`, `area:security` makes it intangible; else the label `bug` makes it defect; else the repo default (`standard`; set the env var `FLOW_DEFAULT_CLASS` on the report step to another class, an invalid value falls back to `standard`). Unlabelled finished work is counted by this rule; open unlabelled items from `stage:ready` are still flagged.
+
 **Weight band:** from at least 8 weighted finished items in the fetched history (90 days), the band is [p15, p85] of their weights. The report counts items finished in the last 28 days under p15 (bundle candidates) and over p85 (split candidates), and flags a breach when more than 30% of them fall on one side: bundle related small items into one PR, or split large items, until work fits the band.
 
 The target ages are defaults; the profile sets them (`Target age <class>: <days>`). Use the PR cycle-time p85 in the report to tune them.
@@ -23,9 +25,11 @@ Take the first that applies:
 1. **Unblock** a blocked item (yours or a teammate's).
 2. **Land** what is ready (reviewed, green, waiting for merge or release).
 3. **Finish** QA and validation.
-4. **Start new work**, only if Build is under its cap. Order: class (expedite, defect, standard, intangible), then age (oldest first), adjusted by the quota flags: intangible under quota, the next pull is intangible (when one is ready); intangible over quota, the next pull is defect or standard.
+4. **Start new work** whenever Build is under its cap; never leave a slot idle while an item is ready. Idle slots swarm the current goal first, then pull Intangible work. Order: class (expedite, defect, standard, intangible), then age (oldest first), adjusted by the quota flags: intangible under quota, the next pull is intangible (when one is ready); intangible over quota, the next pull is defect or standard.
 
-**WIP cap:** 3 items in `stage:build` (`WIP cap`). It is hard: at the cap nothing new starts. Adaptive: when more than `Runner queue limit` (default 2) workflow runs are queued, the cap drops by one (never below 1), because more parallel branches only lengthen the queue. An open `class:expedite` item in Build raises the cap by one. Parked items do not count.
+**WIP is limited by shared resources, not by workers.** Agent threads are free capacity, so every slot is always filled. The limits are (1) runner queue length, (2) items waiting on the Owner, (3) one portfolio goal in Now. "Stop starting, start finishing" applies to goals and Owner-facing work, not to agent threads. Idle threads swarm the current goal first, then pull Intangible work.
+
+**Build cap:** a ceiling driven by those shared resources, not a worker-count limit: at the cap nothing new starts, below it a ready item is pulled at once (a slot left empty while items are ready is flagged as idle capacity). Adaptive by Actions queue: short (fewer than `Queue short below` queued runs, default 5, and median wait under `Wait short minutes`, default 1) gives `WIP cap short` (5); long (more than `Queue long above`, default 15, queued runs, or the oldest queued run waiting over `Wait long minutes`, default 5) gives `WIP cap long` (2); anything else gives `WIP cap medium` (3). The old `WIP cap` name still works and overrides the medium value. Signals used: the queued-run count and each queued run's age from `created_at` (first 100 runs); if the waits cannot be read the count alone decides, and if the count cannot be read the cap is medium. A runner pool being down is not read (no cheap signal). Items waiting on the Owner past the Owner-wait limit are reported, and the Owner-facing pull stops until they are answered. An open `class:expedite` item in Build raises the cap by one. Parked items do not count.
 
 ## Swarming
 When an item is blocked, or older than its target age, nobody pulls new work. The agent that owns the next stage helps first:
@@ -34,7 +38,7 @@ When an item is blocked, or older than its target age, nobody pulls new work. Th
 - Blocked on another thread: the Flow manager contacts that thread and names the dependency.
 - Blocked on the owner: Flow asks once, in one message with a recommendation, then counts it (below).
 - Over age and not blocked: whoever has the free slot pairs on it; the author does not pull a new item meanwhile.
-- Running longer than the PR cycle-time p85 (and not already over its target age): the report says to split it into smaller items, so one item does not outgrow the usual PR size.
+- Running longer than the PR cycle-time p85 and than `Split min age` (default 1 day, so a tiny p85 does not flag items only hours old) (and not already over its target age): the report says to split it into smaller items, so one item does not outgrow the usual PR size.
 
 **A blocker needs a reason and an owner.** Reason is the label `blocked:<reason>`, one of:
 
@@ -60,7 +64,7 @@ Computed weekly over the last 28 days, in the flow report. **Cycle time and thro
 - **WIP** in flight (Build and Validate), and in Build against the cap.
 - **Class shares** (intangible, defect, standard) of finished work, by size, expedite excluded, against the intangible quota.
 - **Weight band** p15-p85 and the small (bundle) and large (split) counts of finished items.
-- **Blocked days per reason**, and the **waiting-on-owner counter** with the age of the oldest. The owner's queue is the first place to look when cycle time grows.
+- **Blocked days per reason**, and the **waiting-on-owner counter** with the age of the oldest. The owner's queue is the first place to look when cycle time grows. Anything waiting on the owner for more than `Owner wait hours` (default 2) is a breach: a PR with a review requested from the owner or that targets `main` (Dad's merge) with green checks, a `blocked:waiting-on-owner` issue.
 
 ## What the weekly report flags
 An open issue from `stage:ready` on without exactly one class label (closed issues are never flagged); a blocker without a taxonomy reason, or without an owner line; a Build or Validate item over its target age that is not parked; a parked item without a `Parked:` line; more than one open expedite; the intangible share of finished work (by size) outside its quota plus or minus the tolerance; a Build or Validate item that is not parked and has run longer than the PR cycle-time p85 (needs 5 merged PRs in the window); Build over the cap. A breach in the report is the signal to swarm, not to raise the numbers.

@@ -1,0 +1,33 @@
+# Botvaerk's own caller of the reusable refresh-open-prs workflow (the repo has no pins: same-repo ref, current commit).
+# Runs from the pushed branch's own copy of this file. A push by GITHUB_TOKEN (the merge bot) starts nothing, so the
+# merge bot's post_merge_workflow (or a person) can start it with workflow_dispatch on the moved branch.
+name: "Merge: Refresh PRs"
+
+on:
+  push:
+    branches: [main]
+  workflow_run:  # a check finished on a PR head: a PR that went red by itself goes back to draft
+    workflows: ["PR: Checks", "PR: Changelog fragments"]
+    types: [completed]
+  pull_request:  # a PR marked ready again (or pushed) is judged at once (the target variant ends in startup_failure here, #144)
+    types: [ready_for_review, synchronize]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  refresh:
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    uses: ./.github/workflows/reusable-refresh-open-prs.yml
+    with:
+      toolkit_ref: ${{ github.event.pull_request.base.sha || github.sha }}  # on a PR event the script comes from the base, never from the PR
+      # every required check of merge-bot.yml; each takes the input `pr` (test_refresh_prs checks the list covers them)
+      dispatch_pr_workflows: |
+        pr-checks.yml
+        pr-changelog-fragments.yml
+        security-secret-scan.yml
+        merge-gate.yml
+        pr-branch-policy.yml

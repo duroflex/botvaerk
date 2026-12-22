@@ -17,7 +17,8 @@ REASONS = ("waiting-on-owner", "ci-queue", "conflict", "other-thread", "external
 STAGES = ("new", "ready", "build", "validate", "deliver", "operate")
 IN_FLIGHT = ("build", "validate")
 DEFAULTS = {
-    "wip_cap": 3, "runner_queue_limit": 2, "intangible_quota": 20, "quota_tolerance": 5, "size_cap": 1000,
+    "wip_cap": None, "wip_cap_short": 5, "wip_cap_medium": 3, "wip_cap_long": 2, "queue_short_below": 5, "queue_long_above": 15,
+    "wait_short_minutes": 1, "wait_long_minutes": 5, "owner_wait_hours": 2, "intangible_quota": 20, "quota_tolerance": 5, "size_cap": 1000, "split_min_age": 1, "default_class": "standard",
     "target_age": {"expedite": 1, "defect": 5, "standard": 14, "intangible": 30},
 }
 PARKED = re.compile(r"^\s*Parked:\s*\S", re.M)
@@ -45,7 +46,7 @@ def percentile(values, p):
 
 def policy_from_profile(profile):
     """Defaults, overridden by `- <name>: <number>` bullets of the profile section 'Flow policy'.
-    Names: WIP cap, Runner queue limit, Intangible quota, Quota tolerance, Size cap, Target age <class> (days)."""
+    Names: WIP cap short/medium/long, WIP cap (old name: overrides medium), Queue short below, Queue long above, Wait short minutes, Wait long minutes, Intangible quota, Quota tolerance, Size cap, Split min age (days, may be fractional), Target age <class> (days)."""
     p = {**DEFAULTS, "target_age": dict(DEFAULTS["target_age"])}
     for b in profile.bullets("Flow policy"):
         m = re.fullmatch(r"([A-Za-z ]+?):\s*(\d+(?:\.\d+)?)(?:\s*days?)?", b)
@@ -56,7 +57,8 @@ def policy_from_profile(profile):
             if name[11:] in CLASSES:
                 p["target_age"][name[11:]] = num
         elif name.replace(" ", "_") in DEFAULTS and name.replace(" ", "_") != "target_age":
-            p[name.replace(" ", "_")] = int(num)
+            key = name.replace(" ", "_")
+            p[key] = num if key in ("split_min_age", "owner_wait_hours", "wait_short_minutes", "wait_long_minutes") else int(num)
     return p
 
 
@@ -68,6 +70,20 @@ def stage(item):
 def item_class(item):
     found = [lb[6:] for lb in item["labels"] if lb.startswith("class:") and lb[6:] in CLASSES]
     return found[0] if len(found) == 1 else None
+
+
+AREA_INTANGIBLE = ("area:factory", "area:ci", "area:platform", "area:devsecops", "area:security")
+
+
+def default_class(labels, repo_default="standard"):
+    """Class of an item for the quotas: a single class:* label wins, else a factory area -> intangible, else bug -> defect,
+    else the repo default."""
+    found = [lb[6:] for lb in labels if lb.startswith("class:") and lb[6:] in CLASSES]
+    if len(found) == 1:
+        return found[0]
+    if any(lb in AREA_INTANGIBLE for lb in labels):
+        return "intangible"
+    return "defect" if "bug" in labels else repo_default
 
 
 def started_at(item):
@@ -137,7 +153,20 @@ def size_weight(additions, deletions, changed_files, cap, paths=()):
     return min(cap, max(1, additions + deletions + 10 * changed_files + 20 * (complexity(paths) - 1)))
 
 
-def metrics(items, now, policy, runner_queue=None, prs=()):
+def wip_cap(policy, runner_queue=None, waits=None):
+    """Adaptive Build cap from the queued-run count and, when known, the queued runs' waits in minutes. Unknown count: medium.
+    Without waits the count alone decides. (Runner pool down is not read: no cheap signal.)"""
+    medium = policy["wip_cap"] or policy["wip_cap_medium"]
+    if runner_queue is None:
+        return medium
+    if runner_queue > policy["queue_long_above"] or (waits and max(waits) > policy["wait_long_minutes"]):
+        return policy["wip_cap_long"]
+    if runner_queue < policy["queue_short_below"] and (not waits or percentile(waits, 50) < policy["wait_short_minutes"]):
+        return policy["wip_cap_short"]
+    return medium
+
+
+def metrics(items, now, policy, runner_queue=None, prs=(), waiting=(), queue_waits=None):
     lo = now - datetime.timedelta(days=WINDOW_DAYS)
     in_win = [p for p in prs if p.get("merged_at") and ts(p["merged_at"]) >= lo]
     win_cyc = [days(ts(p["merged_at"]) - ts(p["created_at"])) for p in in_win]
@@ -150,18 +179,22 @@ def metrics(items, now, policy, runner_queue=None, prs=()):
             d = overlap(sp, lo, now)
             if d:
                 blocked_by_reason[sp[0] or "no reason"] = blocked_by_reason.get(sp[0] or "no reason", 0.0) + d
-    waiting = [min(s for r, s, _ in blocked_spans(i, now) if r == "waiting-on-owner")
-               for i in open_items if any(r == "waiting-on-owner" for r, _, _ in blocked_spans(i, now))]
-    done = [(item_class(i), i.get("size", 1)) for i in items if i["state"] == "closed" and i.get("state_reason") == "completed"
-            and i.get("closed_at") and ts(i["closed_at"]) >= lo and item_class(i) not in (None, "expedite")]  # expedite sits outside the quotas
+    waiting_issues = {i["number"]: min(s for r, s, _ in blocked_spans(i, now) if r == "waiting-on-owner")
+                      for i in open_items if any(r == "waiting-on-owner" for r, _, _ in blocked_spans(i, now))}
+    waiting_since = list(waiting_issues.values())
+    limit = datetime.timedelta(hours=policy["owner_wait_hours"])
+    waiting_over = [{"number": n, "kind": "issue"} for n, s in waiting_issues.items() if now - s > limit]
+    waiting_over += [{"number": w["number"], "kind": w["kind"]} for w in waiting if now - ts(w["since"]) > limit]
+    dflt = policy.get("default_class", "standard")
+    done = [(default_class(i["labels"], dflt), i.get("size", 1)) for i in items if i["state"] == "closed" and i.get("state_reason") == "completed"
+            and i.get("closed_at") and ts(i["closed_at"]) >= lo
+            and default_class(i["labels"], dflt) != "expedite"]  # expedite sits outside the quotas
     sized = [i for i in items if "size" in i and i["state"] == "closed" and i.get("state_reason") == "completed"
              and i.get("closed_at") and item_class(i)]
     history = [i["size"] for i in sized]  # the band comes from the whole fetched history, so the window can breach it
     weights = [i["size"] for i in sized if ts(i["closed_at"]) >= lo]
     band = (percentile(history, 15), percentile(history, 85)) if len(history) >= 8 else None
-    cap = policy["wip_cap"]
-    if runner_queue is not None and runner_queue > policy["runner_queue_limit"]:
-        cap = max(1, cap - 1)
+    cap = wip_cap(policy, runner_queue, queue_waits)
     if any(item_class(i) == "expedite" for i in build):
         cap += 1
     return {
@@ -175,7 +208,8 @@ def metrics(items, now, policy, runner_queue=None, prs=()):
         **{f"{c}_share": 100 * sum(w for k, w in done if k == c) / sum(w for _, w in done) if done else None
            for c in ("intangible", "defect", "standard")},
         "blocked_days_by_reason": blocked_by_reason,
-        "waiting_on_owner": len(waiting), "waiting_on_owner_oldest_days": days(now - min(waiting)) if waiting else None,
+        "waiting_on_owner": len(waiting_since), "waiting_on_owner_oldest_days": days(now - min(waiting_since)) if waiting_since else None,
+        "waiting_over": waiting_over,
     }
 
 
@@ -203,12 +237,21 @@ def findings(items, m):
             limit, age = policy["target_age"][cls], days(now - started_at(i))
             if age > limit:
                 out.append(f"#{n} ({cls}) is {age:.0f} days old, over its {limit:.0f} days: finish it, unblock it, or park it (label parked + 'Parked: <why>')")
-            elif m["window_done"] >= 5 and m["cycle_p85"] is not None and age > m["cycle_p85"]:
+            elif m["window_done"] >= 5 and m["cycle_p85"] is not None and age > max(m["cycle_p85"], policy["split_min_age"]):
                 out.append(f"#{n} has run {age:.0f} days, over the PR cycle-time p85 of {m['cycle_p85']:.1f} days: split it into smaller items")
+    hours = policy["owner_wait_hours"]
+    for w in m["waiting_over"]:  # no age in the text: the breach key stays stable while it waits
+        n = w["number"]
+        out.append(f"{'PR' if w['kind'] == 'pr' else 'issue'} #{n} waits on the owner for over {hours:g} hours: "
+                   "review it, or tell the owner why it is not ready")
     if sum(1 for i in open_items if item_class(i) == "expedite" and not parked(i)) > 1:
         out.append("more than one class:expedite item is open: only one may pre-empt at a time")
     if m["wip_build"] > m["wip_cap"]:
         out.append(f"{m['wip_build']} items in Build, cap is {m['wip_cap']}: stop pulling and help finish")
+    ready = [i for i in open_items if stage(i) == "ready" and not parked(i) and not any(is_blocked_label(lb) for lb in i["labels"])]
+    if ready and m["wip_build"] < m["wip_cap"]:  # agent threads are free capacity: an open slot with ready work is idle capacity
+        out.append(f"Build has {m['wip_build']} of {m['wip_cap']} slots in use while {len(ready)} items are ready: "
+                   "pull the next item now (swarm the current goal first, then intangible)")
     share, quota, tol = m["intangible_share"], policy["intangible_quota"], policy["quota_tolerance"]
     if m["window_classed"] >= 5:
         if share < quota - tol:
@@ -257,10 +300,47 @@ def render(m, items, found):
     return [defang(ln) for ln in lines]
 
 
-def fetch(pages, get, now, size_cap=DEFAULTS["size_cap"]):
+GREEN = ("success", "neutral", "skipped")
+
+
+def _green_runs(p, get):
+    """The check-runs on the PR head when there is at least one and all are completed green, else []."""
+    runs = (get(f"commits/{p['head']['sha']}/check-runs?per_page=100") or {}).get("check_runs") or []
+    return runs if runs and all(r.get("status") == "completed" and r.get("conclusion") in GREEN for r in runs) else []
+
+
+def owner_waits(pages, get, owners):
+    """[{number, kind: pr, since}] of open PRs that wait on an owner, one entry per PR: a non-draft PR with a review requested
+    from one (since the latest request or ready-for-review event); or a non-draft PR from a non-bot author that targets main (only the
+    owner merges main) with all checks green (since it was both ready and green). Best effort: any API error leaves the rest out."""
+    owners, out = {o.lower() for o in owners}, []
+    try:
+        for p in pages("pulls?state=open"):
+            n = p["number"]
+            if not p.get("draft"):
+                if owners & {(r.get("login") or "").lower() for r in p.get("requested_reviewers") or []}:
+                    at = [e["created_at"] for e in pages(f"issues/{n}/events")
+                          if e.get("event") == "ready_for_review"
+                          or (e.get("event") == "review_requested" and ((e.get("requested_reviewer") or {}).get("login") or "").lower() in owners)]
+                    out.append({"number": n, "kind": "pr", "since": max(at) if at else p["created_at"]})
+                    continue
+                user = p.get("user") or {}
+                if p["base"]["ref"] != "main" or user.get("type") == "Bot" or (user.get("login") or "").lower().endswith("[bot]"):
+                    continue
+                runs = _green_runs(p, get)
+                if runs:
+                    ready = [e["created_at"] for e in pages(f"issues/{n}/events") if e.get("event") == "ready_for_review"]
+                    out.append({"number": n, "kind": "pr",
+                                "since": max([max(ready) if ready else p["created_at"]] + [r["completed_at"] for r in runs])})
+    except Exception:  # best effort
+        pass
+    return out
+
+
+def fetch(pages, get, now, size_cap=DEFAULTS["size_cap"], owners=()):
     """Items from the REST API. `pages(path)` returns all pages of a repo-relative list path, `get(path)` one JSON value.
     Reads every open issue and the issues closed in the last FETCH_DAYS days (events only for in-flight or blocked or parked items, comments only for open blocked or parked ones: the labels of the list call decide, to spare the API budget),
-    the merged PRs among the same list (no extra calls; one `pulls/{n}` call per completed, classed issue of the fetched history that a merged PR closes, to size it), and the number of queued Actions runs (None when it cannot be read)."""
+    `waiting`: open PRs waiting on one of `owners` (best effort, see `owner_waits`), the merged PRs among the same list (no extra calls; one `pulls/{n}` call per completed, classed issue of the fetched history that a merged PR closes, to size it), and the queued Actions runs: their count and their waits in minutes (None when they cannot be read; the waits cover the first 100 runs)."""
     since = (now - datetime.timedelta(days=FETCH_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     raw = pages("issues?state=open") + pages(f"issues?state=closed&since={since}")
     items, prs, closer = [], [], {}
@@ -300,7 +380,9 @@ def fetch(pages, get, now, size_cap=DEFAULTS["size_cap"]):
                 pass
         items.append(item)
     try:
-        queue = (get("actions/runs?status=queued&per_page=1") or {}).get("total_count")
+        runs = get("actions/runs?status=queued&per_page=100") or {}
+        queue = runs.get("total_count")
+        waits = [days(now - ts(r["created_at"])) * 1440 for r in runs.get("workflow_runs") or []] if queue is not None else None
     except Exception:  # best effort: needs actions: read
-        queue = None
-    return {"items": items, "prs": prs, "runner_queue": queue}
+        queue, waits = None, None
+    return {"items": items, "prs": prs, "runner_queue": queue, "queue_waits": waits, "waiting": owner_waits(pages, get, owners)}

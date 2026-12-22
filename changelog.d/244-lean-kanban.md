@@ -1,1 +1,0 @@
-- New toolkit package botvaerk_kanban (stdlib only): per-stage, lead and blocked time from issue timeline events, the Project Status column for an issue, and flow alerts (blocked or stuck too long). Adds docs/kanban.md and example workflows (not enabled).

@@ -195,7 +195,7 @@ class ProtectedPathsToMainTest(unittest.TestCase):
 
 
 class RealConfigTest(unittest.TestCase):
-    """The repo's own .botvaerk/config.json as trusted root: claude/* to main needs a protected changed file."""
+    """The repo's own .botvaerk/config.json as trusted root: claude/* to main (trunk mode)."""
 
     ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 
@@ -208,9 +208,13 @@ class RealConfigTest(unittest.TestCase):
                             "--only", "build.base-allowed", "--trusted-root", self.ROOT)
         return {r["check_id"]: r["status"] for r in json.loads(out)}["build.base-allowed"]
 
-    def test_toolkit_change_to_main_passes(self):
+    def test_any_change_to_main_passes(self):
+        """Trunk mode (#370): claude/* PRs target main whatever they change."""
         self.assertEqual(self.go(["toolkit/x.py"]), "PASS")
+        self.assertEqual(self.go(["src/a.py"]), "PASS")
 
-    def test_no_changed_files_to_main_fails(self):
-        self.assertEqual(self.go([]), "FAIL")
-        self.assertEqual(self.go(["src/a.py"]), "FAIL")
+    def test_qa_is_required_on_main(self):
+        with open(os.path.join(self.ROOT, ".botvaerk", "config.json"), encoding="utf-8") as f:
+            cfg = json.load(f)
+        self.assertEqual(cfg["merge_gate"]["qa_bases"], ["main"])
+        self.assertEqual(cfg["protected_branches"], ["main", "release"])

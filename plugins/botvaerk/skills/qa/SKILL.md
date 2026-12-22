@@ -23,10 +23,12 @@ The tier is derived by script (engine check `validate.qa-tier`, function `lib/qa
 | light | docs, small, low risk | separate thread on Haiku or Sonnet |
 | deep | workflows, tokens or secrets, security, gate and check scripts, ADRs, protected paths, over 400 changed lines | separate thread on Opus |
 
-Independence still holds: `QA by:` differs from `Built by:` in thread and model. So: Sonnet builds a light change, QA on Haiku. A deep change needs Opus QA, so it must not be built on Opus; build it on Sonnet (QA Opus). Never QA a deep change on a lower model to save cost.
+Independence still holds: `QA by:` differs from `Built by:` in thread and model. So: Sonnet builds a light change, QA on Haiku. A deep change needs Opus QA; if it was built on Opus, a separate Sonnet QA passes `validate.qa-tier` instead (Haiku and Opus QA fail there). Never QA a deep change on a lower model to save cost.
+
+Process rule: avoid mixed-model builds. If the orchestrating thread must edit, a builder subagent applies the change instead. Never rewrite or hide a `Built by:` line to pass a gate. When several models did build, list every one as its own `Built by:` line: QA must differ from all of them in thread and model, and on a deep diff `validate.qa-tier` then accepts the strongest family that did not build (builders Opus and Sonnet: Haiku or Fable), with a finding that names the weaker-than-ideal trade-off.
 
 ## Trigger
-The Build thread only makes the PR ready (CI green); it does not ask a coordinator for QA and does not run it. A workflow (`.github/workflows/qa-queue.yml`) labels a ready, non-trivial PR with no passing independent QA report `qa:needed` plus `qa:tier-light` or `qa:tier-deep`, and `qa:done` once it has one. The `validate.qa-report` engine check (with `ready.test-plan` and `build.ci-green`) fails the PR until the report exists and is independent.
+The Build thread only makes the PR ready (CI green); it does not ask a coordinator for QA and does not run it. A workflow (`.github/workflows/merge-qa-queue.yml`) labels a ready, non-trivial PR with no passing independent QA report `qa:needed` plus `qa:tier-light` or `qa:tier-deep`, and `qa:done` once it has one. The `validate.qa-report` engine check (with `ready.test-plan` and `build.ci-green`) fails the PR until the report exists and is independent.
 
 ### Pickup by label
 The labels and tier are deterministic CI. The QA itself needs a Claude session (no paid API in Actions). Cheapest: one scheduled QA session (or any idle QA thread) whose exact first step is the search `gh api -X GET search/issues -f q='repo:OWNER/REPO is:pr is:open label:qa:needed'` (REST). Empty: stop at once, spending nothing more. Otherwise pick the model by the tier label, run the Steps, post the report as a comment on the PR (the workflow only runs for PR comments; the engine reads PR and issue comments); the workflow flips the label. Resolve the thread when the report is posted.
@@ -50,7 +52,7 @@ Required fields, parsed by the script (case-insensitive, thread and model separa
 7. **Simulated users** (if the profile has them) may walk the flow to find confusing spots. Their findings are leads, not proof.
 8. **Every bug** becomes a failing test and a new issue (type Bug).
 9. **Judge borderline cases** carefully; when unsure, mark CONCERNS with an issue, or FAIL.
-10. Post the QA report and the gate comment, using exactly this template. The first line starts the comment. One table row per acceptance criterion, with the id (`AC1`) as written in the test plan, a verdict `PASS` or `FAIL`, and pasted evidence that is not empty. `Overall: PASS` only when every row is PASS.
+10. Post the QA report and the gate comment, using exactly this template. The first line starts the comment. One table row per acceptance criterion, with the id (`AC1`) as written in the test plan, a verdict that is exactly `PASS` or `FAIL` (not `PASS (partly)` or `PASS / FAIL`), and pasted evidence that is not empty. Exactly one row per criterion, anywhere in the report (a row quoted from an older report, also in a code block, counts), and no row for a criterion the issue does not have. An issue with acceptance criteria but no test plan needs a row for each of them. `Overall: PASS` only when every row is PASS.
 
 ```
 ### QA report (#<issue>)
@@ -66,7 +68,7 @@ QA by: <thread> | <model>
 Reviewed head: <full sha of the PR head you checked>
 ```
 
-This one template is accepted by `validate.qa-report`, the merge gate (`Verdict:` works there as an alias for `Overall:`) and the release report. `python3 -m botvaerk_checks lint-qa-report <comment-file>` checks all of them, so lint before posting; add `--issue-file` and `--pr-body-file` (the `Built by:` line) to check independence too. Recurring first-pass failures, each now an engine check:
+The merge gate applies the same row rules as `validate.qa-report`: a report with `Overall: PASS` but no rows, or a row that breaks the rules in step 10, fails the merge. So does a PR that names an issue (branch number or `Closes #N`) the gate cannot read, a 404 included. This one template is accepted by `validate.qa-report`, the merge gate (`Verdict:` works there as an alias for `Overall:`) and the release report. `python3 -m botvaerk_checks lint-qa-report <comment-file>` checks all of them, so lint before posting; add `--issue-file` and `--pr-body-file` (the `Built by:` line) to check independence too. Recurring first-pass failures, each now an engine check:
 - [ ] bare `@mentions` wrapped in backticks (`build.no-bare-mentions`)
 - [ ] actions pinned to commits that are on the other repo's main (`build.pin-on-main`)
 - [ ] `Built by:` line present (`build.built-by`)
@@ -86,7 +88,7 @@ After posting the report, re-run the stage gates: the `qa-report` gate only turn
 - [ ] User-facing work: `a11y` scan of the running app and the manual checks pass (`a11y` skill)
 - [ ] No open FAIL
 
-A FAIL goes back to Build with the reason. PASS moves to Deliver on its own.
+A FAIL goes back to Build with the reason, and QA runs `scripts/learning_ledger.py record --trigger qa-fail ...` for it (factory skill, "Learning at the point of failure"). The Build thread runs `select` before the retry. PASS moves to Deliver on its own.
 
 ## Extend it
 A project adds its own `qa` skill (test slot, end-to-end scripts, personas, baselines) and lists it in the profile under "Project skills".

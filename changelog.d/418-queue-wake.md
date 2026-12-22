@@ -1,0 +1,1 @@
+- Next bot: a queue that waited because `base` was still being checked or red is now started again by the watch once `base` is settled (marker branch `next-bot/queue-waiting/<base>`, one `workflow_dispatch` of the caller, retried if it fails). No caller or permission change.

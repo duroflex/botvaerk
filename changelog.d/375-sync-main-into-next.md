@@ -1,0 +1,1 @@
+- Sync `main` into `next` (a merge commit; merge it with "Create a merge commit", not squash): the 12 trunk-mode and merge-bot changes that landed on `main` (#339-#374) are carried over onto the Forge seam, so the last release PR can merge.

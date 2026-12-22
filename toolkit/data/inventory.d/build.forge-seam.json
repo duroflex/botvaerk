@@ -1,0 +1,9 @@
+{
+  "id": "build.forge-seam",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.forge-seam",
+  "stamp": null,
+  "planned": false,
+  "step": "Only toolkit/botvaerk_forge/ talks to the code host; the allowlist of old offenders only shrinks"
+}

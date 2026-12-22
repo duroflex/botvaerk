@@ -38,6 +38,17 @@ class ValidateQaReportTest(unittest.TestCase):
     def test_pass(self):
         self.assertEqual(run().status, Status.PASS)
 
+    def test_release_report_header_rule_matches_the_gates(self):
+        from botvaerk_release.collect import QA_HEADER_RE
+        for body in ("### qa report", "🔍 QA\n### QA report"):
+            self.assertTrue(QA_HEADER_RE.search(body), body)
+        self.assertFalse(QA_HEADER_RE.search("a\nb\n### QA report"))
+
+    def test_role_tag_line_before_header_still_counts(self):
+        from botvaerk_checks.lib.gates import is_qa_report
+        self.assertTrue(is_qa_report("🔍 QA\n### QA report (#7)\nOverall: PASS"))
+        self.assertFalse(is_qa_report("text\nmore\n### QA report"))
+
     def test_fail_no_report(self):
         r = run(None)
         self.assertEqual(r.status, Status.FAIL)
@@ -93,6 +104,18 @@ class ValidateQaReportTest(unittest.TestCase):
         for bad in ("Overall: PASS but flaky", "Overall: PASSED", "Overall: PASS | FAIL", "Overall:"):
             self.assertEqual(run(QA.replace("Overall: PASS", bad)).status, Status.FAIL, bad)
 
+    def test_row_rules_shared_with_the_merge_gate(self):
+        row = "| AC2 | PASS | e2e run output: ok |\n"
+        for name, qa in (("duplicate", QA.replace(row, row + row)),
+                         ("fail then pass", QA.replace(row, "| AC2 | FAIL | broke |\n" + row)),
+                         ("outside", QA.replace(row, row + "| AC9 | FAIL | broke |\n")),
+                         ("inexact", QA.replace(row, row.replace("PASS", "PASS (partly)")))):
+            with self.subTest(name):
+                self.assertEqual(run(qa).status, Status.FAIL)
+        no_plan = ISSUE.replace("## Test plan\n- AC1: unit\n- AC2: e2e\n", "")
+        self.assertEqual(run(issue=no_plan).status, Status.PASS)
+        self.assertEqual(run(QA.replace(row, ""), issue=no_plan).status, Status.FAIL)
+
     def test_overall_concerns_is_not_a_pass(self):
         qa = QA.replace("Overall: PASS", "Overall: CONCERNS")
         r = run(qa)
@@ -115,3 +138,35 @@ class ValidateQaReportTest(unittest.TestCase):
         r = ValidateQaReport().run(FixtureContext())
         self.assertEqual(r.status, Status.SKIP)
         self.assertTrue(r.findings[0])
+
+
+class MultiBuilderTest(unittest.TestCase):
+    TWO = "Built by: thread-a | model-a\nBuilt by: thread-c | model-c\n"
+
+    def qa(self, by):
+        return QA.replace("QA by: thread-qa | model-b", f"QA by: {by}")
+
+    def test_qa_equal_to_either_builder_model_fails(self):
+        for by in ("thread-q | model-a", "thread-q | model-c"):
+            with self.subTest(by=by):
+                self.assertEqual(run(self.qa(by), pr_body=self.TWO).status, Status.FAIL)
+
+    def test_qa_equal_to_either_builder_thread_fails(self):
+        for by in ("thread-a | model-b", "thread-c | model-b"):
+            with self.subTest(by=by):
+                self.assertEqual(run(self.qa(by), pr_body=self.TWO).status, Status.FAIL)
+
+    def test_qa_on_a_third_model_passes(self):
+        self.assertEqual(run(self.qa("thread-q | model-b"), pr_body=self.TWO).status, Status.PASS)
+
+    def test_builders_from_issue_and_pr_body_both_count(self):
+        r = run(self.qa("thread-q | model-c"), pr_body="Built by: thread-c | model-c\n")
+        self.assertEqual(r.status, Status.FAIL)
+
+    def test_one_error_per_clashing_builder(self):
+        r = run(self.qa("thread-a | model-c"), pr_body=self.TWO)
+        self.assertEqual(len([e for e in r.findings if "build" in e]), 2)
+
+    def test_placeholder_and_fenced_lines_are_skipped(self):
+        body = "Built by: <thread> | <model>\n```\nBuilt by: x | model-b\n```\n"
+        self.assertEqual(gates.parse_all_built_by({"body": ISSUE}, [], body), [("thread-dev", "model-a")])

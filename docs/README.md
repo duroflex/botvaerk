@@ -5,7 +5,7 @@ Start here:
 | Read this | When you want to |
 |---|---|
 | [Quick start](quick-start.md) | Install Botværk and take a first issue through the factory |
-| [How it works](how-it-works.md) | Understand stages, gates, roles, the trust boundary and the release flows |
+| [How it works](how-it-works.md) | Understand stages, gates, roles, the trust boundary and the merge bot |
 | [Why it works this way](why.md) | See the reasoning, and what we considered and did not do |
 | [Proof and status](proof.md) | Check real runs, and see what is live and what is roadmap |
 | [Contributing](contributing.md) | Send a change or run the tests |
@@ -15,7 +15,7 @@ Reference, one topic each:
 | Topic | Doc |
 |---|---|
 | The check engine, `doctor`, waivers, the manifest | `toolkit/README.md` |
-| Release flow with one integration branch | `toolkit/docs/next-flow.md` |
+| Trunk flow with the merge bot | `toolkit/docs/trunk-flow.md` |
 | Branch policy check and ruleset | [branch-policy-setup.md](branch-policy-setup.md) |
 | Stage bot | [stage-bot/README.md](stage-bot/README.md) |
 | Lean Kanban: metrics, Project mover, alerts | [kanban.md](kanban.md) |

@@ -1,0 +1,188 @@
+# Deterministic repo checks (scripts in scripts/, tests included). No third-party action besides checkout.
+name: "PR: Checks"
+
+# run-name names the PR on a dispatch with `pr` (the next bot's dispatch helper matches runs by `#<N>`).
+run-name: "PR: Checks${{ (inputs.pr || github.event.pull_request.number) && format(' #{0}', inputs.pr || github.event.pull_request.number) || '' }}"
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+  push:
+    branches: [main]
+  # Two uses: refresh-open-prs runs it on a PR branch after the base moved (a token push starts no pull_request run),
+  # without `pr`; the next bot dispatches it for a bot-opened PR with `pr`.
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Number of the PR to judge (digits only); empty = just run the tests on the branch"
+        type: string
+        required: false
+        default: ""
+
+permissions: {}
+
+jobs:
+  checks:
+    name: repo checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      # workflow_dispatch with input pr only: the bot opened this PR with GITHUB_TOKEN, so no pull_request run exists.
+      # Read the PR through the API (the number comes through env, digits only, never interpolated into the script) and
+      # refuse a stale dispatch (head sha != this run's sha) or a PR that is not open. Rules and scripts of the checks
+      # below come from the PR's BASE sha (checkout `trusted-base`), never from the dispatched head branch.
+      - name: Read the PR (dispatch)
+        id: pr
+        if: github.event_name == 'workflow_dispatch' && inputs.pr != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_SHA: ${{ github.sha }}
+          PR: ${{ inputs.pr }}
+        run: |
+          if ! [[ "$PR" =~ ^[0-9]+$ ]]; then echo "::error::input pr must be digits only"; exit 1; fi
+          info=$(gh api "repos/$REPO/pulls/$PR" --jq '[.state, .base.sha, .head.sha, .head.ref, .base.ref, ([.labels[].name] | join(","))] | @tsv')
+          IFS=$'\t' read -r state base head head_ref base_ref labels <<< "$info"
+          if [ "$state" != "open" ]; then echo "::error::PR #$PR is not open ($state)"; exit 1; fi
+          if [ "$head" != "$RUN_SHA" ]; then
+            echo "::error::stale dispatch: PR #$PR head is $head but this run is on $RUN_SHA"; exit 1
+          fi
+          {
+            echo "base=$base"
+            echo "head_ref=$head_ref"
+            echo "base_ref=$base_ref"
+            echo "labels=$labels"
+          } >> "$GITHUB_OUTPUT"
+
+      # Trust order: the steps that judge the PR (description, base branch) run first and only with code of the BASE sha
+      # (checkout `trusted-base`, engine run from trusted-base/toolkit). Only they get a token. The
+      # steps below that run code of the PR head get no token and run after them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Checkout base commit (trusted rules and scripts)
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted-base
+          persist-credentials: false
+      - name: Checkout base commit (dispatch, the base sha read from the API)
+        if: steps.pr.outcome == 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.pr.outputs.base }}
+          path: trusted-base
+          persist-credentials: false
+      # The PR description is judged by the engine checks build.pr-closes and build.pr-evidence (--only takes one id).
+      # Dispatch: only claude/* heads are judged (main heads are opened by the bot with generated
+      # descriptions, which these checks do not skip).
+      - name: PR description closes the branch's issue
+        if: github.event_name == 'pull_request' || (steps.pr.outcome == 'success' && startsWith(steps.pr.outputs.head_ref, 'claude/'))
+        working-directory: trusted-base/toolkit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+        run: python3 -m botvaerk_checks run --event pr --context github --repo "$REPO" --pr "$PR_NUMBER" --trusted-root "$GITHUB_WORKSPACE/trusted-base" --only build.pr-closes
+      - name: PR description has verification evidence
+        if: github.event_name == 'pull_request' || (steps.pr.outcome == 'success' && startsWith(steps.pr.outputs.head_ref, 'claude/'))
+        working-directory: trusted-base/toolkit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+        run: python3 -m botvaerk_checks run --event pr --context github --repo "$REPO" --pr "$PR_NUMBER" --trusted-root "$GITHUB_WORKSPACE/trusted-base" --only build.pr-evidence
+      - name: Base branch allowed (no stacked PRs)
+        if: github.event_name == 'pull_request' || steps.pr.outcome == 'success'
+        working-directory: trusted-base/toolkit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+        run: python3 -m botvaerk_checks run --event pr --context github --repo "$REPO" --pr "$PR_NUMBER" --trusted-root "$GITHUB_WORKSPACE/trusted-base" --only build.base-allowed
+      # hashFiles: skipped only while the base commit's engine has no such check yet (the PR that adds it).
+      - name: Workflow names follow the namespace convention
+        if: (github.event_name == 'pull_request' || steps.pr.outcome == 'success') && hashFiles('trusted-base/toolkit/botvaerk_checks/checks/build_workflow_names.py') != ''
+        working-directory: trusted-base/toolkit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+        run: python3 -m botvaerk_checks run --event pr --context github --repo "$REPO" --pr "$PR_NUMBER" --trusted-root "$GITHUB_WORKSPACE/trusted-base" --only build.workflow-names
+      # From here on code of the PR head runs: no token in the env of these steps.
+      - name: Script tests
+        run: python3 -m unittest discover -s scripts
+      - name: Check engine tests
+        run: python3 -m unittest discover -s toolkit/tests -t toolkit
+      - name: Plugin directory is free of scripts, hooks, build files and command blocks
+        run: python3 scripts/check_plugin_dir.py plugins/botvaerk
+      - name: Plugin version matches CHANGELOG
+        run: python3 scripts/check_versions.py
+
+  # Guard of the push App key (ADR 0889, #384): only merge-bot.yml and reusable-next-bot.yml may use the environment `merge-bot`
+  # (params build.merge-bot-env-only). The merge bot requires this job by name before it lands a protected-path PR.
+  # TRUSTED CODE: the engine and its rules come from the PR's BASE sha; no code of the PR head runs here (the engine reads the
+  # head's workflow files through the API). Skipped on push and on a dispatch without `pr` (main, main-test/*): there is no PR.
+  merge-bot-env-only:
+    name: merge-bot-env-only
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.pr != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      # Both events: the engine reads the PR's LIVE head, so it must still be the commit this run reports on.
+      - name: Read the PR
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+        run: |
+          if ! [[ "$PR" =~ ^[0-9]+$ ]]; then echo "::error::input pr must be digits only"; exit 1; fi
+          info=$(gh api "repos/$REPO/pulls/$PR" --jq '[.state, .base.sha, .head.sha] | @tsv')
+          IFS=$'\t' read -r state base head <<< "$info"
+          if [ "$state" != "open" ]; then echo "::error::PR #$PR is not open ($state)"; exit 1; fi
+          if [ "$head" != "$RUN_SHA" ]; then
+            echo "::error::stale run: PR #$PR head is $head but this run is on $RUN_SHA"; exit 1
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+      - name: Checkout base commit (trusted rules and engine)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || steps.pr.outputs.base }}
+          path: trusted-base
+          persist-credentials: false
+      # A base without the check passes only while it also lacks this job (the PR that wires it); otherwise it fails closed.
+      - name: Only the merge bot may use the merge-bot environment
+        working-directory: trusted-base/toolkit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+        run: |
+          if [ ! -f botvaerk_checks/checks/build_merge_bot_env_only.py ]; then
+            if grep -q '^  merge-bot-env-only:' ../.github/workflows/pr-checks.yml; then
+              echo "::error::the base commit has this job but not the check; the guard fails closed"; exit 1
+            fi
+            echo "::notice::the base commit has no merge-bot-env-only guard yet"; exit 0
+          fi
+          python3 -m botvaerk_checks run --event pr --context github --repo "$REPO" --pr "$PR_NUMBER" --trusted-root "$GITHUB_WORKSPACE/trusted-base" --only build.merge-bot-env-only
+
+  # Wakes the next bot when the checks the bot dispatched on main or main-test/* end (no inputs, so `pr: '0'`; see
+  # toolkit/docs/trunk-flow.md). Not a required check, never fails.
+  wake-next:
+    needs: [checks]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (github.ref_name == 'main' || startsWith(github.ref_name, 'main-test/')) }}
+    permissions:
+      actions: write
+    uses: ./.github/workflows/reusable-wake-merge-bot.yml
+    with:
+      pr: '0'
+      bot_workflow: merge-bot.yml

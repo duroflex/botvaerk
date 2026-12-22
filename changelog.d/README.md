@@ -11,4 +11,4 @@ Release: on a release branch (`claude/chore-release-<version>`), run `python3 sc
 
 Exception: a PR the owner approves to edit `CHANGELOG.md` outside a release (such as the one that introduced fragments) carries the label `changelog-edit`.
 
-CI: `.github/workflows/changelog-fragments.yml` runs `scripts/check_fragments.py` (name, non-empty, a fragment for the branch issue, no `CHANGELOG.md` edit outside a release branch).
+CI: `.github/workflows/pr-changelog-fragments.yml` runs `scripts/check_fragments.py` (name, non-empty, a fragment for the branch issue, no `CHANGELOG.md` edit outside a release branch).

@@ -1,5 +1,5 @@
 """Every workflow file must parse as YAML. Miss 2026-12-10 (#132): an unquoted `on: workflow_dispatch` inside a value made
-refresh-open-prs.yml invalid; GitHub ran it as a 0-job failure on every push to main and no PR check showed it.
+reusable-refresh-open-prs.yml invalid; GitHub ran it as a 0-job failure on every push to main and no PR check showed it.
 PyYAML ships on GitHub's ubuntu runners; where it is missing the test is skipped locally but fails when CI=true."""
 import glob
 import os
@@ -13,6 +13,9 @@ except ImportError:  # pragma: no cover
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 FILES = sorted(glob.glob(os.path.join(ROOT, ".github", "workflows", "*.y*ml"))
                + glob.glob(os.path.join(ROOT, "examples", "*", "*-caller.yml")))
+# every workflow file, including the examples that are not *-caller.yml (merge-request.yml, a wake job)
+INTERFACE_FILES = sorted(glob.glob(os.path.join(ROOT, ".github", "workflows", "*.y*ml"))
+                         + glob.glob(os.path.join(ROOT, "examples", "merge-bot", "*.y*ml")))
 
 
 def load_no_dupes(fh):
@@ -41,7 +44,7 @@ class WorkflowsParse(unittest.TestCase):
             load_no_dupes("a: 1\na: 2\n")
 
     def test_files_found(self):
-        self.assertTrue(any("refresh-open-prs.yml" in f for f in FILES))
+        self.assertTrue(any("reusable-refresh-open-prs.yml" in f for f in FILES))
 
     def test_every_workflow_parses_and_has_name_on_jobs(self):
         if yaml is None:
@@ -59,6 +62,29 @@ class WorkflowsParse(unittest.TestCase):
                     self.assertTrue("runs-on" in job or "uses" in job, f"{jid}: needs runs-on or uses")
                     if "steps" in job:
                         self.assertIsInstance(job["steps"], list, jid)
+
+    def test_no_expression_in_call_interface_descriptions(self):
+        """GitHub evaluates `${{ }}` even inside a `description:` of workflow_call/workflow_dispatch inputs, secrets and
+        outputs. reusable-next-bot.yml@110e8bf had `secrets.NAME` there and every caller failed at startup with
+        "Unrecognized named-value: 'secrets'"."""
+        if yaml is None:
+            self.skipTest("PyYAML not installed")
+        for f in INTERFACE_FILES:
+            with self.subTest(file=os.path.relpath(f, ROOT)):
+                with open(f, encoding="utf-8") as fh:
+                    doc = load_no_dupes(fh)
+                triggers = doc.get(True) or doc.get("on") or {}
+                if not isinstance(triggers, dict):
+                    continue
+                for event in ("workflow_call", "workflow_dispatch"):
+                    spec = triggers.get(event)
+                    if not isinstance(spec, dict):
+                        continue
+                    for kind in ("inputs", "secrets", "outputs"):
+                        for name, item in (spec.get(kind) or {}).items():
+                            desc = item.get("description") if isinstance(item, dict) else None
+                            if isinstance(desc, str):
+                                self.assertNotIn("${{", desc, f"{event}.{kind}.{name}.description")
 
 
 if __name__ == "__main__":

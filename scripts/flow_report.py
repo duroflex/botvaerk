@@ -24,6 +24,8 @@ import sys
 import urllib.error
 import urllib.request
 
+import learning_ledger
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))  # the flow policy core lives in the toolkit
 STAGES = ["new", "ready", "build", "validate", "deliver", "operate"]
 VERDICT = re.compile(r"^[*_ ]*Verdict:?[*_ ]*(PASS|CONCERNS|FAIL|WAIVED)[*_ ]*(?:[(—-].*)?$", re.M)
@@ -213,6 +215,11 @@ def merged_prs(api, now):
         return None
 
 
+def stage_owners(repo):
+    """Who may waive and whom work can wait on: STAGE_BOT_OWNERS, else the repo owner (lower case)."""
+    return {o.strip().lower() for o in os.environ.get("STAGE_BOT_OWNERS", repo.split("/")[0]).split(",") if o.strip()}
+
+
 def flow_data(api, now):
     """(metrics, findings, rendered lines) of the flow policies (toolkit `lib/flow.py`, policy in the `flow` skill), or None when
     they cannot be built (toolkit not next to this script, API error). The numbers come from the profile section 'Flow policy'."""
@@ -225,8 +232,11 @@ def flow_data(api, now):
         except urllib.error.HTTPError:
             text = ""
         policy = flow.policy_from_profile(Profile(text))
-        data = flow.fetch(api.paginate, lambda p: api._call("GET", p), now, policy["size_cap"])
-        m = flow.metrics(data["items"], now, policy, data["runner_queue"], data["prs"])
+        env_class = os.environ.get("FLOW_DEFAULT_CLASS", "").strip()
+        policy["default_class"] = env_class if env_class in flow.CLASSES else "standard"
+        owners = sorted(stage_owners(os.environ.get("GITHUB_REPOSITORY", "")))
+        data = flow.fetch(api.paginate, lambda p: api._call("GET", p), now, policy["size_cap"], owners)
+        m = flow.metrics(data["items"], now, policy, data["runner_queue"], data["prs"], data["waiting"], data.get("queue_waits"))
         found = flow.findings(data["items"], m)
         return m, found, flow.render(m, data["items"], found)
     except (ImportError, urllib.error.URLError, TimeoutError) as e:
@@ -250,10 +260,8 @@ CLEAR = "clear"
 
 def breach_keys(found, m):
     """The breaches as a sorted list of stable strings. Ages and dates are dropped so a growing age is not a change;
-    a new item, a new kind of breach or a different WIP count is. Waiting-on-owner counts as a breach."""
+    a new item, a new kind of breach or a different WIP count is. Work waiting on the owner for over 2 hours is one finding per item, so it needs no key of its own."""
     keys = {re.sub(r"is \d+ days old, over its \d+ days", "is over its target age", f) for f in found}
-    if m.get("waiting_on_owner"):
-        keys.add(f"{m['waiting_on_owner']} items waiting on the owner")
     return sorted(keys)
 
 
@@ -326,7 +334,7 @@ def run_changes(api, now):
     return 0
 
 
-def render(rows, issues, today, prs=None, flow=None):
+def render(rows, issues, today, prs=None, flow=None, misses=None):
     week = iso_week(today)
     by_stage = {}
     for i in issues:
@@ -349,6 +357,8 @@ def render(rows, issues, today, prs=None, flow=None):
                   "Deleting what a change makes obsolete is the default (`clean-code.md`); a week that only adds is worth a look."]
     if flow:
         lines += [""] + flow
+    if misses:
+        lines += ["", "Learning (ADR 0165): " + misses]
     worst = max(rows, key=lambda r: (len(r["skipped"]) / r["of"]) if r["of"] else 0)
     if worst["of"] and worst["skipped"]:
         lines += ["", f"**Biggest gap:** {worst['role']} skipped the {worst['what']} on {len(worst['skipped'])} of {worst['of']} issues. "
@@ -411,7 +421,7 @@ def main(argv=None):
     if not repo or not token:
         print("::error::GITHUB_REPOSITORY and GITHUB_TOKEN are required")
         return 2
-    owners = {o.strip().lower() for o in os.environ.get("STAGE_BOT_OWNERS", repo.split("/")[0]).split(",") if o.strip()}
+    owners = stage_owners(repo)
     min_stage = os.environ.get("FLOW_REPORT_CLOSE_MIN_STAGE", "deliver")
     if min_stage not in STAGES:
         print(f"::error::FLOW_REPORT_CLOSE_MIN_STAGE must be one of {STAGES}")
@@ -434,7 +444,8 @@ def main(argv=None):
     rows = analyse(issues, by, owners, min_stage, waived)
     now = datetime.datetime.now(datetime.timezone.utc)
     today = now.date()
-    body = render(rows, issues, today, merged_prs(api, now), flow_section(api, now))
+    body = render(rows, issues, today, merged_prs(api, now), flow_section(api, now),
+                  learning_ledger.repeat_rate_line(since=(today - datetime.timedelta(days=7)).isoformat()))
     if a.show or a.dry_run:
         print(body)
     post(api, body, iso_week(today))

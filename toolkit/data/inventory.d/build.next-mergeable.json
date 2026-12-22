@@ -1,9 +1,0 @@
-{
-  "id": "build.next-mergeable",
-  "stage": "build",
-  "kind": "D",
-  "check": "build.next-mergeable",
-  "stamp": null,
-  "planned": false,
-  "step": "PR to main can still be synced into next (no rename or delete of a file next changed)"
-}

@@ -39,16 +39,15 @@ jobs:
       pull-requests: write
       issues: write   # the bot closes the issues a merged PR names (Closes #N)
       actions: write
-    uses: duroflex/botvaerk/.github/workflows/merge-bot.yml@<pinned-sha-or-tag>
+    uses: duroflex/botvaerk/.github/workflows/reusable-merge-bot.yml@<pinned-sha-or-tag>
     with:
       toolkit_ref: <same-pinned-sha-or-tag>
       target_branches: batch/*
       required_checks: |
         repo checks
         changelog fragments
-      # Optional extra prefixes the bot must never merge (added to workflows, actions, CODEOWNERS, .botvaerk, toolkit):
-      protected_paths: |
-        scripts/check_fragments.py
+      # Extra paths the bot must never merge (added to workflows, actions, CODEOWNERS, .botvaerk, toolkit) belong in the
+      # top-level "protected_paths" of .botvaerk/config.json, e.g. ["scripts/check_fragments.py"]; the input of that name is deprecated.
       post_merge_workflow: batch.yml
       # Optional: merge method per base/head glob pair, first match wins, default squash (only squash or merge):
       # merge_methods: |

@@ -1,0 +1,54 @@
+# Botvaerk's own branch cleanup caller (#241), modelled on voresborn's caller.
+# Agents cannot delete branches, so a merged PR's branch is deleted right after the merge, and a daily sweep deletes branches of
+# merged PRs plus the known leftovers below. Merges made with GITHUB_TOKEN (the merge bot) fire no pull_request event, so the
+# sweep is the backstop. By hand (Actions -> Chore: Branch cleanup -> Run workflow) it is a dry run by default; "stale" also
+# takes branches whose PR was closed unmerged.
+# The repo calls its own reusable workflow by relative path, so there is no pin to keep in step (same convention as merge-bot.yml).
+# Safety rules (never main, release, next, open PRs, batch/rc unless listed) live in scripts/branch_cleanup.py.
+name: "Chore: Branch cleanup"
+
+on:
+  pull_request:
+    types: [closed]
+  schedule:
+    - cron: "23 4 * * *"   # daily
+  workflow_dispatch:
+    inputs:
+      branches:
+        description: "Branch names to delete, one per line or separated by spaces (rc/*, batch/* and dependabot/* only when listed)"
+        type: string
+        default: ""
+      merged:
+        description: "Also delete branches whose latest PR was merged and has no newer commits"
+        type: boolean
+        default: true
+      stale:
+        description: "Also delete branches whose latest PR was closed unmerged"
+        type: boolean
+        default: false
+      dry_run:
+        description: "Only print what would be deleted. Untick to delete."
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: branch-cleanup-${{ github.event.pull_request.number || github.run_id }}   # per run: a queued run never drops another
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    # a merged PR from this repo, or a sweep (schedule or by hand)
+    if: github.event_name != 'pull_request' || (github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository)
+    permissions:
+      contents: write
+      pull-requests: read
+    uses: ./.github/workflows/reusable-branch-cleanup.yml
+    with:
+      only: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref || '' }}
+      min_age_hours: ${{ github.event_name == 'pull_request' && '0' || '24' }}
+      branches: ${{ github.event_name != 'pull_request' && format('{0} {1}', 'batch/165-learning-loop batch/193-learning-ledger batch/212-proof-rc-live batch/262-qa-refresh batch/test-prove-bot', inputs.branches) || '' }}
+      merged: ${{ github.event_name != 'workflow_dispatch' || inputs.merged == true }}
+      stale: ${{ inputs.stale == true }}
+      dry_run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run != false }}

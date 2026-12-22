@@ -1,1 +1,0 @@
-- Bootstrap (#239): `toolkit/botvaerk_gate/` (merge gate + REST helper) lands on main ahead of #221, so the renamed merge gate can load its module from main. Pure addition; `toolkit/botvaerk_rc/` is untouched until #221 removes it.

@@ -1,18 +1,19 @@
-"""Entry point: `PYTHONPATH=toolkit python3 -m botvaerk_next queue|watch|sync [--dry-run]`.
+"""Entry point: `PYTHONPATH=toolkit python3 -m botvaerk_next queue|watch [--dry-run]`.
 
-Environment: GITHUB_TOKEN, GITHUB_REPOSITORY and the INPUT_* variables of `.github/workflows/next-bot.yml`
+Environment: GITHUB_TOKEN, optional PUSH_APP_ID + PUSH_APP_PRIVATE_KEY (an App
+token is minted in-process for the writes to the base branch only), GITHUB_REPOSITORY and the INPUT_* variables of `.github/workflows/reusable-next-bot.yml`
 (see `common.load_cfg`). `--dry-run` sends no write (the API client refuses any non-GET call).
 """
 import argparse
 import os
 import sys
 
-import botvaerk_merge_bot as bot
+from botvaerk_forge import GitHubForge, HttpApi
 
-from . import sync_main, tested_merge, watch
+from . import mint_app_token, tested_merge, watch
 from .common import load_cfg
 
-ACTIONS = {"queue": tested_merge.main, "watch": watch.main, "sync": sync_main.main}
+ACTIONS = {"queue": tested_merge.main, "watch": watch.main}
 
 
 def main(argv=None):
@@ -29,7 +30,22 @@ def main(argv=None):
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
-    return ACTIONS[a.action](bot.Api(token, repo, a.dry_run), cfg, a.dry_run)
+    push_env, app_id, app_key = (os.environ.get(k, "").strip() for k in ("INPUT_PUSH_ENVIRONMENT", "PUSH_APP_ID", "PUSH_APP_PRIVATE_KEY"))
+    if (app_id or app_key) and not push_env:   # mint only inside an environment: a repository secret is readable by any branch's workflow
+        print("error: push_app_id / push_app_private_key were passed but push_environment is empty: the App key must live in an "
+              "environment (deployment branch policy: the default branch only), not in a repository secret; set push_environment", file=sys.stderr)
+        return 2
+    if push_env:
+        if not (app_id and app_key):   # opted in but the secrets did not arrive: never fall back to the weaker token silently
+            print("error: push_environment is set but push_app_id / push_app_private_key are empty: the caller must pass both "
+                  "secrets by name (`push_app_id: ${{ secrets.NAME }}`), the environment of the job supplies the values", file=sys.stderr)
+            return 2
+        if not a.dry_run:
+            push_token = mint_app_token.main()
+            if not isinstance(push_token, str):
+                return 2   # fail closed, nothing is pushed with GITHUB_TOKEN instead
+            cfg["push_forge"] = GitHubForge(api=HttpApi(push_token, repo))
+    return ACTIONS[a.action](GitHubForge(api=HttpApi(token, repo, a.dry_run)), cfg, a.dry_run)
 
 
 if __name__ == "__main__":

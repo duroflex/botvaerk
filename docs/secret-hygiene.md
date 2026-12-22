@@ -1,6 +1,6 @@
 # Secret hygiene defaults
 
-Copy-paste material for the secret-hygiene step of `/botvaerk:setup`. Defensive only: it keeps secrets out of Git and catches slips before they leave your machine. The CI scan (`.github/workflows/secret-scan.yml`) stays the backstop; this adds a local check before the commit exists.
+Copy-paste material for the secret-hygiene step of `/botvaerk:setup`. Defensive only: it keeps secrets out of Git and catches slips before they leave your machine. The CI scan (`.github/workflows/security-secret-scan.yml`) stays the backstop; this adds a local check before the commit exists.
 
 If a secret has already been committed: revoke it first, then rotate, then clean history. Deleting the commit is not enough.
 

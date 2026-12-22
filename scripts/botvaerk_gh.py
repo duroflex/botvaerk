@@ -1,6 +1,7 @@
 """Tiny GitHub REST client (standard library only) shared by the Botvaerk bots.
 
-Api(repo, token, dry_run) offers get / paginate(path, key=None) / post / patch / delete. In dry-run mode
+Api(repo, token, dry_run) offers get / paginate(path, key=None) / post / patch / delete / graphql (queries only).
+In dry-run mode
 writes are printed and not sent. Tests use a fake with the same methods.
 """
 import json
@@ -33,6 +34,10 @@ class Api:
 
     def get(self, path):
         return self._call("GET", path)
+
+    def graphql(self, query, variables):
+        """A read-only query: the whole answer, `errors` included. Not a write, so it also runs under dry-run."""
+        return self._call("POST", f"{self.base}/graphql", {"query": query, "variables": variables})
 
     def paginate(self, path, key=None):
         """All pages of a list endpoint; `key` names the list inside an object answer (e.g. "workflow_runs")."""

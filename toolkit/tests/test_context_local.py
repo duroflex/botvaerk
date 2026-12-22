@@ -55,6 +55,13 @@ class LocalContextTest(unittest.TestCase):
         self.assertEqual(c.profile.bullets("P"), ["one"])
         self.assertEqual((c.label_events, c.comments, c.issue), ([], [], None))
 
+    def test_commits_not_on_base_with_author_dates(self):
+        d = make_repo()
+        c = LocalContext(base="main", cwd=d)
+        self.assertEqual(len(c.commits), 1)
+        self.assertRegex(c.commits[0]["author_date"], r"^\d{4}-\d\d-\d\dT")
+        self.assertEqual(LocalContext(base="main", cwd=d).commits[0]["sha"], c.head_sha)
+
     def test_tree_lists_tracked_files_sorted(self):
         d = make_repo()
         write(d, "untracked.md", "x")

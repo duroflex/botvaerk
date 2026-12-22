@@ -68,6 +68,13 @@ Per-PR environments that live as long as the PR (`devsecops` skill, `references/
 - Where they run (cluster, which environment tier hosts them):
 - AppProject, ApplicationSet and alerts applied by whom, and when:
 
+## Cluster access
+Default: none. Agents run read-only `kubectl` checks and propose any other command for the owner. To let agents diagnose and heal with `kubectl`, name the clusters here (production included only if you mean it). Lasting changes still go through a PR and GitOps. Use short-lived, narrow credentials, none stored in the repo.
+<!-- Example (default off, uncomment to grant):
+- kubectl grant: diagnose and heal on `<cluster-name>` (prod: yes / no)
+-->
+- kubectl grant: none
+
 ## Test jobs in CI
 The named CI jobs that must be green (`testing` skill). Command or job name per level, or "none yet" with the reason:
 - Unit:

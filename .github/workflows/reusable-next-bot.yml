@@ -1,0 +1,180 @@
+# Reusable merge bot (toolkit/docs/trunk-flow.md): tested merges on the trunk. The file and job names keep "next" because consumers pin them.
+# Two actions, one workflow, chosen by the caller:
+#   queue  PRs labelled merge:ready into `base`, oldest first: test base + PR on `<base>-test/<n>`,
+#          advance base to the tested tip only if green
+#   watch  base is red after a merge: re-run once, then revert the last merge commit (normal commit, never forced)
+# Callers trigger it on workflow_run (completed) or workflow_dispatch and NEVER on pull_request / pull_request_target:
+# workflow_run runs the copy of the caller on the default branch, so a PR cannot change the bot that judges it.
+# The script comes from botvaerk at `toolkit_ref`, never from the caller's checkout. The check workflows named in
+# `check_workflows` need `on: workflow_dispatch`; the bot dispatches them on `<base>-test/<n>` and on `base` (a push or
+# merge made with the Actions token starts no other run). Their runs count only when started by github-actions[bot].
+# Optional App token for the writes to base (a ruleset-protected main): see push_environment, toolkit/docs/trunk-flow.md.
+# Callers must grant the job `contents: write`, `pull-requests: write`, `issues: write` and `actions: write`.
+name: "Reusable: Next bot"
+
+on:
+  workflow_call:
+    inputs:
+      action:
+        description: "queue or watch."
+        type: string
+        required: true
+      base:
+        description: "Branch the PRs land on, e.g. main. Never release."
+        type: string
+        required: true
+      toolkit_ref:
+        description: Ref of duroflex/botvaerk to take the script from. Set it to the same ref the caller pins this workflow at.
+        type: string
+        required: true
+      pr_checks:
+        description: "queue: comma or newline separated exact job names that must be green on the PR head (the merge gate with the independent QA result, e.g. gate / merge-gate)."
+        type: string
+        required: false
+        default: ""
+      tested_checks:
+        description: "queue, watch: exact job names that must be green on the merged result (<base>-test/<n>) and on base after the merge."
+        type: string
+        required: false
+        default: ""
+      check_workflows:
+        description: "queue, watch: workflow file names (bare, with workflow_dispatch) dispatched on the test branch and on base after a merge."
+        type: string
+        required: false
+        default: ""
+      group_size:
+        description: "queue: PRs tested together. A red group is split into halves. Start at 1."
+        type: string
+        required: false
+        default: "1"
+      timeout_minutes:
+        description: "queue: minutes to wait for the checks of one group before it counts as red."
+        type: string
+        required: false
+        default: "45"
+      poll_seconds:
+        description: "queue: seconds between two reads of the check runs."
+        type: string
+        required: false
+        default: "30"
+      freeze_timeout_minutes:
+        description: "queue, watch: checks on base still queued or running after this many minutes no longer freeze it (and are reported in the issue `next is red: <sha>`)."
+        type: string
+        required: false
+        default: "90"
+      protected_paths:
+        description: DEPRECATED, use the top-level protected_paths of .botvaerk/config.json (entries here are still added). Optional extra path prefixes the bot never merges (added to workflows, actions, CODEOWNERS, .botvaerk/, toolkit/).
+        type: string
+        required: false
+        default: ""
+      land_protected:
+        description: "true = the bot also lands PRs on protected paths when the latest trusted QA report is a deep-tier PASS (Opus-family QA, Sonnet when Built by is Opus) of the current head (`Reviewed head:`) and every protected_required_checks check is green; labels are not consulted. Default false: such PRs are refused."
+        type: string
+        required: false
+        default: "false"
+      protected_required_checks:
+        description: "Comma- or newline-separated check (job) names (like pr_checks) that must also be green on a protected-path PR head, on top of pr_checks (only with land_protected)."
+        type: string
+        required: false
+        default: ""
+      flake_file:
+        description: "watch: path in the default branch of a list of known-flaky job names (one per line, # comments). Empty = none."
+        type: string
+        required: false
+        default: ""
+      revert_label:
+        description: "watch: label put on the PR that was reverted, so its owner is woken."
+        type: string
+        required: false
+        default: "next:reverted"
+      unblock_label:
+        description: "queue: while base is red and the watch cannot revert it, only PRs with this label land (the PR that repairs base)."
+        type: string
+        required: false
+        default: "next:unblock"
+      trunk:
+        description: "Must be true (the only mode; the input stays so that callers that pin it keep working). A protected base needs a ruleset bypass for the bot token."
+        type: string
+        required: false
+        default: "true"
+      push_environment:
+        description: "queue, watch: name of a GitHub environment (e.g. merge-bot, deployment branch policy: only the default branch) that holds the App secrets. Set, the job attaches it, mints a 1-hour App installation token and uses it ONLY to write the base branch (ref update, revert commit). Empty (default) = every write uses GITHUB_TOKEN as before."
+        type: string
+        required: false
+        default: ""
+      bot_login:
+        description: "watch: login of the identity that pushes with the App token (the App's bot user, e.g. my-merge-app[bot]). Its commits count as the bot's own, like github-actions[bot]. Also makes the bot ignore push and workflow_run events caused by that identity (loop guard)."
+        type: string
+        required: false
+        default: github-actions[bot]
+      runs_on:
+        description: "Runner label, e.g. a self-hosted runner scale set name. Default: GitHub-hosted ubuntu-latest."
+        type: string
+        required: false
+        default: ubuntu-latest
+    secrets:
+      push_app_id:
+        description: "With push_environment: App ID. The caller passes it by name (push_app_id: secrets.PUSH_APP_ID, passed by name); the value comes from the environment secret PUSH_APP_ID, because the job below declares the environment. Keep no repository secret with that name."
+        required: false
+      push_app_private_key:
+        description: "With push_environment: the App's private key (PEM). Passed by name like push_app_id (environment secret PUSH_APP_PRIVATE_KEY, no repository secret of that name); never printed."
+        required: false
+
+permissions: {}
+
+jobs:
+  next:
+    name: next bot
+    # One run per action group and repository. Only one run can wait in a group and a newer waiting run replaces it:
+    # every run reads the whole queue again, so a replaced run loses nothing.
+    # timeout-minutes must stay >= 3x the timeout_minutes input (a cut run leaves a temp branch, never a half landing).
+    # The ref updates are never forced, so no action can overwrite another.
+    concurrency:
+      group: next-bot-${{ inputs.action == 'watch' && 'watch' || 'write' }}-${{ github.repository }}
+      cancel-in-progress: false
+    # Loop guard (only with a push App): a push or run caused by the App's own identity must not wake the bot again.
+    # An App-token push starts workflow runs (a GITHUB_TOKEN push does not). The bot dispatches its own checks with
+    # GITHUB_TOKEN (actor github-actions[bot]), so the chain still wakes it through those.
+    if: ${{ inputs.push_environment == '' || inputs.bot_login == 'github-actions[bot]' || !(github.event_name == 'push' || github.event_name == 'workflow_run') || github.actor != inputs.bot_login }}
+    # The environment (empty = none) is declared here, in the called workflow: a caller job cannot set it. Its deployment
+    # branch policy (main only) is checked against the caller's ref, so only runs on the default branch read the App secrets.
+    environment: ${{ inputs.push_environment }}
+    runs-on: ${{ inputs.runs_on }}
+    timeout-minutes: 180
+    permissions:
+      contents: write        # test branches, merges, the revert commit and the ref updates
+      pull-requests: write   # merge, comment and label PRs
+      issues: write          # PR comments and labels go through the issues API
+      actions: write         # dispatch the checks, re-run failed jobs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ inputs.toolkit_ref }}
+          path: .botvaerk-toolkit
+          persist-credentials: false
+      - name: Run
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PUSH_APP_ID: ${{ secrets.push_app_id }}
+          PUSH_APP_PRIVATE_KEY: ${{ secrets.push_app_private_key }}
+          PYTHONPATH: .botvaerk-toolkit/toolkit
+          ACTION: ${{ inputs.action }}
+          INPUT_BASE: ${{ inputs.base }}
+          INPUT_PR_CHECKS: ${{ inputs.pr_checks }}
+          INPUT_TESTED_CHECKS: ${{ inputs.tested_checks }}
+          INPUT_CHECK_WORKFLOWS: ${{ inputs.check_workflows }}
+          INPUT_GROUP_SIZE: ${{ inputs.group_size }}
+          INPUT_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
+          INPUT_POLL_SECONDS: ${{ inputs.poll_seconds }}
+          INPUT_FREEZE_TIMEOUT_MINUTES: ${{ inputs.freeze_timeout_minutes }}
+          INPUT_TRUNK: ${{ inputs.trunk }}
+          INPUT_PUSH_ENVIRONMENT: ${{ inputs.push_environment }}
+          INPUT_BOT_LOGIN: ${{ inputs.bot_login }}
+          INPUT_PROTECTED_PATHS: ${{ inputs.protected_paths }}
+          INPUT_LAND_PROTECTED: ${{ inputs.land_protected }}
+          INPUT_PROTECTED_REQUIRED_CHECKS: ${{ inputs.protected_required_checks }}
+          INPUT_FLAKE_FILE: ${{ inputs.flake_file }}
+          INPUT_REVERT_LABEL: ${{ inputs.revert_label }}
+          INPUT_UNBLOCK_LABEL: ${{ inputs.unblock_label }}
+        run: python3 -m botvaerk_next "$ACTION"

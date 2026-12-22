@@ -1,0 +1,1 @@
+- Docs and a wiring test state and check that a caller without `push_environment` attaches no environment (no deployment record): `reusable-next-bot.yml` takes its `environment:` only from that input, default empty.
