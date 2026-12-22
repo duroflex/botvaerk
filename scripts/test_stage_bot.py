@@ -413,11 +413,12 @@ class Metadata(unittest.TestCase):
         f = Fake([issue(1, [], type_=None, assignees=())])
         sb.handle(f, "issues", {"action": "opened", "issue": {"number": 1}}, OWNERS, "deliver")
         body = f.comments[1][0]["body"]
-        for word in ("Type", "area:", "assignee"):
+        for word in ("Type", "assignee"):
             self.assertIn(word, body)
+        self.assertNotIn("area:", body)
 
     def test_complete_issue_no_comment(self):
-        f = Fake([issue(1, ["area:x"])])
+        f = Fake([issue(1, [])])  # no area: label needed
         sb.handle(f, "issues", {"action": "opened", "issue": {"number": 1}}, OWNERS, "deliver")
         self.assertEqual(f.writes, [])
 
@@ -428,7 +429,7 @@ class Metadata(unittest.TestCase):
         f.issues[1].update(type={"name": "Task"}, assignees=[{"login": "dad"}], labels=[{"name": "area:x"}])
         sb.handle(f, "issues", ev, OWNERS, "deliver")
         self.assertEqual(len(f.comments[1]), 1)
-        self.assertIn("all set", f.comments[1][0]["body"])
+        self.assertIn("both set", f.comments[1][0]["body"])
 
     def test_comment_updated_in_place_not_duplicated(self):
         f = Fake([issue(1, [], type_=None, assignees=())])

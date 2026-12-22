@@ -49,9 +49,9 @@ Everything else (writing the spec, planning, coding, proving, checks, review, QA
 ## Work tracking: GitHub only
 No other tracker. **One GitHub Issue = one work item = one PR** (PR says `Closes #N`).
 Every issue gets: a clear title (what changes, for whom), the GitHub issue **Type** field (Feature, Bug or Task; not a label),
-one `area:<name>` label (areas are in the profile), and its `stage:` label.
-If part of an outcome, it links as a sub-issue to its `outcome` issue. PRs get the same `area:` label,
-`Closes #N`, and a branch named `claude/<type>-<issue>-<topic>` (`branching` skill).
+and its `stage:` label. No grouping labels: AI work carries a body line `Areas: ai`, multi-tenant work
+`Areas: multi-tenant` (comma separated; `ready.guardrails` and `ready.tenant` read it).
+If part of an outcome, it links as a sub-issue to its `outcome` issue. PRs get `Closes #N`, and a branch named `claude/<type>-<issue>-<topic>` (`branching` skill).
 
 **Hand-over artifacts** live on the issue as a headed comment (templates in [artifacts.md](references/artifacts.md)).
 ADRs stay files. Nothing else is committed for hand-over.

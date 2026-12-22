@@ -72,17 +72,11 @@ def item_class(item):
     return found[0] if len(found) == 1 else None
 
 
-AREA_INTANGIBLE = ("area:factory", "area:ci", "area:platform", "area:devsecops", "area:security")
-
-
 def default_class(labels, repo_default="standard"):
-    """Class of an item for the quotas: a single class:* label wins, else a factory area -> intangible, else bug -> defect,
-    else the repo default."""
+    """Class of an item for the quotas: a single class:* label wins, else bug -> defect, else the repo default."""
     found = [lb[6:] for lb in labels if lb.startswith("class:") and lb[6:] in CLASSES]
     if len(found) == 1:
         return found[0]
-    if any(lb in AREA_INTANGIBLE for lb in labels):
-        return "intangible"
     return "defect" if "bug" in labels else repo_default
 
 
