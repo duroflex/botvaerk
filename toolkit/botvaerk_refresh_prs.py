@@ -34,7 +34,8 @@ Per open PR whose base (the update-branch steps below are the opt-in mode) is th
   head moved meanwhile (expected_head_sha) -> raced: skipped, the next push of the base retries
 Ready means ready: a PR that conflicts is converted to draft with a reason comment (GraphQL convertPullRequestToDraft,
 works with GITHUB_TOKEN), and so is a non-draft PR on which a workflow run is red, that conflicts, or (with qa_gates) that
-has no QA PASS gate. A draft PR is never touched again; its owner merges the base, fixes it and marks it ready.
+has no QA PASS gate. A startup_failure does not count once a newer dispatch run of that workflow on the same head is
+green. A draft PR is never touched again; its owner merges the base, fixes it and marks it ready.
 Guard mode (--event-path of a workflow_run, check_suite or pull_request(_target) event, or INPUT_MODE=guard) judges the PRs whose head is the
 event's head_sha, so a PR that goes red by itself is caught too.
 Output: one JSON object per PR: {"pr", "decision", "reasons": [...]}. Exit 1 only if an API call failed for some PR.
@@ -211,13 +212,29 @@ def refresh_one(forge, pr, base, cfg):
     return ("error" if problems else "updated"), problems or [f"merged {base} into the PR, checks dispatched on {new[:12]}"]
 
 
+def startup_cleared(run, runs, repo, head):
+    """True for a startup_failure when a newer workflow_dispatch run of the same workflow on the same head commit, from
+    this repo and on the PR branch, is green (#389). A startup failure cannot be re-run (403), and latest_runs() never
+    lets a dispatch run replace a pull_request run. Whoever started the dispatch: this only decides draft or ready, the
+    merge bot judges the runs by its own rules. The newest such run that passed or failed decides. (A newer
+    pull_request run needs nothing here: latest_runs() already judges that one.)"""
+    if run.get("conclusion") != "startup_failure" or run.get("workflow_id") is None:
+        return False
+    newer = [r for r in runs if r.get("event") == "workflow_dispatch" and r.get("workflow_id") == run["workflow_id"]
+             and r.get("head_sha") == head["sha"] and r.get("head_branch") == head.get("ref")
+             and (r.get("head_repository") or {}).get("full_name") == repo and mb.run_rank(r) > mb.run_rank(run)
+             and r.get("status") == "completed" and r.get("conclusion") in ("success",) + RED]
+    return bool(newer) and max(newer, key=mb.run_rank)["conclusion"] == "success"
+
+
 def red_runs(forge, pr, cfg):
     runs = forge.check_runs(pr["head"]["sha"])
     scoped = mb.latest_runs(runs, forge.repo, pr["number"], pr["head"].get("ref"), True)
     ignore = set(cfg.get("ignore_workflows") or [])
     return [f"workflow run {mb.code(r.get('name') or r.get('path') or r.get('id'))} is {mb.code(r.get('conclusion'))}"
             for r in scoped if r.get("status") == "completed" and r.get("conclusion") in RED
-            and (r.get("name") or "") not in ignore and (r.get("path") or "").split("/")[-1] not in ignore]
+            and (r.get("name") or "") not in ignore and (r.get("path") or "").split("/")[-1] not in ignore
+            and not startup_cleared(r, runs, forge.repo, pr["head"])]
 
 
 def pr_comments(forge, pr):
