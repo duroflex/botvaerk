@@ -162,7 +162,7 @@ class FakeRunnerTest(unittest.TestCase):
         def runner(c, f, p):
             return 0, 0, {"mutable_lines": 0, "non_mutable_lines": 2}
         r = Mutation(runner).run(ctx(["a.py"]))
-        self.assertEqual((r.status, r.evidence), (Status.PASS, "no mutable lines changed: 2 changed lines are docstrings/comments (1 files)"))
+        self.assertEqual((r.status, r.evidence), (Status.PASS, "no mutable lines changed: the tool has no mutation operator for any changed line (2 lines, 1 files)"))
 
 
 class RunnerInfoTest(unittest.TestCase):
@@ -339,7 +339,7 @@ class ReportRunnerTest(unittest.TestCase):
         self.write(mutants=0, killed=0, mutable_lines=0, non_mutable_lines=3, total_candidates=0)
         r = self.run_with()
         self.assertEqual(r.status, Status.PASS)
-        self.assertEqual(r.evidence, "no mutable lines changed: 3 changed lines are docstrings/comments (1 files)")
+        self.assertEqual(r.evidence, "no mutable lines changed: the tool has no mutation operator for any changed line (3 lines, 1 files)")
 
     def test_comment_only_passes(self):
         self.write(mutants=0, killed=0, mutable_lines=0, non_mutable_lines=1)
@@ -347,11 +347,11 @@ class ReportRunnerTest(unittest.TestCase):
         self.write(mutants=0, killed=0, mutable_lines=0)  # count of non-mutable lines is optional
         r = self.run_with()
         self.assertEqual(r.status, Status.PASS)
-        self.assertIn("only docstrings/comments/blank lines changed", r.evidence)
+        self.assertEqual(r.evidence, "no mutable lines changed: the tool has no mutation operator for any changed line (1 files)")  # mutants 0 / mutable_lines 0, no count
 
     def test_zero_mutants_but_code_changed_fails(self):
         self.write(mutants=0, killed=0, mutable_lines=2, non_mutable_lines=1, total_candidates=0)
-        self.fails("2 changed lines are mutable code but the tool generated no mutants")
+        self.fails("2 changed lines are lines the tool can mutate but it generated no mutants")
 
     def test_zero_mutants_without_mutable_lines_field_fails(self):
         self.write(mutants=0, killed=0, total_candidates=0)
