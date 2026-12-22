@@ -246,6 +246,28 @@ class FailClosed(Base):
         self.ok(repo, f"git rm -q {LIST}")
         self.refused(repo, "not installed completely")
 
+    def only_on(self, ref):
+        """A broken install, and the list on `ref` of the remote alone: the shell hook has to find it there."""
+        repo = self.broken()
+        shutil.rmtree(os.path.join(self.root, "guard"))
+        self.ok(repo, f"git rm -q {LIST} && git commit -q -m c")
+        sha = self.ok(repo, "git rev-parse origin/main").stdout.strip()
+        self.ok(repo, "git remote set-head origin -d && git update-ref -d refs/remotes/origin/main")
+        if ref == "HEAD":
+            self.ok(repo, f"git update-ref refs/remotes/origin/trunk {sha} && git remote set-head origin trunk")
+        else:
+            self.ok(repo, f"git update-ref refs/remotes/origin/{ref} {sha}")
+        self.refused(repo, "not installed completely")
+
+    def test_opted_in_only_on_origin_main(self):
+        self.only_on("main")
+
+    def test_opted_in_only_on_origin_master(self):
+        self.only_on("master")
+
+    def test_opted_in_only_on_origin_head(self):
+        self.only_on("HEAD")
+
     def test_guard_that_crashes(self):
         repo = self.broken()
         with open(os.path.join(self.root, "guard", "prepush.py"), "w") as f:
@@ -296,16 +318,17 @@ class FailClosed(Base):
 class SetupLines(Base):
     """The lines of the docs, with the folders and the address replaced."""
 
-    def lines(self, address, code=0):
+    def lines(self, address, code=0, gitleaks="", limit=60):
         with open(DOC, encoding="utf-8") as f:
             text = re.search(r"<!-- cloud-setup-lines -->\n```bash\n(.*?)```", f.read(), re.S).group(1)
         for old, new in (("/opt/botvaerk", os.path.join(self.tmp, "opt")),
                          ("https://github.com/duroflex/botvaerk", address),
-                         ("/usr/local/lib/botvaerk-guard/hooks", self.hooks)):
+                         ("/usr/local/lib/botvaerk-guard/hooks", self.hooks),
+                         ("timeout -k 5 60", f"timeout -k 5 {limit}")):
             self.assertIn(old, text)
             text = text.replace(old, new)
         work = os.path.join(self.tmp, "work")
-        self.write(work, "scripts/install_gitleaks.sh", f"echo gitleaks >>\"$TRACE\"\nexit {code}\n")
+        self.write(work, "scripts/install_gitleaks.sh", f"echo gitleaks >>\"$TRACE\"\n{gitleaks}\nexit {code}\n")
         self.write(work, "setup.sh", text)
         return self.run_in(work, "bash setup.sh")
 
@@ -333,6 +356,35 @@ class SetupLines(Base):
         repo = self.clone()
         self.commit(repo, "src/a")
         self.refused(repo, "not installed")
+
+    def test_stopped_before_the_download_refuses(self):
+        r = self.lines("unused", gitleaks="kill -9 $PPID")
+        self.assertEqual(r.returncode, -9, r.stderr)
+        repo = self.clone()
+        self.commit(repo, "src/a")
+        self.refused(repo, "not installed")
+
+    def test_a_stopped_rerun_keeps_the_installed_guard(self):
+        self.assertEqual(self.lines(f"file://{self.source()}").returncode, 0)
+        self.assertEqual(self.lines("unused", gitleaks="kill -9 $PPID").returncode, -9)
+        repo = self.clone()
+        self.commit(repo, "src/a")
+        self.sent(repo)
+
+    def test_a_hook_left_half_written_is_written_again(self):
+        self.write(self.hooks, "pre-push", "#!/bin/sh\n")  # stopped before chmod
+        self.lines("unused", gitleaks="kill -9 $PPID")
+        repo = self.clone()
+        self.commit(repo, "src/a")
+        self.refused(repo, "not installed")
+
+    def test_a_download_that_hangs_is_stopped(self):
+        script(os.path.join(self.tmp, "bin", "git"),
+               f'case " $* " in *" fetch "*) exec sleep 100 ;; esac\nexec {shutil.which("git")} "$@"')
+        r = self.lines("unused", limit=1)  # run_in gives up after 120 s
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("download failed", r.stderr)
+        self.assertIn("NOT installed", r.stderr)
 
     def test_no_hook_possible_fails_the_setup(self):
         self.env["GIT_CONFIG_SYSTEM"] = os.path.join(self.tmp, "no", "such", "config")
