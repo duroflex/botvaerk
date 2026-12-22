@@ -243,6 +243,11 @@ class LandProtected(unittest.TestCase):
         self.assertIn("AC2", " ".join(r))
         self.assertEqual(self.go(issues={9: {"body": "## Test plan\nAC1: unit\n"}}, ref="claude/fix-9-x")[0], "merge")
 
+    def test_an_unreadable_linked_issue_refuses(self):
+        d, r = self.go(issues={}, ref="claude/fix-9-x")   # the fake answers 404
+        self.assertEqual(d, "refuse")
+        self.assertIn("cannot read the linked issue", " ".join(r))
+
     def test_labels_are_not_consulted(self):
         self.assertEqual(self.go(labels=("merge:ready",))[0], "merge")
         self.assertEqual(self.go(labels=("merge:ready", "qa:tier-deep", "qa:done"))[0], "merge")
