@@ -1,0 +1,1 @@
+- Branch cleanup: `merged` also deletes branches whose tip is already in the default branch and an untouched bot cherry-pick `hotfix/<n>` of a merged PR (hand-made work on it is kept; never `releases/*`, `next-bot/*` or `main-test/*`), and a sweep lists the branches older than 7 days that it keeps and that have no open PR, with the reason.

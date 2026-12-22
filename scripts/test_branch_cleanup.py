@@ -11,6 +11,8 @@ import branch_cleanup as bc
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 WF = open(os.path.join(ROOT, ".github", "workflows", "reusable-branch-cleanup.yml"), encoding="utf-8").read()
 NOW = datetime(2026, 12, 12, tzinfo=timezone.utc)
+BOT = {"name": "github-actions[bot]", "email": "41898282+github-actions[bot]@users.noreply.github.com"}
+PICK = "a" * 40  # the commit on trunk that a hotfix tip says it was picked from
 OLD = (NOW - timedelta(days=3)).isoformat()
 NEW = (NOW - timedelta(hours=2)).isoformat()
 
@@ -23,8 +25,12 @@ class FakeApi:
     """branches: name -> tip date; open_heads/open_bases: names; prs: name -> list of PRs with that head."""
     repo, base = "o/r", "https://api.test"
 
-    def __init__(self, branches, open_heads=(), open_bases=(), prs=None, fail_delete=(), tip="tip"):
+    def __init__(self, branches, open_heads=(), open_bases=(), prs=None, fail_delete=(), tip="tip", ahead=1, pulls=None,
+                 committer=BOT, message=f"fix\n\n(cherry picked from commit {PICK})", parents=("base",), in_trunk=(PICK,), in_release=("base",)):
         self.branches, self.tip = branches, tip
+        self.committer, self.message, self.parents = committer, message, parents
+        self.contained = {"trunk": in_trunk, "release": in_release}  # shas with no commit that the ref lacks
+        self.ahead, self.pulls = ahead, pulls or {}  # ahead: commits the tip has that trunk lacks; pulls: number -> PR
         self.open_heads, self.open_bases = set(open_heads), set(open_bases)
         self.prs, self.fail_delete, self.deleted = prs or {}, dict(fail_delete), []
 
@@ -35,10 +41,25 @@ class FakeApi:
             return [{}] if path.split("o%3A", 1)[1] in self.open_heads else []
         if path.startswith("pulls?state=open&base="):
             return [{}] if path.split("base=", 1)[1] in self.open_bases else []
+        if path.startswith("compare/"):
+            ref, sha = path.split("compare/", 1)[1].split("?")[0].split("...")
+            if sha in self.contained[ref]:
+                return {"ahead_by": 0}
+            if ref != "trunk" or sha != self.tip:
+                return {"ahead_by": 1}
+            if isinstance(self.ahead, int):
+                return {"ahead_by": self.ahead}
+            raise http_error(self.ahead.code)
+        if path.startswith("pulls/"):
+            number = int(path.split("/")[1])
+            if number not in self.pulls:
+                raise http_error(404)
+            return self.pulls[number]
         name = path.split("branches/", 1)[1]
         if name not in self.branches:
             raise http_error(404)
-        return {"commit": {"sha": self.tip, "commit": {"committer": {"date": self.branches[name]}}}}
+        return {"commit": {"sha": self.tip, "parents": [{"sha": p} for p in self.parents],
+                           "commit": {"committer": {**self.committer, "date": self.branches[name]}, "message": self.message}}}
 
     def paginate(self, path):
         if path == "branches":
@@ -113,6 +134,86 @@ class Rules(unittest.TestCase):
         self.assertEqual(self.check("x", False, merged=True, prs={"x": [pr]}, open_heads=["x"])[1], "head or base of an open PR")
         api = FakeApi({"x": NEW}, prs={"x": [pr]})
         self.assertEqual(bc.Cleanup(api, False, True, now=NOW).check("x", False)[1], bc.TOO_NEW)
+
+
+class Leftovers(unittest.TestCase):
+    MERGED = "2026-01-01T00:00:00Z"
+
+    def check(self, name, date=OLD, merged=True, **kw):
+        api = FakeApi({name: date}, **kw)
+        return bc.Cleanup(api, False, merged, now=NOW).check(name, False)
+
+    def test_tip_already_in_the_default_branch_is_deletable(self):
+        self.assertEqual(self.check("x", ahead=0), ("tip is already in trunk", None))
+        self.assertEqual(self.check("x", ahead=0, prs={"x": [closed(1, self.MERGED, "old")]})[0], "tip is already in trunk")
+        self.assertEqual(self.check("x", ahead=0, merged=False)[1], bc.NO_RULE)
+        self.assertEqual(self.check("x", ahead=1)[1], bc.NO_RULE)
+        self.assertEqual(self.check("x", ahead=http_error(404))[1], bc.NO_RULE)  # no common history
+        with self.assertRaises(urllib.error.HTTPError):
+            self.check("x", ahead=http_error(500))
+
+    def test_contained_branch_keeps_the_safety_rules(self):
+        self.assertEqual(self.check("x", NEW, ahead=0)[1], bc.TOO_NEW)
+        self.assertEqual(self.check("x", ahead=0, open_heads=["x"])[1], "head or base of an open PR")
+        self.assertEqual(self.check("x", ahead=0, open_bases=["x"])[1], "head or base of an open PR")
+        for name in ("main", "release", "test", "next", "trunk"):
+            self.assertEqual(self.check(name, ahead=0)[1], "protected branch name")
+        self.assertEqual(self.check("rc/1", ahead=0)[1], bc.UNLISTED)
+
+    def test_bot_owned_branches_are_never_taken(self):
+        for name in ("releases/2026-12-01", "next-bot/queue-waiting/trunk", "main-test/3", "trunk-test/3-4"):
+            self.assertEqual(self.check(name, ahead=0)[1], bc.NO_RULE, name)
+
+    def pulls(self, merged_at=MERGED, base="trunk"):
+        return {5: {"merged_at": merged_at, "base": {"ref": base}}}
+
+    def test_untouched_hotfix_branch_of_a_merged_pr(self):
+        self.assertEqual(self.check("hotfix/5", pulls=self.pulls()), ("untouched hotfix cherry-pick of merged PR #5", None))
+        self.assertEqual(self.check("hotfix/5", NEW, pulls=self.pulls())[1], bc.TOO_NEW)
+        self.assertEqual(self.check("hotfix/5", merged=False, pulls=self.pulls())[1], bc.NO_RULE)
+        self.assertEqual(self.check("hotfix/5-7", pulls=self.pulls())[1], bc.NO_RULE)
+        for pulls in (self.pulls(None), self.pulls(base="release"), {}):
+            self.assertIn("not a PR merged into trunk", self.check("hotfix/5", pulls=pulls)[1])
+
+    def test_hand_made_work_on_a_hotfix_branch_is_kept(self):
+        human = {"name": "Dad", "email": "dad@example.com"}
+        cases = [("github-actions[bot]", {"committer": human}),
+                 ("github-actions[bot]", {"committer": {**BOT, "email": "dad@example.com"}}),
+                 ("not a cherry-pick", {"message": "fix by hand"}),
+                 ("not a cherry-pick", {"in_trunk": ()}),
+                 ("not exactly one commit", {"parents": ("bot-pick",)}),  # a second commit on top of the pick
+                 ("not exactly one commit", {"parents": ("base", "other")}),
+                 ("not exactly one commit", {"in_release": ()})]
+        for why, kw in cases:
+            reason, got = self.check("hotfix/5", pulls=self.pulls(), **kw)
+            self.assertIsNone(reason, kw)
+            self.assertIn(why, got, kw)
+
+    def test_hotfix_rule_never_overrides_commits_after_the_merge(self):
+        own = {"hotfix/5": [closed(9, self.MERGED, "old")]}
+        self.assertEqual(self.check("hotfix/5", pulls=self.pulls(), prs=own), (None, bc.MOVED_ON))
+        api = FakeApi({"hotfix/5": NEW, "trunk": OLD}, pulls=self.pulls(), prs=own)
+        (done, _, _), out = run_only(api, "hotfix/5", merged=True, min_age=timedelta(0))
+        self.assertEqual((done, api.deleted), ([], []))
+        self.assertIn("skipped hotfix/5: " + bc.MOVED_ON, out)
+
+    def test_old_hand_made_hotfix_branch_is_not_deleted_and_is_listed(self):
+        api = FakeApi({"hotfix/5": (NOW - timedelta(days=8)).isoformat(), "trunk": OLD}, pulls=self.pulls(),
+                      committer={"name": "Dad", "email": "dad@example.com"})
+        (done, _, _), out = run(api, merged=True)
+        self.assertEqual((done, api.deleted), ([], []))
+        self.assertIn("kept hotfix/5: hotfix branch, but the tip was not committed by github-actions[bot]", out)
+
+    def test_old_kept_branches_without_an_open_pr_are_listed_with_the_reason(self):
+        week = (NOW - timedelta(days=8)).isoformat()
+        api = FakeApi({"a": week, "b": week, "c": week, "batch/x": week, "young": OLD, "open": week,
+                       "releases/1": week, "trunk": week}, open_heads=["open"],
+                      prs={"b": [closed(2)], "c": [closed(3, self.MERGED, "old")]})
+        kept, out = {}, io.StringIO()
+        bc.run(api, [], False, True, True, out, now=NOW, kept=kept)
+        self.assertEqual(kept, {"a": "no PR, and the tip is not in trunk", "b": "PR #2 was closed unmerged, and the tip is not in trunk",
+                                "batch/x": bc.UNLISTED, "c": bc.MOVED_ON})
+        self.assertIn("kept a: no PR", out.getvalue())
 
 
 class Run(unittest.TestCase):
@@ -229,7 +330,7 @@ class Main(unittest.TestCase):
     def test_only_with_a_low_min_age_reaches_run(self):
         calls = {}
         orig = bc.run
-        bc.run = lambda api, listed, stale, merged, dry_run, out, only, min_age: calls.update(only=only, age=min_age) or ([], 0, 0)
+        bc.run = lambda api, listed, stale, merged, dry_run, out, only, min_age, **kw: calls.update(only=only, age=min_age) or ([], 0, 0)
         try:
             self.assertEqual(bc.main(self.env(ONLY="a", MIN_AGE_HOURS="0"), io.StringIO()), 0)
             self.assertEqual(calls, {"only": "a", "age": timedelta(0)})
@@ -244,12 +345,13 @@ class Main(unittest.TestCase):
     def test_dry_run_is_the_default_and_summary_lists_names(self):
         calls = {}
         orig = bc.run
-        bc.run = lambda api, listed, stale, merged, dry_run, out, only, min_age: calls.update(listed=listed, stale=stale, merged=merged, dry=dry_run, only=only, age=min_age) or (["a"], 0, 0)
+        bc.run = lambda api, listed, stale, merged, dry_run, out, only, min_age, **kw: calls.update(listed=listed, stale=stale, merged=merged, dry=dry_run, only=only, age=min_age) or kw["kept"].update(old="no PR") or (["a"], 0, 0)
         try:
             summary = os.path.join(tempfile.mkdtemp(), "s.md")
             self.assertEqual(bc.main(self.env(BRANCHES="a\nb  a", GITHUB_STEP_SUMMARY=summary), io.StringIO()), 0)
             self.assertEqual(calls, {"listed": ["a", "b"], "stale": False, "merged": False, "dry": True, "only": "", "age": timedelta(hours=24)})
             self.assertIn("- `a`", open(summary).read())
+            self.assertIn("- `old`: no PR", open(summary).read())
             bc.main(self.env(DRY_RUN="false", STALE="true", MERGED="true"), io.StringIO())
             self.assertEqual((calls["dry"], calls["stale"], calls["merged"]), (False, True, True))
         finally:
