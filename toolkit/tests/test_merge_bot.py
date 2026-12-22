@@ -363,7 +363,7 @@ class LandProtectedEnvOnly(unittest.TestCase):
 
     def test_fails_closed(self):
         for kw, why in ((dict(head=None), "cannot be read"), (dict(head="not yaml"), "cannot be parsed"),
-                        (dict(head=self.GOOD, config="{"), "could not run"),
+                        (dict(head=self.GOOD, config='{"params": []}'), "could not run"),
                         (dict(head=self.GOOD, files=[{"filename": self.PATH}] + [{"filename": f"s/{i}"} for i in range(2999)]),
                          "3000 files or more")):
             with self.subTest(why=why):
@@ -372,6 +372,8 @@ class LandProtectedEnvOnly(unittest.TestCase):
                 self.assertIn(why, " ".join(r))
         with self.assertRaises(ForgeError):
             self.go(head=self.GOOD, forge_error=ForgeError(500, "boom"))
+        with self.assertRaises(ValueError):   # a config that is not JSON stops the bot before the check: no decision (#152)
+            self.go(head=self.GOOD, config="{")
 
     def test_off_without_allowed_files(self):
         self.assertEqual(self.go(head=self.BAD, config=None)[0], "merge")

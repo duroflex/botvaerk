@@ -23,7 +23,7 @@ class ValidateQaTier:
         if not ctx.pr:
             return Result(self.id, Status.SKIP, ("no pull request in context",))
         lines = (ctx.pr.get("additions") or 0) + (ctx.pr.get("deletions") or 0) if ctx.pr.get("additions") is not None else None
-        t = qa_tier.tier(ctx.changed_files, lines, ctx.config.params(self.id))
+        t = qa_tier.tier(ctx.changed_files, lines, ctx.config.params(self.id), ctx.config.protected_paths)
         evidence = qa_tier.EVIDENCE.format(t)
         rep = gates.latest_qa_report(ctx.comments)
         qa = gates.QA_BY.search((rep or {}).get("body") or "")

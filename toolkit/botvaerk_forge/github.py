@@ -173,8 +173,8 @@ class GitHubForge(Forge):
 
     def file_text(self, path, ref):
         try:
-            item = self._call(self.api.get, 
-                              f"/repos/{self.repo}/contents/{urllib.parse.quote(path)}?ref={ref}")
+            item = self._call(self.api.get,
+                              f"/repos/{self.repo}/contents/{urllib.parse.quote(path)}?ref={urllib.parse.quote(ref, safe='/')}")
         except ForgeError as e:
             if e.status == 404:
                 return None

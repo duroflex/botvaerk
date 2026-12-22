@@ -4,9 +4,11 @@ import os
 import re
 
 from . import strict_json
+from .lib import protected
 
 # allowed_types/branch_prefix/protected_branches belong to the git guard hook; the engine ignores them.
-KEYS = {"owner", "params", "waivers", "allowed_types", "branch_prefix", "protected_branches"}
+KEYS = {"owner", "params", "waivers", "allowed_types", "branch_prefix", "protected_branches",
+        protected.KEY}
 
 
 class ConfigError(ValueError):
@@ -31,6 +33,10 @@ class Config:
         self.owner = data.get("owner", "")
         self._params = self._obj(data.get("params"), "params")
         self._waivers = self._obj(data.get("waivers"), "waivers")
+        try:
+            self.protected_paths = protected.parse(data.get(protected.KEY))
+        except ValueError as e:
+            raise ConfigError(str(e)) from None
 
     @staticmethod
     def _obj(value, what):
