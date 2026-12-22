@@ -1,0 +1,1 @@
+- **Push check catches more secret formats** (#434): the `botvaerk-guard` content check now also refuses DigitalOcean, Shopify, Twilio and Telegram bot tokens, Slack and Discord webhook URLs, literal `Authorization: Bearer|Basic` credentials and literals assigned to signing key names. Update the installed guard plugin to get it.

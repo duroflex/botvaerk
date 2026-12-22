@@ -150,9 +150,22 @@ SECRETS = [
         r"npm_[A-Za-z0-9]{36}|pypi-AgEIcHlwaS[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{30,}|"
         r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})")),
 ]
+# formats that documentation writes out in full; the group is the random part, left alone when it is made up
+SERVICES = [re.compile(p) for p in (
+    r"(?<![A-Za-z0-9])do[opr]_v1_([a-f0-9]{64})(?![A-Za-z0-9])",  # DigitalOcean
+    r"(?<![A-Za-z0-9])shp(?:at|ca|pa|ss)_([a-fA-F0-9]{32})(?![A-Za-z0-9])",  # Shopify
+    r"(?<![A-Za-z0-9])SK([0-9a-fA-F]{32})(?![A-Za-z0-9])",  # Twilio API key
+    r"(?<!\d)\d{8,10}:(A[A-Za-z0-9_-]{34})(?![A-Za-z0-9_-])",  # Telegram bot, also as /bot<token>
+    r"hooks\.slack\.com/services/T[A-Z0-9]{6,}/B[A-Z0-9]{6,}/([A-Za-z0-9]{20,})",
+    r"hooks\.slack\.com/(?:workflows|triggers)/T[A-Z0-9]{6,}/[A-Za-z0-9]+/(?:[0-9]+/)?([A-Za-z0-9]{20,})",
+    r"discord(?:app)?\.com/api(?:/v\d+)?/webhooks/\d{17,20}/([A-Za-z0-9_-]{60,})",
+)]
+# Authorization: Bearer x, "Authorization": "Basic x", headers["Authorization"] = "Bearer x", ("Authorization", "...")
+AUTH = re.compile(r"""authorization["'`]?\]?[ \t]*[:=,][ \t]*(?:[rbf]{1,2}(?=["']))?["'`]?"""
+                  r"""(bearer|basic)[ \t]+([A-Za-z0-9._~+/=-]{8,})""", re.I)
 PEM_BASE64 = re.compile(r"LS0tLS1CRUdJTi[A-Za-z0-9+/]{30,}")  # "-----BEGIN " as base64, e.g. in a kubeconfig
 
-KEYWORD = r"(?:password|passwd|pwd|secret|api[-_]?key|access[-_]?key|private[-_]?key|token)"
+KEYWORD = r"(?:password|passwd|pwd|secret|api[-_]?key|access[-_]?key|private[-_]?key|signing[-_]?key|token)"
 # an unquoted value: no quote, call, index, path or attribute, and not starting like a reference or a YAML marker
 VALUE = r"""([^\s"'`$<{(\[./|>&*%][^\s"'`(\[./]{7,199})"""
 # each pattern holds the value in its last group
@@ -166,20 +179,42 @@ ASSIGNED = [
                r"[A-Za-z0-9_-]{0,40}[ \t]*[:=][ \t]*" + VALUE + r"(?=[ \t]*\r?$|[ \t]+(?:#|//))", re.I | re.M),
     # NAME_TOKEN=value anywhere in a line, as in `NAME_TOKEN=value command`
     re.compile(r"(?<![A-Za-z0-9_])[A-Z0-9_]{0,60}?(?:PASSWORD|PASSWD|PWD|SECRET|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|"
-               r"""TOKEN)[A-Z0-9_]{0,40}=""" + VALUE + r"""(?=[\s;&|)"'`,]|$)""", re.M),
+               r"""SIGNING_?KEY|TOKEN)[A-Z0-9_]{0,40}=""" + VALUE + r"""(?=[\s;&|)"'`,]|$)""", re.M),
     # --password value, --api-token=value
     re.compile(r"(?<![\w-])--?(?:[A-Za-z0-9]{1,20}-){0,4}(?:password|passwd|pwd|secret|token|api-?key|access-key|"
-               r"""private-key)(?:[ \t]+|=)(["']?)([^\s"'$<{(\[./-][^\s"']{7,199})\1(?![^\s"';&|)`,])""", re.I),
+               r"""private-key|signing-?key)(?:[ \t]+|=)(["']?)([^\s"'$<{(\[./-][^\s"']{7,199})\1(?![^\s"';&|)`,])""", re.I),
     # **Password:** value
     re.compile(r"(\*\*|__)[^*\n]{0,40}?" + KEYWORD + r"""[^*\n]{0,30}?(?::[ \t]*\1|\1[ \t]*:)[ \t]*[`"']?"""
                r"""([^\s`"']{8,200})""", re.I),
 ]
+PLAIN_WORDS = ("password", "pass", "token", "secret")  # stand-ins in an example login
 URLPASS = re.compile(r"(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{1,20}://[^\s:/@'\"]{1,100}:([^\s/@'\"]{3,200})@[A-Za-z0-9\[]")
 
 
 def secretish(value):
     return (not placeholder(value) and not any(c.isspace() for c in value)
             and any(c.isdigit() for c in value) and any(c.isalpha() for c in value))
+
+
+# what a signing key setting may name openly: a GPG key id or fingerprint, or a key file
+SIGNING = re.compile(r"signing[-_]?key", re.I)
+KEY_REFERENCE = re.compile(r"(?:0x)?(?:[0-9A-F]{16}|[0-9A-F]{40})!?|(?:~|\.{1,2})?/.*\.(?:pub|pem|key|asc|gpg)")
+
+
+def made_up(value):
+    return placeholder(value) or len(set(value)) == 1
+
+
+def auth_secret(scheme, value):
+    """Whether the value of an Authorization header is a credential."""
+    if scheme.lower() == "bearer":
+        return len(value) >= 16 and secretish(value)
+    try:  # Basic: base64 of user:password
+        _, colon, password = base64.b64decode(value, validate=True).decode().partition(":")
+    except ValueError:
+        return False
+    return (bool(colon) and len(password) >= 3 and password.isprintable() and not any(c.isspace() for c in password)
+            and not made_up(password) and password.lower() not in PLAIN_WORDS)
 
 
 def private_key_base64(value):
@@ -228,15 +263,24 @@ def matches(text, public):
     for rule, pattern in SECRETS:
         for m in pattern.finditer(text):
             yield rule, m.start()
+    for pattern in SERVICES:
+        for m in pattern.finditer(text):
+            if not made_up(m.group(1)):
+                yield "token", m.start()
+    for m in AUTH.finditer(text):
+        if auth_secret(m.group(1), m.group(2)):
+            yield "assigned-secret", m.start(2)
     for m in PEM_BASE64.finditer(text):
         if private_key_base64(m.group()):
             yield "private-key", m.start()
     for pattern in ASSIGNED:
         for m in pattern.finditer(text):
-            if secretish(m.group(pattern.groups)):
+            value = m.group(pattern.groups)
+            if secretish(value) and not (KEY_REFERENCE.fullmatch(value) and
+                                         SIGNING.search(text, m.start(), m.start(pattern.groups))):
                 yield "assigned-secret", m.start(pattern.groups)
     for m in URLPASS.finditer(text):
-        if not placeholder(m.group(1)) and m.group(1).lower() not in ("password", "pass", "token", "secret"):
+        if not placeholder(m.group(1)) and m.group(1).lower() not in PLAIN_WORDS:
             yield "url-password", m.start()
     for pattern in CPR:
         for m in pattern.finditer(text):

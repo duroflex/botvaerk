@@ -270,6 +270,17 @@ class Data(Content):
                 commit(self.repo, "src/a", text=f"first\n{text}\n")
                 self.refused(rule, "file src/a, line 2")
 
+    def test_service_formats_are_refused_without_printing_them(self):
+        self.destination("me/own")
+        header = "Author" + "ization: Bea" + "rer " + "a1B2" * 6
+        signing = "signing" + '_key = "' + "c3D4" * 10 + '"'
+        for label, text in {**SERVICE_VALUES, "header": header, "signing key": signing}.items():
+            with self.subTest(label):
+                self.fresh()
+                commit(self.repo, "src/a", text=f"first\n{text}\n")
+                rule = "assigned-secret" if label in ("header", "signing key") else "token"
+                self.refused(rule, "file src/a, line 2", hidden=(text,))
+
     def test_an_intermediate_commit_counts(self):
         commit(self.repo, "src/a", text=TOKEN + "\n")
         commit(self.repo, "src/a", text="clean\n")
@@ -336,6 +347,16 @@ class Data(Content):
 # invented; put together at run time like the values above
 VALUE = "hunter2" + "Kd93xq"
 NAME = "pass" + "word"
+
+
+SERVICE_VALUES = {
+    "digitalocean": "dop" + "_v1_" + "0f9a" * 16,
+    "shopify": "shp" + "at_" + "0f9a" * 8,
+    "twilio": "S" + "K" + "0f9a" * 8,
+    "telegram": "123456789" + ":A" + "a1B2_-c" * 4 + "d3E4f5",
+    "slack webhook": "https://hooks.slack" + ".com/services/T0A1B2C3D/B0A1B2C3D/" + "a1B2" * 6,
+    "discord webhook": "https://discord" + ".com/api/webhooks/" + "1234567890" * 2 + "/" + "a1B2_-c3" * 8 + "d4E5",
+}
 
 
 class Pure(unittest.TestCase):
@@ -406,6 +427,49 @@ class Pure(unittest.TestCase):
         self.found("phone", f"tlf. {four}", f"telefonnr. {four}", f"mobilnr. {four.replace(' ', '')}",
                    f"tlf.nr.: {four}", f"(+45) {four}", f"+45\u00a0{four}", "tlf. " + four.replace(" ", "\u00a0"))
         self.clean("tlf. 123456789012", "model 2233 4455")
+
+    def test_service_tokens_and_webhooks(self):
+        for label, text in SERVICE_VALUES.items():
+            with self.subTest(label):
+                self.assertIn("token", self.rules(text))
+        telegram = SERVICE_VALUES["telegram"]
+        self.found("token", "https://api.telegram.org/bot" + telegram + "/sendMessage",
+                   SERVICE_VALUES["discord webhook"].replace("discord.com/api", "discordapp.com/api/v10"))
+
+    def test_authorization_headers(self):
+        header, bearer = "Author" + "ization", "Bea" + "rer " + "a1B2" * 6
+        basic = "Bas" + "ic " + base64.b64encode(("admin:" + VALUE).encode()).decode()
+        for value in (bearer, basic):
+            self.found("assigned-secret", f"{header}: {value}", f"curl -H '{header}: {value}' https://api.internal",
+                       f'{{"{header}": "{value}"}}', f'headers["{header}"] = "{value}"',
+                       f'req.add_header("{header}", "{value}")')
+
+    def test_signing_keys(self):
+        name, value = "signing" + "_key", "a1B2" * 10
+        self.found("assigned-secret", f'{name} = "{value}"', f"{name}: {value}", f"{name.upper()}={value} make",
+                   f"JWT_{name.upper()}={value}", f"tool --signing-key {value}", f'signingKey = "{value}"',
+                   f'{name} = "{"0f9a" * 16}"')
+        self.clean(f'{name} = "<your-signing-key>"', f"{name}: ${{{{ secrets.SIGNING_KEY }}}}",
+                   f"{name} = settings.signing_key_v2", "\tsigningkey = " + "3AA5C343" + "71567BD2",
+                   f"{name.upper()}=" + "0123ABCD" * 5, f'{name} = "~/.ssh/id_ed25519.pub"')
+
+    def test_placeholders_and_documentation_examples_of_service_formats(self):
+        header = "Author" + "ization"
+        slack = "https://hooks.slack" + ".com/services/"
+        aladdin = base64.b64encode(b"Aladdin:open sesame").decode()
+        plain = base64.b64encode(("user:" + "password").encode()).decode()
+        self.clean(
+            "dop" + "_v1_" + "x" * 64, "dop" + "_v1_<your-token>", "shp" + "at_" + "0" * 32, "shp" + "at_" + "X" * 32,
+            "S" + "K" + "x" * 32, "S" + "K" + "0" * 32, "SKILL.md and the TASK" + "a1" * 16,
+            "123456:" + "ABC-DEF1234ghIkl-zyx57W2v1u123ew11", "123456789:" + "A" * 35,
+            "https://api.telegram.org/bot<token>/getMe",
+            slack + "T00000000/B00000000/" + "X" * 24, slack + "T.../B.../...",
+            "https://discord.com/api/webhooks/{webhook.id}/{webhook.token}",
+            f"{header}: Bearer <token>", f"{header}: Bearer $TOKEN", f'"{header}": f"Bearer {{token}}"',
+            f"{header}: Bearer ${{{{ github.token }}}}", f"{header}: Bearer YOUR_ACCESS_TOKEN",
+            f"{header}: Bearer " + "mF_9.B5f-4." + "1JqM", f"{header}: Bearer your-token-goes-here-123",
+            f"{header}: Basic <base64 credentials>", f"{header}: Basic " + aladdin, f"{header}: Basic " + plain,
+            f"{header}: Basic authentication is required")
 
     def test_fixed_start_keys_and_tokens(self):
         pem = base64.b64encode(("-----BEGIN " + "RSA PRIVATE KEY-----\nMIIabc\n").encode()).decode()
