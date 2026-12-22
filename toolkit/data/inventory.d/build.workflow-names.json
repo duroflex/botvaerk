@@ -1,0 +1,9 @@
+{
+  "id": "build.workflow-names",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.workflow-names",
+  "stamp": null,
+  "planned": false,
+  "step": "Every workflow is named <Group>: <What> and its file name matches"
+}

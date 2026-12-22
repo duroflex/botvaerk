@@ -13,7 +13,7 @@
 #     (inputs and the default branch come through env, validated first),
 #   - a bad input or a failed dispatch is a visible `::warning::`, never a failure: the caller's check conclusion must not
 #     depend on the wake. Do NOT make the `wake` job a required check.
-name: wake merge bot
+name: "Reusable: Wake merge bot"
 
 on:
   workflow_call:
@@ -23,7 +23,7 @@ on:
         type: string
         required: true
       bot_workflow:
-        description: "File name of the merge bot caller on the default branch, with workflow_dispatch (for example botvaerk-next-bot.yml)"
+        description: "File name of the merge bot caller on the default branch, with workflow_dispatch (for example merge-bot.yml)"
         type: string
         required: true
       runs_on:

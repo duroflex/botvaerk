@@ -5,11 +5,11 @@ import re
 import unittest
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".github", "workflows")
-REUSABLE = "wake-merge-bot.yml"
+REUSABLE = "reusable-wake-merge-bot.yml"
 CALLERS = {  # file -> the job the wake-next waits for
-    "changelog-fragments.yml": "fragments",
-    "secret-scan.yml": "gitleaks",
-    "repo-checks.yml": "checks",
+    "pr-changelog-fragments.yml": "fragments",
+    "security-secret-scan.yml": "gitleaks",
+    "pr-checks.yml": "checks",
 }
 
 
@@ -125,7 +125,7 @@ class CallerWakeJobs(unittest.TestCase):
             self.assertIn("vars.NEXT_FLOW == 'on'", job, name)
             self.assertIn(f"uses: ./.github/workflows/{REUSABLE}", job, name)
             self.assertIn("pr: '0'", job, name)
-            self.assertIn("bot_workflow: botvaerk-next-bot.yml", job, name)
+            self.assertIn("bot_workflow: merge-bot.yml", job, name)
 
     def test_wake_next_keys_equal_reusable_inputs(self):
         declared = set(re.findall(r"(?m)^      ([a-z_]+):\n        description:", re.search(r"(?ms)^on:\n  workflow_call:\n    inputs:\n(.*?)^permissions:", read(REUSABLE)).group(1)))
@@ -157,7 +157,7 @@ class CallerWakeJobs(unittest.TestCase):
             self.assertRegex(read(name), r"(?m)^permissions: \{\}$", name)
 
     def test_wake_target_exists_and_is_dispatchable(self):
-        bot = read("botvaerk-next-bot.yml")
+        bot = read("merge-bot.yml")
         self.assertRegex(bot, r"(?m)^  workflow_dispatch:")
 
 

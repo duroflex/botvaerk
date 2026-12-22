@@ -1,7 +1,7 @@
 # Next flow: one integration branch, tested merges
 
 The Botværk flow for a repo where many agents open small PRs and the owner wants to review one release PR. Standard library Python plus GitHub Actions, no pins of its own, no branch name
-built in: the integration branch is the `base` input (`next` below). `merge-bot.yml` (a plain label-driven merge bot for
+built in: the integration branch is the `base` input (`next` below). `reusable-merge-bot.yml` (a plain label-driven merge bot for
 fixed target branches) stays as a reusable for projects that call it; it is not part of this flow.
 
 ```
@@ -10,7 +10,7 @@ claude/<type>-<issue>-<topic> --bot--> next --owner--> main
 
 | Step | PR | Who merges | Gate |
 |---|---|---|---|
-| 1 | `claude/*` -> `next` | merge bot (`next-bot.yml`, action `queue`) | the PR-level gate jobs (`pr_checks`, with the independent QA result) green on the head, label `merge:ready`, **and** `tested_checks` green on `next` + the PR merged |
+| 1 | `claude/*` -> `next` | merge bot (`reusable-next-bot.yml`, action `queue`) | the PR-level gate jobs (`pr_checks`, with the independent QA result) green on the head, label `merge:ready`, **and** `tested_checks` green on `next` + the PR merged |
 | 2 | `next` -> `main` | **the owner only** | the project's release checks; squash merge is fine (see Sync) |
 | after | `next` takes `main` back | bot, action `sync` | one normal merge commit of `main` into `next` |
 
@@ -33,14 +33,14 @@ Keep `next` in `protected_branches` so the guard hook stops pushes to it. A `cla
 
 The sync merges `main` into `next` through the merges API, which does not follow renames: a PR to `main` that renames or
 deletes a file `next` changed since it last took `main` makes the next sync answer 409 and blocks the whole queue. Set
-`{"params": {"build.next-mergeable": {"integration_branch": "next"}}}` and the check (a step of `merge-gate.yml`, read-only,
+`{"params": {"build.next-mergeable": {"integration_branch": "next"}}}` and the check (a step of `reusable-merge-gate.yml`, read-only,
 config from the base branch) fails such a PR before it merges: land the change on `next` through a normal PR first, or
 leave that file out. It only warns when the PR edits a file `next` also changed. Without the param it does nothing.
 
 ## Queue (`action: queue`)
 
 1. Open PRs on `base` with the label `merge:ready`, oldest first (creation time, then number).
-2. Each one goes through the same `evaluate` as `merge-bot.yml`, with the label treated as a request only: same repository,
+2. Each one goes through the same `evaluate` as `reusable-merge-bot.yml`, with the label treated as a request only: same repository,
    open, not a draft, mergeable, no protected path (`.github/workflows/**`, `.botvaerk/**`, `toolkit/`, `protected_paths`),
    `pr_checks` green on the head by runs of this repository. A failure is a comment plus the label removed.
 3. The first `group_size` ready PRs (default 1) become one group. The bot reads the head of `base`, creates the branch
@@ -156,11 +156,11 @@ The queue skips `workflow_run` events whose branch is `next` or `next-test/*` (l
 landings must not start it again), and the checks it dispatches fire no `workflow_run` for the caller. So **after a
 landing the queue stops until something wakes it**: when the checks on `next` finish, a `wake` job at the end of each
 check workflow dispatches the caller on the default branch (`workflow_dispatch`), for example the reusable
-`wake-merge-bot.yml` with `bot_workflow: next-bot.yml`. The example caller runs **queue and watch** on that dispatch
+`reusable-wake-merge-bot.yml` with `bot_workflow: next-bot.yml`. The example caller runs **queue and watch** on that dispatch
 (`examples/merge-bot/next-bot-caller.yml`: both jobs accept `workflow_dispatch`), so the watch sees the finished checks
 of `next` and the queue lands the next PR. Without a wake, queued PRs wait for the next gate or label event.
 
-**The `wake-merge-bot.yml` call must be shaped for `next`.** The bot dispatches the checks on `next` (and `next-test/*`)
+**The `reusable-wake-merge-bot.yml` call must be shaped for `next`.** The bot dispatches the checks on `next` (and `next-test/*`)
 with no inputs, but the reusable requires `pr` as 1 to 9 digits (otherwise it only warns and wakes nothing), and a
 plain `wake` job runs only when `inputs.pr != ''`. So use a second job that runs for exactly that dispatch and passes
 `pr: '0'`. Copy-paste (also in `examples/merge-bot/next-wake-job.yml`, which a test checks; voresborn runs it as `wake-next`):
@@ -171,7 +171,7 @@ plain `wake` job runs only when `inputs.pr != ''`. So use a second job that runs
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (github.ref_name == 'next' || startsWith(github.ref_name, 'next-test/')) }}
     permissions:
       actions: write   # dispatch next-bot.yml; nothing else
-    uses: duroflex/botvaerk/.github/workflows/wake-merge-bot.yml@<pinned-sha-or-tag>
+    uses: duroflex/botvaerk/.github/workflows/reusable-wake-merge-bot.yml@<pinned-sha-or-tag>
     with:
       pr: '0'   # no PR here; the reusable requires 1 to 9 digits and only logs it
       bot_workflow: next-bot.yml
@@ -196,7 +196,7 @@ API, one normal merge commit, never forced.
   Pass the optional secret `sync_token` to the reusable workflow (see "Sync token" below). Without it, the bot reports that
   409 as a missing sync token (issue "next: syncing main into next needs a sync token (workflows permission)", nothing
   changed) instead of a conflict.
-- Pause: `queue` and `sync` share one concurrency group in `next-bot.yml`, so the queue does not run while a sync runs.
+- Pause: `queue` and `sync` share one concurrency group in `reusable-next-bot.yml`, so the queue does not run while a sync runs.
   GitHub keeps one pending run per group and a newer pending run replaces it, so a waiting sync can be lost to a
   queue run. That is why every queue run syncs first, and why the watch (own concurrency group, scheduled) syncs too
   after its own work, so `main` reaches `next` without PR activity. The watch syncs only on a head verified green (a
@@ -303,7 +303,7 @@ call uses `GITHUB_TOKEN` exactly as before.
 
 | Name | Kind | Meaning |
 |---|---|---|
-| `push_environment` | input | Name of the environment (e.g. `merge-bot`) that holds the App secrets. The job in `next-bot.yml` declares it. |
+| `push_environment` | input | Name of the environment (e.g. `merge-bot`) that holds the App secrets. The job in `reusable-next-bot.yml` declares it. |
 | `push_app_id`, `push_app_private_key` | secrets | App ID and PEM private key. The caller passes them **by name**. |
 | `bot_login` | input | Login of the App's bot user (`<slug>[bot]`, default `github-actions[bot]`). |
 
@@ -325,7 +325,7 @@ Set up (owner, once):
 4. In the caller (jobs `queue` and `watch`) pass the secrets by name and set the inputs:
 
 ```yaml
-    uses: duroflex/botvaerk/.github/workflows/next-bot.yml@<pinned-sha-or-tag>
+    uses: duroflex/botvaerk/.github/workflows/reusable-next-bot.yml@<pinned-sha-or-tag>
     secrets:
       push_app_id: ${{ secrets.PUSH_APP_ID }}                    # the value comes from the environment secret
       push_app_private_key: ${{ secrets.PUSH_APP_PRIVATE_KEY }}
@@ -351,7 +351,7 @@ The bot mints only when `push_environment` is set: secrets passed with an empty 
 Loop guard. Pushes with an App token, unlike `GITHUB_TOKEN` pushes, start workflow runs (push triggers on `main`, and through them `workflow_run`
 events for the caller). Note that App-token pushes also start the `on: push` workflows on the base (CI, deploy), which a `GITHUB_TOKEN` push never did, so CI may run twice per landing (the push-triggered run and the checks the bot dispatches); the push-triggered runs do not count for the bot (their actor is not `github-actions[bot]`). Three things stop an endless queue:
 
-- When `push_environment` is set and `bot_login` is not `github-actions[bot]`, the job of `next-bot.yml` is skipped when the event is a `push` or `workflow_run` caused
+- When `push_environment` is set and `bot_login` is not `github-actions[bot]`, the job of `reusable-next-bot.yml` is skipped when the event is a `push` or `workflow_run` caused
   by `bot_login` (`github.actor`). The bot's own landing or revert on `main` never wakes it. The checks the bot dispatches run as `github-actions[bot]`,
   so the normal wake chain (checks finish, wake job dispatches the caller) is not cut. The caller's `push: branches: [main]` job is then skipped for the bot's own pushes too.
 - The landing is idempotent: after it the PRs are merged (or closed) and the label is gone, so a woken queue finds nothing to land. The revert is a single normal
@@ -379,6 +379,6 @@ self-hosted runner timing. See the PR description.
 
 ## Botværk uses it too
 
-Botværk runs this flow on itself (`.github/workflows/botvaerk-next-bot.yml`,
-the `wake-next` jobs of `repo-checks.yml`, `changelog-fragments.yml` and `secret-scan.yml`). It calls `./.github/workflows/next-bot.yml`
+Botværk runs this flow on itself (`.github/workflows/merge-bot.yml`,
+the `wake-next` jobs of `pr-checks.yml`, `pr-changelog-fragments.yml` and `security-secret-scan.yml`). It calls `./.github/workflows/reusable-next-bot.yml`
 by relative path with `toolkit_ref: main`, so there is no pin. Every job is skipped until the repo variable `NEXT_FLOW` is `on`. It runs in trunk mode (#370): `claude/*` PRs target `main`, the queue requires QA and `branch policy`, tests them on `main-test/<n>` and fast-forwards `main` with the push App token (environment `merge-bot`); there is no `next` branch, no sync and no release PR.

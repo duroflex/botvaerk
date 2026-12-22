@@ -16,10 +16,10 @@ jobs:
       contents: read
       pull-requests: read
       issues: read
-    uses: duroflex/botvaerk/.github/workflows/branch-policy.yml@<commit sha>
+    uses: duroflex/botvaerk/.github/workflows/pr-branch-policy.yml@<commit sha>
     # optional: with: { toolkit_ref: "<the same commit sha>", prefix: "claude/", types: "feat,fix,chore,docs,eval,sec", require_issue_types: "feat,fix", runs_on: "ubuntu-latest" }
 ```
-`runs_on` is the runner label for the job (default `ubuntu-latest`, GitHub-hosted); set it to run on your own runner. The same optional `runs_on` input exists on `merge-bot.yml`, `wake-merge-bot.yml`, `toolkit-doctor.yml` and `refresh-open-prs.yml`.
+`runs_on` is the runner label for the job (default `ubuntu-latest`, GitHub-hosted); set it to run on your own runner. The same optional `runs_on` input exists on `reusable-merge-bot.yml`, `reusable-wake-merge-bot.yml`, `reusable-toolkit-doctor.yml` and `reusable-refresh-open-prs.yml`.
 The status check is named "branch policy" (the job name; some setups show it as "branch-policy / branch policy"; copy the exact name from a PR before you set the ruleset). Dependabot branches pass. The workflow checks out Botværk at `toolkit_ref` (default `main` for now; pass the same commit sha as the workflow pin, making it a required sha is a follow-up) and runs the engine checks `build.branch-name` and `build.pr-closes` (the one copy of the rules, tested in `toolkit/tests/`). `prefix`, `types` and `require_issue_types` become the params of `build.branch-name`; the check reads the PR through the API, so the job needs no checkout of your repository. Heads `main` and `next` of this same repository are not judged.
 
 ## Guard config keys (`.botvaerk/config.json`)

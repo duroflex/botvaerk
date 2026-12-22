@@ -6,7 +6,7 @@ from botvaerk_checks.context.fixture import FixtureContext
 
 SHA = "a" * 40
 WF = ".github/workflows/x.yml"
-USE = f"jobs:\n  a:\n    uses: o/botvaerk/.github/workflows/toolkit-pr.yml@{SHA}\n"
+USE = f"jobs:\n  a:\n    uses: o/botvaerk/.github/workflows/reusable-toolkit-pr.yml@{SHA}\n"
 
 
 def run(text=USE, reach=None, config=None, changed=(WF,)):

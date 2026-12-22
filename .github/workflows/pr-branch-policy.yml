@@ -1,9 +1,9 @@
 # Reusable branch policy check. Callers pin this file by commit SHA:
-#   uses: duroflex/botvaerk/.github/workflows/branch-policy.yml@<commit sha>
+#   uses: duroflex/botvaerk/.github/workflows/pr-branch-policy.yml@<commit sha>
 # Rules: plugins/botvaerk/skills/branching/SKILL.md
 # A reusable workflow cannot read its own repo's files, so the job checks out duroflex/botvaerk at toolkit_ref and
 # runs the engine checks build.branch-name and build.pr-closes (the one copy of the rules). Docs: docs/branch-policy-setup.md
-name: branch policy
+name: "PR: Branch policy"
 
 on:
   workflow_call:

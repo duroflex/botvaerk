@@ -2,7 +2,7 @@ import re
 import unittest
 from pathlib import Path
 
-WF = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "toolkit-pr.yml"
+WF = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "reusable-toolkit-pr.yml"
 
 
 class ToolkitPrWorkflow(unittest.TestCase):

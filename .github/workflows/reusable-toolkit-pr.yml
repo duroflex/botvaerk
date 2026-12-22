@@ -1,9 +1,9 @@
 # Reusable toolkit check run for a pull request. Callers pin this file by commit SHA:
-#   uses: duroflex/botvaerk/.github/workflows/toolkit-pr.yml@<commit sha>
+#   uses: duroflex/botvaerk/.github/workflows/reusable-toolkit-pr.yml@<commit sha>
 #   with: { toolkit_ref: <the same commit sha> }
 # A reusable workflow cannot read its own repo's files, so the job checks out duroflex/botvaerk at
 # toolkit_ref into ./toolkit-src and runs the check engine from there. Docs: toolkit/README.md
-name: toolkit pr
+name: "Reusable: Toolkit PR"
 
 on:
   workflow_call:

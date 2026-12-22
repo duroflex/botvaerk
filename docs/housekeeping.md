@@ -1,6 +1,6 @@
 # Housekeeping
 
-Reusable workflow `.github/workflows/housekeeping.yml` keeps the Actions tab and the backlog of YOUR repo tidy. It is a dry run until you say otherwise. Pin the toolkit by full commit SHA.
+Reusable workflow `.github/workflows/reusable-housekeeping.yml` keeps the Actions tab and the backlog of YOUR repo tidy. It is a dry run until you say otherwise. Pin the toolkit by full commit SHA.
 
 ```yaml
 name: housekeeping
@@ -23,7 +23,7 @@ jobs:
       issues: write
       pull-requests: read
       contents: read
-    uses: duroflex/botvaerk/.github/workflows/housekeeping.yml@<botvaerk-commit-sha> # pin to a full commit SHA
+    uses: duroflex/botvaerk/.github/workflows/reusable-housekeeping.yml@<botvaerk-commit-sha> # pin to a full commit SHA
     with:
       dry_run: ${{ github.event_name != 'schedule' && inputs.dry_run }}
 ```

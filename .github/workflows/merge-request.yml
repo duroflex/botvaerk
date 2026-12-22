@@ -2,7 +2,7 @@
 # (`workflow_run`), which always runs the default-branch copy of the caller and never checks out PR code. This replaces the
 # merge bot's old `pull_request_target: labeled` trigger, which GitHub blocks by default in public repos (since 2026-12-02).
 # The job does nothing itself; the bot reads the PR, its label and its checks through the API.
-name: merge request
+name: "Merge: Request"
 
 on:
   pull_request:

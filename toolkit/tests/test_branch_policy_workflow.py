@@ -2,7 +2,7 @@ import re
 import unittest
 from pathlib import Path
 
-WF = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "branch-policy.yml"
+WF = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "pr-branch-policy.yml"
 
 
 class BranchPolicyWorkflow(unittest.TestCase):
@@ -11,7 +11,7 @@ class BranchPolicyWorkflow(unittest.TestCase):
         self.lines = self.text.splitlines()
 
     def test_name_and_job_name(self):
-        self.assertRegex(self.text, r"(?m)^name: branch policy$")
+        self.assertRegex(self.text, r'(?m)^name: "PR: Branch policy"$')
         self.assertRegex(self.text, r"(?m)^    name: branch policy$")
 
     def test_triggers(self):

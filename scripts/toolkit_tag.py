@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create the git tag toolkit-v<version> (called by .github/workflows/toolkit-tag.yml).
+"""Create the git tag toolkit-v<version> (called by .github/workflows/release-toolkit-tag.yml).
 
 Usage: toolkit_tag.py --repo OWNER/NAME --version-file toolkit/VERSION --sha COMMIT [--gh gh]
 

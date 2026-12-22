@@ -1,9 +1,9 @@
 # Reusable doctor: checks the CALLER repo against its own .botvaerk/manifest.json.
-#   uses: duroflex/botvaerk/.github/workflows/toolkit-doctor.yml@<commit sha>
+#   uses: duroflex/botvaerk/.github/workflows/reusable-toolkit-doctor.yml@<commit sha>
 # The toolkit is always checked out at the commit this workflow was called at (job.workflow_sha); a caller cannot
 # choose another one. Project check code (from the trusted root only) runs in the first doctor step WITHOUT a token; the token is only given to
 # the second step, which reads branch rules and executes no project code.
-name: toolkit doctor
+name: "Reusable: Toolkit doctor"
 
 on:
   workflow_call:
@@ -29,7 +29,7 @@ jobs:
           TOOLKIT_REF: ${{ job.workflow_sha }}
         run: |
           if [ -z "$TOOLKIT_REF" ]; then
-            echo "::error::job.workflow_sha is empty, so the toolkit commit is unknown; call this workflow by full commit SHA (uses: duroflex/botvaerk/.github/workflows/toolkit-doctor.yml@<sha>)"
+            echo "::error::job.workflow_sha is empty, so the toolkit commit is unknown; call this workflow by full commit SHA (uses: duroflex/botvaerk/.github/workflows/reusable-toolkit-doctor.yml@<sha>)"
             exit 1
           fi
       # Trust boundary: the PR head is data. On pull_request the rules and project check code come from the BASE

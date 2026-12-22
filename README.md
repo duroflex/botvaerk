@@ -1,6 +1,6 @@
 # Botværk
 
-[![repo checks](https://github.com/duroflex/botvaerk/actions/workflows/repo-checks.yml/badge.svg)](https://github.com/duroflex/botvaerk/actions/workflows/repo-checks.yml)
+[![PR: Checks](https://github.com/duroflex/botvaerk/actions/workflows/pr-checks.yml/badge.svg)](https://github.com/duroflex/botvaerk/actions/workflows/pr-checks.yml)
 [![licence: Apache 2.0](https://img.shields.io/badge/licence-Apache%202.0-blue.svg)](LICENSE)
 
 **Your agents write code faster than you can review it. Botværk makes them prove it first.**
@@ -66,7 +66,7 @@ Botværk is built with Botværk, in this repository, in public. Twelve days in (
 | Pull requests merged | 98, of which 94 into `main` | [merged PRs](https://github.com/duroflex/botvaerk/pulls?q=is%3Apr+is%3Amerged) |
 | GitHub Actions runs | 2,990 | [Actions](https://github.com/duroflex/botvaerk/actions) |
 | Checks in the engine | 47, one file and one owner role each | `toolkit/botvaerk_checks/checks/` |
-| Tests | 1,304 for the engine and 253 for the scripts, run on every PR | [repo checks](https://github.com/duroflex/botvaerk/actions/workflows/repo-checks.yml) |
+| Tests | 1,304 for the engine and 253 for the scripts, run on every PR | [PR: Checks](https://github.com/duroflex/botvaerk/actions/workflows/pr-checks.yml) |
 | Git guard tests | 37, run locally (not in CI yet) | [docs/contributing.md](docs/contributing.md) |
 | Engine checks this repository's own CI runs | 1 of 47 (`build.base-allowed`); the rest run in a private project | [docs/proof.md](docs/proof.md) |
 | Third-party dependencies in the toolkit | 0 | `toolkit/README.md` |

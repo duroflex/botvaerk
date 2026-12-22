@@ -777,7 +777,7 @@ class Weekly:
 CID = "build.pr-size"
 CMD = f"python3 -P -m botvaerk_checks run --event pr --only {CID} --context github --trusted-root /tmp/base"
 SHA = "a" * 40
-REUSE = f"o/botvaerk/.github/workflows/toolkit-pr.yml@{SHA}"
+REUSE = f"o/botvaerk/.github/workflows/reusable-toolkit-pr.yml@{SHA}"
 
 
 def wired(text, cid=CID, check=Pr(), repo="o/r"):
@@ -820,10 +820,10 @@ class StructuredWiringTest(unittest.TestCase):
     def test_form_1_positive_controls(self):
         self.assertEqual(wired(job_wf([f"uses: {REUSE}", "with:", f"  toolkit_ref: {SHA}"])), ["w.yml"])
         self.assertEqual(wired(job_wf([f"uses: {REUSE}", "with:", f"  toolkit_ref: {SHA}", "  event: pr"])), ["w.yml"])
-        self.assertEqual(wired(job_wf(["uses: ./.github/workflows/toolkit-pr.yml", "with:", f"  toolkit_ref: {SHA}"]), repo="duroflex/botvaerk"), ["w.yml"])
+        self.assertEqual(wired(job_wf(["uses: ./.github/workflows/reusable-toolkit-pr.yml", "with:", f"  toolkit_ref: {SHA}"]), repo="duroflex/botvaerk"), ["w.yml"])
 
     def test_form_1_needs_the_same_sha_and_known_inputs(self):
-        tag = "o/botvaerk/.github/workflows/toolkit-pr.yml@toolkit-v1.2.3"
+        tag = "o/botvaerk/.github/workflows/reusable-toolkit-pr.yml@toolkit-v1.2.3"
         other = "b" * 40
         for name, lines in {
             "mutable tag": [f"uses: {tag}", "with:", f"  toolkit_ref: {SHA}"], "tag as ref": [f"uses: {tag}", "with:", "  toolkit_ref: toolkit-v1.2.3"],
@@ -834,24 +834,24 @@ class StructuredWiringTest(unittest.TestCase):
             "event expression": [f"uses: {REUSE}", "with:", f"  toolkit_ref: {SHA}", "  event: ${{ inputs.e }}"],
             "event escaped key": [f"uses: {REUSE}", "with:", f"  toolkit_ref: {SHA}", '  "\\x65vent": weekly'],
             "if escaped key": ['"\\x69f": false', f"uses: {REUSE}", "with:", f"  toolkit_ref: {SHA}"],
-            "local no ref": ["uses: ./.github/workflows/toolkit-pr.yml"],
+            "local no ref": ["uses: ./.github/workflows/reusable-toolkit-pr.yml"],
         }.items():
             with self.subTest(name):
                 self.assertEqual(wired(job_wf(lines), repo="duroflex/botvaerk" if name == "local no ref" else "o/r"), [])
 
     def test_form_1_negatives(self):
         no = {
-            "other owner": f"evil/botvaerk/.github/workflows/toolkit-pr.yml@{SHA}",
-            "other repo": f"o/other/.github/workflows/toolkit-pr.yml@{SHA}",
-            "branch ref": "o/botvaerk/.github/workflows/toolkit-pr.yml@main",
-            "short sha": "o/botvaerk/.github/workflows/toolkit-pr.yml@abc",
-            "upper sha": f"o/botvaerk/.github/workflows/toolkit-pr.yml@{'A' * 40}",
-            "doctor": f"o/botvaerk/.github/workflows/toolkit-doctor.yml@{SHA}",
-            "tag workflow": f"o/botvaerk/.github/workflows/toolkit-tag.yml@{SHA}",
+            "other owner": f"evil/botvaerk/.github/workflows/reusable-toolkit-pr.yml@{SHA}",
+            "other repo": f"o/other/.github/workflows/reusable-toolkit-pr.yml@{SHA}",
+            "branch ref": "o/botvaerk/.github/workflows/reusable-toolkit-pr.yml@main",
+            "short sha": "o/botvaerk/.github/workflows/reusable-toolkit-pr.yml@abc",
+            "upper sha": f"o/botvaerk/.github/workflows/reusable-toolkit-pr.yml@{'A' * 40}",
+            "doctor": f"o/botvaerk/.github/workflows/reusable-toolkit-doctor.yml@{SHA}",
+            "tag workflow": f"o/botvaerk/.github/workflows/release-toolkit-tag.yml@{SHA}",
             "noop toolkit": f"o/botvaerk/.github/workflows/toolkit-noop.yml@{SHA}",
-            "local copy in a project": "./.github/workflows/toolkit-pr.yml",
+            "local copy in a project": "./.github/workflows/reusable-toolkit-pr.yml",
             "local other": "./.github/workflows/toolkit-noop.yml",
-            "no ref": "o/botvaerk/.github/workflows/toolkit-pr.yml",
+            "no ref": "o/botvaerk/.github/workflows/reusable-toolkit-pr.yml",
         }
         for name, uses in no.items():
             with self.subTest(name):
@@ -865,7 +865,7 @@ class StructuredWiringTest(unittest.TestCase):
                 self.assertEqual(wired(job_wf([f"uses: {REUSE}", *w])), [])
         self.assertEqual(wired(job_wf([f"uses: {REUSE}", *ok]), repo=None), [])  # the project's owner is unknown
         self.assertEqual(wired(job_wf([f"uses: {REUSE}", *ok], on="push")), [])
-        self.assertEqual(wired(job_wf(["uses: ./.github/workflows/toolkit-pr.yml", *ok], on="schedule"), repo="o/botvaerk"), [])
+        self.assertEqual(wired(job_wf(["uses: ./.github/workflows/reusable-toolkit-pr.yml", *ok], on="schedule"), repo="o/botvaerk"), [])
 
     def test_form_2_negatives(self):
         no = {

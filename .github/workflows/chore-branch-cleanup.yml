@@ -1,11 +1,11 @@
 # Botvaerk's own branch cleanup caller (#241), modelled on voresborn's caller.
 # Agents cannot delete branches, so a merged PR's branch is deleted right after the merge, and a daily sweep deletes branches of
 # merged PRs plus the known leftovers below. Merges made with GITHUB_TOKEN (the merge bot) fire no pull_request event, so the
-# sweep is the backstop. By hand (Actions -> botvaerk branch cleanup -> Run workflow) it is a dry run by default; "stale" also
+# sweep is the backstop. By hand (Actions -> Chore: Branch cleanup -> Run workflow) it is a dry run by default; "stale" also
 # takes branches whose PR was closed unmerged.
-# The repo calls its own reusable workflow by relative path, so there is no pin to keep in step (same convention as botvaerk-next-bot.yml).
+# The repo calls its own reusable workflow by relative path, so there is no pin to keep in step (same convention as merge-bot.yml).
 # Safety rules (never main, release, next, open PRs, batch/rc unless listed) live in scripts/branch_cleanup.py.
-name: botvaerk branch cleanup
+name: "Chore: Branch cleanup"
 
 on:
   pull_request:
@@ -44,7 +44,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: read
-    uses: ./.github/workflows/branch-cleanup.yml
+    uses: ./.github/workflows/reusable-branch-cleanup.yml
     with:
       only: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref || '' }}
       min_age_hours: ${{ github.event_name == 'pull_request' && '0' || '24' }}

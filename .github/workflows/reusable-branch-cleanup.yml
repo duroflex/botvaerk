@@ -1,8 +1,8 @@
 # Reusable branch cleanup: deletes listed branches (and, with `stale`, branches whose PR was closed unmerged, and with `merged`, branches whose PR was merged) in the CALLER repo.
-#   uses: duroflex/botvaerk/.github/workflows/branch-cleanup.yml@<commit sha>
+#   uses: duroflex/botvaerk/.github/workflows/reusable-branch-cleanup.yml@<commit sha>
 # Dry run by default. Never main, release, test, next, the default branch, the head or base of an open PR, or a tip newer than min_age_hours (24 unless `only` lowers it).
 # The job runs only this repo's script at the pinned toolkit commit; no caller code is executed, so the write token is safe here.
-name: branch cleanup
+name: "Reusable: Branch cleanup"
 
 on:
   workflow_call:
@@ -59,7 +59,7 @@ jobs:
           TOOLKIT_REF: ${{ job.workflow_sha }}
         run: |
           if [ -z "$TOOLKIT_REF" ]; then
-            echo "::error::job.workflow_sha is empty, so the toolkit commit is unknown; call this workflow by full commit SHA (uses: duroflex/botvaerk/.github/workflows/branch-cleanup.yml@<sha>)"
+            echo "::error::job.workflow_sha is empty, so the toolkit commit is unknown; call this workflow by full commit SHA (uses: duroflex/botvaerk/.github/workflows/reusable-branch-cleanup.yml@<sha>)"
             exit 1
           fi
       - name: Check out the toolkit
