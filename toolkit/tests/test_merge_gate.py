@@ -26,6 +26,13 @@ def report(verdict="PASS", qa="thread-qa | Opus 5", extra="", rows=ROW):
 BUILT = "Built by: thread-build | Sonnet 5.5\n"
 
 
+def serve_issue(a, n=1):
+    """The issue the branch 'claude/feat-1-x' names: it must be readable, it has no plan and no criteria."""
+    a.on("GET", f"repos/{{repo}}/issues/{n}/comments", [])
+    a.on("GET", f"repos/{{repo}}/issues/{n}", {"body": ""})
+    return a
+
+
 class QaTest(unittest.TestCase):
     def test_pass(self):
         self.assertEqual(mg.check_qa(BUILT, [comment(report())]), [])
@@ -144,6 +151,56 @@ class AcRowsTest(unittest.TestCase):
         self.assertTrue(self.check(ROW, issue={"body": ""}, issue_comments=[comment(plan, 3)]))
         self.assertEqual(self.check(ROW, issue={"body": ""}, issue_comments=[comment(plan, 3, assoc="NONE")]), [])
 
+    def test_two_rows_for_one_criterion_are_refused(self):
+        for rows in ("| AC1 | FAIL | 1 failed |\n" + ROW, ROW + ROW, "AC1: FAIL - broke\n" + ROW):
+            with self.subTest(rows=rows):
+                self.assertIn("2 rows for AC1", " ".join(self.check(rows)))
+        self.assertIn("AC1 is FAIL", " ".join(self.check("| AC1 | FAIL | 1 failed |\n" + ROW)))
+
+    def test_a_row_outside_the_plan_is_refused(self):
+        both = ROW + "| AC2 | PASS | saved |\n"
+        for extra in ("| AC9 | FAIL | broken |\n", "| AC9 | PASS | ok |\n", "| AC1a | FAIL | broken |\n",
+                      "| `AC9` | FAIL | broken |\n", "AC9 | broken | x\n"):
+            with self.subTest(extra=extra):
+                errs = " ".join(self.check(both + extra, issue=self.PLAN))
+                self.assertIn("not in the test plan", errs)
+
+    def test_criteria_without_a_usable_plan_need_a_row_each(self):
+        criteria = "## Acceptance criteria\n- AC1: it works\n- AC2: it fails safely\n"
+        both = ROW + "| AC2 | PASS | saved |\n"
+        for plan in ("", "## Test plan\nmanual\n", "Test plan: by hand\n"):
+            with self.subTest(plan=plan):
+                issue = {"body": criteria + plan}
+                self.assertIn("AC2", " ".join(self.check(ROW, issue=issue)))
+                self.assertIn("AC77", " ".join(self.check(both + "| AC77 | PASS | ok |\n", issue=issue)))
+                self.assertEqual(self.check(both, issue=issue), [])
+
+    def test_a_criterion_the_plan_left_out_needs_a_row_too(self):
+        issue = {"body": "## Acceptance criteria\nAC1: a\nAC2: b\n## Test plan\nAC1: unit\n"}
+        self.assertIn("no PASS/FAIL verdict for AC2", " ".join(self.check(ROW, issue=issue)))
+        self.assertEqual(self.check(ROW + "| AC2 | PASS | saved |\n", issue=issue), [])
+
+    def test_checkbox_criteria_need_a_row_each(self):
+        for box in ("[ ]", "[x]", "[X]"):
+            with self.subTest(box=box):
+                issue = {"body": f"## Acceptance criteria\n- {box} AC1: a\n- {box} **AC2**: b\n"}
+                self.assertIn("no PASS/FAIL verdict for AC2", " ".join(self.check(ROW, issue=issue)))
+                self.assertEqual(self.check(ROW + "| AC2 | PASS | saved |\n", issue=issue), [])
+
+    def test_the_result_is_exactly_pass_or_fail(self):
+        for row in ("| AC1 | PASS / FAIL | ran |\n", "| AC1 | PASS (partly) | ran |\n", "| AC1 | PASSED | ran |\n",
+                    "| AC1 | | ran |\n", "| AC1 |\n", "AC1 | PASS / FAIL | ran\n", "AC1: PASS / FAIL\n",
+                    "AC1: PASS | FAIL\n", "AC1: PASS (partly) - ran\n", "AC1: PASS-ish - ran\n"):
+            with self.subTest(row=row):
+                self.assertIn("exactly PASS or FAIL", " ".join(self.check(row)))
+        for row in ("| AC1 | **PASS** | ran |\n", "| **AC1** | `PASS` | ran |\n", "| AC1 (login) | pass | ran |\n",
+                    "AC1 | PASS | ran\n", "- AC1: **PASS** - ran\n", "**AC1:** PASS: ran\n", "AC1: PASS | ran\n"):
+            with self.subTest(row=row):
+                self.assertEqual(self.check(row), [])
+
+    def test_prose_about_a_criterion_is_not_a_row(self):
+        self.assertEqual(self.check("- AC1: a report with a missing row fails.\n" + ROW), [])
+
 
 class LinkedIssueTest(unittest.TestCase):
     def api(self, issue, head="claude/fix-9-x", body=BUILT):
@@ -165,11 +222,16 @@ class LinkedIssueTest(unittest.TestCase):
             self.assertEqual(code, 1, out)
             self.assertIn("AC2", out)
 
-    def test_missing_issue_falls_back_to_the_rows_other_errors_fail_closed(self):
-        self.assertEqual(self.run_gate(self.api(ApiError(404, "Not Found")))[0], 0)
-        code, out = self.run_gate(self.api(ApiError(403, "Resource not accessible by integration")))
-        self.assertEqual(code, 1)
-        self.assertIn("issues: read", out)
+    def test_an_unreadable_issue_fails_closed_404_too(self):
+        for status in (403, 404, 500):
+            with self.subTest(status=status):
+                code, out = self.run_gate(self.api(ApiError(status, "nope")))
+                self.assertEqual(code, 1, out)
+                self.assertIn("issues: read", out)
+
+    def test_a_pr_that_names_no_issue_reads_none(self):
+        api = self.api(ApiError(404, "Not Found"), head="claude/x")
+        self.assertEqual(self.run_gate(api)[0], 0)
 
 
 class GatesTest(unittest.TestCase):
@@ -224,6 +286,7 @@ class FreshTest(unittest.TestCase):
         a = FakeApi()
         a.on("GET", "repos/{repo}/pulls/5", {"head": {"ref": "claude/feat-1-x", "sha": self.HEAD}, "base": {"ref": "next"}, "body": BUILT})
         a.on("GET", "repos/{repo}/issues/5/comments", c)
+        serve_issue(a)
         self.assertEqual(mg.run(a, 5, lambda _: None), 1)
         a.first("GET", "repos/{repo}/issues/5/comments", self.rep("Reviewed head: abc1234\n"))
         self.assertEqual(mg.run(a, 5, lambda _: None), 0)
@@ -234,7 +297,7 @@ class RunTest(unittest.TestCase):
         a = FakeApi()
         a.on("GET", "repos/{repo}/pulls/5", {"head": {"ref": head, "sha": "abc1234" * 5}, "base": {"ref": base}, "body": body})
         a.on("GET", "repos/{repo}/issues/5/comments", list(comments))
-        return a
+        return serve_issue(a)
 
     def test_exit_codes(self):
         out = []
@@ -414,6 +477,7 @@ class BaseMergeTest(unittest.TestCase):
         a = FakeApi()
         for n in (5, 7):
             a.on("GET", f"/repos/o/r/pulls/{n}/commits", [{"sha": c["sha"]} for c in pr_head] if pr_commits is None else pr_commits)
+        serve_issue(a)
         a.on("GET", "/repos/o/r/git/ref/heads/main", {"ref": "refs/heads/main", "object": {"type": "commit", "sha": sha(self.B2)}})
         a.on("GET", f"/repos/o/r/compare/{sha(self.R)}...{sha(self.M)}", {"status": status, "commits": after, "files": [], "total_commits": total or len(after),
                                                                         "base_commit": {"sha": sha(self.R)}})

@@ -9,8 +9,8 @@ the PR head, so a PR cannot change the rules that judge it. The workflow first r
      only with --require-qa): independent QA. A comment on the PR must start with `### QA report` (one short role-tag line before it is fine)
      and carry `QA by: <thread> | <model>` and a verdict line `Overall: PASS` (the QA template) or `Verdict: PASS` (alias), every verdict line exactly PASS; the QA model must differ from the model
      on the `Built by: <thread> | <model>` line (PR body or a comment). It must have the per-criterion rows of `validate.qa-report` (same code,
-     `gates.ac_errors`): a PASS row with real evidence for every criterion of the linked issue's test plan (branch number, else `Closes #N`),
-     without a plan at least one row and no empty or FAIL row. The issue and its comments must be readable (`issues: read`). Only the LATEST report counts; only comments whose author_association is OWNER, MEMBER or
+     `gates.ac_errors`): one row, exactly PASS, with real evidence for every criterion of the linked issue's test plan and of its acceptance criteria (issue: branch number, else `Closes #N`),
+     without either at least one row; no second row, no row for another criterion. The named issue and its comments must be readable (`issues: read`; a 404 fails too). Only the LATEST report counts; only comments whose author_association is OWNER, MEMBER or
      COLLABORATOR count, for reports and for `Built by:` comments alike (the PR body is the PR author's). The template
      placeholder `PASS | FAIL` does not pass. The report must also carry `Reviewed head: <sha>` (7+ hex characters) that is a prefix of the PR's current head, else it is stale: re-run QA. Limit: when every agent posts as the same GitHub login this proves a
      report exists and names another model, not who wrote it.
@@ -290,23 +290,17 @@ def base_merge_only(api, base, reviewed, head, pr_number=None):
 
 
 def linked_issue(head_ref, pr_body, get_issue, list_comments):
-    """(issue, its comments) of the PR's linked issue for `check_qa`; (None, []) when the PR names none or it does not
-    exist (404). Any other read error is raised: the caller fails closed."""
+    """(issue, its comments) of the PR's linked issue for `check_qa`; (None, []) when the PR names none. Any read error is
+    raised, 404 too (GitHub also answers 404 for what a token may not see): the caller fails closed."""
     n = linked_issue_number(head_ref, pr_body)
     if n is None:
         return None, []
-    try:
-        issue = get_issue(n)
-    except Exception as e:
-        if getattr(e, "status", None) == 404:
-            return None, []
-        raise
-    return issue, list_comments(n)
+    return get_issue(n), list_comments(n)
 
 
 def unreadable_issue(e):
-    return (f"cannot read the linked issue and its comments, where the test plan is ({e}): give the job 'issues: read' "
-            "and re-run; failing closed")
+    return (f"cannot read the linked issue and its comments, where the test plan is ({e}): give the job 'issues: read', "
+            "check that the branch number or 'Closes #N' names a real issue, and re-run; failing closed")
 
 
 def check_qa(pr_body, comments, head_sha=None, api=None, base=None, pr_number=None, issue=None, issue_comments=()):

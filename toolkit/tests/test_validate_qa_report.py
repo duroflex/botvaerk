@@ -104,6 +104,18 @@ class ValidateQaReportTest(unittest.TestCase):
         for bad in ("Overall: PASS but flaky", "Overall: PASSED", "Overall: PASS | FAIL", "Overall:"):
             self.assertEqual(run(QA.replace("Overall: PASS", bad)).status, Status.FAIL, bad)
 
+    def test_row_rules_shared_with_the_merge_gate(self):
+        row = "| AC2 | PASS | e2e run output: ok |\n"
+        for name, qa in (("duplicate", QA.replace(row, row + row)),
+                         ("fail then pass", QA.replace(row, "| AC2 | FAIL | broke |\n" + row)),
+                         ("outside", QA.replace(row, row + "| AC9 | FAIL | broke |\n")),
+                         ("inexact", QA.replace(row, row.replace("PASS", "PASS (partly)")))):
+            with self.subTest(name):
+                self.assertEqual(run(qa).status, Status.FAIL)
+        no_plan = ISSUE.replace("## Test plan\n- AC1: unit\n- AC2: e2e\n", "")
+        self.assertEqual(run(issue=no_plan).status, Status.PASS)
+        self.assertEqual(run(QA.replace(row, ""), issue=no_plan).status, Status.FAIL)
+
     def test_overall_concerns_is_not_a_pass(self):
         qa = QA.replace("Overall: PASS", "Overall: CONCERNS")
         r = run(qa)

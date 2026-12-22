@@ -5,7 +5,7 @@ No network, no argparse, no waivers: the engine fetches the context and applies 
 import re
 
 LEVELS = ("unit", "integration", "e2e")
-AC_LINE = re.compile(r"^[\s>*\-+|]*\**(AC\s?\d+)\**\s*[:.)\-–—|]", re.I)
+AC_LINE = re.compile(r"^[\s>*\-+|]*(?:\[[ xX]\][\s*]*)?\**(AC\s?\d+)\**\s*[:.)\-–—|]", re.I)
 HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
 LEVEL_WORD = re.compile(r"\b(unit|integration|e2e|end[- ]to[- ]end)\b", re.I)
 BUILT_BY = re.compile(r"^[\s>*\-]*\**Built by:\**\s*(.+?)\s*\|\s*(.+?)\s*$", re.I | re.M)
@@ -21,6 +21,8 @@ PLAN_HEAD = re.compile(r"test\s*plan", re.I)
 AC_HEAD = re.compile(r"acceptance\s*criteria", re.I)
 BRANCH_ISSUE = re.compile(r"^claude/[A-Za-z]+-(\d+)(?:-|$)")
 BODY_CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)", re.IGNORECASE)
+AC_ID = re.compile(r"AC\s?\d+[A-Za-z]*\b", re.I)
+LINE_RESULT = re.compile(r"([*`_~]*(?:PASS|FAIL)[*`_~]*)(?:$|\s*[:|–—]|\s+-(?=\s|$))[\s*]*(.*)$", re.I)
 AC_ROW = "'| AC1 | PASS | <pasted real output> |'"
 
 
@@ -191,42 +193,68 @@ def real_text(s):
     return bool(re.search(r"[A-Za-z0-9]", s or ""))
 
 
+def _exact_result(cell):
+    """PASS or FAIL when the cell is exactly that word (Markdown emphasis aside), else None."""
+    value = cell.strip("*`_~ \t").upper()
+    return value if value in ("PASS", "FAIL") else None
+
+
 def parse_verdicts(body):
-    """AC -> (verdict, evidence) from table rows '| AC1 | PASS | evidence |' or lines 'AC1: PASS - evidence'."""
-    out = {}
+    """Every per-criterion row, in reading order, as (AC, result, evidence, raw result): table rows '| AC1 | PASS | evidence |'
+    or lines 'AC1: PASS - evidence'. `result` is None when the result is not exactly PASS or FAIL."""
+    out = []
     for line in (body or "").splitlines():
-        if "|" in line and line.strip().startswith("|"):
-            cells = [c.strip() for c in line.strip().strip("|").split("|")]
-            if len(cells) >= 2:
-                m = re.match(r"^\**(AC\s?\d+)\b", cells[0], re.I)
-                v = re.match(r"^\**(PASS|FAIL)\b", cells[1], re.I)
-                if m and v:
-                    out[norm_ac(m.group(1))] = (v.group(1).upper(), " ".join(cells[2:]))
-                    continue
+        text = line.strip()
+        cells = [c.strip() for c in text.strip("|").split("|")]
+        first = re.sub(r"[*`_~]", "", cells[0]).strip()
+        ac = AC_ID.match(first)
+        # a table row: with a leading pipe anything may follow the id ('AC1 (login)'), without one the cell is only the id
+        if ac and (text.startswith("|") or (len(cells) > 1 and ac.group(0) == first)):
+            raw = cells[1] if len(cells) > 1 else ""
+            out.append((norm_ac(ac.group(0)), _exact_result(raw), " ".join(cells[2:]), raw))
+            continue
         m = AC_LINE.match(line)
         if m:
-            rest = line[m.end():].strip()
-            v = re.match(r"^\**(PASS|FAIL)\b\**\s*[:\-–—|]?\s*(.*)$", rest, re.I)
-            if v:
-                out[norm_ac(m.group(1))] = (v.group(1).upper(), v.group(2))
+            rest = re.sub(r"^\*+\s+", "", line[m.end():].strip())   # '**AC1:** PASS'
+            if not re.match(r"[*`_~]*(PASS|FAIL)\b", rest, re.I):
+                continue   # prose about the criterion, not a row
+            v = LINE_RESULT.match(rest)
+            result, evidence = (_exact_result(v.group(1)), v.group(2)) if v else (None, "")
+            if _exact_result(evidence):   # 'PASS | FAIL', the template left in
+                result = None
+            out.append((norm_ac(m.group(1)), result, evidence, rest))
     return out
 
 
 def ac_errors(issue, comments, body):
-    """Per-criterion findings of the QA report `body` (the one rule validate.qa-report and the merge gate share): every
-    criterion of the test plan (without a plan: every row of the report, at least one) has a PASS row with real evidence."""
+    """Per-criterion findings of the QA report `body` (the one rule validate.qa-report and the merge gate share). Every
+    criterion of the test plan and of the issue's acceptance criteria (without either: at least one row) has one row, exactly PASS, with real evidence. A second row for a criterion, a row for a criterion the issue
+    does not have, and any other result are refused."""
     plan, _ = find_test_plan(issue, comments)
-    verdicts, errs = parse_verdicts(body), []
-    for ac in (list(plan) or list(verdicts)):
-        v = verdicts.get(ac)
-        if not v:
+    listed = issue_acs(issue)
+    required = list(dict.fromkeys(list(plan) + listed))
+    known = set(required)
+    rows, errs = {}, []
+    for ac, result, evidence, raw in parse_verdicts(body):
+        rows.setdefault(ac, []).append((result, evidence, raw))
+    for ac in required:
+        if ac not in rows:
             errs.append(f"QA report has no PASS/FAIL verdict for {ac}: add a table row {AC_ROW.replace('AC1', ac)}")
-        else:
-            if not real_text(v[1]):
+    for ac, found in rows.items():
+        if known and ac not in known:
+            errs.append(f"QA report has a row for {ac}, which is not in the test plan or the issue's acceptance "
+                        "criteria: remove it or add the criterion to the plan")
+        if len(found) > 1:
+            errs.append(f"QA report has {len(found)} rows for {ac}: keep exactly one")
+        for result, evidence, raw in found:
+            if result is None:
+                errs.append(f"QA report result for {ac} must be exactly PASS or FAIL, found '{raw}'")
+                continue
+            if not real_text(evidence):
                 errs.append(f"QA report has no evidence for {ac}: paste the real output in its row")
-            if v[0] == "FAIL":
+            if result == "FAIL":
                 errs.append(f"QA report verdict for {ac} is FAIL")
-    if not plan and not verdicts:
+    if not required and not rows:
         errs.append(f"QA report has no per-criterion verdicts: add one table row per acceptance criterion, {AC_ROW}")
     return errs
 
