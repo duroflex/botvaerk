@@ -6,7 +6,7 @@ Issues, ideas and pull requests are welcome. Botværk is changed with its own ru
 
 1. Branch from a fresh `main`: `claude/<type>-<issue>-<topic>` (types `feat,fix,chore,docs,eval,sec`; `feat` and `fix` need the issue number). The `branching` skill has the full rules.
 2. One coherent change is one PR. The description says `Closes #N` and has a "How it was verified" section with real pasted output.
-3. Add one changelog fragment `changelog.d/<issue>-<topic>.md` (see `changelog.d/README.md`). `docs` branches need none. Never edit `CHANGELOG.md` or bump a `version` in a feature PR, because parallel PRs would conflict. The version release PR (`claude/chore-release-<version>`) assembles the fragments.
+3. Add one changelog fragment `changelog.d/<issue>-<topic>.md` (see `changelog.d/README.md`). `docs` branches need none. Never edit `CHANGELOG.md` or bump a `version` in a feature PR, because parallel PRs would conflict. The version release PR (`claude/chore-<issue>-release-<version with dashes>`) assembles the fragments.
 4. Keep skills short and generic. Project facts belong in a project's profile, not here.
 
 ## Rules for the plugin folder

@@ -1,1 +1,0 @@
-- `validate.qa-tier`: on a deep diff built on Opus (`Built by:` model), a Sonnet QA now passes, with evidence saying why; Haiku and Opus QA still fail there. Other cases are unchanged, so a deep diff built on Opus can finally pass both `validate.qa-tier` and `validate.qa-report`.

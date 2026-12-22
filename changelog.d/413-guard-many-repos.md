@@ -1,1 +1,0 @@
-- **Guard speed with many repos** (#413): `botvaerk-guard` no longer asks git repo by repo whether a repo below the session folder has opted in with `.botvaerk/root-files.json`; one git process answers for all of them, so commands are not delayed when none has. Repos that have opted in, also later, still get the `pre-push` hook.
