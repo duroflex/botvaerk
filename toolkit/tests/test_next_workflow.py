@@ -45,7 +45,7 @@ class BaseAllowedForNextTest(unittest.TestCase):
 
 class NextBotWorkflowTest(unittest.TestCase):
     def setUp(self):
-        self.text = read(".github", "workflows", "next-bot.yml")
+        self.text = read(".github", "workflows", "reusable-next-bot.yml")
 
     def test_only_workflow_call_and_no_permissions_at_the_top(self):
         on = self.text.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
@@ -123,19 +123,19 @@ class NextCallerWakeTest(unittest.TestCase):
         caller = read("examples", "merge-bot", "next-bot-caller.yml")
         docs = read("toolkit", "docs", "next-flow.md")
         for text in (caller, docs):
-            for needle in ("wake-merge-bot.yml", "bot_workflow", "workflow_dispatch"):
+            for needle in ("reusable-wake-merge-bot.yml", "bot_workflow", "workflow_dispatch"):
                 self.assertIn(needle, text)
         self.assertIn("after a\nlanding the queue stops until something wakes it", docs)
         self.assertNotIn("woken again after", docs)
 
     def test_the_freeze_limit_is_an_input_of_the_workflow(self):
-        text = read(".github", "workflows", "next-bot.yml")
+        text = read(".github", "workflows", "reusable-next-bot.yml")
         self.assertIn("freeze_timeout_minutes:", text)
         self.assertIn("INPUT_FREEZE_TIMEOUT_MINUTES: ${{ inputs.freeze_timeout_minutes }}", text)
         self.assertEqual(common.load_cfg({"INPUT_BASE": "next"})["freeze_timeout_minutes"], 90)
 
     def test_the_release_freeze_is_an_input_of_the_workflow_default_on(self):
-        text = read(".github", "workflows", "next-bot.yml")
+        text = read(".github", "workflows", "reusable-next-bot.yml")
         self.assertIn("freeze_while_release_pr_ready:", text)
         self.assertIn("INPUT_FREEZE_WHILE_RELEASE_PR_READY: ${{ inputs.freeze_while_release_pr_ready }}", text)
         self.assertIn('default: "true"', text.split("freeze_while_release_pr_ready:")[1].split("runs_on:")[0])
@@ -149,7 +149,7 @@ class NextWakeJobSnippetTest(unittest.TestCase):
     """The copy-paste wake job (examples/merge-bot/next-wake-job.yml) must really wake the bot for `next`."""
 
     text = read("examples", "merge-bot", "next-wake-job.yml")
-    reusable = read(".github", "workflows", "wake-merge-bot.yml")
+    reusable = read(".github", "workflows", "reusable-wake-merge-bot.yml")
 
     def cond(self):
         return re.search(r"(?m)^    if: \$\{\{ (.*) \}\}$", self.text)[1]
@@ -179,7 +179,7 @@ class NextWakeJobSnippetTest(unittest.TestCase):
         self.assertRegex("next-bot.yml", "^" + bot_rule + "$")
         self.assertRegex(self.text, r"(?m)^      actions: write")
         self.assertEqual(len(re.findall(r"(?m)^      \w+: (?:read|write)", self.text)), 1)   # actions: write only
-        self.assertIn("wake-merge-bot.yml@", self.text)
+        self.assertIn("reusable-wake-merge-bot.yml@", self.text)
 
     def test_the_docs_carry_the_same_job(self):
         docs = read("toolkit", "docs", "next-flow.md")

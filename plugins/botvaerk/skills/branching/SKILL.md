@@ -42,11 +42,11 @@ The PR is one instance of the `self-check` skill. Before pushing or opening or u
 | Where | What | Applies to |
 |---|---|---|
 | Platform rulesets on the default branch (if the plan allows) | PR required, check "branch policy" green, no force push or deletion, squash only | everyone, any tool |
-| Reusable CI check `branch-policy.yml` | branch name, issue number for `feat`/`fix`, `Closes #N` in the PR body matching the branch | every PR |
-| Botværk repo CI `repo-checks.yml` (this repo only) | script tests, plugin folder free of scripts and command blocks, plugin version equals CHANGELOG, PR body evidence block | every PR to Botværk |
-| Botværk repo CI `changelog-fragments.yml` (this repo only) | fragment names and content, a fragment for the branch issue, no `CHANGELOG.md` edit outside a release branch | every PR to Botværk |
+| Reusable CI check `pr-branch-policy.yml` | branch name, issue number for `feat`/`fix`, `Closes #N` in the PR body matching the branch | every PR |
+| Botværk repo CI `pr-checks.yml` (this repo only) | script tests, plugin folder free of scripts and command blocks, plugin version equals CHANGELOG, PR body evidence block | every PR to Botværk |
+| Botværk repo CI `pr-changelog-fragments.yml` (this repo only) | fragment names and content, a fragment for the branch issue, no `CHANGELOG.md` edit outside a release branch | every PR to Botværk |
 | Optional plugin `botvaerk-guard` (hook) | refuses commits on protected branches, pushes to them, plain `--force`, wrong branch names (same rule as the CI check), `gh pr merge`, the API and `curl`/`wget` merge forms the hook can see, and pushes to integration branches matching a `protected_branches` glob (`next`); reads the branch of the worktree the command runs in | every Claude Code session with that plugin |
-| Botværk toolkit check `build.base-allowed` (CI, `repo-checks.yml`) | PR base allowed for its head (`allowed_bases`, config from the trusted root); `claude/*` never onto `claude/*` | every PR |
+| Botværk toolkit check `build.base-allowed` (CI, `pr-checks.yml`) | PR base allowed for its head (`allowed_bases`, config from the trusted root); `claude/*` never onto `claude/*` | every PR |
 | Pre-PR self-check | throw-away Small-model subagent checks name, `Closes #N`, attribution, title, size, the changelog fragment, shared-file overlap, secret file names before the push | every PR by an agent; advisory, not enforcement |
 | Reviewer | checks name, one issue, `Closes #N`, size on every PR | every PR |
 | Merger | merges only green PRs, always squash | every PR |

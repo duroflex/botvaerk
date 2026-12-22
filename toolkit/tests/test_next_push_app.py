@@ -224,7 +224,7 @@ class MadeByBotTest(unittest.TestCase):
 
 class WorkflowWiringTest(unittest.TestCase):
     def setUp(self):
-        with open(os.path.join(ROOT, ".github", "workflows", "next-bot.yml"), encoding="utf-8") as f:
+        with open(os.path.join(ROOT, ".github", "workflows", "reusable-next-bot.yml"), encoding="utf-8") as f:
             self.text = f.read()
 
     def test_inputs_secrets_and_environment_are_declared(self):

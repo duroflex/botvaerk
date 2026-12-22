@@ -1,5 +1,5 @@
 # Dogfood: flow report (hourly on change, weekly full) for this repo. Its own file, so parallel PRs never share it.
-name: flow report
+name: "Chore: Flow report"
 
 on:
   workflow_dispatch:

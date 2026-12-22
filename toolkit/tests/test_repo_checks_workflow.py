@@ -1,9 +1,9 @@
-"""The base-branch step of repo-checks.yml judges a PR with the BASE commit's rules and code."""
+"""The base-branch step of pr-checks.yml judges a PR with the BASE commit's rules and code."""
 import os
 import re
 import unittest
 
-WF = os.path.join(os.path.dirname(__file__), "..", "..", ".github", "workflows", "repo-checks.yml")
+WF = os.path.join(os.path.dirname(__file__), "..", "..", ".github", "workflows", "pr-checks.yml")
 
 
 def step():

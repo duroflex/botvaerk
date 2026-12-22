@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 import branch_cleanup as bc
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-WF = open(os.path.join(ROOT, ".github", "workflows", "branch-cleanup.yml"), encoding="utf-8").read()
+WF = open(os.path.join(ROOT, ".github", "workflows", "reusable-branch-cleanup.yml"), encoding="utf-8").read()
 NOW = datetime(2026, 12, 12, tzinfo=timezone.utc)
 OLD = (NOW - timedelta(days=3)).isoformat()
 NEW = (NOW - timedelta(hours=2)).isoformat()

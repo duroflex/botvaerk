@@ -88,7 +88,7 @@ Instructions can be ignored. A red check cannot. Add these to your repository, e
 
 | What | How |
 |---|---|
-| The check engine on every PR | Call the reusable workflow `toolkit-pr.yml`. The caller snippet is under "Calling it" in `toolkit/README.md` |
+| The check engine on every PR | Call the reusable workflow `reusable-toolkit-pr.yml`. The caller snippet is under "Calling it" in `toolkit/README.md` |
 | Branch policy | [branch-policy-setup.md](branch-policy-setup.md) |
 | Stage bot | [stage-bot/README.md](stage-bot/README.md) |
 | Weekly flow report | [flow-report/README.md](flow-report/README.md) |

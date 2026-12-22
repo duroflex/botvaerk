@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Merge gate: the merge-time rules the check engine does not cover. Standard library only.
 
-Run by the reusable workflow merge-gate.yml from the PINNED toolkit, with the config of the PR's BASE commit, never
+Run by the reusable workflow reusable-merge-gate.yml from the PINNED toolkit, with the config of the PR's BASE commit, never
 the PR head, so a PR cannot change the rules that judge it. The workflow first runs the engine's own
 `build.base-allowed` check (rules from the base checkout); this script adds:
 

@@ -1,145 +1,36 @@
-# Reusable merge gate of Botvaerk (toolkit/docs/next-flow.md). Callers use it as the required check of the next bot.
-# It enforces at merge time:
-#   1. the engine's `build.base-allowed` (claude/* -> next -> main), with the rules read from the BASE branch
-#      (--trusted-root = config of a checkout of the PR's base commit; a PR cannot loosen its own rules). Fail closed.
-#      Then `build.next-mergeable` (same trusted config): a PR to the default branch must not rename or delete a file that
-#      the integration branch changed (the sync's merges API 409). It does nothing unless the config sets the param
-#      `integration_branch`.
-#   2. claude/* -> a QA base (input require_qa, default on): an independent QA report comment. The QA bases come from the
-#      trusted BASE config, `merge_gate.qa_bases` (list of branch names, default ["next"]; a trunk project sets ["main"]).
-# Trust: the caller triggers it on `pull_request` (never pull_request_target); this job only reads, takes the config
-# from the BASE commit and the scripts from the toolkit ref the caller pins. Callers pin this file and toolkit_ref
-# to the same commit SHA. The job is named `merge-gate`; in a caller it is reported as `<caller job id> / merge-gate`.
-# Dispatch: PRs the bot opens itself get no pull_request run, so the bot dispatches the CALLER workflow (workflow_dispatch,
-# input `pr`) on the PR's head branch. Then there is no pull_request event, so the first step reads the PR through the
-# API and refuses a stale dispatch (head sha != this run's sha) or a PR that is not open.
-name: merge gate
+# Botvaerk's own use of the merge gate (toolkit/docs/next-flow.md): required check `gate / merge-gate` of the next bot.
+# Calls the reusable workflow of this repo by relative path (no pin); the toolkit scripts come from `main`.
+# `pull_request`, not pull_request_target: the job only reads, and takes the rules from the BASE commit.
+# `labeled` re-runs it when merge:ready is added, so QA comments are read again at merge request time.
+# `workflow_dispatch`: PRs opened by the merge bot get no pull_request run, so the next bot dispatches this on the PR's head
+# branch with input `pr`. The run-name names the PR: the dispatch helper skips a dispatch only if a run already judged THIS PR.
+name: "Merge: Gate"
+
+run-name: "Merge: Gate #${{ inputs.pr || github.event.pull_request.number }}"
 
 on:
-  workflow_call:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled]
+    branches: [main]
+  workflow_dispatch:
     inputs:
       pr:
-        description: Number of the PR to judge, digits only (the caller passes inputs.pr || github.event.pull_request.number).
+        description: "Number of the PR to judge (digits only)"
         type: string
         required: true
-      toolkit_ref:
-        description: Ref (commit SHA) of duroflex/botvaerk to take the scripts from. Same ref the caller pins this workflow at.
-        type: string
-        required: true
-      drop_config_keys:
-        description: Space separated top-level keys of .botvaerk/config.json that the engine's strict loader does not know (project-only keys); they are left out of the copy the engine reads.
-        type: string
-        required: false
-        default: ""
-      require_qa:
-        description: Require an independent QA report comment (### QA report, Verdict PASS, other model than Built by) on claude/* -> next PRs.
-        type: boolean
-        required: false
-        default: true
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
 
 permissions: {}
 
 jobs:
-  merge-gate:
-    name: merge-gate
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+  gate:
     permissions:
       contents: read
-      pull-requests: read   # PR, comments
-    env:
-      PR: ${{ inputs.pr }}
-    steps:
-      # workflow_dispatch only: there is no pull_request event, so read base and head from the API. The PR number
-      # comes through env and must be digits; it is never interpolated into the script.
-      - name: Read the PR (dispatch)
-        id: pr
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          RUN_SHA: ${{ github.sha }}
-        run: |
-          if ! [[ "$PR" =~ ^[0-9]+$ ]]; then echo "::error::input pr must be digits only"; exit 1; fi
-          info=$(gh api "repos/$REPO/pulls/$PR" --jq '[.state, .base.sha, .head.sha] | @tsv')
-          IFS=$'\t' read -r state base head <<< "$info"
-          if [ "$state" != "open" ]; then echo "::error::PR #$PR is not open ($state)"; exit 1; fi
-          if [ "$head" != "$RUN_SHA" ]; then
-            echo "::error::stale dispatch: PR #$PR head is $head but this run is on $RUN_SHA"; exit 1
-          fi
-          echo "base=$base" >> "$GITHUB_OUTPUT"
-
-      - name: PR number is digits
-        run: |
-          if ! [[ "$PR" =~ ^[0-9]+$ ]]; then echo "::error::input pr must be digits only"; exit 1; fi
-
-      # the BASE commit: .botvaerk/config.json is the one the PR is judged by, not the PR's own
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ steps.pr.outputs.base || github.event.pull_request.base.sha }}
-          path: base
-          persist-credentials: false
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: duroflex/botvaerk
-          ref: ${{ inputs.toolkit_ref }}
-          path: .botvaerk-toolkit
-          persist-credentials: false
-
-      - name: build.base-allowed (rules from the base branch)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          DROP_KEYS: ${{ inputs.drop_config_keys }}
-          PYTHONPATH: .botvaerk-toolkit/toolkit
-        run: |
-          args=()
-          read -ra keys <<< "$DROP_KEYS"   # no globbing
-          for k in "${keys[@]}"; do args+=(--drop-key "$k"); done
-          python3 -m botvaerk_gate.merge_gate --export-trusted-root "$RUNNER_TEMP/trusted" \
-            --config base/.botvaerk/config.json "${args[@]}"
-          python3 -m botvaerk_checks run --event pr --only build.base-allowed \
-            --context github --repo "$REPO" --pr "$PR" --trusted-root "$RUNNER_TEMP/trusted"
-
-      - name: build.next-mergeable (config from the base branch; a no-op without the integration_branch param)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PYTHONPATH: .botvaerk-toolkit/toolkit
-        run: |
-          # bootstrap only: the PR that adds this check runs this file with a toolkit_ref (main) that lacks it yet
-          if ! python3 -m botvaerk_checks list | cut -f1 | grep -qx build.next-mergeable; then
-            echo "::notice::toolkit_ref has no build.next-mergeable yet; skipped"; exit 0
-          fi
-          python3 -m botvaerk_checks run --event pr --only build.next-mergeable \
-            --context github --repo "$REPO" --pr "$PR" --trusted-root "$RUNNER_TEMP/trusted"
-
-      - name: Independent QA (claude -> QA bases)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          REQUIRE_QA: ${{ inputs.require_qa }}
-          PYTHONPATH: .botvaerk-toolkit/toolkit
-        run: |
-          qa=--require-qa
-          [ "$REQUIRE_QA" = "true" ] || qa=--no-require-qa
-          # QA bases from the BASE config (a PR cannot change its own judging rules); default next. A bad value fails closed.
-          qa_bases=$(python3 - base/.botvaerk/config.json <<'PY'
-          import json, sys
-          v = (json.load(open(sys.argv[1], encoding="utf-8")).get("merge_gate") or {}).get("qa_bases", ["next"])
-          if not (isinstance(v, list) and v and all(isinstance(b, str) and b and not any(c.isspace() for c in b) for b in v)):
-              sys.exit("merge_gate.qa_bases must be a non-empty list of branch names")
-          print(" ".join(v))
-          PY
-          )
-          args=()
-          if [ "$qa_bases" != "next" ]; then
-            # only a non-default value needs the toolkit option; a toolkit_ref from before it cannot enforce it, so fail closed
-            if ! python3 -m botvaerk_gate.merge_gate --help | grep -q -- '--qa-base'; then
-              echo "::error::merge_gate.qa_bases is $qa_bases but toolkit_ref has no --qa-base; pin a newer toolkit_ref"; exit 1
-            fi
-            read -ra words <<< "$qa_bases"   # no globbing; the script validates each name
-            for b in "${words[@]}"; do args+=(--qa-base "$b"); done
-          fi
-          python3 -m botvaerk_gate.merge_gate --pr "$PR" "$qa" "${args[@]}"
+      pull-requests: read
+    uses: ./.github/workflows/reusable-merge-gate.yml
+    with:
+      pr: ${{ inputs.pr || github.event.pull_request.number }}
+      toolkit_ref: main

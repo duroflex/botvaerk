@@ -1,0 +1,3 @@
+{
+  "groups": ["PR", "Merge", "Release", "Build", "Env", "Chore", "Security", "Reusable"]
+}

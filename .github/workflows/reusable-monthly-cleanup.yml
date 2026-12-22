@@ -1,9 +1,9 @@
 # Reusable monthly cleanup: lists what is no longer needed in the CALLER repo as ONE issue "Monthly cleanup <YYYY-MM>".
-#   uses: duroflex/botvaerk/.github/workflows/monthly-cleanup.yml@<commit sha>
+#   uses: duroflex/botvaerk/.github/workflows/reusable-monthly-cleanup.yml@<commit sha>
 # The caller owns the schedule (see docs/flow-report/monthly-cleanup.yml.example); a reusable workflow cannot have its own cron.
 # The check step has no token in its environment, but it shares the job with the token step and runs the caller's own default-branch
 # code, so the token is not isolated from it. Only the last step uses the token, and it runs only this repo's script.
-name: monthly cleanup
+name: "Reusable: Monthly cleanup"
 
 on:
   workflow_call:
@@ -30,7 +30,7 @@ jobs:
           TOOLKIT_REF: ${{ job.workflow_sha }}
         run: |
           if [ -z "$TOOLKIT_REF" ]; then
-            echo "::error::job.workflow_sha is empty, so the toolkit commit is unknown; call this workflow by full commit SHA (uses: duroflex/botvaerk/.github/workflows/monthly-cleanup.yml@<sha>)"
+            echo "::error::job.workflow_sha is empty, so the toolkit commit is unknown; call this workflow by full commit SHA (uses: duroflex/botvaerk/.github/workflows/reusable-monthly-cleanup.yml@<sha>)"
             exit 1
           fi
       - name: Check out the caller repo

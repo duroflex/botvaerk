@@ -1,8 +1,8 @@
 # Reusable housekeeping: deletes parked (action_required) runs, expires old run logs and artifacts, and flags stale work, in the CALLER repo.
-#   uses: duroflex/botvaerk/.github/workflows/housekeeping.yml@<commit sha>
+#   uses: duroflex/botvaerk/.github/workflows/reusable-housekeeping.yml@<commit sha>
 # Dry run by default. Flagged items go into one issue "Housekeeping: stale items"; they are never closed or deleted.
 # The job runs only this repo's script at the pinned toolkit commit; no caller code is executed, so the write token is safe here.
-name: housekeeping
+name: "Reusable: Housekeeping"
 
 on:
   workflow_call:
@@ -46,7 +46,7 @@ jobs:
           TOOLKIT_REF: ${{ job.workflow_sha }}
         run: |
           if [ -z "$TOOLKIT_REF" ]; then
-            echo "::error::job.workflow_sha is empty, so the toolkit commit is unknown; call this workflow by full commit SHA (uses: duroflex/botvaerk/.github/workflows/housekeeping.yml@<sha>)"
+            echo "::error::job.workflow_sha is empty, so the toolkit commit is unknown; call this workflow by full commit SHA (uses: duroflex/botvaerk/.github/workflows/reusable-housekeeping.yml@<sha>)"
             exit 1
           fi
       - name: Check out the toolkit

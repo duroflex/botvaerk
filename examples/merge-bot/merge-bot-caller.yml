@@ -39,7 +39,7 @@ jobs:
       pull-requests: write
       issues: write   # the bot closes the issues a merged PR names (Closes #N)
       actions: write
-    uses: duroflex/botvaerk/.github/workflows/merge-bot.yml@<pinned-sha-or-tag>
+    uses: duroflex/botvaerk/.github/workflows/reusable-merge-bot.yml@<pinned-sha-or-tag>
     with:
       toolkit_ref: <same-pinned-sha-or-tag>
       target_branches: batch/*
