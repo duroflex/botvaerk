@@ -15,10 +15,10 @@ BRANCH_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9._-]+)*")
 DEFAULT_BOT_LOGIN = "github-actions[bot]"
 
 
-def pusher(api, cfg):
+def pusher(forge, cfg):
     """The client for writes to the base branch (ref updates and the revert commit): the App token's when the caller opted in
     (`push_environment`), else the normal one. Every other call keeps the Actions token."""
-    return cfg.get("push_api") or api
+    return cfg.get("push_forge") or forge
 
 
 def load_cfg(env=None):
@@ -93,7 +93,7 @@ def rerunnable(run, run_jobs, required):
         j.get("name") in required and j.get("status") == "completed" and j.get("conclusion") != "success" for j in run_jobs))
 
 
-def commit_state(api, sha, branch, required, check_workflows=()):
+def commit_state(forge, sha, branch, required, check_workflows=()):
     """State of the required job names on one commit, read from the workflow_dispatch runs the bot itself dispatched on `branch`
     (a dispatch by a person or a local script is ignored, see botvaerk_merge_bot.in_scope).
 
@@ -110,15 +110,15 @@ def commit_state(api, sha, branch, required, check_workflows=()):
     required job, a typo in tested_checks, a caller without check_workflows) has nothing to re-run and proves no PR broke
     anything: `missing` is True, the watch only reports it (never re-runs, never reverts) and `reasons` says why.
     "checks_since" is the oldest start of a bot run of a check workflow (None while there is none)."""
-    runs = [r for r in api.paged(f"/repos/{api.repo}/actions/runs?head_sha={sha}", "workflow_runs")
+    runs = [r for r in forge.check_runs(sha)
             if r.get("event") == "workflow_dispatch"]   # never a pull_request run (e.g. of a next -> main PR)
-    in_scope = [r for r in runs if bot.in_scope(r, api.repo, None, branch, True)]
-    latest = bot.latest_runs(runs, api.repo, None, branch, True)
+    in_scope = [r for r in runs if bot.in_scope(r, forge.repo, None, branch, True)]
+    latest = bot.latest_runs(runs, forge.repo, None, branch, True)
     replaced = [r for r in latest if bot.superseded(r, in_scope)]
     latest = [r for r in latest if r not in replaced]
     jobs, rerun_now = [], []
     for r in sorted(latest, key=lambda r: (len(str(r["id"])), str(r["id"]))):   # one fixed order, so two failed runs are re-run the same way every time
-        run_jobs = api.paged(f"/repos/{api.repo}/actions/runs/{r['id']}/jobs", "jobs")
+        run_jobs = forge.run_jobs(r["id"])
         jobs += run_jobs
         if rerunnable(r, run_jobs, required):
             rerun_now.append(r["id"])
@@ -151,11 +151,7 @@ def commit_state(api, sha, branch, required, check_workflows=()):
             "failed_runs": failed_runs, "rerun_now": rerun_now}
 
 
-def dispatch(api, cfg, ref):
+def dispatch(forge, cfg, ref):
     """Start the check workflows on `ref` (a push or merge made with the Actions token starts no run by itself)."""
     for wf in cfg["check_workflows"]:
-        api.request("POST", f"/repos/{api.repo}/actions/workflows/{wf}/dispatches", {"ref": ref})
-
-
-def head_sha(api, branch):
-    return api.get(f"/repos/{api.repo}/git/ref/heads/{branch}")["object"]["sha"]
+        forge.dispatch_workflow(wf, ref)

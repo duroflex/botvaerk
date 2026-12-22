@@ -141,6 +141,13 @@ AI features walk six guardrail layers and multi-user systems answer tenant isola
 Where each stage runs (local, sandbox, test, staging, prod) and what stability each tier promises: `architect` skill (`references/environments.md`).
 A throw-away environment for a spike, an e2e run across parts, or a destructive test: `devsecops` skill (`references/sandbox.md`).
 
+## Learning at the point of failure
+Reflexion loop (ADR 0165; ledger format in `learning/ledger/README.md`). Every thread brief and every QA retry carries these steps:
+- **Before starting:** `python3 scripts/learning_ledger.py select --role R --area <task kind> [--files F1,F2]`. Read the result (soft budget about 2,000 words).
+- **At a QA FAIL, red CI or an owner correction:** `python3 scripts/learning_ledger.py record --id ID --role R --area A --trigger {qa-fail,ci-red,correction} --class {lesson,check} --what "..." --why "..." --next "..."`. Use the same id for the same problem, so the count rises. `--next` must be a concrete step (4+ words, not "be careful"). A project sets `LEARNING_LEDGER` and `LEARNING_MISSES` to use its own private files.
+- **Triage:** a repeated mechanical slip (wrong flag, broken snippet, bad path, quoting) is class `check`: it ends as a lint or script check. A wrong approach is class `lesson`: it ends as a playbook rule. A one-off fumble fixed in the same turn is recorded as nothing. A lesson that only says "be careful" or "double-check" is rejected: name the concrete step to do differently.
+- At 2 occurrences `python3 scripts/learning_ledger.py promote` prints the next step (a ready lint/check issue, or a playbook rule).
+
 ## Token cost
 Every wake re-reads the whole thread, so cost grows with thread length and wake count.
 - **Done = resolve the thread.** Its owner resolves it in the turn the work ends. Follow-ups, rework after merge and new topics start a fresh, small thread with a short brief (issue and PR links, what to do); never reopen a long one. Never wake an idle thread just for status.

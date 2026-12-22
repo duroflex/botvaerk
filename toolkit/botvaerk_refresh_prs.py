@@ -44,20 +44,16 @@ import os
 import re
 import sys
 import time
-import urllib.parse
 
 import botvaerk_merge_bot as mb
 from botvaerk_checks.checks import build_ready_means_ready as rmr
+from botvaerk_forge import ForgeError, GitHubForge, HttpApi
 
 LABEL = "needs:base-merge"
 FOOTER = mb.FOOTER
 DEFAULT_MAX = 20
 RED = ("failure", "timed_out", "startup_failure")  # a cancelled run is a superseded one, not a red one
 BRANCH_ISSUE = re.compile(r"^claude/[a-z]+-(\d+)-")
-
-
-def q(value):
-    return urllib.parse.quote(value, safe="")
 
 
 def eligible(pr, repo):
@@ -82,89 +78,80 @@ def is_race(err):
     return err.status == 422 and "expected head sha" in str(err).lower()
 
 
-def wait_new_head(api, n, old_sha, sleep, tries=12):
+def wait_new_head(forge, n, old_sha, sleep, tries=12):
     """update-branch answers 202 before the merge commit exists: poll until the head moves."""
     for _ in range(tries):
         sleep(5)
-        sha = (api.get(f"/repos/{api.repo}/pulls/{n}").get("head") or {}).get("sha")
+        sha = (forge.get_pr(n).get("head") or {}).get("sha")
         if sha and sha != old_sha:
             return sha
     return None
 
 
-def to_draft(api, pr, reasons):
+def to_draft(forge, pr, reasons):
     """Ready means ready: convert to draft first (the flip itself wakes the owner), then say why."""
     n = pr["number"]
-    if not pr.get("node_id"):
-        raise RuntimeError(f"PR {n} has no node_id; cannot convert to draft")
-    resp = api.request("POST", "/graphql", {"query": "mutation($id:ID!){convertPullRequestToDraft(input:{pullRequestId:$id})"
-                                                     "{pullRequest{isDraft}}}", "variables": {"id": pr["node_id"]}})
-    if resp.get("errors") or not (((resp.get("data") or {}).get("convertPullRequestToDraft") or {}).get("pullRequest") or {}).get("isDraft"):
-        # GraphQL answers HTTP 200 with errors: never post "converted" when it was not
-        raise RuntimeError(f"convertPullRequestToDraft failed for PR {n}: {mb.code(resp.get('errors') or resp)}")
+    forge.convert_to_draft(pr)   # raises when it was not converted: never post "converted" then
     body = ("This PR was converted to draft because it is not ready for review:\n"
             + "\n".join(f"- {r}" for r in reasons)
             + "\n\nOwner: merge the base branch into yours (a merge commit), fix the problem, wait for green, then mark "
             f"it ready again and remove the label `{LABEL}` if present. Nobody else needs to act.{FOOTER}")
-    api.request("POST", f"/repos/{api.repo}/issues/{n}/comments", {"body": body})
+    forge.add_comment(n, body)
 
 
-def mark_conflict(api, pr, base, reason):
+def mark_conflict(forge, pr, base, reason):
     n = pr["number"]
-    tip = (api.get(f"/repos/{api.repo}/branches/{q(base)}").get("commit") or {}).get("sha", "")[:12]
-    api.request("POST", f"/repos/{api.repo}/issues/{n}/labels", {"labels": [LABEL]})
-    to_draft(api, pr, [f"`{mb.code(base)}` moved to {tip or 'a new commit'} and could not be merged into this branch "
+    tip = forge.branch_sha(base)[:12]
+    forge.add_labels(n, [LABEL])
+    to_draft(forge, pr, [f"`{mb.code(base)}` moved to {tip or 'a new commit'} and could not be merged into this branch "
                        f"automatically ({reason})"])
 
 
-def clear_conflict(api, pr):
+def clear_conflict(forge, pr):
     if any(lb.get("name") == LABEL for lb in pr.get("labels") or []):
         try:
-            api.request("DELETE", f"/repos/{api.repo}/issues/{pr['number']}/labels/{q(LABEL)}")
-        except mb.ApiError as e:
+            forge.remove_label(pr["number"], LABEL)
+        except ForgeError as e:
             if e.status != 404:
                 raise
 
 
-def pr_mergeable(api, n, cfg):
+def pr_mergeable(forge, n, cfg):
     """GitHub's mergeable flag; None while it is computed, so ask a few times."""
-    mergeable = api.get(f"/repos/{api.repo}/pulls/{n}").get("mergeable")
+    mergeable = forge.get_pr(n).get("mergeable")
     for _ in range(6):
         if mergeable is not None:
             break
         cfg.get("sleep", time.sleep)(5)
-        mergeable = api.get(f"/repos/{api.repo}/pulls/{n}").get("mergeable")
+        mergeable = forge.get_pr(n).get("mergeable")
     return mergeable
 
 
-def notify_owner(api, pr, base, behind):
+def notify_owner(forge, pr, base, behind):
     """No push by the bot: ask the owner to merge the base. One comment per base tip, found by a marker."""
     n = pr["number"]
-    tip = (api.get(f"/repos/{api.repo}/branches/{q(base)}").get("commit") or {}).get("sha", "")
-    if not tip:
-        raise RuntimeError(f"cannot read the tip of {base}")
+    tip = forge.branch_sha(base)
     marker = f"<!-- refresh-base:{tip} -->"
     if not any(lb.get("name") == LABEL for lb in pr.get("labels") or []):
-        api.request("POST", f"/repos/{api.repo}/issues/{n}/labels", {"labels": [LABEL]})
-    if any(marker in (c.get("body") or "") for c in api.paged(f"/repos/{api.repo}/issues/{n}/comments")):
+        forge.add_labels(n, [LABEL])
+    if any(marker in (c.get("body") or "") for c in forge.list_comments(n)):
         return "notified", ["owner already told about this base commit"]
     body = (f"{marker}\n`{mb.code(base)}` moved to {tip[:12]} and this PR is {behind} commit(s) behind it. Owner: merge "
             f"`{mb.code(base)}` into this branch (a merge commit) and push; your push runs the checks against the new base. "
             f"The bot does not push to PR branches (its commits would wait for a person to approve the checks).{FOOTER}")
-    api.request("POST", f"/repos/{api.repo}/issues/{n}/comments", {"body": body})
+    forge.add_comment(n, body)
     return "notify-owner", [f"{behind} commit(s) behind {base}; owner told"]
 
 
-def dispatch(api, head, workflows, pr_workflows=(), number=None):
+def dispatch(forge, head, workflows, pr_workflows=(), number=None):
     """Dispatch `workflows` on the PR branch, and `pr_workflows` too but with the input pr=<number> (workflows that
     judge one PR and refuse a dispatch without it, such as repo checks and the merge gate)."""
     problems = []
-    todo = [(wf, {"ref": head["ref"]}) for wf in workflows]
-    todo += [(wf, {"ref": head["ref"], "inputs": {"pr": str(number)}}) for wf in pr_workflows]
-    for wf, body in todo:
+    todo = [(wf, None) for wf in workflows] + [(wf, {"pr": str(number)}) for wf in pr_workflows]
+    for wf, inputs in todo:
         try:
-            api.request("POST", f"/repos/{api.repo}/actions/workflows/{q(wf)}/dispatches", body)
-        except mb.ApiError as e:
+            forge.dispatch_workflow(wf, head["ref"], inputs)
+        except ForgeError as e:
             problems.append(f"dispatch of {mb.code(wf)} failed: {mb.code(e)}")
     return problems
 
@@ -173,128 +160,128 @@ def all_workflows(cfg):
     return list(cfg["dispatch_workflows"]) + [w for w in cfg.get("dispatch_pr_workflows", []) if w not in cfg["dispatch_workflows"]]
 
 
-def missing_runs(api, head, workflows):
+def missing_runs(forge, head, workflows):
     """Workflows with no run at all on the head sha (an earlier refresh was cancelled or its dispatch failed)."""
-    have = {(r.get("path") or "").split("/")[-1] for r in api.paged(f"/repos/{api.repo}/actions/runs?head_sha={q(head['sha'])}", "workflow_runs")}
+    have = {(r.get("path") or "").split("/")[-1] for r in forge.check_runs(head["sha"])}
     return [wf for wf in workflows if wf not in have]
 
 
-def refresh_one(api, pr, base, cfg):
+def refresh_one(forge, pr, base, cfg):
     n, head = pr["number"], pr["head"]
-    ok, why = eligible(pr, api.repo)
+    ok, why = eligible(pr, forge.repo)
     if not ok:
         return "skip", [why]
-    cmp_ = api.get(f"/repos/{api.repo}/compare/{q(base)}...{q(head['sha'])}")
+    cmp_ = forge.compare(base, head["sha"])
     if not cmp_.get("behind_by"):
-        if api.dry_run:
+        if forge.dry_run:
             return "up-to-date", []
-        clear_conflict(api, pr)
+        clear_conflict(forge, pr)
         # heal, whatever update_branch says: the owner (or anyone) already brought the PR up to date, but a required
         # workflow has no run at all on the head (a push by a token starts none). A dispatch is not a push to the PR.
-        todo = missing_runs(api, head, all_workflows(cfg))
+        todo = missing_runs(forge, head, all_workflows(cfg))
         if not todo:
             return "up-to-date", []
-        problems = dispatch(api, head, [w for w in todo if w in cfg["dispatch_workflows"]],
+        problems = dispatch(forge, head, [w for w in todo if w in cfg["dispatch_workflows"]],
                             [w for w in todo if w not in cfg["dispatch_workflows"]], n)  # heal: updated earlier but the checks never started
         return ("error", problems) if problems else ("redispatched", [f"no run for {', '.join(todo)} on {head['sha'][:12]}"])
-    if api.dry_run:
+    if forge.dry_run:
         return "would-update", [f"behind by {cmp_['behind_by']}"]
     if not cfg.get("update_branch"):
-        mergeable = pr_mergeable(api, n, cfg)
+        mergeable = pr_mergeable(forge, n, cfg)
         if mergeable is False:  # Ready means ready: a conflicting PR must not sit in the review queue (#93)
-            mark_conflict(api, pr, base, f"GitHub reports a merge conflict, {cmp_['behind_by']} commit(s) behind")
+            mark_conflict(forge, pr, base, f"GitHub reports a merge conflict, {cmp_['behind_by']} commit(s) behind")
             return "conflict", ["merge conflict with " + mb.code(base)]
-        return notify_owner(api, pr, base, cmp_["behind_by"])
+        return notify_owner(forge, pr, base, cmp_["behind_by"])
     try:
-        api.request("PUT", f"/repos/{api.repo}/pulls/{n}/update-branch", {"expected_head_sha": head["sha"]})
-    except mb.ApiError as e:
+        forge.update_pr_branch(n, head["sha"])
+    except ForgeError as e:
         if is_race(e):
             return "raced", ["head moved while updating; the next push of the base retries"]
         if is_conflict(e):
-            mark_conflict(api, pr, base, mb.code(e))
+            mark_conflict(forge, pr, base, mb.code(e))
             return "conflict", [mb.code(e)]
         raise
-    clear_conflict(api, pr)
-    new = wait_new_head(api, n, head["sha"], cfg.get("sleep", time.sleep))
+    clear_conflict(forge, pr)
+    new = wait_new_head(forge, n, head["sha"], cfg.get("sleep", time.sleep))
     if not new:
         return "error", ["update-branch accepted but the PR head did not move"]
-    problems = dispatch(api, head, cfg["dispatch_workflows"], cfg.get("dispatch_pr_workflows", []), n)
+    problems = dispatch(forge, head, cfg["dispatch_workflows"], cfg.get("dispatch_pr_workflows", []), n)
     return ("error" if problems else "updated"), problems or [f"merged {base} into the PR, checks dispatched on {new[:12]}"]
 
 
-def red_runs(api, pr, cfg):
-    runs = api.paged(f"/repos/{api.repo}/actions/runs?head_sha={q(pr['head']['sha'])}", "workflow_runs")
-    scoped = mb.latest_runs(runs, api.repo, pr["number"], pr["head"].get("ref"), True)
+def red_runs(forge, pr, cfg):
+    runs = forge.check_runs(pr["head"]["sha"])
+    scoped = mb.latest_runs(runs, forge.repo, pr["number"], pr["head"].get("ref"), True)
     ignore = set(cfg.get("ignore_workflows") or [])
     return [f"workflow run {mb.code(r.get('name') or r.get('path') or r.get('id'))} is {mb.code(r.get('conclusion'))}"
             for r in scoped if r.get("status") == "completed" and r.get("conclusion") in RED
             and (r.get("name") or "") not in ignore and (r.get("path") or "").split("/")[-1] not in ignore]
 
 
-def pr_comments(api, pr):
-    out = list(api.paged(f"/repos/{api.repo}/issues/{pr['number']}/comments"))
+def pr_comments(forge, pr):
+    out = list(forge.list_comments(pr["number"]))
     m = BRANCH_ISSUE.match(pr["head"].get("ref", ""))
     if m:
         try:
-            out += api.paged(f"/repos/{api.repo}/issues/{m.group(1)}/comments")
-        except mb.ApiError:
+            out += forge.list_comments(int(m.group(1)))
+        except ForgeError:
             pass
     return out
 
 
-def guard_one(api, pr, cfg):
-    ok, why = eligible(pr, api.repo)
+def guard_one(forge, pr, cfg):
+    ok, why = eligible(pr, forge.repo)
     if not ok:
         return "skip", [why]
-    mergeable = pr_mergeable(api, pr['number'], cfg)
-    problems = red_runs(api, pr, cfg)
+    mergeable = pr_mergeable(forge, pr['number'], cfg)
+    problems = red_runs(forge, pr, cfg)
     trivial = False
     if cfg["qa_gates"]:
-        files = api.paged(f"/repos/{api.repo}/pulls/{pr['number']}/files")  # the check measures the diff, not the author
+        files = forge.pr_files(pr["number"])  # the check measures the diff, not the author
         names = [n for f in files for n in (f["filename"], f.get("previous_filename")) if n]  # a rename lists both paths
         trivial = rmr.is_trivial(names, sum(f.get("additions", 0) + f.get("deletions", 0) for f in files),
                                  cfg.get("protected_paths") or rmr.PROTECTED)
-    problems += rmr.problems(False, mergeable, pr_comments(api, pr) if cfg["qa_gates"] else [], cfg["qa_gates"], trivial)
+    problems += rmr.problems(False, mergeable, pr_comments(forge, pr) if cfg["qa_gates"] else [], cfg["qa_gates"], trivial)
     if not problems:
-        if mergeable is True and not api.dry_run:
-            clear_conflict(api, pr)  # ready again and conflict-free: the label has done its job
+        if mergeable is True and not forge.dry_run:
+            clear_conflict(forge, pr)  # ready again and conflict-free: the label has done its job
         return "ok", []
-    if not api.dry_run:
-        to_draft(api, pr, problems)
+    if not forge.dry_run:
+        to_draft(forge, pr, problems)
     return "drafted", problems
 
 
-def guard(api, event, cfg):
+def guard(forge, event, cfg):
     sha = ((event.get("workflow_run") or event.get("check_suite") or {}).get("head_sha")
            or ((event.get("pull_request") or {}).get("head") or {}).get("sha") or "")
     if not sha:
         return [{"pr": None, "decision": "skip", "reasons": ["event carries no head_sha"]}]
     results = []
-    for pr in api.paged(f"/repos/{api.repo}/pulls?state=open"):
+    for pr in forge.list_prs():
         if (pr.get("head") or {}).get("sha") != sha:
             continue
         try:
-            decision, reasons = guard_one(api, pr, cfg)
+            decision, reasons = guard_one(forge, pr, cfg)
         except Exception as e:
             decision, reasons = "error", [f"{type(e).__name__}: {e}"]
         results.append({"pr": pr["number"], "decision": decision, "reasons": reasons})
     return results or [{"pr": None, "decision": "skip", "reasons": ["no open PR has this head"]}]
 
 
-def run(api, branch, cfg):
-    prs = api.paged(f"/repos/{api.repo}/pulls?state=open&base={q(branch)}")
+def run(forge, branch, cfg):
+    prs = forge.list_prs(base=branch)
     prs.sort(key=lambda p: p["number"])
     results = []
     todo = []
     for pr in prs:
-        ok, why = eligible(pr, api.repo)  # skipped PRs never use a cap slot
+        ok, why = eligible(pr, forge.repo)  # skipped PRs never use a cap slot
         if ok:
             todo.append(pr)
         else:
             results.append({"pr": pr.get("number"), "decision": "skip", "reasons": [why]})
     for pr in todo[:cfg["max_prs"]]:
         try:
-            decision, reasons = refresh_one(api, pr, branch, cfg)
+            decision, reasons = refresh_one(forge, pr, branch, cfg)
         except Exception as e:  # isolate every failure to this PR
             decision, reasons = "error", [f"{type(e).__name__}: {e}"]
         results.append({"pr": pr.get("number"), "decision": decision, "reasons": reasons})
@@ -335,12 +322,12 @@ def main(argv=None):
            "qa_gates": mb.split_list(a.qa_gates), "ignore_workflows": mb.split_list(a.ignore_workflows),
            "protected_paths": mb.split_list(a.protected_paths)}
     try:
-        api = mb.Api(token, repo, a.dry_run)
+        forge = GitHubForge(api=HttpApi(token, repo, a.dry_run))
         if a.mode == "guard":
             with open(a.event_path, encoding="utf-8") as f:
-                results = guard(api, json.load(f), cfg)
+                results = guard(forge, json.load(f), cfg)
         else:
-            results = run(api, a.branch, cfg)
+            results = run(forge, a.branch, cfg)
     except Exception as e:
         print(json.dumps({"decision": "error", "reasons": [f"{type(e).__name__}: {e}"]}))
         return 1
