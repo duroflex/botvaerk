@@ -381,4 +381,4 @@ self-hosted runner timing. See the PR description.
 
 Botværk runs this flow on itself (`.github/workflows/botvaerk-next-bot.yml`,
 the `wake-next` jobs of `repo-checks.yml`, `changelog-fragments.yml` and `secret-scan.yml`). It calls `./.github/workflows/next-bot.yml`
-by relative path with `toolkit_ref: main`, so there is no pin. Every job is skipped until the repo variable `NEXT_FLOW` is `on`. It runs in trunk mode (#370): `claude/*` PRs target `main`, the queue tests them on `main-test/<n>` and fast-forwards `main` with the push App token (environment `merge-bot`); there is no `next` branch, no sync and no release PR.
+by relative path with `toolkit_ref: main`, so there is no pin. Every job is skipped until the repo variable `NEXT_FLOW` is `on`. It runs in trunk mode (#370): `claude/*` PRs target `main`, the queue requires QA and `branch policy`, tests them on `main-test/<n>` and fast-forwards `main` with the push App token (environment `merge-bot`); there is no `next` branch, no sync and no release PR.

@@ -12,16 +12,23 @@
 #   pr_checks (green on the PR head)        repo checks, changelog fragments  repo-checks.yml, changelog-fragments.yml
 #                                           gitleaks                          secret-scan.yml
 #                                           gate / merge-gate                 botvaerk-merge-gate.yml (job `gate`) calling merge-gate.yml
+#                                           branch policy                     branch-policy.yml (the App's bypass skips the ruleset check, so the bot requires it)
 #   tested_checks (green on main-test/<n>)  repo checks and gitleaks (changelog fragments is PR-level: a dispatch has no pr); each workflow has workflow_dispatch
-# Their wake-next jobs wake this file when the checks on main-test/<n> end (workflow_dispatch). The schedule below is the safety net:
+# Their wake-next jobs wake this file when the checks on main or main-test/<n> end (workflow_dispatch). The schedule below is the safety net:
 # checks the bot dispatches with GITHUB_TOKEN fire no workflow_run for this caller, so the watch polls main every 10 minutes.
 name: botvaerk next bot
 
 on:
   workflow_run:   # zizmor: ignore[dangerous-triggers] runs the default-branch copy, never checks out PR code
-    workflows: ["merge gate", "merge request", "repo checks", "changelog fragments", "secret scan"]
+    workflows: ["merge gate", "merge request", "repo checks", "changelog fragments", "secret scan", "branch policy"]
     types: [completed]
   workflow_dispatch:   # the wake: runs the queue and the watch
+    inputs:
+      only:
+        description: "watch: run only the watch job (empty: queue and watch)"
+        type: string
+        required: false
+        default: ""
   schedule:
     - cron: "*/10 * * * *"
 
@@ -30,7 +37,7 @@ permissions: {}
 jobs:
   # A gate or label event or a wake wakes the queue. Runs on main (the watch's) and main-test/* are the bot's own: they must not wake it again.
   queue:
-    if: vars.NEXT_FLOW == 'on' && (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && github.event_name != 'push' && github.event_name != 'schedule' && github.event.workflow_run.head_branch != 'main' && !startsWith(github.event.workflow_run.head_branch, 'main-test/')
+    if: vars.NEXT_FLOW == 'on' && (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && github.event_name != 'push' && github.event_name != 'schedule' && github.event.workflow_run.head_branch != 'main' && !startsWith(github.event.workflow_run.head_branch, 'main-test/') && github.event.inputs.only != 'watch'
     permissions:
       contents: write
       pull-requests: write
@@ -42,7 +49,7 @@ jobs:
       push_app_private_key: ${{ secrets.PUSH_APP_PRIVATE_KEY }}
     with:
       push_environment: merge-bot   # the job inside next-bot.yml declares this environment; only the landing and the revert use the App token
-      bot_login: ${{ vars.MERGE_BOT_LOGIN || 'github-actions[bot]' }}   # the App's bot user (loop guard); set the repo variable once the App exists
+      bot_login: botvaerk-merge[bot]   # the App's bot user: its own push or workflow_run is skipped (loop guard)
       action: queue
       toolkit_ref: main
       base: main
@@ -52,6 +59,7 @@ jobs:
         changelog fragments
         gitleaks
         gate / merge-gate
+        branch policy
       tested_checks: |
         repo checks
         gitleaks
@@ -74,7 +82,7 @@ jobs:
       push_app_private_key: ${{ secrets.PUSH_APP_PRIVATE_KEY }}
     with:
       push_environment: merge-bot
-      bot_login: ${{ vars.MERGE_BOT_LOGIN || 'github-actions[bot]' }}
+      bot_login: botvaerk-merge[bot]
       action: watch
       toolkit_ref: main
       base: main

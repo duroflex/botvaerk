@@ -212,3 +212,9 @@ class RealConfigTest(unittest.TestCase):
         """Trunk mode (#370): claude/* PRs target main whatever they change."""
         self.assertEqual(self.go(["toolkit/x.py"]), "PASS")
         self.assertEqual(self.go(["src/a.py"]), "PASS")
+
+    def test_qa_is_required_on_main(self):
+        with open(os.path.join(self.ROOT, ".botvaerk", "config.json"), encoding="utf-8") as f:
+            cfg = json.load(f)
+        self.assertEqual(cfg["merge_gate"]["qa_bases"], ["main"])
+        self.assertEqual(cfg["protected_branches"], ["main", "release"])

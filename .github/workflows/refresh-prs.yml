@@ -5,7 +5,7 @@ name: refresh prs
 
 on:
   push:
-    branches: [main, next]
+    branches: [main]
   workflow_run:  # a check finished on a PR head: a PR that went red by itself goes back to draft
     workflows: ["repo checks", "changelog fragments"]
     types: [completed]
@@ -30,3 +30,4 @@ jobs:
         changelog-fragments.yml
         secret-scan.yml
         botvaerk-merge-gate.yml
+        branch-policy.yml

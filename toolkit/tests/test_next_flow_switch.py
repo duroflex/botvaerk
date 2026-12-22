@@ -45,7 +45,16 @@ class NextFlowSwitch(unittest.TestCase):
             self.assertEqual(job["with"]["trunk"], "true", name)
             self.assertEqual(job["with"]["push_environment"], "merge-bot", name)
             self.assertEqual(set(job["secrets"]), {"push_app_id", "push_app_private_key"}, name)
+            self.assertEqual(job["with"]["bot_login"], "botvaerk-merge[bot]", name)
+            self.assertNotIn("land_protected", job["with"], name)
+        self.assertIn("branch policy", wf["jobs"]["queue"]["with"]["pr_checks"].splitlines())
         self.assertFalse(os.path.exists(os.path.join(WF, "botvaerk-release-pr.yml")))
+
+    def test_wake_next_jobs_follow_main(self):
+        for name in ("repo-checks.yml", "changelog-fragments.yml", "secret-scan.yml"):
+            cond = load(name)["jobs"]["wake-next"]["if"]
+            self.assertIn("github.ref_name == 'main'", cond, name)
+            self.assertIn("'main-test/'", cond, name)
 
 
 if __name__ == "__main__":

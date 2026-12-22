@@ -1,6 +1,6 @@
 {
   "owner": "duroflex",
-  "protected_branches": ["main", "release", "next"],
+  "protected_branches": ["main", "release"],
   "params": {
     "build.base-allowed": {
       "allowed_bases": [
@@ -9,6 +9,7 @@
       ]
     }
   },
+  "merge_gate": {"qa_bases": ["main"]},
   "release_report": {
     "checks": {"tests": "repo checks", "merge gate": "gate / merge-gate", "branch policy": "branch policy", "secrets scan": "gitleaks"},
     "required_checks": ["tests", "merge gate", "branch policy", "secrets scan"]
