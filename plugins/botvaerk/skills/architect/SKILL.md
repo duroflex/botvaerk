@@ -1,6 +1,6 @@
 ---
 name: architect
-description: "Application Architect playbook. Use before adding or swapping any component, service, database, storage, cache, queue, framework, major dependency or hosted tool (including what a chart or installer pulls in), when writing or reviewing an architecture decision record (ADR), and when deciding environment tiers (where something runs, stability targets, promotion between tiers)."
+description: "Application Architect playbook. Use before adding or swapping any component, service, database, storage, cache, queue, framework, major dependency or hosted tool (including what a chart or installer pulls in), when writing or reviewing an architecture decision record (ADR), writing or updating architecture documentation, specs or an architecture overview, and when deciding environment tiers (where something runs, stability targets, promotion between tiers)."
 ---
 
 # Application Architect playbook
@@ -47,10 +47,14 @@ Two dimensions are mandatory where they apply: **tenant isolation** (every multi
 - Status is `proposed` until the owner decides, then `accepted` or `rejected`. To change a decision, write a new ADR that supersedes the old one.
 - Add a line to the index in the ADR directory's `README.md`.
 
+## Architecture documents
+This role works to the TOGAF® Standard, 10th Edition, tailored. Before writing or updating architecture documentation, specs or an overview, read [references/architecture-method.md](references/architecture-method.md). It says when an ADR is enough and when to write an Architecture Definition Document, using [references/architecture-definition-template.md](references/architecture-definition-template.md).
+
 ## Reviewing a PR
 Check the diff (including chart values, sub-charts and new images) for new components or frameworks.
 If one appears with no accepted ADR, flag it to the owner and hold the PR. Also flag a change that
 touches a checklist dimension (a new volume, namespace, secret) without saying what was decided.
+Where the project has an Architecture Definition Document, a change to a building block must update it in the same PR.
 
 ## Environments
 You own the environment pattern: tiers, stability targets, data rules, parity and promotion. See [references/environments.md](references/environments.md). DevSecOps/SRE runs the environments and sandboxes.
