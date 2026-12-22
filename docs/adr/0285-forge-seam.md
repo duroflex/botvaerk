@@ -43,8 +43,8 @@ Botværk's check engine is plain Python, but about 25 modules and scripts call G
 - Small ongoing cost: new GitHub calls must go through the interface or CI fails.
 - The seam only covers what we migrate; until the allowlist is empty, Botværk is still partly married to GitHub.
 
-## Proposed amendment 2026-12-22: one read-only exception (#415)
-Status: proposed, not yet decided by the owner. Do not land before the owner accepts it.
+## Amendment 2026-12-22: one read-only exception (#415)
+Decided by: Dad (decision card in the project thread, "Allow this one exception", 2026-12-22). It changes the rule he set on 2026-12-13 for this one file.
 - **Exception:** `plugins/botvaerk-guard/hooks/content_guard.py` is added to `.botvaerk/forge-seam-allowlist.json`, the one addition to a list that otherwise only shrinks.
 - **Scope:** this file only, read calls only (GET through its one `gh()` helper). `test_content_guard.py` (`ReadOnlyForge`) fails on a write call or another way to GitHub.
 - **Reason:** the installed pre-push hook must run standalone and cannot import the Forge package.
