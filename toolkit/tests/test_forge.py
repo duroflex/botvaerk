@@ -64,6 +64,12 @@ class GitHubForgeMergeBotCallsTest(unittest.TestCase):
         with self.assertRaises(ForgeError):
             f.reachable_from("a/b", "main", "abc")
 
+    def test_issue_events_reads_every_page_of_the_events(self):
+        api = mock.Mock()
+        api.repo = "o/r"
+        GitHubForge(api=api).issue_events("7")
+        api.paged.assert_called_once_with("/repos/o/r/issues/7/events")
+
     def test_default_branch_is_read_once(self):
         f, api = gh(FakeApi().on("GET", "/repos/o/r", {"default_branch": "main"}))
         f.default_branch(); f.default_branch(); f.default_branch()

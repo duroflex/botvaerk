@@ -6,6 +6,7 @@ import os
 import re
 import unittest
 import tempfile
+from datetime import timedelta
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
@@ -108,6 +109,70 @@ def decide(forge=None, cfg=None, pr=None):
 
 
 orig = bot.find_prs
+
+
+def at(second):
+    return f"2026-01-01T00:00:{second:02d}Z"
+
+
+def labelled_at(second, name="merge:ready", event="labeled"):
+    return {"event": event, "label": {"name": name}, "created_at": at(second)}
+
+
+class StaleRedRun(unittest.TestCase):
+    """#192: the label starts a new gate run that may not be listed yet when the bot reads the old red one."""
+
+    def judge(self, later=(), label=10, age=5, first=1, events=None):
+        """Run `first` (second of the day it was created) is red; `later` are listed only after the bot slept."""
+        old = run_(first, conclusion="failure")
+        forge = Fake(runs=[old, *later])
+        head = forge.pr["head"]["sha"]
+        listed = list(forge.runs[head])
+        forge.runs[head] = listed[:1]
+        forge.events[7] = [labelled_at(label)] if events is None else events
+        self.slept = []
+
+        def sleep(seconds):
+            self.slept.append(seconds)
+            forge.runs[head] = listed
+        now = bot.parse_time(at(label)) + timedelta(seconds=age)
+        return decide(forge, dict(CFG, sleep=sleep, now=lambda: now))[0]
+
+    def test_a_new_green_run_replaces_the_old_red_one(self):
+        self.assertEqual(self.judge([run_(11)]), "merge")
+        self.assertEqual(self.slept, [55])
+
+    def test_a_new_run_still_going_is_a_wait(self):
+        self.assertEqual(self.judge([run_(11, status="queued")]), "wait")
+
+    def test_a_new_red_run_is_refused(self):
+        self.assertEqual(self.judge([run_(11, conclusion="failure")]), "refuse")
+
+    def test_no_new_run_is_refused_after_one_wait(self):
+        self.assertEqual(self.judge(), "refuse")
+        self.assertEqual(self.slept, [55])
+
+    def test_an_old_label_is_refused_at_once(self):
+        self.assertEqual(self.judge([run_(11)], age=bot.SETTLE_SECONDS), "refuse")
+        self.assertEqual(self.slept, [])
+
+    def test_a_red_run_started_after_the_label_is_refused_at_once(self):
+        self.assertEqual(self.judge(first=12), "refuse")
+        self.assertEqual(self.slept, [])
+
+    def test_only_the_merge_label_counts(self):
+        for events in ([], [labelled_at(10, "qa:done")], [labelled_at(10, event="unlabeled")]):
+            self.assertEqual(self.judge([run_(11)], events=events), "refuse", events)
+            self.assertEqual(self.slept, [])
+
+    def test_the_wait_is_never_longer_than_the_settle_time(self):  # clock skew
+        self.judge(age=-10, label=20)
+        self.assertEqual(self.slept, [bot.SETTLE_SECONDS])
+
+    def test_unreadable_events_are_refused(self):
+        forge = Fake(runs=[run_(1, conclusion="failure")])
+        fail_read(forge, "issue_events", ForgeError(403, "no"))
+        self.assertEqual(decide(forge)[0], "refuse")
 
 
 class Refusals(unittest.TestCase):

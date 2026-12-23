@@ -35,7 +35,8 @@ Per open PR whose base (the update-branch steps below are the opt-in mode) is th
 Ready means ready: a PR that conflicts is converted to draft with a reason comment (GraphQL convertPullRequestToDraft,
 works with GITHUB_TOKEN), and so is a non-draft PR on which a workflow run is red, that conflicts, or (with qa_gates) that
 has no QA PASS gate. A startup_failure does not count once a newer dispatch run of that workflow on the same head is
-green. A draft PR is never touched again; its owner merges the base, fixes it and marks it ready.
+green. A red run that started before a label or "ready for review" less than 60 seconds old is read again once that event is
+60 seconds old, because the event starts new runs (#192). A draft PR is never touched again; its owner merges the base, fixes it and marks it ready.
 Guard mode (--event-path of a workflow_run, check_suite or pull_request(_target) event, or INPUT_MODE=guard) judges the PRs whose head is the
 event's head_sha, so a PR that goes red by itself is caught too.
 Output: one JSON object per PR: {"pr", "decision", "reasons": [...]}. Exit 1 only if an API call failed for some PR.
@@ -228,13 +229,19 @@ def startup_cleared(run, runs, repo, head):
 
 
 def red_runs(forge, pr, cfg):
+    """[(run, sentence)] for the latest runs on the PR head that are red."""
     runs = forge.check_runs(pr["head"]["sha"])
     scoped = mb.latest_runs(runs, forge.repo, pr["number"], pr["head"].get("ref"), True)
     ignore = set(cfg.get("ignore_workflows") or [])
-    return [f"workflow run {mb.code(r.get('name') or r.get('path') or r.get('id'))} is {mb.code(r.get('conclusion'))}"
+    return [(r, f"workflow run {mb.code(r.get('name') or r.get('path') or r.get('id'))} is {mb.code(r.get('conclusion'))}")
             for r in scoped if r.get("status") == "completed" and r.get("conclusion") in RED
             and (r.get("name") or "") not in ignore and (r.get("path") or "").split("/")[-1] not in ignore
             and not startup_cleared(r, runs, forge.repo, pr["head"])]
+
+
+def starts_runs(event):
+    """Events of a PR that start new runs of a gate: a label, or marked ready for review."""
+    return event.get("event") in ("labeled", "ready_for_review")
 
 
 def pr_comments(forge, pr):
@@ -253,7 +260,10 @@ def guard_one(forge, pr, cfg):
     if not ok:
         return "skip", [why]
     mergeable = pr_mergeable(forge, pr['number'], cfg)
-    problems = red_runs(forge, pr, cfg)
+    red = red_runs(forge, pr, cfg)
+    if mb.settle(forge, pr["number"], [r for r, _ in red], cfg, starts_runs):   # the new run may not be listed yet (#192)
+        red = red_runs(forge, pr, cfg)
+    problems = [sentence for _, sentence in red]
     trivial = False
     if cfg["qa_gates"]:
         files = forge.pr_files(pr["number"])  # the check measures the diff, not the author

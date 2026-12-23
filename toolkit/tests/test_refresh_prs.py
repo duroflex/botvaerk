@@ -5,6 +5,7 @@ import os
 import re
 import unittest
 from contextlib import redirect_stdout
+from datetime import timedelta
 from unittest import mock
 
 from botvaerk_forge import ForgeError
@@ -380,6 +381,47 @@ class Guard(unittest.TestCase):
         api.dry_run = True
         self.assertEqual(self.judge(api)["decision"], "drafted")
         self.assertEqual(api.writes, [])
+
+
+class GuardStaleRedRun(unittest.TestCase):
+    """#192: "ready for review" and labels start a new gate run that may not be listed when the guard reads."""
+
+    def judge(self, later=(), event="ready_for_review", age=5):
+        api = FakeApi([dict(make_pr(5), mergeable=True)])
+        api.old_runs["sha5"] = [wrun(1, "failure", name="Merge: Gate", wf=9)]
+        api.events[5] = [{"event": event, "created_at": "2026-01-01T00:00:10Z"}]
+        self.slept = []
+
+        def sleep(seconds):
+            self.slept.append(seconds)
+            api.old_runs["sha5"] = api.old_runs["sha5"] + list(later)
+        now = rf.mb.parse_time("2026-01-01T00:00:10Z") + timedelta(seconds=age)
+        return rf.guard(api, EVENT, {"qa_gates": [], "sleep": sleep, "now": lambda: now})[0]["decision"]
+
+    def gate(self, **kw):
+        return wrun(11, name="Merge: Gate", wf=9, **kw)
+
+    def test_a_newer_green_or_running_run_keeps_the_pr_ready(self):
+        for later in (self.gate(), self.gate(conclusion=None, status="in_progress")):
+            for event in ("ready_for_review", "labeled"):
+                self.assertEqual(self.judge([later], event), "ok", (later["status"], event))
+                self.assertEqual(self.slept, [55])
+
+    def test_a_newer_red_run_or_none_drafts(self):
+        self.assertEqual(self.judge([self.gate(conclusion="failure")]), "drafted")
+        self.assertEqual(self.judge(), "drafted")
+        self.assertEqual(self.slept, [55])
+
+    def test_an_old_or_unrelated_event_drafts_at_once(self):
+        for kw in ({"age": 60}, {"event": "assigned"}):
+            self.assertEqual(self.judge([self.gate()], **kw), "drafted", kw)
+            self.assertEqual(self.slept, [])
+
+    def test_the_gate_runs_on_ready_for_review_and_wakes_the_guard(self):
+        gate, refresh = read_wf("merge-gate.yml"), read_wf("merge-refresh-prs.yml")
+        self.assertIn("types: [opened, reopened, synchronize, labeled, ready_for_review]", gate)
+        name = re.search(r'^name: "(.+)"$', gate, re.M).group(1)
+        self.assertIn(f'"{name}"', re.search(r"workflow_run:.*\n\s*workflows: \[(.+)\]", refresh).group(1))
 
 
 class Regression93(unittest.TestCase):

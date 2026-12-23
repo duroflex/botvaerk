@@ -32,6 +32,8 @@ the head sha (paged), the jobs of each latest run, its files (paged) and the rep
 branch: config.json is read from both).
 A pull_request run that completed unsuccessfully with zero jobs (a parked run turned failed) never counts.
 A cancelled run that a newer run of the same workflow replaced is a wait, never a refusal.
+A failed required check from a run that started before a merge:ready label less than 60 seconds old is not refused at
+once: the bot waits until the label is that old, reads the runs again and judges those (#192).
 decision: merge|merged|refuse|wait|skip|error. wait (checks queued/running or not started, mergeable unknown) is
 silent: no comment, label kept. A required name that no completed in-scope run reported is a refusal (typo, matrix name).
 merged = merged, but with a warning reason (post-merge dispatch failed); exit stays 0 and the warning goes to stderr.
@@ -44,6 +46,7 @@ import os
 import re
 import sys
 import time
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from botvaerk_checks.lib import protected
@@ -315,6 +318,73 @@ def check_status(jobs, required, runs_done=False):
     return failures, waits
 
 
+SETTLE_SECONDS = 60
+
+
+def parse_time(stamp):
+    """An API timestamp as an aware datetime, or None."""
+    try:
+        t = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def settle(forge, number, red, cfg, starts_runs):
+    """A label or "ready for review" starts new runs a few seconds later, so a red run from before it may be about to be
+    replaced (#192). When the newest event that `starts_runs` is younger than SETTLE_SECONDS and a run in `red` started
+    before it, sleep until it is that old and answer True: the caller reads the runs again and judges those. The verdict
+    itself is never changed here, and when the events cannot be read nothing is waited for."""
+    if not red:
+        return False
+    try:
+        times = [parse_time(e.get("created_at")) for e in forge.issue_events(number) if starts_runs(e)]
+    except ForgeError:
+        return False
+    times = [t for t in times if t]
+    if not times:
+        return False
+    since = max(times)
+    age = (cfg.get("now", lambda: datetime.now(timezone.utc))() - since).total_seconds()
+    started = [parse_time(r.get("run_started_at") or r.get("created_at")) for r in red]
+    if age >= SETTLE_SECONDS or not any(t and t < since for t in started):
+        return False
+    cfg.get("sleep", time.sleep)(min(SETTLE_SECONDS, SETTLE_SECONDS - age))
+    return True
+
+
+def labelled_ready(event):
+    return event.get("event") == "labeled" and (event.get("label") or {}).get("name") == LABEL
+
+
+def judge_runs(forge, pr, cfg, runs):
+    """The required checks on the PR head, from its runs (read once when None). Returns (failures, waits, jobs,
+    runs_done, red), where `red` are the judged runs that have a required job which finished without success."""
+    failures, waits, jobs = [], [], []
+    repo, head_ref = forge.repo, (pr["head"] or {}).get("ref")
+    accept = cfg.get("accept_dispatch_runs", False)
+    if runs is None:
+        runs = forge.check_runs(pr["head"]["sha"])
+    jobs_of = {}   # run id -> jobs, fetched once and reused below
+    runs = drop_empty_pr_runs(forge, runs, jobs_of, pr["number"], head_ref, accept)
+    scoped = latest_runs(runs, repo, pr["number"], head_ref, accept)
+    in_scope_runs = [r for r in runs if in_scope(r, repo, pr["number"], head_ref, accept)]
+    dropped = [r for r in scoped if superseded(r, in_scope_runs)]
+    scoped = [r for r in scoped if r not in dropped]
+    for r in dropped:   # cancelled by a newer run of the same workflow: wait for that one, never refuse
+        waits.append(f"workflow run {code(r.get('name') or r.get('workflow_id'))} was cancelled and a newer run of it "
+                     "exists; waiting for that run")
+    for r in scoped:
+        if r["id"] not in jobs_of:
+            jobs_of[r["id"]] = forge.run_jobs(r["id"])
+        jobs += jobs_of[r["id"]]
+    runs_done = bool(scoped) and not dropped and all(r.get("status") == "completed" for r in scoped)
+    f, w = check_status(jobs, cfg["required_checks"], runs_done)
+    red = [r for r in scoped if any(j.get("name") in cfg["required_checks"] and j.get("status") == "completed"
+                                    and j.get("conclusion") != "success" for j in jobs_of[r["id"]])]
+    return failures + f, waits + w, jobs, runs_done, red
+
+
 def targets_base(base, cfg):
     """True when the bot may merge into this base by its names alone (no API read): matches a target glob, is not
     main/release. The default branch is checked separately in base_reasons. `allow_trunk` (only the tested-merge queue of a
@@ -516,28 +586,9 @@ def evaluate(forge, pr, cfg):
         failures.append("required_checks is empty; the bot will not merge without named checks")
     else:
         # Actions runs API (not check-runs), so the token needs no `checks` scope.
-        sha = pr["head"]["sha"]
-        if runs is None:
-            runs = forge.check_runs(sha)
-        jobs_of = {}   # run id -> jobs, fetched once and reused below
-        runs = drop_empty_pr_runs(forge, runs, jobs_of, pr["number"], (pr["head"] or {}).get("ref"),
-                                  cfg.get("accept_dispatch_runs", False))
-        jobs = []
-        scoped = latest_runs(runs, repo, pr["number"], (pr["head"] or {}).get("ref"),
-                             cfg.get("accept_dispatch_runs", False))
-        in_scope_runs = [r for r in runs if in_scope(r, repo, pr["number"], (pr["head"] or {}).get("ref"),
-                                                     cfg.get("accept_dispatch_runs", False))]
-        dropped = [r for r in scoped if superseded(r, in_scope_runs)]
-        scoped = [r for r in scoped if r not in dropped]
-        for r in dropped:   # cancelled by a newer run of the same workflow: wait for that one, never refuse
-            waits.append(f"workflow run {code(r.get('name') or r.get('workflow_id'))} was cancelled and a newer run of it "
-                         "exists; waiting for that run")
-        for r in scoped:
-            if r["id"] not in jobs_of:
-                jobs_of[r["id"]] = forge.run_jobs(r["id"])
-            jobs += jobs_of[r["id"]]
-        runs_done = bool(scoped) and not dropped and all(r.get("status") == "completed" for r in scoped)
-        f, w = check_status(jobs, cfg["required_checks"], runs_done)
+        f, w, jobs, runs_done, red = judge_runs(forge, pr, cfg, runs)
+        if settle(forge, pr["number"], red, cfg, labelled_ready):   # the label's own runs may not be listed yet (#192)
+            f, w, jobs, runs_done, red = judge_runs(forge, pr, cfg, None)
         failures += f
         waits += w
 
