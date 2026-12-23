@@ -288,6 +288,12 @@ class Guard(unittest.TestCase):
         self.assertEqual(self.judge(api)["decision"], "ok")
         self.assertEqual(api.drafted, [])
 
+    def test_the_twin_of_a_cancelled_run_decides(self):  # #447
+        twin = {"created_at": "2026-01-01T00:00:05Z", "head_sha": "sha5"}
+        for conclusion, decision in (("success", "ok"), ("failure", "drafted")):
+            api = self.api([dict(wrun(1, conclusion), **twin), dict(wrun(2, "cancelled"), **twin)])
+            self.assertEqual(self.judge(api)["decision"], decision, conclusion)
+
     def test_latest_run_wins_so_a_green_rerun_clears_red(self):
         self.assertEqual(self.judge(self.api([wrun(1, "failure"), wrun(2, "success")]))["decision"], "ok")
 
