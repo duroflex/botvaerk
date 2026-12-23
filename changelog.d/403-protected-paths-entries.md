@@ -1,0 +1,1 @@
+- `protected_paths` in `.botvaerk/config.json` is now refused when it is `null`, or has an entry that can protect nothing (`./ops/`, `ops/../a`, `ops//a`) (#403). The config counts as malformed: the bots stop without merging and doctor reports it. Write entries from the repo root, and remove the key instead of setting `null`, before you move your pin.

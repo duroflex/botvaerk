@@ -15,14 +15,24 @@ BUILTIN_GLOBS = (".github/workflows/*", ".github/actions/*", ".github/CODEOWNERS
 PREFIX_ENDINGS = ("/", "_", "-")  # an entry ending like this is plainly a prefix: the same text as a glob covers nothing
 
 
+def _dead(entry):
+    """True when the entry can match no repo path: paths have no `//`, and no `.` or `..` directory. A last segment of dots
+    stays, because `ops/.` is a prefix of `ops/.env`."""
+    return "//" in entry or any(part in (".", "..") for part in entry.split("/")[:-1])
+
+
 def parse(value):
-    """The entries as a tuple, leading slashes stripped. Absent (None) is empty. ValueError for any other shape: an entry that
-    is not a string, or is empty (it would be a prefix of every path)."""
-    if value is None:
-        return ()
+    """The entries as a tuple, leading slashes stripped. ValueError for any other shape: a value that is not a list (also
+    null; callers pass [] for a missing key), an entry that is not a string, is empty (it would be a prefix of every path)
+    or can match no path (`./ops/`)."""
     if not isinstance(value, list) or not all(isinstance(e, str) and e.strip().lstrip("/") for e in value):
         raise ValueError(f"{KEY} must be a list of non-empty path prefixes or globs")
-    return tuple(e.strip().lstrip("/") for e in value)
+    entries = tuple(e.strip().lstrip("/") for e in value)
+    dead = [e for e in entries if _dead(e)]
+    if dead:
+        raise ValueError(f"{KEY} entries can protect nothing, write them from the repo root without `./`, `../` or `//`: "
+                         f"{', '.join(dead)}")
+    return entries
 
 
 def matches(path, entry):
@@ -44,7 +54,7 @@ def from_config_text(text):
         data = strict_json.loads(text)
         if not isinstance(data, dict):
             raise ValueError("the config must be a JSON object")
-        return parse(data.get(KEY))
+        return parse(data.get(KEY, []))
     except ValueError as e:
         raise ValueError(f"cannot read {KEY} from {CONFIG_PATH}: {e}") from None
 
