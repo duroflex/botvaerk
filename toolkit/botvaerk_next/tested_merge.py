@@ -51,6 +51,14 @@ def merge_message(pr, numbers):
             f"{pr.get('title') or ''}\n\nNext-group: {','.join(str(n) for n in numbers)}")
 
 
+def github_message(err):
+    """GitHub's own words from a ForgeError: the `message` of a JSON error body, else the text as it is."""
+    try:
+        return json.loads(err.message)["message"]
+    except (ValueError, TypeError, KeyError):   # plain text (the `gh` client), or a body cut off by the client
+        return err.message
+
+
 def test_group(forge, cfg, group):
     """Build the temp branch (the PR merge commits on the current base), run the checks on it and, if they are green,
     land it before the branch is deleted. Returns (state, reasons, landed): landed is MOVED or the PR numbers."""
@@ -66,7 +74,8 @@ def test_group(forge, cfg, group):
             except ForgeError as e:
                 if e.status != 409:
                     raise
-                return plan.RED, [f"#{pr['number']} conflicts with {bot.code(cfg['base'])} (merged on top of the queue)"], []
+                return plan.RED, [f"#{pr['number']} conflicts with {bot.code(cfg['base'])} (merged on top of the queue); "
+                                  f"GitHub answered 409: {bot.code(github_message(e), 200)}"], []
             tip = made.get("sha") or tip
         if tip == base_sha:
             return plan.RED, ["the PRs add nothing to " + bot.code(cfg["base"])], []
