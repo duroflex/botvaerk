@@ -1,0 +1,1 @@
+- `build.architecture-document` names a `component_paths` pattern that matches no file in the repo (WARN, never blocks), and a `null` config fails with a clear message instead of "check crashed" (#412).

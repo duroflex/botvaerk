@@ -7,6 +7,7 @@ from botvaerk_checks.api import Status
 from botvaerk_checks.checks import build_architecture_document as mod
 from botvaerk_checks.context.fixture import FixtureContext
 from botvaerk_checks.context.local import LocalContext
+from botvaerk_checks.runner import run_check
 
 DOC = "docs/architecture/architecture-definition.md"
 PATTERNS = ["deploy/apps/*/Chart.yaml", "docker/*/Dockerfile"]
@@ -19,11 +20,11 @@ def doc(names=NAMES, **bodies):
     return "# Title\n\n" + "".join(f"## {i}. {n}\n\n{bodies.get(n.split()[0].lower(), 'text')}\n\n" for i, n in enumerate(names, 1))
 
 
-def run(text=None, params=None, changes=(), pr=True):
+def run(text=None, params=None, changes=(), pr=True, tree=()):
     if params is None:
         params = {"document": DOC, "component_paths": PATTERNS}
     data = {"config": {"params": {"build.architecture-document": params}}, "files": {} if text is False else {DOC: text or doc()},
-            "pr_file_changes": list(changes)}
+            "pr_file_changes": list(changes), "tree": list(tree)}
     if pr:
         data["pr"] = {"body": ""}
     return mod.ArchitectureDocument().run(FixtureContext(data))
@@ -112,6 +113,15 @@ class ConfigTest(unittest.TestCase):
                 self.assertEqual(r.status, Status.FAIL)
                 self.assertIn("params.build.architecture-document", r.findings[0])
 
+    def test_config_that_is_no_object_fails_clearly(self):
+        for value in (None, 3, True, "docs/x.md"):
+            with self.subTest(value=value):
+                ctx = FixtureContext({"config": {"params": {"build.architecture-document": value}}})
+                r = run_check(mod.ArchitectureDocument(), ctx)
+                self.assertEqual(r.status, Status.FAIL)
+                self.assertIn("params.build.architecture-document must be a JSON object", r.findings[0])
+                self.assertNotIn("crashed", r.findings[0])
+
     def test_symlink_out_of_the_checkout_fails_locally(self):
         with tempfile.TemporaryDirectory() as d:
             repo = os.path.join(d, "repo")
@@ -180,6 +190,37 @@ class ComponentTest(unittest.TestCase):
             r = run(params=params, changes=[change(CHART, "added")])
             self.assertEqual(r.status, Status.PASS)
             self.assertIn("no component_paths configured", r.evidence)
+
+
+class UnmatchedPatternTest(unittest.TestCase):
+    TREE = [CHART, "docker/api/Dockerfile", DOC]
+
+    def test_every_pattern_matches(self):
+        r = run(tree=self.TREE)
+        self.assertEqual((r.status, r.findings), (Status.PASS, ()))
+
+    def test_pattern_without_a_match_is_named(self):
+        r = run(params={"document": DOC, "component_paths": [*PATTERNS, "deplyo/*", "charts/"]}, tree=self.TREE)
+        self.assertEqual(r.status, Status.WARN)
+        self.assertIn("no file in the repo matches 'deplyo/*', 'charts/';", r.findings[0])
+        self.assertNotIn(CHART, r.findings[0])
+
+    def test_named_next_to_a_failure(self):
+        r = run(doc(NAMES[:-1]), tree=[CHART])
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("'docker/*/Dockerfile'", r.findings[-1])
+
+    def test_pr_that_removes_the_last_match(self):
+        for gone in (change("docker/api/Dockerfile", "removed"),
+                     change("old/Dockerfile", "renamed", "docker/api/Dockerfile")):
+            with self.subTest(gone=gone):
+                r = run(changes=[gone, change(DOC, "modified")], tree=[CHART, DOC])
+                self.assertEqual(r.status, Status.PASS)
+
+    def test_without_a_file_list(self):
+        r = run()
+        self.assertEqual(r.status, Status.PASS)
+        self.assertIn("patterns not checked for matches", r.evidence)
 
 
 if __name__ == "__main__":
