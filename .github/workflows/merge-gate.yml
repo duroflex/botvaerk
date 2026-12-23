@@ -1,7 +1,8 @@
 # Botvaerk's own use of the merge gate (toolkit/docs/trunk-flow.md): required check `gate / merge-gate` of the merge bot.
 # Calls the reusable workflow of this repo by relative path (no pin); the toolkit scripts come from `main`.
 # `pull_request`, not pull_request_target: the job only reads, and takes the rules from the BASE commit.
-# `labeled` re-runs it when merge:ready is added, so QA comments are read again at merge request time.
+# `labeled` re-runs it when merge:ready is added, so QA comments are read again at merge request time; `ready_for_review`
+# does the same when a PR leaves draft, so the refresh guard does not draft it again over an old red run (#192).
 # `workflow_dispatch`: PRs opened by the merge bot get no pull_request run, so the next bot dispatches this on the PR's head
 # branch with input `pr`. The run-name names the PR: the dispatch helper skips a dispatch only if a run already judged THIS PR.
 name: "Merge: Gate"
@@ -10,7 +11,7 @@ run-name: "Merge: Gate #${{ inputs.pr || github.event.pull_request.number }}"
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, labeled]
+    types: [opened, reopened, synchronize, labeled, ready_for_review]
     branches: [main]
   workflow_dispatch:
     inputs:

@@ -66,6 +66,10 @@ class Forge:
         """Jobs of one CI workflow run."""
         raise NotImplementedError
 
+    def issue_events(self, number):
+        """Events of an issue or PR (labeled, ready_for_review, ...), oldest first."""
+        raise NotImplementedError
+
     def remove_label(self, number, label):
         raise NotImplementedError
 

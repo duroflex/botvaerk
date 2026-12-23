@@ -120,6 +120,9 @@ class GitHubForge(Forge):
     def run_jobs(self, run_id):
         return self._call(self.api.paged, f"/repos/{self.repo}/actions/runs/{run_id}/jobs", "jobs")
 
+    def issue_events(self, number):
+        return self._call(self.api.paged, f"/repos/{self.repo}/issues/{int(number)}/events")
+
     def remove_label(self, number, label):
         return self._call(self.api.request, "DELETE",
                           f"/repos/{self.repo}/issues/{int(number)}/labels/{urllib.parse.quote(label, safe='')}")
