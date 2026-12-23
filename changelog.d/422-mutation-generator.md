@@ -1,0 +1,1 @@
+- The toolkit now ships the tool that writes the `build.mutation` report (#422): `python3 toolkit/botvaerk_mutate.py --base <sha> --head <sha> --out <abs path>`. It mutates augmented assignment, `*`, `/` and number constants too. String constants have no operator; `toolkit/README.md` says why.
