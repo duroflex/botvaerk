@@ -1,0 +1,1 @@
+- Tested-merge queue (#467): when GitHub answers 409 to a test merge, the refusal comment now includes GitHub's own message next to "conflicts with <base>".

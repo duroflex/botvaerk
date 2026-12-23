@@ -53,6 +53,14 @@ def merge_message(pr, numbers):
             f"{pr.get('title') or ''}\n\nNext-group: {','.join(str(n) for n in numbers)}")
 
 
+def github_message(err):
+    """GitHub's own words from a ForgeError: the `message` of a JSON error body, else the text as it is."""
+    try:
+        return json.loads(err.message)["message"]
+    except (ValueError, TypeError, KeyError):   # plain text (the `gh` client), or a body cut off by the client
+        return err.message
+
+
 def build(forge, cfg, group, name, base_sha, strict=False):
     """Put the PR merge commits of the group on the new branch `name` at `base_sha`: (tip, None), or (None, reasons) when
     it cannot be tested. `strict`: every PR must add a merge commit (released.py verifies one per PR)."""
@@ -64,7 +72,8 @@ def build(forge, cfg, group, name, base_sha, strict=False):
         except ForgeError as e:
             if e.status != 409:
                 raise
-            return None, [f"#{pr['number']} conflicts with {bot.code(cfg['base'])} (merged on top of the queue)"]
+            return None, [f"#{pr['number']} conflicts with {bot.code(cfg['base'])} (merged on top of the queue); "
+                          f"GitHub answered 409: {bot.code(github_message(e), 200)}"]
         if strict and not made.get("sha"):
             return None, [f"#{pr['number']} adds nothing to " + bot.code(cfg["base"])]
         tip = made.get("sha") or tip
