@@ -1,0 +1,2 @@
+- Next bot: the watch no longer wakes a waiting queue on a freeze timeout in the same run that re-runs a failed required job; it wakes only when its own decision is `wait`. Docs: while its checks are open, a revert-commit head is never frozen, so the watch wakes the queue at once, not only at the timeout.
+- `build.mutation`: the "no mutants" FAIL now reads "N changed lines can be mutated but the tool generated no mutants". The verdicts are unchanged.
