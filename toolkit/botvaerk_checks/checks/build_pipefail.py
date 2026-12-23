@@ -26,21 +26,37 @@ def _pipefail(shell):
     return words == ["bash"] or "pipefail" in words
 
 
-def problems(path, text):
-    """One sentence per step that loses a failure. Raises WorkflowError when the file cannot be read."""
+_EARLY = " (`head` and `grep -q` stop reading early, so with pipefail a long output can end the step with 141)"
+_EMPTY = (None, "", "[]", "{}")
+
+
+def problems(path, text, unread=None):
+    """One sentence per step that loses a failure. Raises WorkflowError when the file cannot be read.
+
+    A job or step the reader got as plain text (flow style) is not judged; it is named in `unread` when a list is given.
+    """
+    unread = [] if unread is None else unread
     doc = rules.load_workflow(text.lstrip("\ufeff"))
     if not isinstance(doc, dict):
+        if doc not in _EMPTY:
+            unread.append("the file")
         return []
     runs, jobs = doc.get("runs"), doc.get("jobs")
     if path.startswith(".github/actions/"):
-        jobs = {"runs": runs} if isinstance(runs, dict) else {}
+        jobs = {} if runs in _EMPTY else {"runs": runs}
+    if not isinstance(jobs, dict) and jobs not in _EMPTY:
+        unread.append("jobs")
     out = []
     for job_id, job in jobs.items() if isinstance(jobs, dict) else []:
         if not isinstance(job, dict) or not isinstance(job.get("steps"), list):
+            if (job.get("steps") if isinstance(job, dict) else job) not in _EMPTY:
+                unread.append(f"job {job_id}")
             continue
         inherited = _default_shell(job) or _default_shell(doc)
         windows = "windows" in str(job.get("runs-on", "")).lower()  # its default shell is pwsh
         for number, step in enumerate(job["steps"], 1):
+            if not isinstance(step, dict) and step not in _EMPTY:
+                unread.append(f"job {job_id}, step {number}")
             if not isinstance(step, dict) or not isinstance(step.get("run"), str):
                 continue
             shell = step.get("shell") or inherited
@@ -50,8 +66,9 @@ def problems(path, text):
             found = pipes.lost_failures(step["run"], state)
             if found:
                 where = f"step '{step['name']}'" if step.get("name") else f"step {number}"
+                early = any(f.endswith(("head`", "grep`")) for f in found)
                 out.append(f"{path} job {job_id}, {where}: {', '.join(found)} hides a failure of the first command; "
-                           "add `set -o pipefail` before it or `shell: bash` to the step")
+                           "add `set -o pipefail` before it or `shell: bash` to the step" + (_EARLY if early else ""))
     return out
 
 
@@ -72,7 +89,9 @@ class Pipefail:
             if text is None:
                 continue  # deleted (local runs list deletions too); build.actions-pinned fails an unreadable file
             try:
-                errs += problems(path, text)
+                flow = []
+                errs += problems(path, text, flow)
+                unread += [f"{path}: {what} is not judged; write it as plain block-style YAML" for what in flow]
                 judged += 1
             except (rules.WorkflowError, RecursionError) as e:
                 unread.append(f"{path} is not judged ({e}); write it as plain block-style YAML")

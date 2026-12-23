@@ -77,6 +77,40 @@ class CheckTest(unittest.TestCase):
         self.assertIn(WF, r.findings[0])
 
 
+    def test_warn_on_flow_style(self):
+        for text in ("jobs:\n  a:\n    steps:\n      - {run: './c.sh | tee log'}\n",
+                     "jobs:\n  a: {steps: [{run: './c.sh | tee log'}]}\n",
+                     "jobs:\n  a:\n    steps: [{run: './c.sh | tee log'}]\n",
+                     "jobs: {a: 1}\n"):
+            with self.subTest(text=text):
+                r = run(text)
+                self.assertEqual(r.status, Status.WARN)
+                self.assertIn("block-style", r.findings[0])
+
+    def test_empty_steps_and_reusable_calls_pass(self):
+        self.assertEqual(run("jobs:\n  a:\n    steps: []\n  b:\n    uses: ./x.yml\n").status, Status.PASS)
+
+    def test_fail_wins_over_a_flow_style_step(self):
+        r = run("jobs:\n  a:\n    steps:\n      - run: ./c.sh | tee log\n      - {run: x}\n")
+        self.assertEqual((r.status, len(r.findings)), (Status.FAIL, 2))
+
+    def test_head_and_grep_get_the_early_close_hint(self):
+        for sink in ("head -1", "grep x"):
+            self.assertIn("141", run(workflow(f"./c.sh | {sink}")).findings[0])
+        self.assertNotIn("141", run(workflow(BAD)).findings[0])
+
+    def test_runs_before_a_push_too(self):
+        self.assertEqual(Pipefail.events, {"pr", "local"})
+
+    def test_skip_a_removed_workflow(self):
+        ctx = FixtureContext({"changed_files": [WF], "files": {WF: workflow(BAD)},
+                              "pr_file_changes": [{"filename": WF, "status": "removed"}]})
+        self.assertEqual(Pipefail().run(ctx).status, Status.SKIP)
+
+    def test_byte_order_mark(self):
+        self.assertEqual(run("\ufeff" + workflow(BAD)).status, Status.FAIL)
+
+
 class ScriptTest(unittest.TestCase):
     def assert_lost(self, *scripts):
         for s in scripts:
@@ -98,7 +132,17 @@ class ScriptTest(unittest.TestCase):
             "(set -o pipefail)\n./c.sh | tee log", "./c.sh | tee log\nset -o pipefail",
             "set -o pipefail\nset +o pipefail\n./c.sh | tee log", "case $x in a) ./c.sh | tee log ;; esac",
             "./c.sh | grep -q ok\necho done", "cat <<EOF\ntext\nEOF\n./c.sh | tee log",
-            "./c.sh --ref ${{ inputs.ref || 'main' }} | tee log", "./c.sh | tee log || echo failed")
+            "./c.sh --ref ${{ inputs.ref || 'main' }} | tee log", "./c.sh | tee log || echo failed",
+            "./c.sh | grep x && echo ok", "if true; then ./c.sh | grep x; fi", "for i in 1 2; do ./c.sh $i; done | tee log",
+            "for i in 1 2\ndo\n  ./c.sh\ndone | tee log", "for ((i=0; i<2; i++)); do ./c.sh; done | tee log",
+            "while read x; do ./c.sh; done < f | tee log", "until ./ready; do ./c.sh; done 2>&1 | tee log",
+            "if true; then ./c.sh; fi | tee log", "if true; then :; else ./c.sh; fi >&2 | tee log",
+            "case $x in a) ./c.sh ;; esac | tee log", "case $x in a) echo ;; b) ./c.sh\nesac | tee log",
+            "for i in 1; do if true; then ./c.sh; fi; done | tee log", "{ if true; then ./c.sh; fi } | tee log",
+            "while read x; do echo $x; done < <(./c.sh) | ./d.sh | tee log", "diff <(sort a) <(sort b) | tee log",
+            "cat f | tee log", "cat <<EOF - f | tee log\nx\nEOF", "./c.sh <<EOF | tee log\nx\nEOF",
+            "./c.sh | sudo -u root tee /etc/x", "./c.sh | sudo -Eu root tee /etc/x", "./c.sh | sudo --user root tee /etc/x",
+            "./c.sh | sudo -uroot tee /etc/x", "./c.sh | nice -n 5 tee log", "# PIPESTATUS\n./c.sh | tee log")
 
     def test_fine(self):
         self.assert_fine(
@@ -109,7 +153,13 @@ class ScriptTest(unittest.TestCase):
             "set -o pipefail\n./c.sh | tee log", "set -e -o pipefail\nx=$(./c.sh | head -1)",
             './c.sh | tee log\nexit "${PIPESTATUS[0]}"', "./c.sh || grep x f", "# ./c.sh | tee log", "echo './c.sh | tee log'",
             'echo "run: ./c.sh | tee log"', "cat <<'EOF' > f\n./c.sh | tee log\nEOF", "case $x in head|tee|grep) : ;; esac",
-            "[[ $x =~ a|grep ]] && echo y", "./c.sh >| log", "./c.sh | wc -l", "./c.sh | xargs grep x", "echo 'open | tee")
+            "[[ $x =~ a|grep ]] && echo y", "./c.sh >| log", "./c.sh | wc -l", "./c.sh | xargs grep x", "echo 'open | tee",
+            "while read x; do echo $x; done < f | tee log", "for i in 1 2; do echo $i; done 2>&1 | tee log",
+            "for i; do echo $i; done | tee log", "if ./c.sh; then echo a; else echo b; fi | tee log",
+            "case $x in a) echo ;; esac | tee log", "while read x; do echo $x; done < <(./c.sh) | tee log",
+            "cat <<EOF | sudo tee /etc/x\na=1\nEOF", "cat <<-'EOF' | tee f\n\tx\n\tEOF", 'cat <<< "$x" | tee f',
+            'echo ok ${{ inputs.a || \'x | tee\' }}', './c.sh | tee log\nrc=$((PIPESTATUS[0]))',
+            './c.sh | tee log\necho "$PIPESTATUS"')
 
 
 class BotvaerkWorkflowsTest(unittest.TestCase):

@@ -1,7 +1,7 @@
 """Find the pipes in a shell script whose failure is lost (#404): `cmd | tee|head|grep` without pipefail.
 
-A small reader of sh/bash, not a parser of the whole language: words, quotes, comments, heredocs, groups, `$( )`, `if`, `case`
-and `[[ ]]`. Where it is unsure it says nothing. No network, no files.
+A small reader of sh/bash, not a parser of the whole language: words, quotes, comments, heredocs, groups, `$( )`, `if`, `for`,
+`while`, `case` and `[[ ]]`. Where it is unsure it says nothing. No network, no files.
 """
 import re
 
@@ -9,8 +9,13 @@ SINKS = {"tee", "head", "grep", "egrep", "fgrep"}
 _SOURCES = {"echo", "printf", "yes", "true", ":"}  # first command of a pipe: nothing to lose
 _FILTERS = SINKS | _SOURCES | {"tr", "sed", "awk", "cut", "sort", "uniq", "tail", "wc"}  # harmless between a source and a sink
 _WRAPPERS = {"sudo", "env", "command", "time", "nice", "nohup", "stdbuf"}
+# the options of a wrapper that take a value, as in `sudo -u root tee`
+_VALUE_OPTIONS = {"sudo": ("CDghprRtTuU", {"--user", "--group", "--host", "--prompt", "--chdir"}),
+                  "env": ("uCS", {"--unset", "--chdir"}), "nice": ("n", {"--adjustment"}),
+                  "stdbuf": ("ioe", {"--input", "--output", "--error"}), "time": ("of", {"--output", "--format"})}
 _OPENERS = {"if", "elif", "while", "until"}
-_KEYWORDS = _OPENERS | {"then", "else", "do", "fi", "done", "!", "time"}
+_KEYWORDS = _OPENERS | {"then", "else", "do", "!", "time"}
+_CLOSERS = {"}": ("{",), "fi": ("if",), "done": ("for", "select", "while", "until"), "esac": ("case",)}
 _ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
 _EXPRESSION = re.compile(r"\$\{\{(?:'[^']*'|[^'}]|\}(?!\}))*\}\}")
 _OPS = ("<<<", "<<-", "&>>", ";;&", "&&", "||", ";;", ";&", "|&", "<<", ">>", ">&", "<&", "&>", ">|", "<>",
@@ -50,7 +55,7 @@ def _closing(s, i, close):
 
 
 def _tokens(s):
-    """[(is_op, text, substituted scripts)]"""
+    """[(is_op, text, substituted scripts)]. A word that expands PIPESTATUS keeps that name."""
     out, word, subs, heredocs = [], [], [], []
     i, started = 0, False
 
@@ -79,7 +84,8 @@ def _tokens(s):
             subs.append(s[i + 1:end])
         else:
             return i
-        word.append("$")
+        read_status = not s.startswith("$(", i) or s.startswith("$((", i)  # `$( )` is scanned on its own
+        word.append("$PIPESTATUS" if read_status and "PIPESTATUS" in s[i:end] else "$")
         return end + 1
 
     while i < len(s):
@@ -144,9 +150,19 @@ def _tokens(s):
 
 def _command(words):
     """(name, arguments) of a simple command: assignments and wrappers like `sudo` skipped, the path dropped."""
-    rest = list(words)
-    while rest and (_ASSIGN.match(rest[0]) or rest[0].rsplit("/", 1)[-1] in _WRAPPERS
-                    or (rest[0].startswith("-") and len(rest) < len(words))):
+    rest, wrapper = list(words), ""
+    while rest:
+        word = rest[0]
+        base = word.rsplit("/", 1)[-1]
+        if base in _WRAPPERS:
+            wrapper = base
+        elif word.startswith("-") and len(rest) < len(words):
+            letters, long = _VALUE_OPTIONS.get(wrapper, ("", ()))
+            at = next((n for n, c in enumerate(word) if n and c in letters), 0)
+            if word in long or (not word.startswith("--") and at and at == len(word) - 1):
+                del rest[1:2]  # its value is the next word
+        elif not _ASSIGN.match(word):
+            break
         rest.pop(0)
     return (rest[0].rsplit("/", 1)[-1], rest[1:]) if rest else ("", [])
 
@@ -163,14 +179,14 @@ def _sets_pipefail(args):
 class _Frame:
     def __init__(self, opener="", pipefail=False):
         self.opener, self.saved = opener, pipefail
-        self.words, self.group, self.stages = [], None, []
-        self.names, self.condition = set(), False
+        self.words, self.group, self.stages, self.substitution = [], None, [], False
+        self.names, self.condition, self.fed = set(), False, False  # fed: a heredoc or `<<<` is its input
 
 
 def _scan(script, pipefail, found):
     tokens = _tokens(script)
     stack = [_Frame()]
-    case_depth, pattern, test = 0, False, None
+    pattern, test, header, target = False, None, False, False
 
     def end_stage():
         f = stack[-1]
@@ -178,9 +194,12 @@ def _scan(script, pipefail, found):
             f.stages.append(("", [], f.group))
         elif f.words:
             name, args = _command(f.words)
-            f.names.add(name)
+            if name == "cat" and f.fed and all(a == "-" or a.isdigit() for a in args):
+                name = "echo"  # it only writes out its own heredoc: nothing to lose
+            if not f.condition:  # a condition's exit status is not the status of its `if` or loop
+                f.names.add(name)
             f.stages.append((name, args, None))
-        f.words, f.group = [], None
+        f.words, f.group, f.fed = [], None, False
 
     def end_pipeline(op="", following=""):
         nonlocal pipefail
@@ -208,10 +227,29 @@ def _scan(script, pipefail, found):
         source = first_name or "a group of commands"
         found.append(f"`{source} | {name}`")
 
+    def close():
+        """The group or compound command ends: it is one stage of the frame around it."""
+        end_pipeline()
+        names = stack.pop().names
+        f = stack[-1]
+        f.group = names
+        if not f.condition:
+            f.names |= names
+
     for n, (is_op, text, subs) in enumerate(tokens):
         f = stack[-1]
         for sub in subs:
             _scan(sub, pipefail, found)
+        if "PIPESTATUS" in text:
+            found.append(None)  # the script reads the statuses itself
+        if header:  # `for x in ...` up to its `do`
+            if is_op or text != "do" or not (tokens[n - 1][0] or tokens[n - 2][1] in ("for", "select")):
+                continue
+            header = False
+        if target:  # the word after a redirection: a file, a heredoc delimiter or a here-string
+            target = False
+            if not is_op:
+                continue
         if test is not None:  # inside [[ ]]: `|`, `(` and friends are not shell operators
             test = None if text == "]]" else test
             continue
@@ -219,10 +257,23 @@ def _scan(script, pipefail, found):
             if text == ")":
                 pattern = False
             elif text == "esac":
-                pattern, case_depth = False, case_depth - 1
+                pattern = False
+                close()
             continue
         if not is_op:
+            if not f.words and f.opener in _CLOSERS.get(text, ()):
+                close()
+                continue
             if not f.words and f.group is None:
+                if text in ("if", "while", "until", "for", "select", "case"):
+                    stack.append(_Frame(text, pipefail))
+                    f = stack[-1]
+                    if text in ("for", "select"):
+                        header = True
+                        continue
+                    if text == "case":
+                        f.words.append(text)
+                        continue
                 if text in _KEYWORDS:
                     if text in _OPENERS:
                         f.condition = True
@@ -232,26 +283,19 @@ def _scan(script, pipefail, found):
                 if text == "{":
                     stack.append(_Frame("{", pipefail))
                     continue
-                if text == "}" and f.opener == "{":
-                    end_pipeline()
-                    names = stack.pop().names
-                    stack[-1].group = names
-                    stack[-1].names |= names
-                    continue
                 if text == "[[":
                     f.words.append(text)
                     test = True
                     continue
-                if text == "esac" and case_depth:
-                    case_depth -= 1
-                    continue
             if text == "in" and f.words[:1] == ["case"]:
-                f.words, pattern, case_depth = [], True, case_depth + 1
+                f.words, pattern = [], True
                 continue
             if f.group is None:  # words after a group are redirections
                 f.words.append(text)
             continue
         if text in _REDIRECTS or text in ("<<", "<<-"):
+            f.fed = f.fed or text in ("<<", "<<-", "<<<")
+            target = True
             continue
         if text in ("|", "|&"):
             end_stage()
@@ -260,14 +304,17 @@ def _scan(script, pipefail, found):
                 f.words = []  # a function definition, `name()`
                 continue
             stack.append(_Frame("(", pipefail))
+            stack[-1].substitution = n > 0 and tokens[n - 1][0] and tokens[n - 1][1] in _REDIRECTS
         elif text == ")":
             if f.opener != "(":
                 continue
-            end_pipeline()
-            inner = stack.pop()
-            pipefail = inner.saved  # a subshell keeps its `set` to itself
-            stack[-1].group = inner.names
-            stack[-1].names |= inner.names
+            pipefail_after = f.saved  # a subshell keeps its `set` to itself
+            if f.substitution:
+                end_pipeline()
+                stack.pop()  # `<( )`, `>( )`: an argument or a redirection, not a stage
+            else:
+                close()
+            pipefail = pipefail_after
         elif text == "\n":
             after = next((t for _, t, _ in tokens[n + 1:] if t != "\n"), "")
             if (f.words or f.group is not None) and after not in ("|", "|&"):  # else the pipe or list goes on
@@ -275,7 +322,7 @@ def _scan(script, pipefail, found):
         else:
             following = next((t for _, t, _ in tokens[n + 1:] if t != "\n"), "")
             end_pipeline(text, following)
-            if text in (";;", ";&", ";;&") and case_depth:
+            if text in (";;", ";&", ";;&") and stack[-1].opener == "case":
                 pattern = True
     while stack:
         end_pipeline()
@@ -284,11 +331,9 @@ def _scan(script, pipefail, found):
 
 def lost_failures(script, pipefail=False):
     """["`<command> | <tee|head|grep>`", ...] for the pipes whose first failure the step never sees. [] when unsure."""
-    if "PIPESTATUS" in script:
-        return []
     found = []
     try:
         _scan(_EXPRESSION.sub("X", script), pipefail, found)
     except (_Unreadable, RecursionError):
         return []
-    return found
+    return [] if None in found else found
