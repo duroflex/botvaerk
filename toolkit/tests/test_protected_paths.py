@@ -196,8 +196,8 @@ class Checks(unittest.TestCase):
             ctx = Ctx(["ops/a"], config)
             ctx.pr, ctx.issue, ctx.comments = {"additions": 1, "deletions": 0}, {}, []
             return ValidateQaTier().run(ctx).evidence
-        self.assertIn("deep", run(self.cfg))
-        self.assertIn("trivial", run(Config()))
+        self.assertIn("tier=deep;", run(self.cfg))
+        self.assertIn("tier=trivial;", run(Config()))
 
     def test_trivial_and_tier(self):
         self.assertTrue(is_trivial(["ops/a"], 1))
