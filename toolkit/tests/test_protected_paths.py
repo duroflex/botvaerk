@@ -10,11 +10,13 @@ from botvaerk_checks.api import Status
 from botvaerk_checks.checks import build_base_allowed as base_allowed
 from botvaerk_checks.checks.build_protected_path_pure import DEFAULT, ProtectedPathPure
 from botvaerk_checks.checks.build_ready_means_ready import ReadyMeansReady, is_trivial
+from botvaerk_checks.checks.validate_qa_tier import ValidateQaTier
 from botvaerk_checks.config import Config, ConfigError
 from botvaerk_checks.lib import protected
 from botvaerk_checks.lib.qa_tier import tier
 from botvaerk_checks.root import MemoryRoot, SplitRoot
 from botvaerk_forge import ForgeError, GitHubForge
+from tests.test_doctor import manifest
 from tests.test_merge_bot import CFG, Fake, decide, fail_read, make_pr, REPO
 
 PATH = ".botvaerk/config.json"
@@ -57,8 +59,26 @@ class Matcher(unittest.TestCase):
             with self.assertRaises(ValueError, msg=bad):
                 protected.from_config_text(bad)
         self.assertEqual(protected.from_config_text(None), ())
+        self.assertEqual(protected.from_config_text("{}"), ())
+        self.assertEqual(Config({}).protected_paths, ())
         self.assertEqual(Config({"protected_paths": ["/a/"]}).protected_paths, ("a/",))
         self.assertEqual(Config({"protected_paths": ["a"]}).unknown_keys, [])
+
+    def test_entry_that_can_protect_nothing(self):
+        for entry in ("./ops/", "/./ops/", "ops/./a", "../ops/", "ops/../a", "ops//a", "ops//"):
+            with self.assertRaisesRegex(ValueError, "protect nothing", msg=entry):
+                protected.parse([entry])
+            with self.assertRaises(ConfigError, msg=entry):
+                Config({"protected_paths": [entry]})
+        live = [".github/", ".env", "ops/.", "ops/..", "a..b/", "deploy/.*"]
+        self.assertEqual(protected.parse(live), tuple(live))
+
+    def test_null_is_not_an_empty_list(self):
+        for read in (lambda: protected.parse(None), lambda: protected.from_config_text('{"protected_paths": null}')):
+            with self.assertRaisesRegex(ValueError, "must be a list"):
+                read()
+        with self.assertRaises(ConfigError):
+            Config({"protected_paths": None})
 
     def test_covered(self):
         self.assertTrue(protected.covered("scripts/a.py", ["scripts/a.py"]))
@@ -171,6 +191,14 @@ class Checks(unittest.TestCase):
         self.assertEqual(run("ops/a", config), Status.FAIL)
         self.assertEqual(run("ops/a", Config(gates)), Status.PASS)
 
+    def test_qa_tier_check_gets_the_list(self):
+        def run(config):
+            ctx = Ctx(["ops/a"], config)
+            ctx.pr, ctx.issue, ctx.comments = {"additions": 1, "deletions": 0}, {}, []
+            return ValidateQaTier().run(ctx).evidence
+        self.assertIn("deep", run(self.cfg))
+        self.assertIn("trivial", run(Config()))
+
     def test_trivial_and_tier(self):
         self.assertTrue(is_trivial(["ops/a"], 1))
         self.assertFalse(is_trivial(["ops/a"], 1, entries=("ops/",)))
@@ -218,6 +246,14 @@ class Doctor(unittest.TestCase):
         row = self.row(self.lists(DEFAULT + ["scripts/a.py"]), ["scripts/a.py"])
         self.assertEqual((row.status, len(row.findings)), (Status.WARN, 1))
         self.assertEqual(self.row({"protected_paths": ["scripts/a.py"]}, ["scripts/a.py"]).status, Status.PASS)
+
+    def test_diagnose_has_the_row(self):
+        head = MemoryRoot()
+        head.files[PATH] = text("./ops/")
+        rows = doctor.diagnose(SplitRoot(MemoryRoot(), head), manifest())
+        row = next(r for r in rows if r.check_id == "doctor.protected-paths")
+        self.assertEqual(row.status, Status.FAIL)
+        self.assertIn("./ops/", row.findings[0])
 
     def test_malformed_proposed_config_fails(self):
         self.assertEqual(self.row({"protected_paths": "ops/"}).status, Status.FAIL)
