@@ -32,7 +32,7 @@ class ApiRoot(MemoryRoot):
             raise RuntimeError("gh: HTTP 500")
         if path.endswith("commits/main"):
             return {"sha": NEW}
-        return {"status": self.status, "ahead_by": self.behind}
+        return {"status": self.status, "ahead_by": self.behind, "behind_by": 99}
 
 
 def project(sha=OLD, keep=None, **kw):
@@ -46,9 +46,10 @@ class PinAgeTest(unittest.TestCase):
     def test_behind_warns_with_count_and_newest_sha(self):
         r = pin_age.check(project())
         self.assertEqual(r.status, Status.WARN)
-        self.assertEqual(len(r.findings), 1)
-        for part in (OLD, NEW, "3 commit(s) behind", ".github/workflows/a.yml"):
+        self.assertEqual(len(r.findings), 2)
+        for part in (OLD, "3 commit(s) behind", "in a.yml"):
             self.assertIn(part, r.findings[0])
+        self.assertIn(NEW, r.findings[1])
 
     def test_up_to_date_passes(self):
         r = pin_age.check(project(NEW))
@@ -56,11 +57,48 @@ class PinAgeTest(unittest.TestCase):
 
     def test_each_pin_is_reported(self):
         root = ApiRoot({".github/workflows/a.yml": workflow(OLD), ".github/workflows/b.yaml": workflow(OTHER)})
-        self.assertEqual(len(pin_age.check(root).findings), 2)
+        findings = pin_age.check(root).findings
+        self.assertEqual(len(findings), 3)
+        self.assertEqual(" ".join(findings).count(NEW), 1)  # newest SHA named once
 
     def test_pin_off_main_warns(self):
-        r = pin_age.check(project(status="diverged"))
-        self.assertIn("not on main", r.findings[0])
+        for status in ("diverged", "behind"):
+            r = pin_age.check(project(status=status))
+            self.assertIn("not on main", r.findings[0], status)
+            self.assertNotIn("ERROR", r.findings[0], status)
+
+    def test_checkout_ref_anywhere_in_the_with_block(self):
+        repo, ref = "repository: duroflex/botvaerk", f"ref: {OTHER}"
+        step = "jobs:\n  c:\n    steps:\n      - uses: actions/checkout@v4\n"
+        for block in (f"        with:\n          {ref}\n          {repo}\n",
+                      f"        with:\n          {repo}\n\n          {ref}\n",
+                      f"        with:\n          {repo}\n          sparse-checkout: |\n            a\n            b\n          {ref}\n",
+                      f"        with:\n          {ref}\n          sparse-checkout: |\n            a\n          {repo}\n",
+                      f"        with: {{repository: duroflex/botvaerk, ref: {OTHER}}}\n",
+                      f"        with: {{ref: '{OTHER}', token: \"${{{{ secrets.T }}}}\", repository: 'duroflex/botvaerk'}}\n"):
+            self.assertEqual(list(pin_age.find_pins(MemoryRoot({".github/workflows/a.yml": step + block}))), [OTHER], block)
+
+    def test_ref_of_another_step_is_not_taken(self):
+        text = (f"jobs:\n  c:\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: {OLD}\n"
+                f"      - uses: actions/checkout@v4\n        with:\n          repository: duroflex/botvaerk\n"
+                f"      - uses: actions/checkout@v4\n        with: {{ref: {NEW}}}\n")
+        self.assertEqual(pin_age.find_pins(MemoryRoot({".github/workflows/a.yml": text})), {})
+
+    def test_commented_out_pins_are_skipped(self):
+        text = f"jobs:\n  x:\n    # uses: {CALL}@{OLD}\n    # was: {{uses: {CALL}@{OTHER}}}\n    uses: {CALL}@main\n"
+        self.assertEqual(pin_age.find_pins(MemoryRoot({".github/workflows/a.yml": text})), {})
+
+    def test_answer_without_a_sha_for_main_is_an_error(self):
+        root = project()
+        root.api = lambda path: {"sha": "main"}
+        r = pin_age.check(root)
+        self.assertEqual(r.status, Status.WARN)
+        self.assertIn("ERROR", r.findings[0])
+
+    def test_short_sha_under_keep_does_not_count(self):
+        r = pin_age.check(project(keep={OLD[:12]: "hold"}))
+        self.assertIn("is ignored", r.findings[0])
+        self.assertIn("behind main", r.findings[1])
 
     def test_finds_flow_style_and_checkout_ref_and_skips_the_rest(self):
         text = (f"jobs:\n  f: {{uses: {CALL}@{OLD}}}\n  c:\n    steps:\n      - uses: actions/checkout@{NEW}\n        with:\n"
@@ -95,11 +133,26 @@ class PinAgeTest(unittest.TestCase):
         r = pin_age.check(project(status="surprise"))
         self.assertIn("ERROR", r.findings[0])
 
-    def test_calls_are_bounded_and_the_rest_is_reported(self):
-        root = ApiRoot({f".github/workflows/{i}.yml": workflow(str(i) * 40) for i in range(7)})
+    def test_calls_are_bounded_most_used_first_and_the_rest_is_named(self):
+        shas = [f"{i:040x}" for i in range(pin_age.MAX_PINS + 2)]
+        files = {f".github/workflows/{i:02}.yml": workflow(s) for i, s in enumerate(shas)}
+        files[".github/workflows/again.yml"] = workflow(shas[-1])  # the most used pin sorts last by SHA
+        root = ApiRoot(files)
         r = pin_age.check(root)
         self.assertEqual(len(root.calls), 1 + pin_age.MAX_PINS)
-        self.assertIn("only 5 were compared", r.findings[0])
+        self.assertIn(shas[-1], root.calls[1])
+        left_out = [f for f in r.findings if "were not compared" in f]
+        self.assertEqual(len(left_out), 1)
+        for sha in shas[-3:-1]:
+            self.assertIn(sha, left_out[0])
+
+    def test_total_time_is_bounded(self):
+        root = ApiRoot({".github/workflows/a.yml": workflow(OLD), ".github/workflows/b.yml": workflow(OTHER)})
+        with mock.patch.object(pin_age.time, "monotonic", side_effect=[0, 1, pin_age.MAX_SECONDS + 1]):
+            r = pin_age.check(root)
+        self.assertEqual(len(root.calls), 2)
+        self.assertIn(f"1 of 2 pins were not compared", " ".join(r.findings))
+        self.assertIn(OTHER, [f for f in r.findings if "not compared" in f][0])
 
 
 class DoctorPinAgeTest(unittest.TestCase):
@@ -129,6 +182,15 @@ class DoctorPinAgeTest(unittest.TestCase):
         self.assertIn("2 commit(s) behind", out)
         self.assertRegex(out, r"(?m)^1 checks, 0 failed, 1 warnings$")
 
+    def test_full_run_with_repo_has_the_row(self):
+        def gh(a):
+            if a[0].endswith("commits/main"):
+                return {"sha": NEW}
+            if "/compare/" in a[0]:
+                return {"status": "ahead", "ahead_by": 2}
+            raise RuntimeError("not available")
+        self.assertIn(pin_age.CHECK_ID, self.run_doctor(gh, "--repo", "o/r")[1])
+
     def test_api_failure_does_not_block(self):
         def gh(a):
             raise OSError("gh not installed")
@@ -145,7 +207,8 @@ class DoctorPinAgeTest(unittest.TestCase):
     def test_split_root_uses_the_trusted_api_and_the_head_pins(self):
         trusted = ApiRoot({})
         r = pin_age.check(SplitRoot(trusted, MemoryRoot({".github/workflows/a.yml": workflow(OLD)})))
-        self.assertEqual(r.status, Status.WARN)
+        self.assertEqual(len(trusted.calls), 2)
+        self.assertIn("behind main", r.findings[0])
 
 
 if __name__ == "__main__":
