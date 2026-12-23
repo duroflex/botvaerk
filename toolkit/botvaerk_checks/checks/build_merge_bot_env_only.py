@@ -10,10 +10,12 @@ no `jobs` mapping). A job whose text, and the workflow's `env` and `defaults`, a
 without a base copy it is.
 An allowed job is judged by its shape. One that calls a reusable workflow (`uses:`) may hold only the keys of such a call, pass
 secrets by name (no `inherit`), keep `with.toolkit_ref` when the base job has it and, when it has one, set it to the sha its `uses:` is pinned to (`main` for a local
-path), so a re-pin changes both together. In one that runs steps itself, two things fail against the base copy of the job: a new
+path), so a re-pin changes both together. In one that runs steps itself, these fail against the base copy of the job: a new
 remote step (`uses:` of an action the base job does not use that often, or a new ref that is not a 40 hex sha; a sha bump passes)
-and a new or changed `run:` step that uses a secret (`secrets` or `github.token` in the step, or in the job's or workflow's `env`).
-Without a base copy every such step is new. Everything else in that job is not judged. In a file named in `allowed_files`, a
+and a new or changed `run:` step that uses a secret (`secrets` or `github.token` in the step, or in the job's or workflow's `env`);
+a `with:` of an actions/checkout step that is added, removed or changed; and a new, changed or moved step ahead of a `run:` step
+that uses a secret (for both, a new 40 hex sha alone is no change).
+Without a base copy every remote step and secret `run:` step is new. Everything else in that job is not judged. In a file named in `allowed_files`, a
 trigger (`on`) that the base copy does not have fails; without a base copy only the triggers in SAFE_TRIGGERS are allowed.
 Params (trusted config only): `allowed_files` (list of `{"file": <workflow path>, "jobs": [<job id>, ...]}`; unset = the check
 SKIPs, `[]` = no job is allowed), `allowed_reusables` (default none) and `environment` (default "merge-bot"). An entry of
@@ -111,9 +113,8 @@ def _steps(job):
     return out
 
 
-def _step_texts(lines):
-    """The text of each step of a job's lines (from `_job_texts`), without its `name:`, dedented. Raw lines, not parsed values:
-    the reader drops `#` lines, which inside a multi-line `run:` string are code."""
+def _step_blocks(lines):
+    """(column of the `-`, the lines of each step) of a job's lines (from `_job_texts`), the `-` replaced by a space."""
     # only the job's own `steps` key: a deeper line that looks like it is text of another value
     own = next((len(l) - len(l.lstrip()) for l in lines[1:] if l.strip() and not l.lstrip().startswith("#")), 0)
     start = next((i for i, l in enumerate(lines)
@@ -132,6 +133,13 @@ def _step_texts(lines):
                 continue
         if blocks:
             blocks[-1].append(line)
+    return dash, blocks
+
+
+def _step_texts(lines):
+    """The text of each step of a job's lines, without its `name:`, dedented. Raw lines, not parsed values: the reader drops
+    `#` lines, which inside a multi-line `run:` string are code."""
+    dash, blocks = _step_blocks(lines)
     out = []
     for block in blocks:
         key = next((len(l) - len(l.lstrip()) for l in block if l.strip()), 0)
@@ -179,10 +187,75 @@ def _action(uses):
     return uses.partition("@")[0].lower()
 
 
+def _step_parts(block):
+    """[(lower-cased key, its raw lines)] of one step block, dedented; the step's own comment lines are dropped."""
+    code = [l for l in block if l.strip() and not l.lstrip().startswith("#")]
+    column = len(code[0]) - len(code[0].lstrip()) if code else 0
+    parts = []
+    for line in block:
+        body = line.lstrip()
+        ind = len(line) - len(body)
+        if body.startswith("#") and ind <= column:
+            continue
+        key = re.match(r"""(["']?)([^"':{]+)\1\s*:(\s|$)""", body) if ind == column else None
+        if key:
+            parts.append((key.group(2).strip().lower(), [body.rstrip()]))
+        elif parts:
+            parts[-1][1].append(line[column:].rstrip())
+    return [(key, "\n".join(text).rstrip()) for key, text in parts]
+
+
+def _outline(job, lines, doc):
+    """Per step: (signature, its `with:` if it is a checkout else None, is it a `run:` that uses a secret). The signature is the
+    step without its `name:` and, for a sha-pinned action, without the sha. None = unreadable."""
+    steps, texts, blocks = _steps(job), _step_texts(lines), _step_blocks(lines)[1]
+    if steps is None or len(steps) != len(blocks):
+        return None
+    values = _strings([v for items in (_shared(doc), _shared(job)) for v in items.values()])
+    out = []
+    for step, text, block in zip(steps, texts, blocks):
+        pairs, parts = _lower(step), _step_parts(block)
+        if sorted(k for k, _ in pairs) != sorted(k for k, _ in parts):
+            return None
+        uses = [str(v) for k, v in pairs if k == "uses"]
+        action, _, ref = uses[0].partition("@") if len(uses) == 1 else ("", "", "")
+        if not action.startswith("./") and SHA.fullmatch(ref):
+            path = action.split("/")   # owner and repository ignore case, a directory inside them does not
+            pinned = "/".join([p.lower() for p in path[:2]] + path[2:])
+            parts = [(k, pinned if k == "uses" else v) for k, v in parts]
+        checkout = None
+        if "actions/checkout" in map(_action, uses):
+            checkout = tuple(v for k, v in parts if k == "with")
+        secret = any(k == "run" for k, _ in pairs) and any(map(_uses_secret, [text, *values]))
+        out.append((tuple(p for p in parts if p[0] != "name"), checkout, secret))
+    return out
+
+
+def _checkouts(outline):
+    return [checkout for _, checkout, _ in outline if checkout is not None]
+
+
+def _new_ahead_of_a_secret(outline, old):
+    """Whether the steps before some secret `run:` step are not, in order, among those before it on the base. Identical
+    secret steps are paired first with first, and one without a partner may have no step before it."""
+    before = {}
+    for i, (signature, _, secret) in enumerate(old):
+        if secret:
+            before.setdefault(signature, []).append([s for s, _, _ in old[:i]])
+    for i, (signature, _, secret) in enumerate(outline):
+        if secret:
+            earlier = before.get(signature)
+            rest = iter(earlier.pop(0) if earlier else ())
+            if not all(s in rest for s, _, _ in outline[:i]):   # `in` consumes `rest`: a subsequence test
+                return True
+    return False
+
+
 def step_problems(job, lines, doc, old_job, old_lines, old_doc):
-    """A job that runs steps: no new remote step, no new or changed `run:` step that uses a secret."""
-    runs = _secret_runs(job, lines, doc)
-    if runs is None:
+    """A job that runs steps: no new remote step, no new or changed `run:` step that uses a secret, and against a base job no
+    changed checkout `with:` and nothing new ahead of a secret `run:` step."""
+    runs, outline = _secret_runs(job, lines, doc), _outline(job, lines, doc)
+    if runs is None or outline is None:
         return ["`steps` is not a plain block list, so it cannot be judged"]
     old_runs, old_uses = Counter(), []
     if old_job is not None:
@@ -198,6 +271,12 @@ def step_problems(job, lines, doc, old_job, old_lines, old_doc):
             out.append(f"has a new remote step {value} (the owner merges it)")
     if runs - old_runs:
         out.append("has a new or changed `run:` step that uses a secret (the owner merges it)")
+    if old_job is not None:
+        old = _outline(old_job, old_lines, old_doc) or []
+        if _checkouts(outline) != _checkouts(old):
+            out.append("adds, removes or changes the `with:` of a checkout step (the owner merges it)")
+        if _new_ahead_of_a_secret(outline, old):
+            out.append("has a new, changed or moved step ahead of a `run:` step that uses a secret (the owner merges it)")
     return out
 
 
