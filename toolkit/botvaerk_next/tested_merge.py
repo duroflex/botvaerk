@@ -3,6 +3,8 @@
 For each group of PRs (oldest first) the bot builds the temporary branch `<base>-test/<numbers>` = current base + the PR
 heads (merge commits, no force push), dispatches the check workflows on it and reads the required jobs. Green: every PR
 lands as exactly that tested tip (the base ref is advanced to it, never forced). Red: the group is split into halves; a single red PR is refused with a comment.
+`wait: hold` (default) polls in this run until the checks end; `wait: release` ends the run after the dispatch and a later
+run judges the branch (see released.py).
 The label is only a request: every PR goes through `botvaerk_merge_bot.evaluate` (same-repo, not draft, mergeable, no
 protected path, the PR-level gate jobs green on its head) when it is queued and again right before it lands.
 """
@@ -51,6 +53,34 @@ def merge_message(pr, numbers):
             f"{pr.get('title') or ''}\n\nNext-group: {','.join(str(n) for n in numbers)}")
 
 
+def build(forge, cfg, group, name, base_sha, strict=False):
+    """Put the PR merge commits of the group on the new branch `name` at `base_sha`: (tip, None), or (None, reasons) when
+    it cannot be tested. `strict`: every PR must add a merge commit (released.py verifies one per PR)."""
+    numbers = [p["number"] for p in group]
+    tip = base_sha
+    for pr in group:
+        try:
+            made = forge.merge_branch(name, pr["head"]["sha"], merge_message(pr, numbers))
+        except ForgeError as e:
+            if e.status != 409:
+                raise
+            return None, [f"#{pr['number']} conflicts with {bot.code(cfg['base'])} (merged on top of the queue)"]
+        if strict and not made.get("sha"):
+            return None, [f"#{pr['number']} adds nothing to " + bot.code(cfg["base"])]
+        tip = made.get("sha") or tip
+    if tip == base_sha:
+        return None, ["the PRs add nothing to " + bot.code(cfg["base"])]
+    return tip, None
+
+
+def red_reasons(st):
+    return [f"required check {bot.code(n)} failed on the merged result" for n in st["failed"]] or st["reasons"]
+
+
+def timed_out(cfg):
+    return [f"the checks did not finish within {cfg['timeout_minutes']} minutes"]
+
+
 def test_group(forge, cfg, group):
     """Build the temp branch (the PR merge commits on the current base), run the checks on it and, if they are green,
     land it before the branch is deleted. Returns (state, reasons, landed): landed is MOVED or the PR numbers."""
@@ -59,17 +89,9 @@ def test_group(forge, cfg, group):
     name = cfg["test_prefix"] + "-".join(str(n) for n in numbers)
     forge.create_branch(name, base_sha)
     try:
-        tip = base_sha
-        for pr in group:
-            try:
-                made = forge.merge_branch(name, pr["head"]["sha"], merge_message(pr, numbers))
-            except ForgeError as e:
-                if e.status != 409:
-                    raise
-                return plan.RED, [f"#{pr['number']} conflicts with {bot.code(cfg['base'])} (merged on top of the queue)"], []
-            tip = made.get("sha") or tip
-        if tip == base_sha:
-            return plan.RED, ["the PRs add nothing to " + bot.code(cfg["base"])], []
+        tip, problem = build(forge, cfg, group, name, base_sha)
+        if problem:
+            return plan.RED, problem, []
         dispatch(forge, cfg, name)
         deadline = cfg["clock"]() + cfg["timeout_minutes"] * 60
         while True:
@@ -77,10 +99,9 @@ def test_group(forge, cfg, group):
             if st["state"] == plan.GREEN:
                 return st["state"], [], land(forge, cfg, group, base_sha, tip)
             if st["state"] != plan.WAIT:
-                return st["state"], [f"required check {bot.code(n)} failed on the merged result" for n in st["failed"]] \
-                    or st["reasons"], []
+                return st["state"], red_reasons(st), []
             if cfg["clock"]() > deadline:
-                return plan.RED, [f"the checks did not finish within {cfg['timeout_minutes']} minutes"], []
+                return plan.RED, timed_out(cfg), []
             cfg["sleep"](cfg["poll_seconds"])
     finally:
         forge.delete_branch(name)
@@ -149,6 +170,21 @@ def land(forge, cfg, group, tested_base, tip):
     return [pr["number"] for pr in group]
 
 
+def landed_rows(forge, cfg, landed, rows):
+    """Result rows of a landing, then the watched checks on base."""
+    rows += [{"pr": n, "decision": "merged", "reasons": []} for n in landed]
+    if landed:   # a merge made with the Actions token starts no push run: the bot dispatches the watched checks
+        try:
+            dispatch(forge, cfg, cfg["base"])
+        except ForgeError as e:
+            print(f"warning: merged, but dispatching the checks on {cfg['base']} failed: {bot.code(e)}", file=sys.stderr)
+
+
+def refuse_red(forge, cfg, pr, reasons, rows):
+    bot.refuse(forge, pr, [f"the merged result with {bot.code(cfg['base'])} failed its checks:"] + reasons)
+    rows.append({"pr": pr["number"], "decision": "refuse", "reasons": reasons})
+
+
 def process(forge, cfg, group, rows):
     """Test a group; on red split it. Appends one result row per PR it decided. Returns True if the base moved."""
     try:
@@ -160,18 +196,11 @@ def process(forge, cfg, group, rows):
     if state == plan.GREEN:
         if landed == MOVED:
             return True
-        rows += [{"pr": n, "decision": "merged", "reasons": []} for n in landed]
-        if landed:   # a merge made with the Actions token starts no push run: the bot dispatches the watched checks
-            try:
-                dispatch(forge, cfg, cfg["base"])
-            except ForgeError as e:
-                print(f"warning: merged, but dispatching the checks on {cfg['base']} failed: {bot.code(e)}", file=sys.stderr)
+        landed_rows(forge, cfg, landed, rows)
         return False
     halves = plan.split(group)
     if not halves:
-        pr = group[0]
-        bot.refuse(forge, pr, [f"the merged result with {bot.code(cfg['base'])} failed its checks:"] + reasons)
-        rows.append({"pr": pr["number"], "decision": "refuse", "reasons": reasons})
+        refuse_red(forge, cfg, group[0], reasons, rows)
         return False
     return any(process(forge, cfg, half, rows) for half in halves)
 
@@ -200,6 +229,9 @@ def run(forge, cfg, dry_run):
     """One pass over the queue. Returns result rows (one per PR decided, or one `wait` row while base is frozen)."""
     frozen = freeze(forge, cfg)   # red or still being checked: land nothing (see watch.freeze)
     ready, rows = queue(forge, cfg, dry_run)
+    if cfg["wait"] == "release" and not dry_run:
+        from . import released   # here: released.py imports from this module
+        return released.run(forge, cfg, frozen, ready, rows)
     ready = admit_and_mark(forge, cfg, frozen, ready, rows, dry_run)
     if dry_run:
         return rows + [{"pr": p["number"], "decision": "merge", "reasons": [], "dry_run": True} for p in ready]

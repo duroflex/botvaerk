@@ -48,12 +48,17 @@ on:
         required: false
         default: "1"
       timeout_minutes:
-        description: "queue: minutes to wait for the checks of one group before it counts as red."
+        description: "queue: minutes to wait for the checks of one group before it counts as red (wait: release counts from when the test branch was built)."
         type: string
         required: false
         default: "45"
+      wait:
+        description: "queue: hold (default) = the run polls the checks of the test branch until they end. release = the run dispatches them and ends, freeing the runner; a later run (the wake at the end of each check run, a dispatch or a schedule) judges the branch. See toolkit/docs/trunk-flow.md."
+        type: string
+        required: false
+        default: "hold"
       poll_seconds:
-        description: "queue: seconds between two reads of the check runs."
+        description: "queue: seconds between two reads of the check runs (wait: hold only)."
         type: string
         required: false
         default: "30"
@@ -166,6 +171,7 @@ jobs:
           INPUT_CHECK_WORKFLOWS: ${{ inputs.check_workflows }}
           INPUT_GROUP_SIZE: ${{ inputs.group_size }}
           INPUT_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
+          INPUT_WAIT: ${{ inputs.wait }}
           INPUT_POLL_SECONDS: ${{ inputs.poll_seconds }}
           INPUT_FREEZE_TIMEOUT_MINUTES: ${{ inputs.freeze_timeout_minutes }}
           INPUT_TRUNK: ${{ inputs.trunk }}
