@@ -16,6 +16,7 @@ Reference, one topic each:
 |---|---|
 | The check engine, `doctor`, waivers, the manifest | `toolkit/README.md` |
 | Trunk flow with the merge bot | `toolkit/docs/trunk-flow.md` |
+| Release cut and the owner's one-time ruleset | `toolkit/docs/release-cut.md` |
 | Branch policy check and ruleset | [branch-policy-setup.md](branch-policy-setup.md) |
 | Stage bot | [stage-bot/README.md](stage-bot/README.md) |
 | Lean Kanban: metrics, Project mover, alerts | [kanban.md](kanban.md) |

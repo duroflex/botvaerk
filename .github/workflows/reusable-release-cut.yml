@@ -1,0 +1,145 @@
+# Reusable Release cut (toolkit/docs/release-cut.md): release one commit of main. Rules live in toolkit/botvaerk_release/cut.py.
+#   1. plan: picks the name releases/<date>[-n], refuses when `release` cannot fast-forward to the commit the run started on, and waits
+#      for the required check runs on that commit to be green. Read-only; a dry run stops here;
+#   2. cut: checks again, then creates releases/<date> and fast-forwards `release` to the commit in one atomic push without force.
+# Nothing is merged, forced or deleted. The caller triggers it on `workflow_dispatch` (on main) and grants `contents: write` and
+# `checks: read`. Identity: the built-in GITHUB_TOKEN; refs pushed with it start no `push` runs.
+# Trusted code: the script comes from duroflex/botvaerk at `toolkit_ref`, moved out of the workspace.
+name: "Reusable: Release cut"
+
+on:
+  workflow_call:
+    inputs:
+      toolkit_ref:
+        description: Commit SHA of duroflex/botvaerk that provides the script. Set it to the same SHA the caller pins this workflow at.
+        type: string
+        required: true
+      required_checks:
+        description: "Check run (job) names that must be green on the commit, comma or newline separated. Only checks that run on main."
+        type: string
+        required: true
+      dry_run:
+        description: "Plan and wait for the checks only: no branch is created and `release` does not move."
+        type: boolean
+        required: false
+        default: false
+      wait_minutes:
+        description: "How long to wait for required checks that are still running (at most 25)."
+        type: number
+        required: false
+        default: 20
+      python_version:
+        description: Python version that runs the script.
+        type: string
+        required: false
+        default: "3.13"
+      runs_on:
+        description: "Runner label for the jobs, e.g. a self-hosted runner scale set name. Default: GitHub-hosted ubuntu-latest."
+        type: string
+        required: false
+        default: ubuntu-latest
+
+concurrency:
+  group: release-cut
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  plan:
+    name: release cut plan
+    runs-on: ${{ inputs.runs_on }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+      date: ${{ steps.plan.outputs.date }}
+    steps:
+      - name: Only on main, and a full toolkit SHA
+        env:
+          REF: ${{ github.ref }}
+          TOOLKIT_REF: ${{ inputs.toolkit_ref }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::Release cut runs on main only (this run is on $REF)"
+            exit 1
+          fi
+          [[ "$TOOLKIT_REF" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::toolkit_ref must be a full 40-char lowercase commit SHA"; exit 1; }
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0   # origin/release, origin/releases/* and the history between them
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ inputs.toolkit_ref }}
+          path: .botvaerk-toolkit
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python_version }}
+
+      - name: Plan the cut and wait for the required checks
+        id: plan
+        shell: bash   # pipefail: a stopped cut must fail the step although its output is piped to tee
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUIRED: ${{ inputs.required_checks }}
+          WAIT: ${{ inputs.wait_minutes }}
+        run: |
+          rm -rf "$RUNNER_TEMP/toolkit"
+          mv .botvaerk-toolkit "$RUNNER_TEMP/toolkit"
+          date=$(date -u +%F)
+          echo "date=$date" >> "$GITHUB_OUTPUT"
+          python3 -I "$RUNNER_TEMP/toolkit/toolkit/botvaerk_release/cut.py" --repo "$GITHUB_REPOSITORY" --cut-sha "$GITHUB_SHA" --date "$date" \
+            --required-checks "$REQUIRED" --wait-minutes "$WAIT" --dry-run --output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  cut:
+    name: release cut
+    needs: plan
+    if: needs.plan.outputs.action == 'cut' && !inputs.dry_run
+    runs-on: ${{ inputs.runs_on }}
+    timeout-minutes: 30
+    permissions:
+      contents: write   # create releases/<date> and fast-forward release (never force, never delete)
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ inputs.toolkit_ref }}
+          path: .botvaerk-toolkit
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python_version }}
+
+      - name: Create releases/<date> and fast-forward release
+        shell: bash   # pipefail: a stopped cut must fail the step although its output is piped to tee
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUIRED: ${{ inputs.required_checks }}
+          WAIT: ${{ inputs.wait_minutes }}
+          DATE: ${{ needs.plan.outputs.date }}
+        run: |
+          rm -rf "$RUNNER_TEMP/toolkit"
+          mv .botvaerk-toolkit "$RUNNER_TEMP/toolkit"
+          # the token reaches git through the environment, not the command line
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$GITHUB_SERVER_URL/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          python3 -I "$RUNNER_TEMP/toolkit/toolkit/botvaerk_release/cut.py" --repo "$GITHUB_REPOSITORY" --cut-sha "$GITHUB_SHA" --date "$DATE" \
+            --required-checks "$REQUIRED" --wait-minutes "$WAIT" | tee -a "$GITHUB_STEP_SUMMARY"

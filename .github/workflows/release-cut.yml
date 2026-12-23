@@ -1,0 +1,28 @@
+# Botvaerk's own release cut (toolkit/docs/release-cut.md, #459): the owner presses "Run workflow" on main. It creates
+# releases/<date> from that commit of main and fast-forwards `release` to it, when the checks below are green on the commit.
+# The repo calls its own reusable workflow by relative path, so the script comes from the same commit (toolkit_ref).
+# The required checks are the jobs that run on main: `repo checks` (pr-checks.yml) and `gitleaks` (security-secret-scan.yml).
+name: "Release: Cut"
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run: show what would be cut; no branch is created and release does not move"
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  cut:
+    permissions:
+      contents: write
+      checks: read
+    uses: ./.github/workflows/reusable-release-cut.yml
+    with:
+      toolkit_ref: ${{ github.sha }}
+      dry_run: ${{ inputs.dry_run }}
+      required_checks: |
+        repo checks
+        gitleaks
