@@ -1,0 +1,1 @@
+- `any.rules-alive` counts a pinned call of the old path `toolkit-pr.yml` as wired again, next to `reusable-toolkit-pr.yml`, for one release (0.15.x), so a PR that moves the pin is not judged unwired by its old base commit (#393). From 0.16.0 only the new path counts. A unit test now fails when a required check name of this repository matches no workflow job.

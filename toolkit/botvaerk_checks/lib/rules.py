@@ -455,7 +455,9 @@ def _id_tokens(value):
 
 STRICT_TRIGGERS = {"pr": {"pull_request", "pull_request_target", "merge_group", "workflow_call"},
                    "weekly": {"schedule", "workflow_dispatch", "workflow_call"}}
-_REUSABLE = re.compile(r"^([A-Za-z0-9_.-]+)/botvaerk/\.github/workflows/reusable-toolkit-pr\.yml@([0-9a-f]{40})$")
+# The old file name `toolkit-pr.yml` (renamed in 0.14.0, #386) counts for one release, 0.15.x: a re-pin PR is judged by the new
+# engine against the base commit's still-old caller. Drop `(?:reusable-)?` back to `reusable-` at 0.16.0 (#393; a test fails then).
+_REUSABLE = re.compile(r"^([A-Za-z0-9_.-]+)/botvaerk/\.github/workflows/(?:reusable-)?toolkit-pr\.yml@([0-9a-f]{40})$")
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 _REUSABLE_INPUTS = {"toolkit_ref", "event"}  # the inputs reusable-toolkit-pr.yml declares; it has no `only`
 _LOCAL_REUSABLE = "./.github/workflows/reusable-toolkit-pr.yml"
