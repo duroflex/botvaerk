@@ -1,0 +1,1 @@
+- `build.merge-bot-env-only` (#441): in a listed merge-bot job that runs steps itself, the check now also FAILs, so the owner merges by hand, when the `with:` of a checkout step is added, removed or changed, or when a new, changed or moved step sits ahead of a `run:` step that uses a secret. A new 40 hex sha of an action alone still passes.

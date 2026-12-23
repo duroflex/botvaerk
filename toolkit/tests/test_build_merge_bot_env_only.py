@@ -276,10 +276,73 @@ class MergeBotEnvOnlyTest(unittest.TestCase):
                 base.replace("runs-on: x", "runs-on: y\n    timeout-minutes: 5"),
                 steps_job(more="      - run: echo done\n"),                      # no secret
                 steps_job(more="      - uses: ./.github/actions/x\n"),          # not remote
-                base.replace("    steps:\n", "    steps:\n      - run: echo first\n"),
-                base.replace("          ref: main\n", "          ref: main\n          fetch-depth: 1\n"),
+                base.replace("# v1", "# v2").replace(SHA1, SHA2),
+                base.replace("actions/checkout", "Actions/Checkout").replace(SHA1, SHA2),
+                base.replace("      - uses:", "      - name: Get\n        uses:"),
                 base.replace("      - name: Run\n", "      # why\n\n      - name: Run\n"))
         self.assertPasses(*good, base=base, path=BOT)
+
+    def assertFinds(self, text, head, base):
+        r = run(head, base=base, path=BOT)
+        self.assertEqual(r.status, Status.FAIL, r.findings)
+        self.assertIn(text, " ".join(r.findings))
+
+    def test_checkout_with_of_a_steps_job(self):
+        base = steps_job()
+        bare = base.replace("        with:\n          ref: main\n", "")
+        second = f"      - uses: actions/checkout@{SHA1}\n        with:\n          ref: other\n"
+        two = steps_job(more=second)
+        cased = base.replace("actions/checkout", "Actions/CheckOut")
+        for head, old in (
+                (base.replace("ref: main", "ref: other"), base),
+                (base.replace("          ref: main\n", "          ref: main\n          fetch-depth: 1\n"), base),
+                (base.replace("        with:\n", "        With:\n").replace("ref: main", "ref: x"), base),
+                (base.replace("        with:\n          ref: main\n", "        with: {ref: x}\n"), base),
+                (bare, base), (base, bare),
+                (cased.replace("ref: main", "ref: other"), cased),
+                (two.replace("ref: other", "ref: third"), two),
+                (base, two),                                                   # one of two removed
+                (bare.replace("    steps:\n", "    steps:\n" + second), two.replace(second, "") + second),
+                # a `#` line inside a multi-line value is part of the value
+                (base.replace("ref: main\n", "ref: main\n          sparse-checkout: |\n            # x\n"),
+                 base.replace("ref: main\n", "ref: main\n          sparse-checkout: |\n            # y\n"))):
+            with self.subTest(head=head, base=old):
+                self.assertFinds("`with:` of a checkout step", head, old)
+        self.assertPasses(two.replace(SHA1, SHA2), base=two, path=BOT)
+
+    def test_new_or_moved_step_ahead_of_a_secret_run(self):
+        secret = "      - name: Run\n        env:\n          K: ${{ secrets.K }}\n        run: |\n          bot run\n"
+        one, two = "      - id: one\n        run: echo 1\n", "      - run: echo 2\n"
+        action = f"      - uses: o/r/Sub@{SHA1}\n        with:\n          x: 1\n"
+        head_of = steps_job().replace(secret, "")
+
+        def job(*steps):
+            return head_of + "".join(steps)
+
+        for head, old in (
+                (job(two, secret), job(secret)),
+                (job("      - uses: ./.github/actions/x\n", secret), job(secret)),
+                (job(one.replace("echo 1", "echo 3"), secret), job(one, secret)),
+                (job(one.replace("id: one", "id: uno"), secret), job(one, secret)),
+                (job(action.replace("x: 1", "x: 2"), secret), job(action, secret)),
+                (job(action.replace("/Sub", "/sub"), secret), job(action, secret)),
+                (job(action.replace(SHA1, "v2"), secret), job(action, secret)),
+                (job(one, secret), job(secret, one)),                          # an existing step moved ahead
+                (job(two, one, secret), job(one, two, secret)),                # swapped ahead of it
+                (job(one, one, secret), job(one, secret)),                     # a second copy of an identical step
+                (job(one, secret), job(secret, two, one)),                     # removed, then added again earlier
+                (job(one, secret), job(secret, one, secret)),                  # which of two identical secret steps stayed?
+                (job(secret, one, secret), job(secret, secret, one))):
+            with self.subTest(head=head, base=old):
+                self.assertFinds("step ahead of a `run:` step that uses a secret", head, old)
+        for head, old in (
+                (job(secret, two), job(secret)),
+                (job(secret), job(one, secret)),                               # only removed
+                (job(one, secret, two), job(one, two, secret)),
+                (job(action.replace(SHA1, SHA2), secret), job(action, secret)),
+                (job(one, secret, two, secret), job(one, secret, two, secret))):
+            with self.subTest(head=head, base=old):
+                self.assertPasses(head, base=old, path=BOT)
 
     def test_re_pin(self):
         old, new = TK + SHA1, TK + SHA2
