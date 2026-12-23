@@ -75,6 +75,13 @@ class GitHubForgeMergeBotCallsTest(unittest.TestCase):
         f.default_branch(); f.default_branch(); f.default_branch()
         self.assertEqual(len(api.calls), 1)
 
+    def test_commit_check_runs_reads_the_check_runs_of_the_commit(self):
+        f, api = gh(FakeApi().on("GET", "/repos/o/r/commits/abc/check-runs", lambda p, b: {"check_runs": [{"name": "t"}]}))
+        self.assertEqual(f.commit_check_runs("abc"), [{"name": "t"}])
+        self.assertEqual([c[1] for c in api.calls], ["/repos/o/r/commits/abc/check-runs"])
+        fake = FakeForge(commit_checks={"abc": [{"name": "t"}]})
+        self.assertEqual((fake.commit_check_runs("abc"), fake.commit_check_runs("x")), ([{"name": "t"}], []))
+
     def test_list_pages_use_their_key(self):
         f, _ = gh(FakeApi().on("GET", "/repos/o/r/actions/runs/5/jobs", {"jobs": [{"name": "b"}]}))
         self.assertEqual(f.run_jobs(5), [{"name": "b"}])

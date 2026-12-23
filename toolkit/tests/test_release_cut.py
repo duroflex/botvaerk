@@ -2,12 +2,14 @@
 reusable-release-cut.yml and its caller release-cut.yml (#459)."""
 import datetime
 import io
-import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 
+from botvaerk_forge import ForgeError
+from botvaerk_forge.fake import FakeForge
 from botvaerk_release import cut
 
 try:
@@ -53,8 +55,6 @@ class Repo:
         return dict(line.split() for line in out.splitlines())
 
     def runner(self, argv):
-        if argv[0] == "gh":
-            return 0, "".join(json.dumps(r) + "\n" for r in self.runs), ""
         p = subprocess.run(argv, cwd=self.work, env=self.env, capture_output=True, text=True, check=False)
         return p.returncode, p.stdout, p.stderr
 
@@ -64,7 +64,8 @@ class Repo:
         out = io.StringIO()
         ticks = iter(range(0, 10**6, 60))
         rc = cut.main(["--repo", "o/r", "--cut-sha", sha, "--date", DAY.isoformat(), "--required-checks", checks, "--wait-minutes", "2",
-                       *extra], runner=self.runner, out=out, sleep=lambda s: None, clock=lambda: next(ticks))
+                       *extra], runner=self.runner, out=out, sleep=lambda s: None, clock=lambda: next(ticks),
+                       forge=FakeForge(commit_checks={sha: self.runs}))
         return rc, out.getvalue()
 
 
@@ -171,9 +172,23 @@ class Rules(unittest.TestCase):
     def test_waits_until_a_running_check_finishes(self):
         answers = [[check("tests", None, "queued")], [check("tests")]]
         slept = []
-        cut.require_green("o/r", "a" * 40, ["tests"], 5, runner=lambda argv: (0, json.dumps(answers.pop(0)[0]), ""),
-                          sleep=slept.append, clock=lambda: 0)
+        forge = FakeForge()
+        forge.commit_check_runs = lambda sha: answers.pop(0)
+        cut.require_green(forge, "a" * 40, ["tests"], 5, sleep=slept.append, clock=lambda: 0)
         self.assertEqual(slept, [cut.INTERVAL])
+
+    def test_an_unreadable_forge_stops_the_cut(self):
+        def refuse(sha):
+            raise ForgeError(403, "no", "GET x")
+        forge = FakeForge()
+        forge.commit_check_runs = refuse
+        with self.assertRaisesRegex(cut.CutError, "cannot read the check runs"):
+            cut.require_green(forge, "a" * 40, ["tests"], 5)
+
+    def test_runs_by_file_path_in_isolated_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = subprocess.run([sys.executable, "-I", cut.__file__, "--help"], cwd=tmp, capture_output=True, text=True, check=False)
+        self.assertEqual(p.returncode, 0, p.stderr)
 
 
 def load(name):

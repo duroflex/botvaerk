@@ -9,15 +9,19 @@ Nothing happens unless every required check run on the commit is green. It stops
 (it holds commits that main does not, such as a hotfix): that is the owner's call. No branch is ever deleted or overwritten.
 It runs in a clone with full history and origin/* refs. Exit 0 = cut, would cut (--dry-run) or nothing new; 1 = stopped.
 --output appends `action=cut|none` for the workflow (only when not stopped).
-It runs by file path (`python3 -I .../cut.py`), so it imports nothing from its package.
+It runs by file path (`python3 -I .../cut.py`), so it puts the toolkit directory on sys.path itself (for botvaerk_forge).
 """
 import argparse
 import datetime
-import json
+import os
 import re
 import subprocess
 import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # -I leaves it out
+
+from botvaerk_forge import ForgeError, GitHubForge  # noqa: E402
 
 SHA_RE = re.compile(r"\A[0-9a-f]{40}\Z")
 REPO_RE = re.compile(r"\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
@@ -66,17 +70,14 @@ def check_state(check_runs, required):
     return failed, waiting
 
 
-def read_check_runs(repo, sha, runner=run):
-    rc, out, err = runner(["gh", "api", "--paginate", f"repos/{repo}/commits/{sha}/check-runs?per_page=100", "--jq", ".check_runs[]"])
-    if rc != 0:
-        raise CutError(f"cannot read the check runs of {sha}: {err.strip()}")
-    return [json.loads(line) for line in out.splitlines() if line.strip()]
-
-
-def require_green(repo, sha, required, wait_minutes, runner=run, sleep=time.sleep, clock=time.monotonic):
+def require_green(forge, sha, required, wait_minutes, sleep=time.sleep, clock=time.monotonic):
     end = clock() + wait_minutes * 60
     while True:
-        failed, waiting = check_state(read_check_runs(repo, sha, runner), required)
+        try:
+            runs = forge.commit_check_runs(sha)
+        except ForgeError as e:
+            raise CutError(f"cannot read the check runs of {sha}: {e}") from None
+        failed, waiting = check_state(runs, required)
         if failed:
             raise CutError(f"required checks are not green on {sha}: {', '.join(failed)}")
         if not waiting:
@@ -125,7 +126,7 @@ def push(result, runner=run):
         raise CutError(f"the push was refused, nothing moved: {err.strip()}")
 
 
-def main(argv=None, runner=run, out=sys.stdout, sleep=time.sleep, clock=time.monotonic):
+def main(argv=None, runner=run, out=sys.stdout, sleep=time.sleep, clock=time.monotonic, forge=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--repo", required=True)
     ap.add_argument("--cut-sha", required=True)
@@ -141,7 +142,7 @@ def main(argv=None, runner=run, out=sys.stdout, sleep=time.sleep, clock=time.mon
         required = parse_checks(a.required_checks)
         result = plan(a.cut_sha, a.date, runner)
         if result["action"] == "cut":
-            require_green(a.repo, a.cut_sha, required, a.wait_minutes, runner, sleep, clock)
+            require_green(forge or GitHubForge(a.repo), a.cut_sha, required, a.wait_minutes, sleep, clock)
             if not a.dry_run:
                 push(result, runner)
     except CutError as e:
