@@ -132,6 +132,16 @@ class Run(unittest.TestCase):
         self.assertEqual((report["mutants"], report["killed"], report["capped"]), (0, 0, True))
         self.assertEqual(result.status, Status.FAIL)
 
+    def test_a_mutant_cut_off_by_the_time_cap_is_not_a_kill(self):
+        head = self.commit({"calc.py": CALC.replace("a + b", "b + a")})
+        report, _ = self.judge(head, "--max-seconds", "2", "--test-cmd", "sh -c 'grep -q \"b + a\" calc.py || sleep 30'")
+        self.assertEqual((report["mutants"], report["killed"], report["capped"]), (0, 0, True))
+
+    def test_extensionless_python_script_is_mutated(self):
+        head = self.commit({"tool": "#!/usr/bin/env python3\nN = 1\n", "notes": "N = 1\n"})
+        report, _ = self.judge(head, "--test-cmd", "true")
+        self.assertEqual((report["files"], report["survivors"]), (["tool"], ["tool:2 num-const"]))
+
     def test_usage_errors(self):
         self.assertEqual(self.tool("nope")[0], 2)
         self.out = "report.json"
