@@ -79,7 +79,7 @@ No rounding up. "Live here" means it runs in this repository and you can see the
 | Release candidate flow (`rc/*`) | Retired after one full run | It shipped these docs on 2026-12-12 (see above), with one red check on the release PR ([issue 215](https://github.com/duroflex/botvaerk/issues/215)). This repository then moved to the next flow, and the rc flow is being removed ([PR 222](https://github.com/duroflex/botvaerk/pull/222)) |
 | Next flow (one integration branch, tested merges, auto-revert) | Retired; replaced by trunk mode on `main` (#370) | The bot landed its first PR on `next` ([PR 223](https://github.com/duroflex/botvaerk/pull/223)) and opened the release PR to `main` itself ([PR 230](https://github.com/duroflex/botvaerk/pull/230)); [next bot runs](https://github.com/duroflex/botvaerk/actions/workflows/merge-bot.yml). Not yet seen in public: a red `next` and the automatic revert |
 | `any.rules-alive` | Shipped in toolkit 0.3.0, not yet wired here | One rule declared; wiring the check into this repository's own CI is open |
-| `build.mutation` | Shipped in toolkit 0.3.0, off by default | It judges a mutation report; the tool that writes the report is the project's own |
+| `build.mutation` | Shipped in toolkit 0.3.0, off by default | It judges a mutation report; the toolkit ships a tool that writes it (`toolkit/botvaerk_mutate.py`) |
 | Weekly flow report, monthly cleanup, housekeeping | Shipped, no public run yet | Monthly cleanup and housekeeping are reusable workflows and the flow report is a workflow file to copy; none has run in this repository |
 | Learning ledger and daily retro | Roadmap | Merged to an integration branch ([PR 194](https://github.com/duroflex/botvaerk/pull/194)); not on `main` yet |
 
