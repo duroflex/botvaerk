@@ -34,6 +34,9 @@ class LocalContext(TrustDefaults):
         out = self._git("log", "--format=%H%x09%aI", f"{self.base}..HEAD")
         return [{"sha": s, "author_date": d} for s, d in (l.split("\t", 1) for l in out.splitlines() if "\t" in l)]
 
+    def refresh_runs(self):
+        pass  # nothing to fetch
+
     def compare_files(self, base, head):
         return None  # needs GitHub
 
