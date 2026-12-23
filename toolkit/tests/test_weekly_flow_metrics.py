@@ -1,4 +1,6 @@
+import contextlib
 import datetime
+import io
 import re
 import unittest
 
@@ -285,7 +287,7 @@ class FindingsTest(unittest.TestCase):
         items = self._done(1, 4)
         m = flow.metrics(items, NOW, flow.DEFAULTS)
         text = "\n".join(flow.render(m, items, flow.findings(items, m)))
-        self.assertIn("| Class share of finished work (by size, expedite excluded) | intangible 20% (quota 20) / defect 0% / standard 80% of 5 items |", text)
+        self.assertIn("| Class share of finished work (by size, expedite excluded) | intangible 20% (quota 20) / defect 0% / standard 80% of 5 items (5 of 5 finished items unsized, each weighs 1) |", text)
 
     def test_wip_over_cap_and_expedite_exception(self):
         four = [item(n) for n in range(1, 5)]
@@ -350,6 +352,14 @@ class SizeWeightTest(unittest.TestCase):
         items = [{k: v for k, v in i.items() if k != "size"} for i in self._mix(1)]
         self.assertAlmostEqual(self._share(items), 20.0)
 
+    def test_report_row_says_how_many_finished_items_are_unsized(self):
+        def row(items):
+            return next(ln for ln in flow.render(flow.metrics(items, NOW, flow.DEFAULTS), items, []) if "Class share" in ln)
+        items = self._mix(10)
+        self.assertNotIn("unsized", row(items))
+        del items[0]["size"], items[1]["size"]
+        self.assertIn("of 5 items (2 of 5 finished items unsized, each weighs 1) |", row(items))
+
     def test_size_weight_cap_and_floor(self):
         self.assertEqual(flow.size_weight(0, 0, 0, 1000), 1)
         self.assertEqual(flow.size_weight(5, 3, 2, 1000), 28)
@@ -381,6 +391,48 @@ class SizeWeightTest(unittest.TestCase):
                 raise OSError("boom")
             return {"total_count": 0}
         self.assertNotIn("size", flow.fetch(pages, broken, NOW)["items"][0])
+
+
+class SizeLookupCostTest(unittest.TestCase):
+    def fetch(self, count, additions=5, get_error=None):
+        """`count` finished issues, #1 closed longest ago; issue n is closed by PR 1000+n. Returns (sizes, calls)."""
+        def closed(n, **kw):
+            return {"number": n, "state": "closed", "state_reason": "completed", "labels": [{"name": "class:standard"}],
+                    "created_at": at(50), "closed_at": at(40 - n / 10), "body": "", **kw}
+        raw = [closed(n) for n in range(1, count + 1)]
+        raw += [closed(1000 + n, title="t", body=f"Fixes #{n}", pull_request={"merged_at": at(2)}) for n in range(1, count + 1)]
+        calls = []
+
+        def pages(path):
+            if path.endswith("/files"):
+                calls.append(path)
+                return []
+            return raw if path.startswith("issues?state=closed") else []
+
+        def get(path):
+            if not path.startswith("pulls/"):
+                return {"total_count": 0}
+            calls.append(path)
+            if get_error:
+                raise get_error
+            return {"additions": additions, "deletions": 0, "changed_files": 0}
+        data = flow.fetch(pages, get, NOW)
+        return {i["number"]: i.get("size") for i in data["items"]}, calls
+
+    def test_only_the_newest_closed_issues_are_looked_up(self):
+        sizes, calls = self.fetch(flow.SIZE_LOOKUPS + 2)
+        self.assertEqual([n for n, s in sizes.items() if s is None], [1, 2])
+        self.assertEqual(len(calls), 2 * flow.SIZE_LOOKUPS)
+
+    def test_no_files_call_at_the_size_cap(self):
+        sizes, calls = self.fetch(1, additions=flow.DEFAULTS["size_cap"])
+        self.assertEqual((sizes, calls), ({1: flow.DEFAULTS["size_cap"]}, ["pulls/1001"]))
+
+    def test_failed_lookups_warn_once(self):
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            sizes, _ = self.fetch(2, get_error=OSError("boom"))
+        self.assertEqual(sizes, {1: None, 2: None})
+        self.assertEqual(err.getvalue(), "::warning::2 PR size lookups failed, first PR 1002: boom\n")
 
 
 class ComplexityBandTest(unittest.TestCase):

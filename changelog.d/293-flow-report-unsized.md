@@ -1,0 +1,1 @@
+- Flow report: the class share row says how many finished items are unsized (they weigh 1), failed PR size lookups print one warning, and at most the 100 newest finished issues are sized per run to limit API calls (#293).

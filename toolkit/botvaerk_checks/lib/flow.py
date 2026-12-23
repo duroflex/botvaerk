@@ -11,6 +11,7 @@ No forecasting.
 import datetime
 import math
 import re
+import sys
 
 CLASSES = ("expedite", "defect", "standard", "intangible")
 REASONS = ("waiting-on-owner", "ci-queue", "conflict", "other-thread", "external")
@@ -25,6 +26,7 @@ PARKED = re.compile(r"^\s*Parked:\s*\S", re.M)
 UNBLOCK = re.compile(r"^\s*Unblock owner:\s*@?\w", re.M)
 FETCH_DAYS = 90  # closed issues older than this are not read
 WINDOW_DAYS = 28
+SIZE_LOOKUPS = 100  # per run, newest closed first: the hourly report must stay well inside the API's hourly limit
 CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)", re.I)
 
 
@@ -180,7 +182,7 @@ def metrics(items, now, policy, runner_queue=None, prs=(), waiting=(), queue_wai
     waiting_over = [{"number": n, "kind": "issue"} for n, s in waiting_issues.items() if now - s > limit]
     waiting_over += [{"number": w["number"], "kind": w["kind"]} for w in waiting if now - ts(w["since"]) > limit]
     dflt = policy.get("default_class", "standard")
-    done = [(default_class(i["labels"], dflt), i.get("size", 1)) for i in items if i["state"] == "closed" and i.get("state_reason") == "completed"
+    done = [(default_class(i["labels"], dflt), i.get("size", 1), "size" not in i) for i in items if i["state"] == "closed" and i.get("state_reason") == "completed"
             and i.get("closed_at") and ts(i["closed_at"]) >= lo
             and default_class(i["labels"], dflt) != "expedite"]  # expedite sits outside the quotas
     sized = [i for i in items if "size" in i and i["state"] == "closed" and i.get("state_reason") == "completed"
@@ -196,10 +198,10 @@ def metrics(items, now, policy, runner_queue=None, prs=(), waiting=(), queue_wai
         "cycle_p50": percentile(win_cyc, 50), "cycle_p85": percentile(win_cyc, 85), "cycle_p95": percentile(win_cyc, 95),
         "throughput_week": len(in_win) / (WINDOW_DAYS / 7),
         "wip_build": len(build), "wip": sum(1 for i in live if stage(i) in IN_FLIGHT), "wip_cap": cap, "runner_queue": runner_queue,
-        "window_classed": len(done), "weighted": len(weights), "band": band,
+        "window_classed": len(done), "window_unsized": sum(u for _, _, u in done), "weighted": len(weights), "band": band,
         "small_items": sum(1 for w in weights if w < band[0]) if band else None,
         "large_items": sum(1 for w in weights if w > band[1]) if band else None,
-        **{f"{c}_share": 100 * sum(w for k, w in done if k == c) / sum(w for _, w in done) if done else None
+        **{f"{c}_share": 100 * sum(w for k, w, _ in done if k == c) / sum(w for _, w, _ in done) if done else None
            for c in ("intangible", "defect", "standard")},
         "blocked_days_by_reason": blocked_by_reason,
         "waiting_on_owner": len(waiting_since), "waiting_on_owner_oldest_days": days(now - min(waiting_since)) if waiting_since else None,
@@ -285,7 +287,8 @@ def render(m, items, found):
              "| Class share of finished work (by size, expedite excluded) | "
              + ("n/a" if m["intangible_share"] is None else
                 f"intangible {m['intangible_share']:.0f}% (quota {m['policy']['intangible_quota']}) / defect {m['defect_share']:.0f}% / "
-                f"standard {m['standard_share']:.0f}%") + f" of {m['window_classed']} items |",
+                f"standard {m['standard_share']:.0f}%") + f" of {m['window_classed']} items"
+             + (f" ({m['window_unsized']} of {m['window_classed']} finished items unsized, each weighs 1)" if m["window_unsized"] else "") + " |",
              "| Weight band p15-p85 / small (bundle candidates) / large (split candidates) | "
              + (f"{m['band'][0]}-{m['band'][1]} / {m['small_items']} of {m['weighted']} / {m['large_items']} of {m['weighted']}"
                 if m["band"] else f"n/a (needs 8 weighted finished items, has {m['weighted']})") + " |",
@@ -334,10 +337,10 @@ def owner_waits(pages, get, owners):
 def fetch(pages, get, now, size_cap=DEFAULTS["size_cap"], owners=()):
     """Items from the REST API. `pages(path)` returns all pages of a repo-relative list path, `get(path)` one JSON value.
     Reads every open issue and the issues closed in the last FETCH_DAYS days (events only for in-flight or blocked or parked items, comments only for open blocked or parked ones: the labels of the list call decide, to spare the API budget),
-    `waiting`: open PRs waiting on one of `owners` (best effort, see `owner_waits`), the merged PRs among the same list (no extra calls; one `pulls/{n}` call per completed, classed issue of the fetched history that a merged PR closes, to size it), and the queued Actions runs: their count and their waits in minutes (None when they cannot be read; the waits cover the first 100 runs)."""
+    `waiting`: open PRs waiting on one of `owners` (best effort, see `owner_waits`), the merged PRs among the same list (no extra calls; one `pulls/{n}` call (and `pulls/{n}/files`, unless the lines and files alone reach `size_cap`) for each of the newest SIZE_LOOKUPS completed, classed issues that a merged PR closes, to size it; the rest and failed lookups get no `size`), and the queued Actions runs: their count and their waits in minutes (None when they cannot be read; the waits cover the first 100 runs)."""
     since = (now - datetime.timedelta(days=FETCH_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     raw = pages("issues?state=open") + pages(f"issues?state=closed&since={since}")
-    items, prs, closer = [], [], {}
+    items, prs, closer, sizable = [], [], {}, []
     for r in raw:  # first pass: which merged PR closes which issue
         if r.get("pull_request", {}).get("merged_at"):
             for k in CLOSES.findall(f"{r.get('title') or ''}\n{r.get('body') or ''}"):
@@ -363,16 +366,25 @@ def fetch(pages, get, now, size_cap=DEFAULTS["size_cap"], owners=()):
                 "texts": texts, "events": events}
         if (r["state"] == "closed" and r.get("state_reason") == "completed" and n in closer
                 and any(lb.startswith("class:") for lb in labels)):
-            try:
-                pr = get(f"pulls/{closer[n]}")
-                try:
-                    paths = [f["filename"] for f in pages(f"pulls/{closer[n]}/files")]
-                except Exception:  # size only
-                    paths = []
-                item["size"] = size_weight(pr["additions"], pr["deletions"], pr["changed_files"], size_cap, paths)
-            except Exception:  # best effort: weight stays 1
-                pass
+            sizable.append(item)
         items.append(item)
+    failed = []
+    for item in sorted(sizable, key=lambda i: i["closed_at"], reverse=True)[:SIZE_LOOKUPS]:
+        k = closer[item["number"]]
+        try:
+            pr = get(f"pulls/{k}")
+            counts = pr["additions"], pr["deletions"], pr["changed_files"]
+            paths = []
+            if size_weight(*counts, size_cap) < size_cap:  # at the cap the paths cannot change the weight
+                try:
+                    paths = [f["filename"] for f in pages(f"pulls/{k}/files")]
+                except Exception:  # size without complexity
+                    pass
+            item["size"] = size_weight(*counts, size_cap, paths)
+        except Exception as e:  # best effort: the item stays unsized
+            failed.append(f"PR {k}: {getattr(e, 'code', None) or e}")
+    if failed:
+        print(f"::warning::{len(failed)} PR size lookups failed, first {failed[0]}", file=sys.stderr)
     try:
         runs = get("actions/runs?status=queued&per_page=100") or {}
         queue = runs.get("total_count")
