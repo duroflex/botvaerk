@@ -32,6 +32,8 @@ the head sha (paged), the jobs of each latest run, its files (paged) and the rep
 branch: config.json is read from both).
 A pull_request run that completed unsuccessfully with zero jobs (a parked run turned failed) never counts.
 A cancelled run that a newer run of the same workflow replaced is a wait, never a refusal.
+A cancelled latest run with a twin started in the same second is judged on that twin: green passes, running waits, red
+refuses (#447).
 A failed required check from a run that started before a merge:ready label less than 60 seconds old is not refused at
 once: the bot waits until the label is that old, reads the runs again and judges those (#192).
 decision: merge|merged|refuse|wait|skip|error. wait (checks queued/running or not started, mergeable unknown) is
@@ -158,11 +160,35 @@ def run_rank(run):
     return (run.get("run_number") or 0, run.get("created_at") or "")
 
 
+def same_second_twin(run, runs):
+    """The run to judge in place of the latest run `run` of a workflow. Two runs started in the same second (two events
+    of one PR at once) share a concurrency group, and GitHub may cancel the one with the higher number (#447). So a
+    CANCELLED run gives way to a run of the same workflow, event and head commit, created and started in that same
+    second, that was not cancelled. A red twin wins over a running one, and a running one over a green one. With no such
+    twin, the cancelled run stays. `runs` must be the in-scope runs only."""
+    def key(r):
+        return (r.get("workflow_id"), r.get("event"), r.get("head_sha"), r.get("created_at"),
+                r.get("run_started_at") or r.get("created_at"))
+
+    if run.get("conclusion") != "cancelled" or not run.get("created_at"):
+        return run
+    twins = [o for o in runs if key(o) == key(run) and o.get("conclusion") != "cancelled"]
+    if not twins:
+        return run
+
+    def weight(r):
+        done = r.get("status") == "completed"
+        return (2 if done and r.get("conclusion") != "success" else 0 if done else 1, run_rank(r))
+
+    return max(twins, key=weight)
+
+
 def latest_runs(runs, repo, number, head_ref, accept_dispatch=False):
     """In-scope runs only (see in_scope), then the latest per workflow_id (highest run_number, then created_at).
     A workflow_id that has any in-scope pull_request(_target) run is judged on those runs only: a dispatch run never
     supersedes (hides) a pull_request run, whatever its run number. A run with conclusion action_required is parked
-    awaiting approval and has no jobs: it is out of scope (see in_scope), so it neither hides a dispatch run nor reads as "never reported"."""
+    awaiting approval and has no jobs: it is out of scope (see in_scope), so it neither hides a dispatch run nor reads as "never reported".
+    A cancelled latest run gives way to its twin from the same second (see same_second_twin)."""
     scoped = [r for r in runs if in_scope(r, repo, number, head_ref, accept_dispatch)]
     dispatched = [r for r in scoped if r.get("event") == "workflow_dispatch"]
     # decided on the NEWEST in-scope pull_request run per workflow: when that run was CANCELLED and a newer in-scope
@@ -186,7 +212,7 @@ def latest_runs(runs, repo, number, head_ref, accept_dispatch=False):
         rank = (r.get("run_number") or 0, r.get("created_at") or "")
         if key not in best or rank > best[key][0]:
             best[key] = (rank, r)
-    return [r for _, r in best.values()]
+    return [same_second_twin(r, scoped) for _, r in best.values()]
 
 
 def drop_empty_pr_runs(forge, runs, jobs_of, number, head_ref, accept_dispatch=False):

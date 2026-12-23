@@ -1364,6 +1364,55 @@ class CancelledSuperseded(unittest.TestCase):
         self.assertEqual(decide(Fake(runs=[run_(1), self.cancelled(2)]))[0], "refuse")
 
 
+class CancelledTwin(unittest.TestCase):
+    """#447: two runs started in the same second; GitHub cancelled the one with the higher number."""
+
+    def run_at(self, i, second=5, started=None, sha="abc", **kw):
+        r, j = run_(i, **kw)
+        r.update(created_at=at(second), run_started_at=at(second if started is None else started), head_sha=sha,
+                 conclusion=j["conclusion"])
+        return r, j
+
+    def cancelled(self, i=108, **kw):
+        return self.run_at(i, conclusion="cancelled", **kw)
+
+    def judge(self, *pairs, cfg=None):
+        return decide(Fake(runs=list(pairs)), cfg)[0]
+
+    def test_a_green_twin_passes(self):
+        self.assertEqual(self.judge(self.run_at(107), self.cancelled()), "merge")
+
+    def test_a_running_twin_is_a_wait(self):
+        for status in ("queued", "in_progress"):
+            self.assertEqual(self.judge(self.run_at(107, status=status), self.cancelled()), "wait", status)
+
+    def test_a_red_twin_is_refused_whatever_the_other_twins_say(self):
+        for bad in ("failure", "timed_out", "skipped"):
+            red = self.run_at(106, conclusion=bad)
+            for other in (self.run_at(107), self.run_at(107, status="in_progress")):
+                d, r = decide(Fake(runs=[red, other, self.cancelled()]))
+                self.assertEqual(d, "refuse", bad)
+                self.assertIn(bad, r[0])
+
+    def test_without_a_twin_the_cancelled_run_is_refused(self):
+        cases = {"another second": {"second": 4}, "started later (a re-run)": {"started": 9},
+                 "another head": {"sha": "old"}, "another workflow": {"wf": 2, "name": "other"},
+                 "another event": {"event": "pull_request_target"}, "another PR": {"prs": (8,), "branch": "x"},
+                 "cancelled too": {"conclusion": "cancelled"}}
+        for name, kw in cases.items():
+            self.assertEqual(self.judge(self.run_at(107, **kw), self.cancelled()), "refuse", name)
+
+    def test_the_twin_holds_for_dispatch_runs(self):
+        kw = {"event": "workflow_dispatch", "prs": ()}
+        self.assertEqual(self.judge(self.run_at(107, **kw), self.cancelled(**kw),
+                                    cfg=dict(CFG, accept_dispatch_runs=True)), "merge")
+
+    def test_a_green_pr_twin_does_not_hide_a_newer_dispatch_run(self):
+        newer = self.run_at(109, second=6, conclusion="failure", event="workflow_dispatch", prs=())
+        self.assertEqual(self.judge(self.run_at(107), self.cancelled(), newer,
+                                    cfg=dict(CFG, accept_dispatch_runs=True)), "refuse")
+
+
 class MultiFake(FakeForge):
     """Several open merge:ready PRs, each with its own head sha and runs. specs: {number: (runs, files)}; all PRs target batch/x."""
 

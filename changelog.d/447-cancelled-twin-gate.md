@@ -1,0 +1,1 @@
+- Fix: the merge bot no longer drops `merge:ready` when the newest run of a workflow is cancelled and a run started in the same second is its twin: a green twin passes, a running twin is waited for. A red twin is refused, and drafted by the refresh guard. A cancelled run without such a twin is still refused (#447).
