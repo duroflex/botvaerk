@@ -778,6 +778,21 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(self.merged(rows), [1])
         self.assertEqual([r["pr"] for r in rows if r["decision"] == "refuse"], [2])
 
+    def test_a_409_refusal_quotes_githubs_message_safely(self):
+        body = '{"message": "Head `x` by @someone\\ncannot merge ' + "y" * 300 + '", "documentation_url": "u"}'
+        for raw, said in ((body, "Head x by someone cannot merge yyy"), ("gh: Merge conflict (HTTP 409)", "gh: Merge conflict")):
+            class Gh(FakeGh):
+                def merge_branch(self, base, head, message):
+                    raise ForgeError(409, raw)
+
+            rows = run_queue(Gh(prs=(1,)))
+            reason = " ".join(rows[0]["reasons"])
+            self.assertIn("conflicts with `main`", reason)
+            self.assertIn("GitHub answered 409: `" + said, reason)
+            self.assertNotIn("@", reason)
+            self.assertNotIn("documentation_url", reason)
+            self.assertLess(len(reason), 320)
+
     def test_the_label_is_only_a_request(self):
         gh = FakeGh(prs=(3, 5))
         gh.prs[3]["labels"] = []                       # no label: not queued
