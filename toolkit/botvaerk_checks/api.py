@@ -49,6 +49,8 @@ class Context(Protocol):
     profile: object  # config.Profile
     config: object  # config.Config
 
+    def refresh_runs(self) -> None: ...  # forget cached check_runs and workflow_runs, so the next read fetches them again
+
     def compare_files(self, base: str, head: str) -> Optional[list]: ...  # files changed on head since base; None = unknown
 
     def reachable_from(self, repo: str, base: str, sha: str) -> Optional[bool]: ...  # sha is on branch `base` of `repo`; None = unknown

@@ -1,8 +1,10 @@
 import unittest
+from unittest import mock
 
 from botvaerk_checks.api import Status
 from botvaerk_checks.checks.build_ci_green import CiGreen
 from botvaerk_checks.context.fixture import FixtureContext
+from botvaerk_checks.context.github import GhError, GitHubContext
 
 
 def run(runs, wf=()):
@@ -137,3 +139,109 @@ class IgnoreTest(unittest.TestCase):
     def test_default_ignores_nothing(self):
         r = run([scr("repo checks", status="in_progress", conclusion=None)])
         self.assertEqual(r.status, Status.FAIL)
+
+
+class Polls(FixtureContext):
+    """Each refresh_runs moves to the next (check_runs, workflow_runs) snapshot; the last one repeats. An exception is raised."""
+
+    def __init__(self, snapshots, params):
+        super().__init__({"config": {"params": {"build.ci-green": params}}})
+        self.snapshots, self.fetches = list(snapshots), 0
+        self._take()
+
+    def _take(self):
+        snap = self.snapshots.pop(0) if len(self.snapshots) > 1 else self.snapshots[0]
+        if isinstance(snap, Exception):
+            raise snap
+        self.check_runs, self.workflow_runs = snap if isinstance(snap, tuple) else (snap, [])
+
+    def refresh_runs(self):
+        self.fetches += 1
+        self._take()
+
+
+class WaitTest(unittest.TestCase):
+    queued = [scr("a"), scr("slow", status="queued", conclusion=None)]
+
+    def wait(self, snapshots, wait_minutes=5, **params):
+        now, self.slept = [0.0], []
+
+        def sleep(seconds):
+            self.slept.append(seconds)
+            now[0] += seconds
+
+        if wait_minutes is not None:
+            params["wait_minutes"] = wait_minutes
+        self.ctx = Polls(snapshots, params)
+        with mock.patch("sys.stderr"):
+            return CiGreen(clock=lambda: now[0], sleep=sleep).run(self.ctx)
+
+    def test_queued_siblings_then_success_passes(self):
+        r = self.wait([self.queued, self.queued, [scr("a"), scr("slow")]])
+        self.assertEqual(r.status, Status.PASS)
+        self.assertEqual(self.slept, [30, 30])
+
+    def test_late_failure_fails_at_once(self):
+        two = self.queued + [scr("b", status="queued", conclusion=None)]
+        late = [scr("slow", conclusion="failure"), scr("b", status="queued", conclusion=None)]
+        r = self.wait([two, late])
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertEqual(self.ctx.fetches, 1)
+        self.assertIn("failed on the head commit: slow", " ".join(r.findings))
+
+    def test_already_failed_does_not_wait(self):
+        r = self.wait([self.queued + [scr("lint", conclusion="failure")]])
+        self.assertEqual((r.status, self.slept), (Status.FAIL, []))
+
+    def test_timeout_fails_and_says_it_waits(self):
+        r = self.wait([self.queued], wait_minutes=1.2)
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertEqual(self.slept, [30, 30, 12])
+        self.assertIn("still waiting", r.findings[0])
+        self.assertIn("slow", r.findings[1])
+
+    def test_refetch_error_fails(self):
+        r = self.wait([self.queued, GhError("boom")])
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("boom", r.findings[0])
+
+    def test_default_and_zero_judge_once(self):
+        for minutes in (None, 0):
+            r = self.wait([self.queued, [scr("slow")]], wait_minutes=minutes)
+            self.assertEqual((r.status, self.slept, self.ctx.fetches), (Status.FAIL, [], 0))
+
+    def test_bad_wait_minutes_is_a_config_error(self):
+        for bad in ("5", True, -1):
+            r = self.wait([[scr("a")]], wait_minutes=bad)
+            self.assertEqual(r.status, Status.FAIL)
+            self.assertIn("wait_minutes", r.findings[0])
+
+    def test_workflow_that_ends_without_check_runs_fails(self):
+        queued = ([], [wfrun(100, 1, 10, status="queued")])
+        for conclusion in ("cancelled", "startup_failure"):
+            ended = ([], [dict(wfrun(100, 1, 10), conclusion=conclusion)])
+            self.assertEqual(self.wait([queued, ended]).status, Status.FAIL, conclusion)
+        ok = ([], [dict(wfrun(100, 1, 10), conclusion="success")])
+        self.assertEqual(self.wait([queued, ok]).status, Status.PASS)
+
+    def test_ignored_unfinished_gate_is_not_waited_for_through_its_workflow(self):
+        other = dict(cr(1, "other gate", None, 10), status="in_progress")
+        r = self.wait([([other], [wfrun(100, 1, 10, status="in_progress")])], ignore=["other gate"])
+        self.assertEqual((r.status, self.slept), (Status.PASS, []))
+
+
+class GithubRefreshTest(unittest.TestCase):
+    def test_refresh_runs_asks_github_again(self):
+        calls = []
+
+        def gh(path):
+            calls.append(path)
+            return {"head": {"sha": "abc"}} if "/pulls/" in path else {"check_runs": [], "workflow_runs": []}
+
+        ctx = GitHubContext("o/r", 1, gh=gh)
+        for _ in range(2):
+            ctx.check_runs, ctx.workflow_runs, ctx.check_runs
+        self.assertEqual(len(calls), 3)
+        ctx.refresh_runs()
+        ctx.check_runs, ctx.workflow_runs
+        self.assertEqual(len(calls), 5)
