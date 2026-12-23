@@ -205,7 +205,7 @@ def run(forge, cfg, dry_run):
         return row
     if not dry_run and action in ("ok", "flake"):   # base is free again: wake a queue that waited for it (#418)
         wake.wake(forge, cfg)
-    elif not dry_run and st["state"] == plan.WAIT:   # checks still open: the freeze may have timed out (#420)
+    elif not dry_run and action == "wait":   # checks still open, freeze may be over (#420); never with a re-run pending (#425)
         wake.wake(forge, cfg, free=lambda: freeze(forge, cfg, strict=True) is None)   # strict: never onto an unchecked head
     if dry_run or action in ("ok", "wait", "flake"):
         return row
