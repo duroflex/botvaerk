@@ -1,5 +1,6 @@
 import datetime
 import json
+import os
 import unittest
 
 from botvaerk_checks import doctor, roles
@@ -821,6 +822,21 @@ class StructuredWiringTest(unittest.TestCase):
         self.assertEqual(wired(job_wf([f"uses: {REUSE}", "with:", f"  toolkit_ref: {SHA}"])), ["w.yml"])
         self.assertEqual(wired(job_wf([f"uses: {REUSE}", "with:", f"  toolkit_ref: {SHA}", "  event: pr"])), ["w.yml"])
         self.assertEqual(wired(job_wf(["uses: ./.github/workflows/reusable-toolkit-pr.yml", "with:", f"  toolkit_ref: {SHA}"]), repo="duroflex/botvaerk"), ["w.yml"])
+
+    def test_form_1_old_path_counts_for_one_release(self):
+        """#393: `toolkit-pr.yml` was renamed to `reusable-toolkit-pr.yml` in 0.14.0."""
+        ok = ["with:", f"  toolkit_ref: {SHA}"]
+        for path in ("reusable-toolkit-pr.yml", "toolkit-pr.yml"):
+            with self.subTest(path):
+                self.assertEqual(wired(job_wf([f"uses: o/botvaerk/.github/workflows/{path}@{SHA}", *ok])), ["w.yml"])
+        # the local copy has no old file in this repository, so only the new name counts there
+        self.assertEqual(wired(job_wf(["uses: ./.github/workflows/toolkit-pr.yml", *ok]), repo="o/botvaerk"), [])
+
+    def test_old_path_is_removed_after_one_release(self):
+        with open(os.path.join(os.path.dirname(__file__), "..", "..", "plugins", "botvaerk", ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
+            version = tuple(int(x) for x in json.load(f)["version"].split("."))
+        old = bool(rl._REUSABLE.match(f"o/botvaerk/.github/workflows/toolkit-pr.yml@{SHA}"))
+        self.assertFalse(old and version >= (0, 16, 0), "#393: stop accepting toolkit-pr.yml in lib/rules.py (and toolkit/README.md)")
 
     def test_form_1_needs_the_same_sha_and_known_inputs(self):
         tag = "o/botvaerk/.github/workflows/reusable-toolkit-pr.yml@toolkit-v1.2.3"
