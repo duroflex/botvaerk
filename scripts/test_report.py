@@ -294,7 +294,7 @@ def pr_row(item):
     num = linked_issue_number(pr)
     plan_ok = issue is not None and not gates.check_test_plan(issue, comments)
     ev_ok = evidence_ok((pr or {}).get("body") or "")
-    qa = gates.qa_summary(issue, comments) if issue is not None else {"verdict": "MISSING", "independent": None, "errs": []}
+    qa = gates.qa_summary(issue, comments, (pr or {}).get("body")) if issue is not None else {"verdict": "MISSING", "independent": None, "errs": []}
     verdict = qa["verdict"]
     if verdict == "PASS" and qa["errs"]:
         verdict = "FAIL"  # 'Overall: PASS' but a verdict, evidence or independence rule is broken
@@ -329,13 +329,13 @@ def pr_table(rows):
     return out, gaps
 
 
-def build_report(mapping, runs, head, rows, title="", extra_gaps=()):
+def build_report(mapping, runs, head, rows, title="", extra_gaps=(), unknown=()):
     lines = [f"# Test report{title}", "", f"Head commit: `{head or 'unknown'}`", "", "## Tests per level", ""]
     t, g1 = level_table(mapping, runs)
     lines += t + ["", "## Merged PRs", ""]
-    if rows:
+    if rows or unknown:
         p, g2 = pr_table(rows)
-        lines += p
+        lines += p + [f"| {u} | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN |" for u in unknown]
     else:
         lines.append("No merged PRs found in the range.")
         g2 = []
@@ -353,10 +353,8 @@ def subject_pr_numbers(message):
 
 
 RETRY_SLEEPS = (2, 5)
-RETRY_AFTER_CAP = 30
 RETRYABLE = re.compile(r"rate limit|\bHTTP 429\b|\bHTTP 5\d\d\b", re.I)
 NOT_FOUND = re.compile(r"\bHTTP 404\b")
-RETRY_AFTER = re.compile(r"retry-after:?\s*(\d+)", re.I)
 
 
 def first_line(e):
@@ -364,7 +362,7 @@ def first_line(e):
 
 
 def with_retry(fn, sleep=time.sleep):
-    """Call fn(); retry up to 3 attempts on rate limit / 429 / 5xx (sleep 2 s then 5 s, or Retry-After, cap 30 s).
+    """Call fn(); retry up to 3 attempts on rate limit / 429 / 5xx (sleep 2 s then 5 s).
 
     Timeouts and every other error are raised at once.
     """
@@ -375,8 +373,7 @@ def with_retry(fn, sleep=time.sleep):
             text = str(e)
             if "timed out" in text or attempt == len(RETRY_SLEEPS) or not RETRYABLE.search(text):
                 raise
-            m = RETRY_AFTER.search(text)
-            sleep(min(int(m.group(1)), RETRY_AFTER_CAP) if m else RETRY_SLEEPS[attempt])
+            sleep(RETRY_SLEEPS[attempt])
 
 
 def api_pr_numbers(repo, commit, api, sleep=time.sleep):
@@ -392,7 +389,7 @@ def api_pr_numbers(repo, commit, api, sleep=time.sleep):
     return []
 
 
-def collect_prs(repo, commits, api, fetch, sleep=time.sleep):
+def collect_prs(repo, commits, api, fetch, sleep=time.sleep, unknown=None):
     """Return (pr contexts, gaps). A number that is not a pull request never crashes the run.
 
     Subjects first (no API call); commits/{sha}/pulls only for commits whose subject names no PR, unless
@@ -400,6 +397,7 @@ def collect_prs(repo, commits, api, fetch, sleep=time.sleep):
     Over MAX_PRS distinct PRs (or MAX_COMMITS commits) only the MAX_PRS most recent are fetched.
     """
     gaps = []
+    unknown = [] if unknown is None else unknown  # failed lookups: UNKNOWN rows in the PR table
     per_commit = [subject_pr_numbers(c["commit"]["message"]) for c in commits]
     unnamed = [i for i, n in enumerate(per_commit) if not n]
     too_many_commits = len(commits) > MAX_COMMITS
@@ -417,6 +415,7 @@ def collect_prs(repo, commits, api, fetch, sleep=time.sleep):
         for i, nums in zip(unnamed, found):
             if isinstance(nums, BaseException):
                 gaps.append(f"commit {commits[i]['sha'][:7]}: PR lookup failed ({first_line(nums)})")
+                unknown.append(f"commit {commits[i]['sha'][:7]}")
                 nums = []
             per_commit[i] = nums
     ordered, seen = [], set()
@@ -451,6 +450,7 @@ def collect_prs(repo, commits, api, fetch, sleep=time.sleep):
             gaps.append(f"#{n} referenced in a commit subject is not a pull request")
         elif isinstance(r, BaseException):
             gaps.append(f"PR #{n}: lookup failed ({first_line(r)})")
+            unknown.append(f"#{n}")
         else:
             prs.append(r)
     progress("fetched", commits=len(commits), prs=len(prs))
@@ -461,9 +461,21 @@ def no_check_runs_gap(runs, head):
     return [f"no check runs on {head}: pass --run-id of the CI run to report"] if not runs else []
 
 
-def from_github(repo, ref_from, ref_to, run_ids=(), mapping=None, runs_for_sha=False):
-    cmp_ = gh_api(f"repos/{repo}/compare/{ref_from}...{ref_to}")
-    progress("compare", commits=len(cmp_.get("commits", [])))
+def compare_commits(repo, ref_from, ref_to, api):
+    """(commits, total_commits) of the range. Paged: without per_page/page the compare API stops at 250 commits."""
+    commits, page = [], 1
+    while True:
+        data = api(f"repos/{repo}/compare/{ref_from}...{ref_to}?per_page=100&page={page}")
+        items = data.get("commits", [])
+        commits += items
+        if len(items) < 100:
+            return commits, data.get("total_commits") or 0
+        page += 1
+
+
+def from_github(repo, ref_from, ref_to, run_ids=(), mapping=None, runs_for_sha=False, unknown=None):
+    commits, total = compare_commits(repo, ref_from, ref_to, gh_api)
+    progress("compare", commits=len(commits))
     head = gh_api(f"repos/{repo}/commits/{ref_to}")["sha"]
     ids = list(run_ids)
     if runs_for_sha:
@@ -472,14 +484,13 @@ def from_github(repo, ref_from, ref_to, run_ids=(), mapping=None, runs_for_sha=F
         runs = jobs_for_runs(repo, ids, gh_list)
     else:
         runs = gh_list(f"repos/{repo}/commits/{head}/check-runs", "check_runs")
-    progress("jobs", commits=len(cmp_.get("commits", [])))
+    progress("jobs", commits=len(commits))
     if mapping:
         enrich_annotations(repo, runs, mapping, gh_api)
-        progress("annotations", commits=len(cmp_.get("commits", [])))
-    prs, gaps = collect_prs(repo, cmp_.get("commits", []), gh_api, fetch_pr_context)
-    total = cmp_.get("total_commits") or 0
-    if total > len(cmp_.get("commits", [])):
-        gaps.append(f"the compare API lists {len(cmp_.get('commits', []))} of {total} commits; the oldest are not covered")
+        progress("annotations", commits=len(commits))
+    prs, gaps = collect_prs(repo, commits, gh_api, fetch_pr_context, unknown=unknown)
+    if total > len(commits):
+        gaps.append(f"the compare API lists {len(commits)} of {total} commits; the rest are not covered")
     if runs_for_sha and not ids:
         gaps = [f"no workflow runs found for {head}"] + gaps
     if not ids:
@@ -500,6 +511,7 @@ def main(argv=None):
     ap.add_argument("--fixture", help="JSON file with head_sha, check_runs or jobs, prs (offline)")
     a = ap.parse_args(argv)
     mapping = load_map(a.map)
+    unknown = []
     if a.fixture:
         with open(a.fixture) as f:
             fx = json.load(f)
@@ -510,11 +522,12 @@ def main(argv=None):
             runs = fx.get("check_runs", [])
             gaps = no_check_runs_gap(runs, head) + gaps
     elif a.repo and a.ref_from and a.ref_to:
-        head, runs, prs, gaps = from_github(a.repo, a.ref_from, a.ref_to, parse_run_ids(a.run_id), mapping, a.workflow_runs_for_sha)
+        head, runs, prs, gaps = from_github(a.repo, a.ref_from, a.ref_to, parse_run_ids(a.run_id), mapping,
+                                             a.workflow_runs_for_sha, unknown)
     else:
         ap.error("give --repo, --from and --to, or --fixture")
     title = f" {a.ref_from}..{a.ref_to}" if a.ref_from and a.ref_to else ""
-    print(build_report(mapping, runs, head, [pr_row(i) for i in prs], title, gaps), end="")
+    print(build_report(mapping, runs, head, [pr_row(i) for i in prs], title, gaps, unknown), end="")
     return 0
 
 

@@ -317,19 +317,6 @@ class LookupFailures(unittest.TestCase):
         self.assertEqual(self.sleeps, [2, 5])
         self.assertIn("PR #1", gaps[0])
 
-    def test_retry_after_is_honored_and_capped(self):
-        results = iter(["HTTP 429 Retry-After: 7", "HTTP 429 Retry-After: 120"])
-
-        def fetch(repo, n):
-            try:
-                raise SystemExit(next(results))
-            except StopIteration:
-                return {"n": n}
-
-        prs, gaps = self.run_collect([self._commit("a", "x (#1)")], lambda p: [], fetch)
-        self.assertEqual(prs, [{"n": 1}])
-        self.assertEqual(self.sleeps, [7, 30])
-
     def test_non_retryable_error_is_not_retried(self):
         attempts = []
 
@@ -439,6 +426,48 @@ class StatusDetection(unittest.TestCase):
 
         self.run_collect([self._commit("a", "plain")], api, lambda repo, n: {"n": n})
         self.assertEqual(self.sleeps, [2, 5])
+
+
+class Followups(unittest.TestCase):
+    """#282 and #288."""
+
+    def test_built_by_only_in_the_pr_body_counts(self):
+        issue = ISSUE.replace("Built by: thread-dev | model-a\n", "")
+        row = tr.pr_row(ctx(issue=issue, pr=PR + "\nBuilt by: thread-dev | model-a\n"))
+        self.assertEqual((row["verdict"], row["independent"]), ("PASS", "yes"))
+
+    def test_failed_lookups_are_unknown_rows(self):
+        commits = [{"sha": "a", "commit": {"message": "x (#2)"}}, {"sha": "bbbbbbbbbb", "commit": {"message": "plain"}}]
+
+        def fail(*args):
+            raise SystemExit("gh api failed: Bad credentials (HTTP 401)")
+
+        unknown = []
+        _, gaps = tr.collect_prs("o/r", commits, fail, fail, unknown=unknown)
+        out = tr.build_report({}, [], "abc", [], "", gaps, unknown)
+        self.assertIn("| #2 | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN |", out)
+        self.assertIn("| commit bbbbbbb | UNKNOWN |", out)
+        self.assertNotIn("No merged PRs", out)
+
+    def test_range_of_466_commits_is_paged_to_the_end(self):
+        commits = [{"sha": f"s{i}", "commit": {"message": f"thing (#{i + 1})"}} for i in range(466)]
+
+        def api(path):
+            if "/compare/" in path:
+                page = int(path.rsplit("&page=", 1)[1])
+                return {"total_commits": 466, "commits": commits[(page - 1) * 100:page * 100]}
+            return {"sha": "head"} if path.endswith("/commits/b") else []
+
+        orig = tr.gh_api, tr.gh_list, tr.fetch_pr_context
+        tr.gh_api, tr.gh_list, tr.fetch_pr_context = api, lambda path, key=None: [], lambda repo, n: {"n": n}
+        try:
+            self.assertEqual(tr.compare_commits("o/r", "a", "b", api), (commits, 466))
+            _, _, prs, gaps = tr.from_github("o/r", "a", "b")
+        finally:
+            tr.gh_api, tr.gh_list, tr.fetch_pr_context = orig
+        self.assertEqual(prs[-1], {"n": 466})
+        self.assertFalse([g for g in gaps if "compare API" in g])
+        self.assertIn("466 commits and 466 distinct PRs", "\n".join(gaps))
 
 
 class RunIdsForSha(unittest.TestCase):
