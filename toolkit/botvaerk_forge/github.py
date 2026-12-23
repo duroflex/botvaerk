@@ -96,6 +96,9 @@ class GitHubForge(Forge):
     def check_runs(self, sha):
         return self._call(self.api.paged, f"/repos/{self.repo}/actions/runs?head_sha={sha}", "workflow_runs")
 
+    def commit_check_runs(self, sha):
+        return self._call(self.api.paged, f"/repos/{self.repo}/commits/{sha}/check-runs", "check_runs")
+
     def default_branch(self):
         if self._default_branch is None:
             self._default_branch = self._call(self.api.get, f"/repos/{self.repo}").get("default_branch")

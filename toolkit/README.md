@@ -226,6 +226,10 @@ The manifest schema is additive within a major version: old manifests keep passi
 
 `.github/workflows/reusable-hotfix.yml` cherry-picks one merged PR, or several dependent ones in order, from `main` onto the live `releases/*` branch, runs the named heavy workflows once and fast-forwards the branch and `release` only when all are green. Rules in `botvaerk_release/hotfix.py`; how to call it: [`docs/hotfix.md`](docs/hotfix.md).
 
+## Release cut
+
+`.github/workflows/reusable-release-cut.yml` creates `releases/<date>` from a commit of `main` and fast-forwards `release` to it, only when the named checks are green on that commit. This repository calls it as "Release: Cut". Owner setup and limits: [`docs/release-cut.md`](docs/release-cut.md).
+
 ## Trust boundary
 
 In CI a PR must not judge itself. `run --event pr` requires `--trusted-root DIR` (the base checkout) and exits 2 without it. With `--trusted-root`, project checks (`<trusted>/.botvaerk/checks`, overriding `--project-checks`), `config.json` and `profile.md` are read only from there and replace whatever the context supplies; a missing `config.json` means built-in defaults, no waivers, owner "". `--data-root DIR` (the head checkout) is handed to the context loader as data; no code under it is ever imported. A PR that changes rules is judged by the old rules; `build.rule-change-notice` lists such files in its evidence. The git-guard keys `allowed_types`, `branch_prefix`, `protected_branches` are accepted in `config.json` and ignored by the engine.

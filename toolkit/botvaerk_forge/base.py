@@ -46,6 +46,10 @@ class Forge:
         """CI workflow runs for a commit."""
         raise NotImplementedError
 
+    def commit_check_runs(self, sha):
+        """Check runs (one per job or app check) of a commit; unlike check_runs this needs `checks: read`."""
+        raise NotImplementedError
+
     def default_branch(self):
         """Name of the repository's default branch (read once, then cached)."""
         raise NotImplementedError

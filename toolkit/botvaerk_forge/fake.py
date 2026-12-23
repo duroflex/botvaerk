@@ -5,7 +5,7 @@ from botvaerk_forge.base import Forge, ForgeError
 class FakeForge(Forge):
     def __init__(self, prs=None, issues=None, comments=None, files=None, commits=None, runs=None,
                  jobs=None, compares=None, default="main", repo="o/r", branches=None, texts=None, trees=None,
-                 dry_run=False, reach=None, events=None):
+                 dry_run=False, reach=None, events=None, commit_checks=None):
         self.repo = repo
         self.dry_run = dry_run
         self.branches = dict(branches or {})  # name -> tip sha
@@ -22,6 +22,7 @@ class FakeForge(Forge):
         self.commits = dict(commits or {})    # sha -> commit
         self.runs = dict(runs or {})          # sha -> [run]
         self.events = dict(events or {})      # number -> [issue event]
+        self.commit_checks = dict(commit_checks or {})  # sha -> [check run]
         self.writes = []                      # (kind, args...) in call order
         self.reads = []                       # (kind, args...) of the reads a module pays for, in call order
 
@@ -80,6 +81,10 @@ class FakeForge(Forge):
     def check_runs(self, sha):
         self.reads.append(("check_runs", sha))
         return self.runs.get(sha, [])
+
+    def commit_check_runs(self, sha):
+        self.reads.append(("commit_check_runs", sha))
+        return self.commit_checks.get(sha, [])
 
     def default_branch(self):
         self.reads.append(("default_branch",))
