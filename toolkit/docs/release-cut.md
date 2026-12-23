@@ -70,4 +70,6 @@ jobs:
       required_checks: repo checks, gitleaks
 ```
 
-Optional inputs: `wait_minutes` (20, at most 25), `runs_on` (`ubuntu-latest`), `python_version` (`3.13`).
+Optional inputs: `wait_minutes` (20, at most 25), `runs_on` (`ubuntu-latest`).
+
+The only action used is `actions/checkout`, so the repository's Actions policy has to allow nothing else. The script runs with the runner's own `python3` (3.12 on `ubuntu-latest`); a self-hosted runner needs `python3`, `git` and `gh`.

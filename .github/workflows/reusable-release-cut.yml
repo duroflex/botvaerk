@@ -6,6 +6,8 @@
 # No text merge, nothing forced or deleted. The caller triggers it on `workflow_dispatch` (on main) and grants `contents: write` and
 # `checks: read`. Identity: the built-in GITHUB_TOKEN; refs pushed with it start no `push` runs.
 # Trusted code: the script comes from duroflex/botvaerk at `toolkit_ref`, moved out of the workspace.
+# Only actions/checkout is used (#463): a repo's Actions policy refuses the whole run at startup for any action it does not allow.
+# The script runs with the runner's own python3 (ubuntu-latest: 3.12).
 name: "Reusable: Release cut"
 
 on:
@@ -29,11 +31,6 @@ on:
         type: number
         required: false
         default: 20
-      python_version:
-        description: Python version that runs the script.
-        type: string
-        required: false
-        default: "3.13"
       runs_on:
         description: "Runner label for the jobs, e.g. a self-hosted runner scale set name. Default: GitHub-hosted ubuntu-latest."
         type: string
@@ -82,10 +79,6 @@ jobs:
           path: .botvaerk-toolkit
           persist-credentials: false
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ inputs.python_version }}
-
       - name: Plan the cut and wait for the required checks
         id: plan
         shell: bash   # pipefail: a stopped cut must fail the step although its output is piped to tee
@@ -123,10 +116,6 @@ jobs:
           ref: ${{ inputs.toolkit_ref }}
           path: .botvaerk-toolkit
           persist-credentials: false
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ inputs.python_version }}
 
       - name: Create releases/<date> and fast-forward release
         shell: bash   # pipefail: a stopped cut must fail the step although its output is piped to tee
