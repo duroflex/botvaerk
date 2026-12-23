@@ -217,7 +217,7 @@ class Refresh(unittest.TestCase):
 def wrun(i, conclusion="success", status="completed", name="repo checks", wf=1, pr=5, ref="claude/feat-5-x", event="pull_request"):
     return {"id": i, "workflow_id": wf, "run_number": i, "created_at": f"2026-01-01T00:00:{i:02d}Z", "status": status,
             "conclusion": conclusion, "name": name, "event": event, "pull_requests": [{"number": pr}], "head_branch": ref,
-            "head_repository": {"full_name": REPO}, "actor": {"login": "github-actions[bot]"},
+            "head_sha": "sha5", "head_repository": {"full_name": REPO}, "actor": {"login": "github-actions[bot]"},
             "triggering_actor": {"login": "github-actions[bot]"}}
 
 

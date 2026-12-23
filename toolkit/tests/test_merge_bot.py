@@ -25,7 +25,7 @@ def run_(i, name="build", conclusion="success", status="completed", wf=1, number
     run-level conclusion (absent by default, as the job's `conclusion` is what most tests exercise)."""
     run = {"id": i, "workflow_id": wf, "run_number": number or i, "created_at": f"2026-01-01T00:00:{i:02d}Z",
            "status": status, "event": event, "pull_requests": [{"number": n} for n in prs], "head_branch": branch,
-           "head_repository": {"full_name": repo}}
+           "head_repository": {"full_name": repo}, "head_sha": "abc"}
     if event == "workflow_dispatch":  # dispatch runs default to the Actions bot; pass actor= to override
         actor = actor or "github-actions[bot]"
     if actor:
@@ -44,6 +44,14 @@ def make_pr(**kw):
     return pr
 
 
+def on_head(runs, sha):
+    """Put run_()'s default-sha runs on the PR head `sha`; a test's own head_sha stays."""
+    for r in runs:
+        if r.get("head_sha") == "abc":
+            r["head_sha"] = sha
+    return runs
+
+
 class Fake(FakeForge):
     """FakeForge for one PR 7 (the event's own PR) with the given runs (list of (run, job)), files and default branch.
     The first get_pr(7) returns `pr`; later reads (the pre-merge re-fetch) return `fresh` when a test sets it."""
@@ -54,7 +62,7 @@ class Fake(FakeForge):
         super().__init__(
             prs={7: self.pr}, files={7: files or [{"filename": "src/a.py"}]}, default=default, repo=REPO,
             jobs={r["id"]: [j for r2, j in pairs if r2["id"] == r["id"]] for r, _ in pairs},
-            runs={self.pr["head"]["sha"]: [r for r, _ in pairs]})
+            runs={self.pr["head"]["sha"]: on_head([r for r, _ in pairs], self.pr["head"]["sha"])})
         self.fresh, self.pr_gets = None, 0
         self.cmp = {"status": "behind", "ahead_by": 0, "behind_by": 3}
         self.labelled = [{"number": 7, "pull_request": {}}]
@@ -612,7 +620,7 @@ class Scope(unittest.TestCase):
         for kw in ({"branch": "other"}, {"repo": "evil/r"}, {"branch": ""}):
             d = run_(1, prs=(), event="workflow_dispatch", **kw)
             self.assertEqual(decide(Fake(runs=[d]), cfg=on)[0], "wait", kw)
-        self.assertFalse(bot.in_scope(run_(1, prs=(), branch="", event="workflow_dispatch")[0], REPO, 7, "", True))
+        self.assertFalse(bot.in_scope(run_(1, prs=(), branch="", event="workflow_dispatch")[0], REPO, 7, "", True, head_sha="abc"))
 
     def test_replacing_dispatch_judged_after_older_pr_run_and_cancelled_newest(self):
         on = dict(CFG, accept_dispatch_runs=True)
@@ -633,10 +641,23 @@ class Scope(unittest.TestCase):
         push = run_(1, prs=(), event="push")
         self.assertEqual(decide(Fake(runs=[push]), cfg=dict(CFG, accept_dispatch_runs=True))[0], "wait")
 
+    def test_in_scope_needs_the_head_sha(self):
+        for event in ("pull_request", "pull_request_target", "workflow_dispatch"):
+            run = run_(1, event=event)[0]
+            self.assertTrue(bot.in_scope(run, REPO, 7, "feat", True, head_sha="abc"), event)
+            for other in ("def", "", None):
+                self.assertFalse(bot.in_scope(dict(run, head_sha=other), REPO, 7, "feat", True, head_sha="abc"), (event, other))
+            self.assertFalse(bot.in_scope(run, REPO, 7, "feat", True, head_sha=""), event)
+
+    def test_run_of_another_commit_is_never_judged(self):
+        old = run_(1)
+        old[0]["head_sha"] = "def"   # the query returned a run of another commit
+        self.assertEqual(decide(Fake(runs=[old]))[0], "wait")
+
     def test_flag_off_in_scope_unchanged(self):
         d = run_(1, prs=(7,), event="workflow_dispatch")[0]
-        self.assertFalse(bot.in_scope(d, REPO, 7, "feat"))
-        self.assertTrue(bot.in_scope(d, REPO, 7, "feat", True))
+        self.assertFalse(bot.in_scope(d, REPO, 7, "feat", head_sha="abc"))
+        self.assertTrue(bot.in_scope(d, REPO, 7, "feat", True, head_sha="abc"))
 
     def test_dispatch_by_human_ignored(self):
         on = dict(CFG, accept_dispatch_runs=True)
@@ -705,7 +726,7 @@ class Scope(unittest.TestCase):
                    dict(event="push", prs=())):
             bad = run_(2, wf=1, conclusion="failure", number=99, **kw)
             self.assertEqual(decide(Fake(runs=[bad, d]), cfg=on)[0], "merge", kw)
-            self.assertEqual([r["id"] for r in bot.latest_runs([bad[0], d[0]], REPO, 7, "feat", True)], [1], kw)
+            self.assertEqual([r["id"] for r in bot.latest_runs([bad[0], d[0]], REPO, 7, "feat", True, head_sha="abc")], [1], kw)
 
     def test_dispatch_by_bot_counted_when_no_pull_request_run(self):
         d = run_(1, prs=(), event="workflow_dispatch", actor="github-actions[bot]")
@@ -717,7 +738,7 @@ class Scope(unittest.TestCase):
         d = run_(2, wf=1, prs=(), event="workflow_dispatch", number=99)  # bot dispatch, higher run_number
         self.assertEqual(decide(Fake(runs=[bad, d]), cfg=on)[0], "refuse")
         self.assertEqual(decide(Fake(runs=[d, bad]), cfg=on)[0], "refuse")
-        picked = bot.latest_runs([bad[0], d[0]], REPO, 7, "feat", True)
+        picked = bot.latest_runs([bad[0], d[0]], REPO, 7, "feat", True, head_sha="abc")
         self.assertEqual([r["id"] for r in picked], [1])
         # another workflow's dispatch run still counts (and its failure still blocks)
         other = run_(3, wf=2, conclusion="failure", prs=(), event="workflow_dispatch")
@@ -731,7 +752,7 @@ class Scope(unittest.TestCase):
         self.assertEqual(decide(Fake(runs=[parked, d]), cfg=on)[0], "merge")
         bad = run_(2, wf=1, conclusion="failure", prs=(), event="workflow_dispatch")
         self.assertEqual(decide(Fake(runs=[parked, bad]), cfg=on)[0], "refuse")
-        self.assertEqual([r["id"] for r in bot.latest_runs([parked[0], d[0]], REPO, 7, "feat", True)], [2])
+        self.assertEqual([r["id"] for r in bot.latest_runs([parked[0], d[0]], REPO, 7, "feat", True, head_sha="abc")], [2])
 
     def test_action_required_alone_waits_not_refuses(self):
         parked = run_(1, conclusion="action_required")
@@ -739,7 +760,7 @@ class Scope(unittest.TestCase):
         parked[1]["name"] = "other"  # no jobs in reality; never counts as a reported check
         for cfg in (CFG, dict(CFG, accept_dispatch_runs=True)):
             self.assertEqual(decide(Fake(runs=[parked]), cfg=cfg)[0], "wait")
-        self.assertEqual(bot.latest_runs([parked[0]], REPO, 7, "feat"), [])
+        self.assertEqual(bot.latest_runs([parked[0]], REPO, 7, "feat", head_sha="abc"), [])
 
     def test_failed_pr_run_still_refuses_beside_action_required(self):
         bad = run_(1, wf=1, conclusion="failure")
@@ -760,8 +781,8 @@ class Scope(unittest.TestCase):
         old = run_(1, wf=1, conclusion="cancelled")
         parked = run_(2, wf=1, conclusion="action_required")
         parked[0]["conclusion"] = "action_required"
-        self.assertFalse(bot.in_scope(parked[0], REPO, 7, "feat"))
-        self.assertFalse(bot.superseded(old[0], [r for r in (old[0], parked[0]) if bot.in_scope(r, REPO, 7, "feat")]))
+        self.assertFalse(bot.in_scope(parked[0], REPO, 7, "feat", head_sha="abc"))
+        self.assertFalse(bot.superseded(old[0], [r for r in (old[0], parked[0]) if bot.in_scope(r, REPO, 7, "feat", head_sha="abc")]))
         self.assertEqual(decide(Fake(runs=[old, parked]))[0], "refuse")
 
     def test_flag_off_latest_run_selection_unchanged(self):
@@ -1423,7 +1444,7 @@ class MultiFake(FakeForge):
         pairs = [p for rs, _ in specs.values() for p in rs]
         super().__init__(
             prs=prs, repo=REPO, files={n: files for n, (_, files) in specs.items()},
-            runs={f"sha{n}": [r for r, _ in rs] for n, (rs, _) in specs.items()},
+            runs={f"sha{n}": on_head([r for r, _ in rs], f"sha{n}") for n, (rs, _) in specs.items()},
             jobs={r["id"]: [j for r2, j in pairs if r2["id"] == r["id"]] for r, _ in pairs})
         self.labelled = [{"number": n, "pull_request": {}} for n in (labelled if labelled is not None else specs)
                          if n not in self.unlabelled]

@@ -62,7 +62,7 @@ class FakeGh(FakeForge):
     def add_run(self, sha, branch, checks_ok, attempt=1, created=None):
         rid = self.sha("run")
         self.runs.setdefault(sha, []).append(({"id": rid, "workflow_id": 1, "run_number": self.n, "status": "completed",
-            "conclusion": "success" if checks_ok else "failure", "event": "workflow_dispatch", "head_branch": branch,
+            "conclusion": "success" if checks_ok else "failure", "event": "workflow_dispatch", "head_branch": branch, "head_sha": sha,
             "pull_requests": [], "head_repository": {"full_name": REPO}, "run_attempt": attempt, "path": ".github/workflows/checks.yml",
             "actor": {"login": bot.BOT_LOGIN}, "triggering_actor": {"login": bot.BOT_LOGIN}, "created_at": created or f"t{self.n}"},
             {"name": "checks", "status": "completed", "conclusion": "success" if checks_ok else "failure"}))
@@ -90,7 +90,7 @@ class FakeGh(FakeForge):
         if sha.startswith("h"):   # PR heads: the gate passed
             n = int(sha[1:])
             return [{"id": f"g{n}", "workflow_id": 9, "run_number": 1, "status": "completed", "event": "pull_request",
-                     "pull_requests": [{"number": n}], "head_branch": f"claude/feat-{n}-x",
+                     "pull_requests": [{"number": n}], "head_branch": f"claude/feat-{n}-x", "head_sha": sha,
                      "head_repository": {"full_name": REPO}}]
         return [r for r, _ in self.runs.get(sha, [])]
 
