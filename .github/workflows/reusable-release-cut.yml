@@ -1,8 +1,9 @@
 # Reusable Release cut (toolkit/docs/release-cut.md): release one commit of main. Rules live in toolkit/botvaerk_release/cut.py.
-#   1. plan: picks the name releases/<date>[-n], refuses when `release` cannot fast-forward to the commit the run started on, and waits
-#      for the required check runs on that commit to be green. Read-only; a dry run stops here;
-#   2. cut: checks again, then creates releases/<date> and fast-forwards `release` to the commit in one atomic push without force.
-# Nothing is merged, forced or deleted. The caller triggers it on `workflow_dispatch` (on main) and grants `contents: write` and
+#   1. plan: picks the name releases/<date>[-n], refuses when the cut would lose something that only `release` has, and waits
+#      for the required check runs on the commit the run started on to be green. Read-only; a dry run stops here;
+#   2. cut: checks again, then creates releases/<date> and fast-forwards `release` in one atomic push without force, to that commit
+#      or, when `release` is not its ancestor (after a hotfix), to a new commit with its tree and the parents `release` and it.
+# No text merge, nothing forced or deleted. The caller triggers it on `workflow_dispatch` (on main) and grants `contents: write` and
 # `checks: read`. Identity: the built-in GITHUB_TOKEN; refs pushed with it start no `push` runs.
 # Trusted code: the script comes from duroflex/botvaerk at `toolkit_ref`, moved out of the workspace.
 name: "Reusable: Release cut"
@@ -134,6 +135,11 @@ jobs:
           REQUIRED: ${{ inputs.required_checks }}
           WAIT: ${{ inputs.wait_minutes }}
           DATE: ${{ needs.plan.outputs.date }}
+          # author of the result commit (needed after a hotfix)
+          GIT_AUTHOR_NAME: "github-actions[bot]"
+          GIT_AUTHOR_EMAIL: "41898282+github-actions[bot]@users.noreply.github.com"
+          GIT_COMMITTER_NAME: "github-actions[bot]"
+          GIT_COMMITTER_EMAIL: "41898282+github-actions[bot]@users.noreply.github.com"
         run: |
           rm -rf "$RUNNER_TEMP/toolkit"
           mv .botvaerk-toolkit "$RUNNER_TEMP/toolkit"

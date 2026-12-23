@@ -2,7 +2,17 @@
 
 `.github/workflows/reusable-release-cut.yml` releases one commit of `main`. Rules: `toolkit/botvaerk_release/cut.py`.
 
-It creates `releases/<YYYY-MM-DD>` (`-2`, `-3`, ... on the same day, UTC) at the commit the run started on, and fast-forwards `release` to it, in one atomic push. The first cut creates `release`. Nothing is merged, forced or deleted.
+It creates `releases/<YYYY-MM-DD>` (`-2`, `-3`, ... on the same day, UTC) from the commit the run started on, and fast-forwards `release` to the same commit, in one atomic push. The first cut creates `release`. Nothing is text-merged, forced or deleted.
+
+## After a hotfix
+
+A [hotfix](hotfix.md) cherry-picks onto `release`, so `release` is then no longer an ancestor of `main`. The cut releases a new commit instead: the tree of the `main` commit, with two parents, the `release` tip and the `main` commit. `release` still fast-forwards, and a later change, revert or delete on `main` wins. Every later cut works the same way.
+
+Because that commit holds only what `main` has, the cut first checks every commit on `release` that is not in the `main` commit and is newer than the last such cut. Each must be a `git cherry-pick -x` of a commit that is in the `main` commit (the line `(cherry picked from commit <sha>)`, which Hotfix writes). A merge commit made by hand does not count. The check proves where a commit came from, not that a hand-resolved pick has the same content.
+
+## Which checks apply
+
+The required checks are read on the `main` commit. A result commit is new and has no check runs of its own; its tree is the same as the checked commit's. A required status check on `release` or `releases/*` would therefore refuse it.
 
 ## Use
 
@@ -13,10 +23,10 @@ In this repository: Actions, "Release: Cut", Run workflow on `main`. Tick `dry_r
 Nothing moves, and the run summary says why:
 
 - a required check is red on the commit, or has not finished (or never ran) within `wait_minutes`. The newest run of each name counts;
-- `release` is not an ancestor of the commit, because it holds commits that `main` does not have (such as a [hotfix](hotfix.md) cherry-pick). The cut does not merge them; the owner decides;
-- the push is refused (a ruleset, or `release` moved meanwhile). `GITHUB_TOKEN` has no `workflows` right: if GitHub refuses the push for that reason, the owner pushes the commit by hand: `git push --atomic origin <sha>:refs/heads/releases/<date> <sha>:refs/heads/release`.
+- `release` holds a commit that the cut would lose (see [After a hotfix](#after-a-hotfix)). Land the change on `main` and run again; a fix that landed after the run started needs a new run. Otherwise the owner decides;
+- the push is refused (a ruleset, or `release` moved meanwhile). `GITHUB_TOKEN` has no `workflows` right: if GitHub refuses the push for that reason, the owner runs the script by hand in a fresh full clone, with their own git and `gh` sign-in: `python3 toolkit/botvaerk_release/cut.py --repo OWNER/REPO --cut-sha <sha> --date <YYYY-MM-DD> --required-checks "repo checks, gitleaks"`.
 
-A commit that `release` already holds ends the run green with nothing to do.
+A `main` commit that `release` already holds ends the run green with nothing to do.
 
 ## One-time step (owner)
 

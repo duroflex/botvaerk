@@ -10,7 +10,7 @@ import unittest
 
 from botvaerk_forge import ForgeError
 from botvaerk_forge.fake import FakeForge
-from botvaerk_release import cut
+from botvaerk_release import cut, hotfix
 
 try:
     import yaml
@@ -49,6 +49,23 @@ class Repo:
         self.git("commit", "-q", "--allow-empty", "-m", message)
         self.git("push", "-q", "origin", f"HEAD:refs/heads/{push}")
         return self.git("rev-parse", "HEAD")
+
+    def write(self, name, text, message=None, push="main"):
+        with open(os.path.join(self.work, name), "w", encoding="utf-8") as f:
+            f.write(text)
+        self.git("add", name)
+        return self.commit(message or name, push=push)
+
+    def hotfix(self, sha):
+        """What the Hotfix workflow does: its own pick onto the release tip, then a fast-forward of release."""
+        self.git("fetch", "-q", "origin")
+        self.git("switch", "-q", "--detach", "origin/release")
+        result = hotfix.run_pick(sha, lambda argv: self.runner(argv)[:2])
+        assert result["result"] == "picked", result
+        self.git("push", "-q", "origin", "HEAD:refs/heads/release")
+        tip = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", "main")
+        return tip
 
     def refs(self):
         out = self.git("for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/heads/", cwd=self.origin)
@@ -112,17 +129,6 @@ class Cut(unittest.TestCase):
             self.assertIn("Nothing new", out)
         self.assertEqual(self.repo.refs(), before)
 
-    def test_a_release_that_is_not_an_ancestor_stops_the_cut(self):
-        self.repo.cut(self.sha)
-        hotfix = self.repo.commit("only on release", push="release")
-        self.repo.git("reset", "-q", "--hard", self.sha)
-        second = self.repo.commit("two")
-        rc, out = self.repo.cut(second)
-        self.assertEqual(rc, 1)
-        self.assertIn("is not an ancestor", out)
-        self.assertEqual(self.repo.refs()["release"], hotfix)
-        self.assertNotIn("releases/2026-01-05-2", self.repo.refs())
-
     def test_a_release_that_moved_after_the_fetch_refuses_the_whole_push(self):
         self.repo.cut(self.sha)
         second = self.repo.commit("two")
@@ -160,6 +166,107 @@ class Cut(unittest.TestCase):
         rc, out = self.repo.cut(self.sha, checks=" , ")
         self.assertEqual(rc, 1)
         self.assertIn("never cut unchecked", out)
+
+
+class AfterAHotfix(unittest.TestCase):
+    def setUp(self):
+        self.repo = Repo(self)
+        self.first = self.repo.write("app", "one\n")
+        self.assertEqual(self.repo.cut(self.first)[0], 0)
+
+    def assert_result(self, out, release_before, sha, branch):
+        refs = self.repo.refs()
+        new = refs["release"]
+        self.assertEqual(refs[branch], new)
+        self.repo.git("fetch", "-q", "origin")
+        self.assertEqual(self.repo.git("rev-parse", f"{new}^1", f"{new}^2").split(), [release_before, sha])
+        self.assertEqual(self.repo.git("rev-parse", f"{new}^{{tree}}"), self.repo.git("rev-parse", f"{sha}^{{tree}}"))
+        self.assertIn(new, out)
+        return new
+
+    def test_the_cut_releases_mains_tree_on_top_of_the_hotfix_and_so_do_later_cuts(self):
+        fix = self.repo.write("app", "fixed\n")
+        picked = self.repo.hotfix(fix)
+        second = self.repo.write("app", "changed again\n")
+        rc, out = self.repo.cut(second)
+        self.assertEqual(rc, 0, out)
+        one = self.assert_result(out, picked, second, "releases/2026-01-05-2")
+        rc, out = self.repo.cut(second)
+        self.assertIn("Nothing new", out)
+        third = self.repo.write("other", "x\n")   # a cut on top of a result commit, no hotfix in between
+        rc, out = self.repo.cut(third)
+        self.assertEqual(rc, 0, out)
+        two = self.assert_result(out, one, third, "releases/2026-01-05-3")
+        picked = self.repo.hotfix(self.repo.write("app", "second fix\n"))
+        self.assertEqual(self.repo.git("rev-parse", f"{picked}^"), two)
+        fourth = self.repo.write("other", "y\n")
+        rc, out = self.repo.cut(fourth)
+        self.assertEqual(rc, 0, out)
+        self.assert_result(out, picked, fourth, "releases/2026-01-05-4")
+
+    def test_a_hotfix_of_a_merge_commit_counts(self):
+        self.repo.git("switch", "-q", "-c", "topic")
+        self.repo.write("feature", "f\n", push="topic")
+        self.repo.git("switch", "-q", "main")
+        self.repo.git("merge", "-q", "--no-ff", "--no-edit", "topic")
+        self.repo.git("push", "-q", "origin", "main")
+        picked = self.repo.hotfix(self.repo.git("rev-parse", "HEAD"))
+        second = self.repo.write("app", "two\n")
+        rc, out = self.repo.cut(second)
+        self.assertEqual(rc, 0, out)
+        self.assert_result(out, picked, second, "releases/2026-01-05-2")
+
+    def test_a_dry_run_writes_nothing(self):
+        self.repo.hotfix(self.repo.write("app", "fixed\n"))
+        second = self.repo.write("other", "x\n")
+        self.repo.git("fetch", "-q", "origin")
+        before = self.repo.refs(), self.repo.git("count-objects", "-v")
+        rc, out = self.repo.cut(second, "--dry-run")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("a new commit", out)
+        self.assertEqual((self.repo.refs(), self.repo.git("count-objects", "-v")), before)
+
+    def assert_refused(self, sha, lost):
+        before = self.repo.refs()
+        for extra in ((), ("--dry-run",)):
+            rc, out = self.repo.cut(sha, *extra)
+            self.assertEqual(rc, 1, out)
+            self.assertIn("would be lost", out)
+            self.assertIn(lost, out)
+            self.assertEqual(self.repo.refs(), before)
+
+    def release_only(self, message):
+        self.repo.git("fetch", "-q", "origin")
+        self.repo.git("switch", "-q", "--detach", "origin/release")
+        sha = self.repo.write("only", "release\n", message, push="release")
+        self.repo.git("switch", "-q", "main")
+        return sha
+
+    def test_a_release_only_commit_without_a_trailer_is_refused(self):
+        lost = self.release_only("by hand")
+        self.assert_refused(self.repo.write("app", "two\n"), lost)
+
+    def test_a_trailer_naming_a_commit_that_is_not_on_main_is_refused(self):
+        self.repo.git("switch", "-q", "-c", "side")
+        side = self.repo.write("side", "s\n", push="side")
+        self.repo.git("switch", "-q", "main")
+        lost = self.release_only(f"x\n\n(cherry picked from commit {side})")
+        self.assert_refused(self.repo.write("app", "two\n"), lost)
+
+    def test_a_trailer_naming_an_unknown_commit_is_refused(self):
+        lost = self.release_only(f"x\n\n(cherry picked from commit {'0' * 40})")
+        self.assert_refused(self.repo.write("app", "two\n"), lost)
+
+    def test_a_fix_that_the_cut_commit_does_not_hold_yet_is_refused(self):
+        older = self.repo.write("app", "two\n")
+        picked = self.repo.hotfix(self.repo.write("other", "fix\n"))
+        self.assert_refused(older, picked)
+
+    def test_a_release_only_commit_after_an_earlier_result_is_refused(self):
+        self.repo.hotfix(self.repo.write("app", "fixed\n"))
+        self.assertEqual(self.repo.cut(self.repo.write("other", "x\n"))[0], 0)
+        lost = self.release_only("by hand")
+        self.assert_refused(self.repo.write("other", "y\n"), lost)
 
 
 class Rules(unittest.TestCase):
