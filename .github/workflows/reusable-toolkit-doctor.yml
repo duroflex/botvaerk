@@ -61,6 +61,7 @@ jobs:
           DOCTOR_EVENT: ${{ github.event_name == 'pull_request' && 'pr' || 'dispatch' }}
           DATA_DIR: ${{ github.event_name == 'pull_request' && 'head' || 'trusted' }}
         run: |
+          set -o pipefail
           python3 -m botvaerk_checks doctor --event "$DOCTOR_EVENT" --trusted-root "$GITHUB_WORKSPACE/trusted" --data-root "$GITHUB_WORKSPACE/$DATA_DIR" --skip-status-checks | tee "$RUNNER_TEMP/doctor-project.out"
           # a check that kills the process would otherwise look like a pass: the summary line must exist and say 0 failed
           grep -Eq '^[0-9]+ checks, 0 failed(, [0-9]+ warnings)?$' "$RUNNER_TEMP/doctor-project.out"
@@ -73,5 +74,6 @@ jobs:
           DOCTOR_EVENT: ${{ github.event_name == 'pull_request' && 'pr' || 'dispatch' }}
           DATA_DIR: ${{ github.event_name == 'pull_request' && 'head' || 'trusted' }}
         run: |
+          set -o pipefail
           python3 -m botvaerk_checks doctor --event "$DOCTOR_EVENT" --trusted-root "$GITHUB_WORKSPACE/trusted" --data-root "$GITHUB_WORKSPACE/$DATA_DIR" --repo "$CALLER_REPO" --only-status-checks | tee "$RUNNER_TEMP/doctor-status.out"
           grep -Eq '^[0-9]+ checks, 0 failed(, [0-9]+ warnings)?$' "$RUNNER_TEMP/doctor-status.out"
