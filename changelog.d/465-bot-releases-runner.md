@@ -1,0 +1,1 @@
+- Next bot: new opt-in input `wait: release` of `reusable-next-bot.yml`. The queue dispatches the checks on the test branch and ends instead of polling, and a later run (wake, dispatch or schedule) lands, refuses or splits, after verifying that the branch is exactly what the bot would build. The default `wait: hold` behaves as before (#465).

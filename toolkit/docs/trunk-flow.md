@@ -48,6 +48,45 @@ freeze it; `timeout_minutes` (default 45) limits the wait of one group; the job'
 least three times that. A run cut by the job timeout leaves only a temp branch (removed by the next run) and lands
 nothing half-way, because landing is one ref update.
 
+## Releasing the runner while the checks run (`wait: release`, opt-in)
+
+With the default `wait: hold` the queue run above polls the test branch until the checks end, so it holds a runner all
+that time. With `wait: release` it builds the test branch, dispatches the checks and ends; a later run judges the branch.
+
+**To switch back, set the queue job's input to `wait: hold`** (or remove it). The next run deletes a test branch left in flight and starts over.
+
+- The test branch is `<base>-test/<numbers>.t<unix time it was built>`. The run that finds it: checks still going, do
+  nothing; green, land exactly the tested commit; red, refuse a single PR or test the first half of a group (the group
+  only shrinks until a PR lands or is refused; the rest waits in the queue); checks still open after `timeout_minutes`,
+  same as red. A cancelled check job counts as failed, as with `hold`.
+- A run killed before it dispatched the checks costs no PR its place: a later run dispatches them, or, after
+  `timeout_minutes`, builds the branch again (`.again` in the name). If no run shows up for that one either, it counts as
+  red. A dispatch that fails with an error deletes the branch and fails the run; no PR is refused.
+- Only one test is in flight. Other branches under `<base>-test/` are deleted.
+- Before any verdict the branch must be exactly what the bot would build: from the current `base`, one merge per PR with
+  that PR's current head as second parent and the bot's message, and each tree equal to a fresh rebuild of the same merges
+  on `next-bot/scratch/<base>/<sha>` (deleted right after). Anything else (base moved, new push to a PR, pushed to or
+  made-up branch) deletes the branch and rebuilds. Results count only from the runs the bot dispatched. All re-checks before
+  the landing are those of `hold`, and `base` is never forced.
+- A branch with a missing bot run is dispatched again after 5 minutes.
+- While `base` is frozen the branch stays, and the queue-waiting marker makes the watch wake the queue.
+- A queue run is safe to repeat (a second wake finds nothing left to do). Keep the workflow's concurrency group.
+
+**Waking.** Every dispatched check workflow needs the `wake-next` job ("Waking the bot" below), after all its tested jobs,
+and the queue job must run on that `workflow_dispatch`. A cancelled run skips a job with `!cancelled()`: use `always()`
+instead. A lost wake, a timeout or a cancel is only seen by another queue run, so also run the queue on a `schedule` or
+dispatch it from outside. A plain dispatch without inputs is enough. A stale test branch is cheap to spot from its name,
+for example (older than 10 minutes):
+
+```sh
+gh api "repos/OWNER/REPO/git/matching-refs/heads/main-test/" \
+  --jq '.[].ref | capture("\\.t(?<t>[0-9]+)$") | .t | tonumber | select(now - . > 600)' | grep -q . \
+  && gh workflow run merge-bot.yml --repo OWNER/REPO
+```
+
+No new permission: the jobs already hold `contents: write` and `actions: write`. A ruleset must not stop `GITHUB_TOKEN`
+from creating and deleting `<base>-test/*` and `next-bot/*` branches. A complete caller is `examples/next-bot/next-bot-caller.yml`.
+
 ## Watch (`action: watch`)
 
 Run it when the checks on `base` finish (`workflow_run` with `head_branch == 'main'`):

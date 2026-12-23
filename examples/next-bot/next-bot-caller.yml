@@ -1,0 +1,65 @@
+# Example caller of reusable-next-bot.yml (toolkit/docs/trunk-flow.md), saved in a project as .github/workflows/merge-bot.yml.
+# Pin BOTH the workflow ref and toolkit_ref to the same botvaerk commit SHA.
+# `wait: release` frees the runner while the checks run (default: hold). Switch back with `wait: hold`.
+# Each workflow in check_workflows needs `on: workflow_dispatch` and ends with this job, which wakes the bot:
+#
+#   wake-next:
+#     needs: [checks]   # every tested job of the workflow
+#     if: ${{ always() && github.event_name == 'workflow_dispatch' && (github.ref_name == 'main' || startsWith(github.ref_name, 'main-test/')) }}
+#     permissions:
+#       actions: write
+#     uses: duroflex/botvaerk/.github/workflows/reusable-wake-merge-bot.yml@<pinned-sha>
+#     with:
+#       pr: '0'
+#       bot_workflow: merge-bot.yml
+name: merge bot
+
+on:
+  workflow_run:
+    workflows: ["repo checks", "merge request"]   # the PR-check workflows plus the label wake-up
+    types: [completed]
+  workflow_dispatch:   # the wake, and any backstop
+  schedule:
+    - cron: "*/10 * * * *"   # safety net: lost wakes, cancelled runs, timeouts
+
+permissions: {}
+
+jobs:
+  queue:
+    if: (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && github.event.workflow_run.head_branch != 'main' && !startsWith(github.event.workflow_run.head_branch, 'main-test/')
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: write
+    uses: duroflex/botvaerk/.github/workflows/reusable-next-bot.yml@<pinned-sha>
+    with:
+      action: queue
+      wait: release
+      toolkit_ref: <same-pinned-sha>
+      base: main
+      trunk: "true"
+      pr_checks: |
+        repo checks
+        gate / merge-gate
+      tested_checks: |
+        repo checks
+      check_workflows: |
+        pr-checks.yml
+  watch:
+    if: (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event.workflow_run.head_branch == 'main')
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: write
+    uses: duroflex/botvaerk/.github/workflows/reusable-next-bot.yml@<pinned-sha>
+    with:
+      action: watch
+      toolkit_ref: <same-pinned-sha>
+      base: main
+      trunk: "true"
+      tested_checks: |
+        repo checks
+      check_workflows: |
+        pr-checks.yml

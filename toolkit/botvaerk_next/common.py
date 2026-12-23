@@ -48,6 +48,9 @@ def load_cfg(env=None):
             raise ValueError(f"{key} must be a whole number, got {raw!r}") from None
         if cfg[key] < 1:
             raise ValueError(f"{key} must be at least 1")
+    cfg["wait"] = env.get("INPUT_WAIT", "").strip() or "hold"
+    if cfg["wait"] not in ("hold", "release"):
+        raise ValueError(f"wait must be hold or release, got {cfg['wait']!r}")
     if env.get("INPUT_TRUNK", "").strip().lower() != "true":   # the integration-branch mode was removed: never guess it
         raise ValueError("trunk must be true: only trunk mode exists (base is the branch PRs land on)")
     if not BRANCH_RE.fullmatch(cfg["base"]) or cfg["base"] == "release":
