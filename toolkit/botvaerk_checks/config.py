@@ -34,7 +34,7 @@ class Config:
         self._params = self._obj(data.get("params"), "params")
         self._waivers = self._obj(data.get("waivers"), "waivers")
         try:
-            self.protected_paths = protected.parse(data.get(protected.KEY))
+            self.protected_paths = protected.parse(data.get(protected.KEY, []))
         except ValueError as e:
             raise ConfigError(str(e)) from None
 
