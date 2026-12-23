@@ -3,7 +3,8 @@
     python3 toolkit/botvaerk_mutate.py --base <sha> --head <sha> --out /abs/path/report.json [--repo .] [--test-cmd CMD]
 
 The changed non-test code files (the judge's own rules) are mutated, one change per mutant, only where a node overlaps a
-changed line (for if/while, the condition only), in a throwaway clone of the repo at head. CMD (default
+changed line (for if/while, the condition only), in a throwaway clone of the repo at head. A mutant is the original file with only the
+mutated text replaced: shebang, comments and layout stay. CMD (default
 `python3 -m unittest discover`, run without a shell from the clone's root; `{file}` = the mutated file, so a project can
 pick tests per file) must pass on the unmutated head; a mutant is killed when it fails or times out.
 
@@ -16,7 +17,7 @@ is either equivalent or caught only by a test that repeats the wording, so the s
 test. A line with nothing but a string change counts in `non_mutable_lines`; tests and QA judge it.
 
 `mutable_lines` / `non_mutable_lines` count the changed lines by the same rule that generates the mutants. A changed file
-that cannot be read or parsed puts an `error` in the report, which the judge FAILs. `--max-mutants` and `--max-seconds`
+that cannot be read, parsed or mutated in place puts an `error` in the report, which the judge FAILs. `--max-mutants` and `--max-seconds`
 cap the run; `capped` and `total_candidates` then say so. Run this tool from the BASE commit in CI, never the PR's copy.
 
 Exit codes: 0 report written, 2 usage or git error, 3 the tests are red on the unmutated head (no report).
@@ -25,6 +26,7 @@ import argparse
 import ast
 import copy
 import hashlib
+import io
 import json
 import os
 import re
@@ -34,11 +36,12 @@ import subprocess
 import sys
 import tempfile
 import time
+import tokenize
 from types import SimpleNamespace
 
 from botvaerk_checks.checks.build_mutation import _is_code, is_test_path
 
-HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 NO_TESTS = re.compile(r"^Ran 0 tests? in ", re.M)
 DEFAULT_TEST_CMD = "python3 -m unittest discover"
 
@@ -58,18 +61,29 @@ def git(repo, *args):
     return p.stdout.decode(errors="replace")
 
 
+def _new_lines(diff):
+    """{path: changed new line numbers} of a unified diff. A hunk's body is consumed by the line counts in its header, so no
+    line of the body is ever read as a header."""
+    lines, path, old, new = {}, None, 0, 0
+    for line in diff.split("\n"):  # only "\n" ends a diff line
+        if old > 0 or new > 0:
+            old -= line.startswith(("-", " "))
+            new -= line.startswith(("+", " "))
+        elif line.startswith("+++ "):
+            path = line[6:].rstrip("\t")
+        elif path and (m := HUNK.match(line)):
+            old, start, new = int(m[1] or 1), int(m[2]), int(m[3] or 1)
+            lines.setdefault(path, set()).update(range(start, start + new))
+    return lines
+
+
 def changed_lines(repo, base, head):
     """({path: changed new line numbers} for changed non-test code files, head sha). Deleted files are left out."""
     sha = git(repo, "rev-parse", "--verify", "--quiet", head + "^{commit}").strip()
     spec = [f"{base}...{sha}", "--diff-filter=AMR"]
-    names = git(repo, "diff", "--name-only", *spec).splitlines()  # also empty new files, pure renames, mode changes
-    lines, path = {}, None
-    for line in git(repo, "diff", "-U0", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", *spec).splitlines():
-        if line.startswith("+++ "):
-            path = line[6:].rstrip("\t")
-        elif path and (m := HUNK.match(line)):
-            start, count = int(m[1]), int(m[2] or 1)
-            lines.setdefault(path, set()).update(range(start, start + count))
+    names = [n for n in git(repo, "diff", "--name-only", *spec).split("\n") if n]  # also empty new files, renames, modes
+    diff = git(repo, "diff", "-U0", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", *spec)
+    lines = _new_lines(diff)
 
     def read(p):
         try:
@@ -141,6 +155,111 @@ def _apply(tree, idx, name):
                 val[:] = [node.operand if x is node else x for x in val]
 
 
+# ---- replacing only the mutated text ------------------------------------------------------------------------------------------
+
+SYMBOL = {ast.Eq: "==", ast.NotEq: "!=", ast.Lt: "<", ast.LtE: "<=", ast.Gt: ">", ast.GtE: ">=", ast.Is: "is",
+          ast.IsNot: "is not", ast.In: "in", ast.NotIn: "not in", ast.And: "and", ast.Or: "or", ast.Add: "+", ast.Sub: "-",
+          ast.Mult: "*", ast.Div: "/", ast.FloorDiv: "//", ast.Mod: "%", ast.Pow: "**", ast.MatMult: "@", ast.BitOr: "|",
+          ast.BitAnd: "&", ast.BitXor: "^", ast.LShift: "<<", ast.RShift: ">>"}
+WORD = re.compile(rb"\w")
+
+
+class _Source:
+    """The file as bytes, with ast positions (line, utf-8 column) turned into offsets."""
+
+    def __init__(self, text):
+        self.data = text.encode("utf-8")
+        self.starts = [0]
+        for line in self.data.splitlines(keepends=True):  # bytes: \n, \r\n and \r, as the parser counts lines
+            self.starts.append(self.starts[-1] + len(line))
+
+    def span(self, node):
+        return self.starts[node.lineno - 1] + node.col_offset, self.starts[node.end_lineno - 1] + node.end_col_offset
+
+    def operator(self, start, end, new):
+        """Edits that put `new` where the operator stands between two offsets that hold no other code."""
+        gap = re.sub(rb"#[^\r\n]*", lambda m: b" " * len(m[0]), self.data[start:end])
+        words = [(start + m.start(), start + m.end()) for m in re.finditer(rb"[^\s()\\]+", gap)]
+        if not words:
+            raise ValueError("no operator found")
+        return [(*words[0], new), *((a, b, "") for a, b in words[1:])]
+
+    def apply(self, edits):
+        out, done = [], 0
+        for start, end, new in sorted(edits, key=lambda e: e[:2]):
+            new = new.encode("utf-8")
+            if new and WORD.match(new[:1]) and WORD.match(self.data[start - 1:start]):
+                new = b" " + new  # `return-x` must not become `returnNone`
+            if new and WORD.match(new[-1:]) and WORD.match(self.data[end:end + 1]):
+                new += b" "
+            out += [self.data[done:start], new]
+            done = end
+        return b"".join([*out, self.data[done:]]).decode("utf-8")
+
+
+def _none_for(removed):
+    """`None` in place of an expression; one that spans lines keeps its line count and its comments."""
+    if b"\n" not in removed:
+        return "None"
+    comments = {t.start[0]: t.string for t in tokenize.tokenize(io.BytesIO(b"(" + removed + b")").readline)
+                if t.type == tokenize.COMMENT}
+    rows = range(1, removed.count(b"\n") + 1)
+    return "(None" + "".join(f"{'  ' + comments[r] if r in comments else ''}\n" for r in rows) + ")"
+
+
+def _candidates(src, node, name, new):
+    """Edit lists for one mutant, the plainest first; `node` is the original node, `new` the same node after mutation."""
+    start, end = src.span(node)
+    if name.startswith("cmp-const"):
+        j = int(re.match(r"cmp-const(\d+)", name)[1])
+        old, mutated = ([n.left, *n.comparators][j] for n in (node, new))
+        yield [(*src.span(old), repr(mutated.value))]
+    elif name.startswith("cmp-"):
+        i = int(re.search(r"\d+$", name)[0])
+        operands = [node.left, *node.comparators]
+        yield src.operator(src.span(operands[i])[1], src.span(operands[i + 1])[0], SYMBOL[type(new.ops[i])])
+    elif name == "boolop":
+        edits = [e for a, b in zip(node.values, node.values[1:])
+                 for e in src.operator(src.span(a)[1], src.span(b)[0], SYMBOL[type(new.op)])]
+        yield edits
+        for inner in [node], [node, *(v for v in node.values if isinstance(v, ast.BoolOp))], [node, *node.values]:
+            yield edits + [e for n in inner for a, b in [src.span(n)] for e in ((a, a, "("), (b, b, ")"))]
+    elif name in ("binop", "augassign"):
+        left, right = (node.left, node.right) if name == "binop" else (node.target, node.value)
+        symbol = SYMBOL[type(new.op)] + ("=" if name == "augassign" else "")
+        yield src.operator(src.span(left)[1], src.span(right)[0], symbol)
+    elif name in ("bool-const", "num-const"):
+        yield [(start, end, repr(new.value))]
+    elif name == "return-none":
+        a, b = src.span(node.value)
+        yield [(a, b, _none_for(src.data[a:b]))]
+    elif name == "negate-cond":
+        a, b = src.span(node.test)
+        yield [(a, a, "not ")]
+        yield [(a, a, "not ("), (b, b, ")")]
+    elif name == "remove-not":
+        operand = src.span(node.operand)[0]
+        (a, b, _), = src.operator(start, operand, "")
+        while src.data[b:b + 1] in (b" ", b"\t"):
+            b += 1
+        yield [(a, b, "")]
+
+
+def _splice(src, node, name, new, expected):
+    """The original text with one mutation, checked to parse to the mutated tree; None when that cannot be done."""
+    try:
+        for edits in _candidates(src, node, name, new):
+            text = src.apply(edits)
+            try:
+                if ast.unparse(ast.parse(text)) == expected:
+                    return text
+            except (SyntaxError, ValueError):
+                pass
+    except (ValueError, SyntaxError, tokenize.TokenError):
+        pass
+    return None
+
+
 def _sites(tree, lines):
     """(index, node, changed lines it spans, variants) for each mutable node: the one rule for the line counts and the mutants."""
     for idx, node in enumerate(ast.walk(tree)):
@@ -159,16 +278,21 @@ def analyse(path, source, lines):
         tree = ast.parse(source)
     except (SyntaxError, ValueError) as e:
         raise UsageError(f"{path} cannot be parsed ({getattr(e, 'msg', None) or e}); fix the syntax before mutation testing")
-    seen, mutable, out = {ast.unparse(tree)}, set(), []
+    seen, mutable, out, src = {ast.unparse(tree)}, set(), [], _Source(source)
     for idx, node, hit, variants in _sites(tree, lines):
         mutable |= hit
         for name, _ in variants:
             t = copy.deepcopy(tree)
+            new = list(ast.walk(t))[idx]
             _apply(t, idx, name)
-            text = ast.unparse(ast.fix_missing_locations(t))
-            if text not in seen:
-                seen.add(text)
-                out.append({"file": path, "line": node.lineno, "op": name, "idx": idx, "source": text + "\n"})
+            # through the parser once more: the form any source text of this mutant has (`-1` is a unary minus there)
+            expected = ast.unparse(ast.parse(ast.unparse(ast.fix_missing_locations(t))))
+            if expected not in seen:
+                seen.add(expected)
+                text = _splice(src, node, name, new, expected)
+                if text is None:
+                    raise UsageError(f"line {node.lineno}: cannot apply {name} by replacing only the mutated text")
+                out.append({"file": path, "line": node.lineno, "op": name, "idx": idx, "source": text})
     return mutable, out
 
 
@@ -207,7 +331,7 @@ def mutation_run(repo, base, head, test_cmd=DEFAULT_TEST_CMD, max_mutants=150, m
             if not lines[path]:
                 continue
             try:
-                with open(os.path.join(root, path), encoding="utf-8") as f:
+                with open(os.path.join(root, path), encoding="utf-8", newline="") as f:
                     hit, mutants = analyse(path, f.read(), lines[path])
             except (UsageError, OSError, UnicodeDecodeError) as e:  # never a silent zero: the report says it failed
                 errors.append(f"{path}: {e}")
@@ -240,7 +364,7 @@ def mutation_run(repo, base, head, test_cmd=DEFAULT_TEST_CMD, max_mutants=150, m
                 with open(target, "rb") as f:
                     original = f.read()
                 try:
-                    with open(target, "w", encoding="utf-8") as f:
+                    with open(target, "w", encoding="utf-8", newline="") as f:
                         f.write(m["source"])
                     code, _ = run_tests(cmd, root, min(limit, left))
                 finally:
