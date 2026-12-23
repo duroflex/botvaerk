@@ -2,12 +2,12 @@
 
 Opt in: `params: {"build.architecture-document": {"document": "docs/architecture/architecture-definition.md",
 "component_paths": ["deploy/apps/*/Chart.yaml"]}}` in `.botvaerk/config.json` (read from the trusted root).
-Without it the check SKIPs.
+Without it the check SKIPs; `null` or another value that is no object FAILs.
 
 Sections are the numbered `## ` headings of the architect skill's template, read from this toolkit checkout.
 Numbering and case are ignored. A heading inside a code fence or HTML comment does not count, and a section
 without any text of its own is missing. `component_paths` uses CODEOWNERS patterns; a plain edit of a matching
-file passes. Component changes need the PR's file list from GitHub, which GitHub diffs against the merge base.
+file passes. A pattern that matches no file in the repo is a WARN that names it. Component changes need the PR's file list from GitHub, which GitHub diffs against the merge base.
 """
 import os
 import re
@@ -110,13 +110,17 @@ class ArchitectureDocument:
     stage = "build"
     owner = "architect"
     events = frozenset({"pr", "local"})
-    requires = frozenset({"pr", "changed_files"})
+    requires = frozenset({"pr", "changed_files", "tree"})
 
     def _fail(self, findings, evidence=""):
         return Result(self.id, Status.FAIL, tuple(findings), evidence)
 
     def run(self, ctx):
-        params = ctx.config.params(self.id)
+        try:
+            params = ctx.config.params(self.id)
+        except (TypeError, ValueError):  # null, a number, a string: dict() cannot take it
+            return self._fail([f'params.{self.id} must be a JSON object such as {{"document": "docs/architecture.md"}}; '
+                               "remove the key to turn the check off"])
         if not params:
             return Result(self.id, Status.SKIP, (f"no architecture document configured (params.{self.id} in .botvaerk/config.json)",))
         errors = _config_errors(params)
@@ -150,9 +154,21 @@ class ArchitectureDocument:
             if hits and not any(f["filename"] == path and f.get("status") != "removed" for f in changes):
                 findings.append(f"the PR changes which components exist ({', '.join(hits)}) but not {path}; "
                                 "update the document in this PR")
+        warnings = []
+        if patterns:
+            tree = ctx.tree
+            if not tree:
+                scope += ", patterns not checked for matches: no repo file list here"
+            else:  # the PR's old names count: a PR may remove the last file of a pattern
+                known = [*tree, *(n for f in changes for n in (f["filename"], f.get("previous_filename")) if n)]
+                unmatched = [p for p in patterns if not any(co.matches(p, n) for n in known)]
+                if unmatched:
+                    warnings.append(f"params.{self.id}.component_paths: no file in the repo matches "
+                                    f"{', '.join(repr(p) for p in unmatched)}; fix or remove the pattern")
         if findings:
-            return self._fail(findings, f"{path}, {scope}")
-        return Result(self.id, Status.PASS, evidence=f"{path}: {len(required)} sections, {scope}")
+            return self._fail(findings + warnings, f"{path}, {scope}")
+        return Result(self.id, Status.WARN if warnings else Status.PASS, tuple(warnings),
+                      f"{path}: {len(required)} sections, {scope}")
 
 
 CHECKS = [ArchitectureDocument()]
