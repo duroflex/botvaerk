@@ -6,8 +6,11 @@ merge per labelled PR on the current base, second parent = that PR's head, the b
 fresh server-side rebuild on a scratch branch), else the branch is deleted. Check results count only from the runs the bot
 dispatched (`commit_state`). Every step can be repeated: a second run finds the branch gone or the PRs landed.
 
-green: land exactly the tested commit. red or older than `timeout_minutes`: refuse a single PR; of a group, test the
-first half next. A group only shrinks until something lands or is refused, so the queue converges.
+green: land exactly the tested commit. red, or checks running longer than `timeout_minutes`: refuse a single PR; of a
+group, test the first half next. A group only shrinks until something lands or is refused, so the queue converges.
+A branch that is that old and lacks checks no run was ever started for (the run that built it was killed) is built
+again instead, once (`.again` in its name): only if they are missing again does it count as red.
+A dispatch that fails with an error deletes the branch and fails the run; no PR is refused for it.
 One test at a time.
 """
 import re
@@ -17,14 +20,19 @@ import botvaerk_merge_bot as bot
 from botvaerk_forge import ForgeError
 
 from . import plan
-from .common import commit_state, dispatch
+from .common import age_minutes, commit_state, dispatch
 from .tested_merge import (MOVED, LandError, admit_and_mark, build, land, landed_rows, merge_message, queue,
                            red_reasons, refuse_red, timed_out)
 from .watch import freeze
 
-NAME_RE = re.compile(r"(\d{1,9}(?:-\d{1,9})*)\.t(\d{1,12})")
+AGAIN = ".again"
+NAME_RE = re.compile(r"(\d{1,9}(?:-\d{1,9})*)\.t(\d{1,12})(?:\.again)?")
 GRACE_MINUTES = 5   # a dispatched run needs a moment to be listed: only after this is a missing run dispatched again
 DROPPED, MOVED_ON, WAITING, LANDED, REFUSED = "dropped", "moved", "waiting", "landed", "refused"
+
+
+class Again(list):
+    """A group to build once more, because no check run was started on its last branch."""
 
 
 def drop(forge, name, why=""):
@@ -118,6 +126,7 @@ def start(forge, cfg, group, ready, rows):
             return waiting_row(rows, numbers, "another run has just started a test")
         base_sha = forge.branch_sha(cfg["base"])
         name = f"{cfg['test_prefix']}{'-'.join(str(n) for n in numbers)}.t{int(cfg['now']().timestamp())}"
+        name += AGAIN if isinstance(group, Again) else ""
         try:
             forge.create_branch(name, base_sha)
         except ForgeError as e:
@@ -144,7 +153,7 @@ def start(forge, cfg, group, ready, rows):
 
 def resume(forge, cfg, candidate, frozen, ready, rows):
     """Judge one test branch: DROPPED (deleted, nothing learnt), MOVED_ON (deleted, base moved while landing), WAITING
-    (stays), LANDED, REFUSED, or the group to test next (red: the branch is deleted)."""
+    (stays), LANDED, REFUSED, or the group to test next (red or never checked: the branch is deleted)."""
     name, numbers, stamp = candidate
     try:
         tip = forge.branch_sha(name)
@@ -179,6 +188,9 @@ def resume(forge, cfg, candidate, frozen, ready, rows):
             return DROPPED
         return WAITING
     st = commit_state(forge, tip, name, cfg["tested_checks"], cfg["check_workflows"])
+    ran = age_minutes(cfg, st["checks_since"])
+    if ran is not None:   # checks dispatched late get their full time too
+        old = ran > cfg["timeout_minutes"]
     lost = bool(st["unchecked"]) and age(cfg, stamp) > GRACE_MINUTES
     if st["state"] == plan.WAIT and not old and not lost:
         waiting_row(rows, numbers, f"testing on {name}, waiting for the checks")
@@ -210,7 +222,16 @@ def resume(forge, cfg, candidate, frozen, ready, rows):
         drop(forge, name)
         landed_rows(forge, cfg, landed, rows)
         return LANDED
-    reasons = red_reasons(st) if st["state"] == plan.RED else timed_out(cfg)
+    if st["state"] == plan.RED:
+        reasons = red_reasons(st)
+    elif not st["unchecked"]:
+        reasons = timed_out(cfg)
+    elif not name.endswith(AGAIN):   # the run that built it ended before the dispatch: nothing was tested yet
+        drop(forge, name, "no check run was started on it: building it again")
+        return Again(group)
+    else:
+        reasons = [f"no check run started within {cfg['timeout_minutes']} minutes, also after building the test branch "
+                   "again: look at the check workflows, then set the label again"]
     halves = plan.split(group)
     if halves:
         drop(forge, name, "red: testing the first half of the group")
@@ -222,6 +243,8 @@ def resume(forge, cfg, candidate, frozen, ready, rows):
 
 def run(forge, cfg, frozen, ready, rows):
     """One short pass: judge the test in flight; when there is none (any more), start the next one. Never waits."""
+    for name in forge.list_branches(f"next-bot/scratch/{cfg['base']}/"):   # left by a killed run
+        drop(forge, name)   # safe: the workflow lets only one queue run at a time
     found = candidates(forge, cfg)
     while found:
         outcome = resume(forge, cfg, found.pop(0), frozen, ready, rows)

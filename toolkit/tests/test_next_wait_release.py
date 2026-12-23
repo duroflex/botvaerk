@@ -298,6 +298,111 @@ class ReleaseTest(Base):
         self.gh.finish()
         self.assertEqual(self.run_queue()[0]["decision"], "merged")
 
+    def kill_before_dispatch(self, **env):
+        real = self.gh.dispatch_workflow
+
+        def killed(*a, **k):
+            raise KeyboardInterrupt   # not an Exception: like a killed run, no cleanup
+        self.gh.dispatch_workflow = killed
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_queue(**env)
+        self.gh.dispatch_workflow = real
+
+    def test_a_late_run_builds_a_never_checked_branch_again_instead_of_refusing(self):
+        self.kill_before_dispatch()
+        old, = self.branches()
+        self.minutes = 100
+        self.assertEqual([r["decision"] for r in self.run_queue()], ["wait"])
+        new, = self.branches()
+        self.assertNotEqual(old, new)
+        self.assertTrue(new.startswith("main-test/3.t") and new.endswith(".again"))
+        self.assertEqual((self.dispatched(), self.gh.prs[3]["labels"]), ([new], [{"name": "merge:ready"}]))
+        self.gh.finish()
+        self.assertEqual(self.run_queue()[0]["decision"], "merged")
+
+    def test_checks_that_never_show_up_are_rebuilt_once_and_then_refused(self):
+        real = self.gh.dispatch_workflow
+
+        def dispatch_workflow(workflow, ref, inputs=None):   # accepted, but no run is ever listed
+            real(workflow, ref, inputs)
+            self.gh.runs.pop(self.gh.branches[ref], None)
+        self.gh.dispatch_workflow = dispatch_workflow
+        self.run_queue()
+        self.minutes = 46
+        self.assertEqual([r["decision"] for r in self.run_queue()], ["wait"])
+        self.minutes = 92
+        rows = self.run_queue()
+        self.assertEqual(rows[0]["decision"], "refuse")
+        self.assertIn("no check run started", rows[0]["reasons"][0])
+        self.assertRegex(self.branches()[0], r"^main-test/5\.t\d+$")
+
+    def test_a_dispatch_that_keeps_failing_fails_each_run_and_refuses_nothing(self):
+        self.kill_before_dispatch()
+        self.gh.fail["dispatch_workflow"] = 500
+        for self.minutes in (100, 200, 300):
+            with self.assertRaises(ForgeError):
+                self.run_queue()
+            self.assertEqual(self.branches(), [])
+        self.assertEqual(self.gh.prs[3]["labels"], [{"name": "merge:ready"}])
+        self.assertEqual(made(self.gh, "add_comment"), [])
+
+    def test_checks_dispatched_late_get_their_full_time(self):
+        self.kill_before_dispatch()
+        self.minutes = 40
+        self.run_queue()
+        name, = self.branches()
+        for run, job in self.gh.runs[self.gh.branches[name]]:
+            run.update(created_at=(START + timedelta(minutes=40)).isoformat())
+        self.minutes = 80
+        self.assertEqual(self.run_queue()[0]["decision"], "wait")
+        self.minutes = 86
+        self.assertEqual(self.run_queue()[0]["decision"], "refuse")
+
+    def test_a_scratch_branch_left_by_a_killed_run_is_removed(self):
+        self.gh.branches["next-bot/scratch/main/abc"] = "base0"
+        self.run_queue()
+        self.assertNotIn("next-bot/scratch/main/abc", self.gh.branches)
+
+    def hand_built(self, name, *numbers):
+        """A test branch with exactly the bot's merges of these PRs, but no run."""
+        self.gh.create_branch(name, "base0")
+        tested_merge.build(self.gh, cfg(), [self.gh.get_pr(n) for n in numbers], name, "base0")
+
+    def now(self):
+        return int(START.timestamp())
+
+    def test_a_branch_out_of_queue_order_or_over_the_group_size_is_dropped(self):
+        for numbers, size in (((5, 3), 2), ((3, 5), 1)):
+            self.setUp()
+            name = f"main-test/{numbers[0]}-{numbers[1]}.t{self.now()}"
+            self.hand_built(name, *numbers)
+            self.gh.add_run(self.gh.branches[name], name, True)
+            self.run_queue(group_size=size)
+            self.assertIn(name, self.gh.deleted)
+            self.assertEqual(self.landed(), [])
+
+    def test_the_branch_with_bot_runs_is_judged_before_an_older_one_without(self):
+        self.run_queue()
+        name, = self.branches()
+        self.hand_built(f"main-test/3.t{self.now() - 60}", 3)
+        self.run_queue()
+        self.assertEqual(self.branches(), [name])
+
+    def test_a_branch_that_cannot_be_landed_is_deleted(self):
+        self.run_queue()
+        self.gh.finish()
+        name, = self.branches()
+        self.gh.fail["move_branch"] = 403
+        with self.assertRaises(ForgeError):
+            self.run_queue()
+        self.assertNotIn(name, self.gh.branches)
+
+    def test_a_pr_that_adds_nothing_is_not_part_of_a_built_group(self):
+        real = self.gh.merge_branch
+        self.gh.merge_branch = lambda base, head, message: {} if head == "h5" else real(base, head, message)
+        self.run_queue(group_size=3)
+        self.assertRegex(self.branches()[0], r"^main-test/3\.t")
+
     def test_one_green_workflow_of_two_waits_for_the_other(self):
         env = {"check_workflows": "checks.yml,security.yml", "tested_checks": "checks,security"}
         self.gh.hang = False

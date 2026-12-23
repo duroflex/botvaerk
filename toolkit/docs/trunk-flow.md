@@ -57,8 +57,11 @@ that time. With `wait: release` it builds the test branch, dispatches the checks
 
 - The test branch is `<base>-test/<numbers>.t<unix time it was built>`. The run that finds it: checks still going, do
   nothing; green, land exactly the tested commit; red, refuse a single PR or test the first half of a group (the group
-  only shrinks until a PR lands or is refused; the rest waits in the queue); older than `timeout_minutes` with checks
-  still open, same as red. A cancelled check job counts as failed, as with `hold`.
+  only shrinks until a PR lands or is refused; the rest waits in the queue); checks still open after `timeout_minutes`,
+  same as red. A cancelled check job counts as failed, as with `hold`.
+- A run killed before it dispatched the checks costs no PR its place: a later run dispatches them, or, after
+  `timeout_minutes`, builds the branch again (`.again` in the name). If no run shows up for that one either, it counts as
+  red. A dispatch that fails with an error deletes the branch and fails the run; no PR is refused.
 - Only one test is in flight. Other branches under `<base>-test/` are deleted.
 - Before any verdict the branch must be exactly what the bot would build: from the current `base`, one merge per PR with
   that PR's current head as second parent and the bot's message, and each tree equal to a fresh rebuild of the same merges
