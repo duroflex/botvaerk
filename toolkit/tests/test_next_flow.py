@@ -306,6 +306,34 @@ class QueueWakeTest(unittest.TestCase):
         self.assertEqual((self.wakes(), self.wake_inputs()), ([self.WAKE], [{}]))
         self.assertNotIn(self.MARKER, self.gh.branches)
 
+    def test_a_run_at_exactly_the_freeze_timeout_is_still_frozen(self):
+        self.queue()
+        self.running_for(90)   # freeze_timeout_minutes
+        self.watch()
+        self.assertEqual(self.wakes(), [])
+        self.assertIn(self.MARKER, self.gh.branches)
+
+    def test_a_timed_out_freeze_with_a_re_run_pending_does_not_wake(self):
+        """#425: one run failed for the first time, another is stuck past the freeze timeout."""
+        self.queue()
+        self.running_for(100)
+        self.cfg["tested_checks"] = ["checks", "security"]
+        self.cfg["check_workflows"] = ["checks.yml", "security.yml"]
+        self.gh.add_run("base0", "main", False)
+        run, job = self.gh.runs["base0"][1]
+        run.update(workflow_id=2, path=".github/workflows/security.yml")
+        job.update(name="security")
+        self.watch()
+        self.assertEqual([w for w in self.gh.writes if w[0] == "rerun_failed_jobs"], [("rerun_failed_jobs", run["id"])])
+        self.assertEqual(self.wakes(), [])
+        self.assertIn(self.MARKER, self.gh.branches)
+
+    def test_a_revert_commit_head_with_open_checks_wakes_at_once(self):
+        self.queue()
+        self.gh.commits["base0"] = {"commit": {"message": "Revert #41"}, "parents": [{"sha": "p1"}]}
+        self.watch()
+        self.assertEqual(self.wakes(), [self.WAKE])
+
     def test_a_timed_out_freeze_without_a_marker_wakes_nothing(self):
         self.running_for(100)
         self.watch()

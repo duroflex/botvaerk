@@ -211,7 +211,7 @@ class Mutation:
                 count = f"{n} lines, " if _count(n) else ""
                 return Result(self.id, Status.PASS, evidence=f"no mutable lines changed: the tool has no mutation operator for any changed line ({count}{len(files)} files)")
             why = ("the report does not say whether the changed lines are mutable (needs mutable_lines)" if mutable is None
-                   else f"{mutable} changed lines are lines the tool can mutate but it generated no mutants" if mutable
+                   else f"{mutable} changed lines can be mutated but the tool generated no mutants" if mutable
                    else "the report says no changed line is mutable but lists mutation candidates")
             return Result(self.id, Status.FAIL, (f"no mutants were generated for the changed lines: {why}; the tool did not run on them",),
                           f"{len(files)} changed Python files")
