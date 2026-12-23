@@ -17,6 +17,7 @@ KEY_LINE = re.compile(r"^[\s>*\-]*\**[A-Za-z][A-Za-z ]{1,30}:")
 # The gate's own check runs (stage-gates job, toolkit workflow job "toolkit pr"); matched exactly, never by substring.
 SELF_CHECK_NAMES = ("stage-gates", "stage gates", "toolkit pr")
 PENDING = ("queued", "in_progress", "waiting", "pending", "requested")
+FAILED = ("failure", "timed_out", "cancelled", "action_required")
 PLAN_HEAD = re.compile(r"test\s*plan", re.I)
 AC_HEAD = re.compile(r"acceptance\s*criteria", re.I)
 BRANCH_ISSUE = re.compile(r"^claude/[A-Za-z]+-(\d+)(?:-|$)")
@@ -390,17 +391,38 @@ def check_test_plan(issue, comments):
     return errs
 
 
-def check_ci(check_runs, workflow_runs=(), skip=SELF_CHECK_NAMES):
-    """Findings for failed or unfinished latest-per-(workflow, name) check runs, ignoring the gate's own runs
-    (matched by exact name, case-insensitive)."""
+def ci_findings(check_runs, workflow_runs=(), skip=SELF_CHECK_NAMES, ignore=()):
+    """(unfinished, message) for every failed or unfinished latest-per-(workflow, name) check run, ignoring the gate's own
+    runs (`skip`, case-insensitive) and the names in `ignore` (exact)."""
     skip = {n.lower() for n in skip}
-    errs = []
+    out = []
     for r in latest_per_name(scope_check_runs(check_runs, list(workflow_runs))):
         name = r.get("name") or "?"
-        if name.lower() in skip:
+        if name.lower() in skip or name in ignore:
             continue
         if r.get("status") in PENDING:
-            errs.append(f"check run not finished on the head commit: {name} ({r.get('status')}); re-run the check when it is done")
-        elif r.get("conclusion") in ("failure", "timed_out", "cancelled", "action_required"):
-            errs.append(f"check run failed on the head commit: {name}")
-    return errs
+            out.append((True, f"check run not finished on the head commit: {name} ({r.get('status')}); "
+                              "re-run the check when it is done"))
+        elif r.get("conclusion") in FAILED:
+            out.append((False, f"check run failed on the head commit: {name}"))
+    return out
+
+
+def check_ci(check_runs, workflow_runs=(), skip=SELF_CHECK_NAMES):
+    """The messages of ci_findings (empty list = pass)."""
+    return [m for _, m in ci_findings(check_runs, workflow_runs, skip)]
+
+
+def unfinished_workflows(workflow_runs):
+    """Keys of the workflows whose newest Actions run is not finished."""
+    return {workflow_key(r) for r in latest_runs_per_workflow(workflow_runs) if r.get("status") in PENDING}
+
+
+def ended_without_check_runs(check_runs, workflow_runs, waited, ignore=()):
+    """Findings for workflows in `waited` (keys seen unfinished) whose newest run now ended unsuccessfully without any
+    check run (cancelled or broken before a job started): nothing else would report them."""
+    have = {c.get("workflow") for c in scope_check_runs(check_runs, list(workflow_runs))}
+    return [f"workflow run failed on the head commit before any check run: {r.get('name') or workflow_key(r)}"
+            for r in latest_runs_per_workflow(workflow_runs)
+            if workflow_key(r) in waited and workflow_key(r) not in have and r.get("name") not in ignore
+            and r.get("conclusion") in FAILED + ("startup_failure", "stale")]

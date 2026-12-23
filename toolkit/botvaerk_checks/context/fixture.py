@@ -43,6 +43,9 @@ class FixtureContext:
             raise ValueError(f"fixture {path} must be a JSON object, got {type(data).__name__}")
         return cls(data)
 
+    def refresh_runs(self):
+        pass  # nothing to fetch
+
     def compare_files(self, base, head):
         return self._compare.get(f"{base}...{head}")
 

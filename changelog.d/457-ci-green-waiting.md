@@ -1,0 +1,1 @@
+- New: `build.ci-green` param `wait_minutes` (default 0, off): while the only findings are unfinished sibling check runs, the check waits and fetches them again instead of failing; a failed run, a timeout or a failed refetch still FAILs (#457).

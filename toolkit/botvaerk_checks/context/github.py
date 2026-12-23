@@ -221,6 +221,11 @@ class GitHubContext(TrustDefaults):
     def workflow_runs(self):
         return self._pages(f"repos/{self.repo}/actions/runs?head_sha={self._head_sha}", key="workflow_runs")
 
+    def refresh_runs(self):
+        """Forget the cached check runs and workflow runs: the next read asks GitHub again (same head sha)."""
+        for k in ("check_runs", "workflow_runs"):
+            self.__dict__.pop(k, None)
+
     @functools.cached_property
     def label_events(self):
         out = []
