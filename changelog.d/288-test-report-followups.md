@@ -1,0 +1,1 @@
+- Fix: the test report reads a `Built by:` line in the PR body (#282), shows a failed PR or commit lookup as an `UNKNOWN` row in the PR table, pages the compare API so ranges over 250 commits are read in full, and drops the unused `Retry-After` handling (#288). The caps on looked-up commits and reported PRs are unchanged.
