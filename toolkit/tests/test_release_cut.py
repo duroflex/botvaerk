@@ -323,6 +323,11 @@ class Shape(unittest.TestCase):
         self.assertEqual(wf["jobs"]["cut"]["permissions"], {"contents": "write", "checks": "read"})
         self.assertEqual(wf["jobs"]["cut"]["if"], "needs.plan.outputs.action == 'cut' && !inputs.dry_run")
 
+    def test_the_only_action_is_checkout_so_a_strict_actions_policy_lets_the_run_start(self):
+        _, wf = load("reusable-release-cut.yml")
+        used = {s["uses"].split("@")[0] for job in wf["jobs"].values() for s in job["steps"] if "uses" in s}
+        self.assertEqual(used, {"actions/checkout"})
+
     def test_a_stopped_cut_fails_its_step_although_the_output_is_piped(self):
         _, wf = load("reusable-release-cut.yml")
         piped = [s for job in wf["jobs"].values() for s in job["steps"] if "| tee" in s.get("run", "")]

@@ -1,0 +1,1 @@
+- Release cut (#463): the reusable workflow uses only `actions/checkout` and runs the script with the runner's `python3`, so a strict Actions policy no longer has to allow `actions/setup-python`. The input `python_version` is gone; a caller that still passes it must drop it.
