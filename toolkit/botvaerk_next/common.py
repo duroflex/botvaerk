@@ -106,8 +106,8 @@ def commit_state(forge, sha, branch, required, check_workflows=()):
     "checks_since" is the oldest start of a bot run of a check workflow (None while there is none)."""
     runs = [r for r in forge.check_runs(sha)
             if r.get("event") == "workflow_dispatch"]   # never a pull_request run (e.g. of a PR from this branch)
-    in_scope = [r for r in runs if bot.in_scope(r, forge.repo, None, branch, True)]
-    latest = bot.latest_runs(runs, forge.repo, None, branch, True)
+    in_scope = [r for r in runs if bot.in_scope(r, forge.repo, None, branch, True, head_sha=sha)]
+    latest = bot.latest_runs(runs, forge.repo, None, branch, True, head_sha=sha)
     replaced = [r for r in latest if bot.superseded(r, in_scope)]
     latest = [r for r in latest if r not in replaced]
     jobs, rerun_now = [], []

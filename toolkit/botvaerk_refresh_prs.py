@@ -231,7 +231,7 @@ def startup_cleared(run, runs, repo, head):
 def red_runs(forge, pr, cfg):
     """[(run, sentence)] for the latest runs on the PR head that are red."""
     runs = forge.check_runs(pr["head"]["sha"])
-    scoped = mb.latest_runs(runs, forge.repo, pr["number"], pr["head"].get("ref"), True)
+    scoped = mb.latest_runs(runs, forge.repo, pr["number"], pr["head"].get("ref"), True, head_sha=pr["head"]["sha"])
     ignore = set(cfg.get("ignore_workflows") or [])
     return [(r, f"workflow run {mb.code(r.get('name') or r.get('path') or r.get('id'))} is {mb.code(r.get('conclusion'))}")
             for r in scoped if r.get("status") == "completed" and r.get("conclusion") in RED

@@ -135,13 +135,16 @@ def started_by_bot(run):
     return trigger in (None, BOT_LOGIN) or run_attempt(run) > 1
 
 
-def in_scope(run, repo, number, head_ref, accept_dispatch=False):
-    """A run counts for this PR only if it is a pull_request(_target) run of this repo's own head that belongs to the
+def in_scope(run, repo, number, head_ref, accept_dispatch=False, *, head_sha):
+    """A run counts for this PR only if it is on the PR's head commit `head_sha` (checked here too, not only by the
+    caller's query) and is a pull_request(_target) run of this repo's own head that belongs to the
     PR (listed in run.pull_requests or on the PR's head branch). Push and workflow_run-triggered runs are ignored.
     With accept_dispatch (opt-in), a workflow_dispatch run of this repo on the PR's head branch also counts; such a
-    run lists no pull_requests, so the branch must match and be non-empty (the caller already filters by head sha), and
+    run lists no pull_requests, so the branch must match and be non-empty, and
     the run must have been started by the Actions bot itself (a human with Actions write could otherwise dispatch)."""
     if run.get("conclusion") == "action_required":  # parked awaiting approval: no jobs, never judged or superseding
+        return False
+    if not head_sha or run.get("head_sha") != head_sha:
         return False
     event = run.get("event")
     if (run.get("head_repository") or {}).get("full_name") != repo:
@@ -183,13 +186,13 @@ def same_second_twin(run, runs):
     return max(twins, key=weight)
 
 
-def latest_runs(runs, repo, number, head_ref, accept_dispatch=False):
+def latest_runs(runs, repo, number, head_ref, accept_dispatch=False, *, head_sha):
     """In-scope runs only (see in_scope), then the latest per workflow_id (highest run_number, then created_at).
     A workflow_id that has any in-scope pull_request(_target) run is judged on those runs only: a dispatch run never
     supersedes (hides) a pull_request run, whatever its run number. A run with conclusion action_required is parked
     awaiting approval and has no jobs: it is out of scope (see in_scope), so it neither hides a dispatch run nor reads as "never reported".
     A cancelled latest run gives way to its twin from the same second (see same_second_twin)."""
-    scoped = [r for r in runs if in_scope(r, repo, number, head_ref, accept_dispatch)]
+    scoped = [r for r in runs if in_scope(r, repo, number, head_ref, accept_dispatch, head_sha=head_sha)]
     dispatched = [r for r in scoped if r.get("event") == "workflow_dispatch"]
     # decided on the NEWEST in-scope pull_request run per workflow: when that run was CANCELLED and a newer in-scope
     # dispatch run of the same workflow exists (the dispatch cancelled it through the shared concurrency group), the
@@ -215,7 +218,7 @@ def latest_runs(runs, repo, number, head_ref, accept_dispatch=False):
     return [same_second_twin(r, scoped) for _, r in best.values()]
 
 
-def drop_empty_pr_runs(forge, runs, jobs_of, number, head_ref, accept_dispatch=False):
+def drop_empty_pr_runs(forge, runs, jobs_of, number, head_ref, accept_dispatch=False, *, head_sha):
     """Remove in-scope pull_request(_target) runs that completed with conclusion `failure` and ZERO jobs (not
     startup_failure, cancelled or timed_out: those keep their own handling, see superseded() and "never reported"). A run parked as
     action_required has no jobs; when its PR is merged or closed GitHub turns it into conclusion failure, still with no
@@ -225,7 +228,7 @@ def drop_empty_pr_runs(forge, runs, jobs_of, number, head_ref, accept_dispatch=F
     keep = []
     for r in runs:
         if (r.get("event") in PR_EVENTS and r.get("status") == "completed" and r.get("conclusion") == "failure"
-                and in_scope(r, forge.repo, number, head_ref, accept_dispatch)):
+                and in_scope(r, forge.repo, number, head_ref, accept_dispatch, head_sha=head_sha)):
             if r["id"] not in jobs_of:
                 jobs_of[r["id"]] = forge.run_jobs(r["id"])
             if not jobs_of[r["id"]]:
@@ -387,14 +390,14 @@ def judge_runs(forge, pr, cfg, runs):
     """The required checks on the PR head, from its runs (read once when None). Returns (failures, waits, jobs,
     runs_done, red), where `red` are the judged runs that have a required job which finished without success."""
     failures, waits, jobs = [], [], []
-    repo, head_ref = forge.repo, (pr["head"] or {}).get("ref")
+    repo, head_ref, head_sha = forge.repo, pr["head"].get("ref"), pr["head"]["sha"]
     accept = cfg.get("accept_dispatch_runs", False)
     if runs is None:
-        runs = forge.check_runs(pr["head"]["sha"])
+        runs = forge.check_runs(head_sha)
     jobs_of = {}   # run id -> jobs, fetched once and reused below
-    runs = drop_empty_pr_runs(forge, runs, jobs_of, pr["number"], head_ref, accept)
-    scoped = latest_runs(runs, repo, pr["number"], head_ref, accept)
-    in_scope_runs = [r for r in runs if in_scope(r, repo, pr["number"], head_ref, accept)]
+    runs = drop_empty_pr_runs(forge, runs, jobs_of, pr["number"], head_ref, accept, head_sha=head_sha)
+    scoped = latest_runs(runs, repo, pr["number"], head_ref, accept, head_sha=head_sha)
+    in_scope_runs = [r for r in runs if in_scope(r, repo, pr["number"], head_ref, accept, head_sha=head_sha)]
     dropped = [r for r in scoped if superseded(r, in_scope_runs)]
     scoped = [r for r in scoped if r not in dropped]
     for r in dropped:   # cancelled by a newer run of the same workflow: wait for that one, never refuse
@@ -597,7 +600,8 @@ def evaluate(forge, pr, cfg):
         # `merge`; its own workflow_run or the next wake judges the PR in full. Any completed run that is not a success
         # takes the full path below, which refuses it (a failure is never hidden by a run that is still going).
         runs = forge.check_runs(pr["head"]["sha"])
-        latest = latest_runs(runs, repo, pr["number"], (pr["head"] or {}).get("ref"), cfg.get("accept_dispatch_runs", False))
+        latest = latest_runs(runs, repo, pr["number"], (pr["head"] or {}).get("ref"), cfg.get("accept_dispatch_runs", False),
+                             head_sha=pr["head"]["sha"])
         if not latest:
             return "wait", ["no workflow run for the head commit yet"]
         if (any(r.get("status") != "completed" for r in latest)

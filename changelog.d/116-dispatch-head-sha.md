@@ -1,0 +1,1 @@
+- Merge bot, next bot and refresh-open-PRs (#116): `in_scope` now also checks that a workflow run's `head_sha` is the commit being judged, on top of the runs query that already filters by it (defence in depth).
