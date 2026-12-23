@@ -1,0 +1,9 @@
+{
+  "id": "build.pipefail",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.pipefail",
+  "stamp": null,
+  "planned": false,
+  "step": "No workflow step loses a failure in a pipe"
+}
