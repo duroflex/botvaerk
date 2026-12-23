@@ -349,9 +349,15 @@ class ReportRunnerTest(unittest.TestCase):
         self.assertEqual(r.status, Status.PASS)
         self.assertEqual(r.evidence, "no mutable lines changed: the tool has no mutation operator for any changed line (1 files)")  # mutants 0 / mutable_lines 0, no count
 
+    def test_zero_non_mutable_lines_is_still_counted(self):
+        self.write(mutants=0, killed=0, mutable_lines=0, non_mutable_lines=0)
+        r = self.run_with()
+        self.assertEqual(r.status, Status.PASS)
+        self.assertEqual(r.evidence, "no mutable lines changed: the tool has no mutation operator for any changed line (0 lines, 1 files)")
+
     def test_zero_mutants_but_code_changed_fails(self):
         self.write(mutants=0, killed=0, mutable_lines=2, non_mutable_lines=1, total_candidates=0)
-        self.fails("2 changed lines are lines the tool can mutate but it generated no mutants")
+        self.fails("2 changed lines can be mutated but the tool generated no mutants")
 
     def test_zero_mutants_without_mutable_lines_field_fails(self):
         self.write(mutants=0, killed=0, total_candidates=0)

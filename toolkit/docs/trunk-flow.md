@@ -122,7 +122,8 @@ runs queue and watch on that dispatch. Without a wake, queued PRs wait for the n
 **A queue that waited for `base` is woken by the watch (#418).** A queue run that holds a ready PR back because `base` is
 still being checked or is red leaves the marker branch `next-bot/queue-waiting/<base>`. The first watch run that finds
 `base` settled (green, or only known flakes), or its checks open for longer than
-`freeze_timeout_minutes` (the freeze no longer applies), dispatches the caller workflow (from `GITHUB_WORKFLOW_REF`, no inputs, so
+`freeze_timeout_minutes` (the freeze no longer applies), or whose head is the bot's revert commit with checks still open (never
+frozen, so it wakes at once), except while the watch has a failed run to re-run, dispatches the caller workflow (from `GITHUB_WORKFLOW_REF`, no inputs, so
 queue and watch run) on the default branch and then deletes the marker; no marker, no dispatch. A failed dispatch is a
 warning in the run log and the marker stays for the next watch run. Needs: `workflow_dispatch` in the caller that runs the
 queue without inputs, a watch that runs on a `schedule` or a wake, and no ruleset that forbids `GITHUB_TOKEN` to create
