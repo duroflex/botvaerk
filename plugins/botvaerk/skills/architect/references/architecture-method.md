@@ -48,7 +48,7 @@ The document lives at `docs/architecture/architecture-definition.md`.
 
 The toolkit check `build.architecture-document` can guard it. A project opts in under `params` in `.botvaerk/config.json`:
 `"build.architecture-document": {"document": "docs/architecture/architecture-definition.md", "component_paths": ["deploy/apps/*/Chart.yaml", "docker/*/Dockerfile"]}`.
-It fails when a numbered section of the template is missing or empty, and when a pull request adds, deletes or renames a file that matches `component_paths` without changing the document. Without `component_paths` only the sections are checked. A pattern that matches no file in the repo is named as a warning.
+It fails when a numbered section of the template is missing or empty, and when a pull request adds, deletes or renames a file that matches `component_paths` without changing the document. Without `component_paths` only the sections are checked. A pattern that matches no file in the repo is named as a warning. Put patterns for places that have no component yet in `planned_paths`: they count like `component_paths`, without that warning.
 
 ## Rules for writing
 - The front shows status, version, date and approver.

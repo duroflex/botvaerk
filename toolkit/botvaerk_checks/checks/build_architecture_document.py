@@ -7,7 +7,9 @@ Without it the check SKIPs; `null` or another value that is no object FAILs.
 Sections are the numbered `## ` headings of the architect skill's template, read from this toolkit checkout.
 Numbering and case are ignored. A heading inside a code fence or HTML comment does not count, and a section
 without any text of its own is missing. `component_paths` uses CODEOWNERS patterns; a plain edit of a matching
-file passes. A pattern that matches no file in the repo is a WARN that names it. Component changes need the PR's file list from GitHub, which GitHub diffs against the merge base.
+file passes. A pattern that matches no file in the repo is a WARN that names it. `planned_paths` takes the same patterns
+for places that have no component yet: matched like `component_paths`, without that warning.
+Component changes need the PR's file list from GitHub, which GitHub diffs against the merge base.
 """
 import os
 import re
@@ -81,14 +83,15 @@ def _inside_repo(path):
 
 def _config_errors(params):
     errors = []
-    unknown = sorted(set(params) - {"document", "component_paths"})
+    unknown = sorted(set(params) - {"document", "component_paths", "planned_paths"})
     if unknown:
-        errors.append(f"unknown key(s) {', '.join(unknown)}; use only document and component_paths")
+        errors.append(f"unknown key(s) {', '.join(unknown)}; use only document, component_paths and planned_paths")
     if not _inside_repo(params.get("document")):
         errors.append("document must be a relative path inside the repo, without '.' or '..'")
-    patterns = params.get("component_paths", [])
-    if not isinstance(patterns, list) or not all(isinstance(p, str) and _inside_repo(p.lstrip("/")) for p in patterns):
-        errors.append("component_paths must be a list of path patterns inside the repo, without '.' or '..'")
+    for key in ("component_paths", "planned_paths"):
+        patterns = params.get(key, [])
+        if not isinstance(patterns, list) or not all(isinstance(p, str) and _inside_repo(p.lstrip("/")) for p in patterns):
+            errors.append(f"{key} must be a list of path patterns inside the repo, without '.' or '..'")
     return errors
 
 
@@ -126,7 +129,8 @@ class ArchitectureDocument:
         errors = _config_errors(params)
         if errors:
             return self._fail(f"params.{self.id}: {e}" for e in errors)
-        path, patterns = params["document"], params.get("component_paths", [])
+        path, current = params["document"], params.get("component_paths", [])
+        patterns = [*current, *params.get("planned_paths", [])]
         required = required_sections()
         if not required:
             return self._fail([f"cannot read the section list from the template {os.path.normpath(TEMPLATE)}; use a full botvaerk checkout"])
@@ -155,13 +159,13 @@ class ArchitectureDocument:
                 findings.append(f"the PR changes which components exist ({', '.join(hits)}) but not {path}; "
                                 "update the document in this PR")
         warnings = []
-        if patterns:
+        if current:
             tree = ctx.tree
             if not tree:
                 scope += ", patterns not checked for matches: no repo file list here"
             else:  # the PR's old names count: a PR may remove the last file of a pattern
                 known = [*tree, *(n for f in changes for n in (f["filename"], f.get("previous_filename")) if n)]
-                unmatched = [p for p in patterns if not any(co.matches(p, n) for n in known)]
+                unmatched = [p for p in current if not any(co.matches(p, n) for n in known)]
                 if unmatched:
                     warnings.append(f"params.{self.id}.component_paths: no file in the repo matches "
                                     f"{', '.join(repr(p) for p in unmatched)}; fix or remove the pattern")

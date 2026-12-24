@@ -106,7 +106,9 @@ class ConfigTest(unittest.TestCase):
                {"document": "../x.md"}, {"document": "docs/../../x.md"}, {"document": "~/x.md"}, {"document": "./x.md"},
                {"document": "a\\b.md"}, {"document": DOC, "component_paths": "x"}, {"document": DOC, "component_paths": [1]},
                {"document": DOC, "component_paths": [""]}, {"document": DOC, "component_paths": ["./deploy/*"]},
-               {"document": DOC, "component_path": PATTERNS}]
+               {"document": DOC, "component_path": PATTERNS}, {"document": DOC, "planned_paths": "x"},
+               {"document": DOC, "planned_paths": [1]}, {"document": DOC, "planned_paths": None},
+               {"document": DOC, "planned_paths": ["../x/*"]}]
         for params in bad:
             with self.subTest(params=params):
                 r = run(params=params)
@@ -221,6 +223,31 @@ class UnmatchedPatternTest(unittest.TestCase):
         r = run()
         self.assertEqual(r.status, Status.PASS)
         self.assertIn("patterns not checked for matches", r.evidence)
+
+
+class PlannedPathsTest(unittest.TestCase):
+    PARAMS = {"document": DOC, "component_paths": PATTERNS, "planned_paths": ["charts/"]}
+
+    def test_change_under_a_planned_path_asks_for_the_document(self):
+        for params in (self.PARAMS, {"document": DOC, "planned_paths": ["charts/"]}):
+            with self.subTest(params=params):
+                r = run(params=params, changes=[change("charts/x/Chart.yaml", "added")])
+                self.assertEqual(r.status, Status.FAIL)
+                self.assertIn("added charts/x/Chart.yaml", r.findings[0])
+
+    def test_unmatched_planned_path_does_not_warn(self):
+        for params in (self.PARAMS, {"document": DOC, "planned_paths": ["charts/"]}):
+            with self.subTest(params=params):
+                r = run(params=params, tree=UnmatchedPatternTest.TREE)
+                self.assertEqual((r.status, r.findings), (Status.PASS, ()))
+                self.assertIn("component changes", r.evidence)
+                self.assertNotIn("patterns not checked", r.evidence)
+
+    def test_other_unmatched_pattern_still_warns(self):
+        r = run(params={**self.PARAMS, "component_paths": [*PATTERNS, "deplyo/*"]}, tree=UnmatchedPatternTest.TREE)
+        self.assertEqual(r.status, Status.WARN)
+        self.assertIn("'deplyo/*'", r.findings[0])
+        self.assertNotIn("charts/", r.findings[0])
 
 
 if __name__ == "__main__":
