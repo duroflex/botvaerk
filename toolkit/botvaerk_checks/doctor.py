@@ -148,7 +148,8 @@ def _engine_runs(tree):
                 _, found, args = line.partition("botvaerk_checks run ")
                 if not found or line.lstrip().startswith("#"):
                     continue
-                opts = dict(re.findall(r"(--event|--only)[ =]+[\"']?([\w.,-]+)", args))
+                # `*`: an unresolvable value such as "$VAR" reads as "", so `--only` then names no check instead of all of them
+                opts = dict(re.findall(r"(--event|--only)[ =]+[\"']?([\w.,-]*)", args))
                 if "--event" in opts:
                     yield opts["--event"], set(opts["--only"].split(",")) if "--only" in opts else None
 

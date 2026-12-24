@@ -163,6 +163,9 @@ class DoctorTest(unittest.TestCase):
                                   "part.workflow-pin:all", "doctor.stages"})
         self.assertIn("Unknown part kind 'hologram'", res["part.hologram:?"].findings[0])
 
+    def test_full_run_has_the_role_coverage_row(self):
+        self.assertIn("doctor.role-coverage", by_id(doctor.diagnose(MemoryRoot(FILES), manifest(), inventory=EMPTY_INV)))
+
     def test_owner_mismatch_fails(self):
         files = {**FILES, ".botvaerk/config.json": json.dumps({"owner": "someone"})}
         self.assertEqual(by_id(doctor.diagnose(MemoryRoot(files), manifest()))["doctor.config"].status, Status.FAIL)
@@ -217,6 +220,11 @@ class RoleCoverageTest(unittest.TestCase):
         self.assertEqual(self.missing(self.row([], w=call), "ux"), "scheduled job")
         listed = self.wf("pull_request", "pr", "build.plan,build.a11y")
         self.assertEqual(self.missing(self.row([], w=listed), "ux"), "scheduled job")
+
+    def test_unresolvable_only_value_counts_for_nothing(self):
+        for value in ('"$VAR"', "${VAR}", "'$VAR'"):
+            r = self.row([], w=self.wf("pull_request", "pr", value))
+            self.assertEqual(self.missing(r, "ux"), "scheduled job and no gate", value)
 
     def test_every_role_covered_passes(self):
         rules = [self.rule(role, workflow=".github/workflows/b.yml") for role, _ in doctor.roles.ROLES]
