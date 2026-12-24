@@ -1,8 +1,10 @@
 """Tests of botvaerk_release/cut.py on a real temp repo with a real bare origin (the check runs are faked), and of the shape of
-reusable-release-cut.yml and its caller release-cut.yml (#459)."""
+reusable-release-cut.yml and its caller release-cut.yml (#459); the workflow's run scripts are run with bash and a fake `gh`."""
 import datetime
 import io
+import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -268,6 +270,18 @@ class AfterAHotfix(unittest.TestCase):
         lost = self.release_only("by hand")
         self.assert_refused(self.repo.write("other", "y\n"), lost)
 
+    def test_a_hand_made_merge_of_main_into_release_on_top_of_a_hand_made_commit_is_refused(self):
+        lost = self.release_only("by hand")
+        second = self.repo.write("app", "two\n")
+        self.repo.git("switch", "-q", "--detach", lost)
+        self.repo.git("merge", "-q", "--no-ff", "--no-edit", second)
+        self.repo.git("push", "-q", "origin", "HEAD:refs/heads/release")
+        merge = self.repo.git("rev-parse", "HEAD")
+        self.repo.git("switch", "-q", "main")
+        third = self.repo.write("other", "x\n")
+        self.assert_refused(third, lost)
+        self.assert_refused(third, merge)
+
 
 class Rules(unittest.TestCase):
     def test_the_newest_run_of_a_name_counts(self):
@@ -344,6 +358,99 @@ class Shape(unittest.TestCase):
                     if s["uses"].startswith("actions/checkout"):
                         self.assertIs(s["with"]["persist-credentials"], False)
         self.assertNotRegex(text, r"--force|force=true|push [^\n]*\+")
+
+
+FAKE_GH = """#!/bin/sh
+# answers the only read of cut.py: the check runs of a commit
+echo "$*" >> "$GH_LOG"
+cat "$CHECK_RUNS"
+"""
+
+
+@unittest.skipUnless(yaml is not None and shutil.which("bash"), "needs PyYAML and bash")
+class Scripts(unittest.TestCase):
+    """The three run steps of reusable-release-cut.yml, with the required checks of Botvaerk's own caller."""
+
+    def setUp(self):
+        self.repo = Repo(self)
+        self.sha = self.repo.write("app", "one\n")
+        self.top = os.path.dirname(self.repo.work)
+        with open(self.path("gh"), "w", encoding="utf-8") as f:
+            f.write(FAKE_GH)
+        os.chmod(self.path("gh"), 0o755)
+        self.required = load("release-cut.yml")[1]["jobs"]["cut"]["with"]["required_checks"]
+        self.answer([check("repo checks"), check("gitleaks")])
+        _, wf = load("reusable-release-cut.yml")
+        self.guard, self.plan_step = [s for s in wf["jobs"]["plan"]["steps"] if "run" in s]
+        [self.cut_step] = [s for s in wf["jobs"]["cut"]["steps"] if "run" in s]
+
+    def path(self, name):
+        return os.path.join(self.top, name)
+
+    def read(self, name):
+        if not os.path.exists(self.path(name)):
+            return ""
+        with open(self.path(name), encoding="utf-8") as f:
+            return f.read()
+
+    def answer(self, runs):
+        with open(self.path("checks.json"), "w", encoding="utf-8") as f:
+            json.dump({"check_runs": runs}, f)
+
+    def bash(self, step, sha, **env):
+        """Runs the step's script as Actions would, with the step's own literal env values."""
+        self.repo.git("fetch", "-q", "origin")
+        for package in ("botvaerk_release", "botvaerk_forge", "botvaerk_gate"):
+            shutil.copytree(os.path.join(ROOT, "toolkit", package),
+                            os.path.join(self.repo.work, ".botvaerk-toolkit", "toolkit", package), dirs_exist_ok=True)
+        literal = {k: v for k, v in step.get("env", {}).items() if "${{" not in v}
+        base = {**self.repo.env, **literal, "PATH": self.top + os.pathsep + os.environ["PATH"], "RUNNER_TEMP": self.path("runner"),
+                "GITHUB_OUTPUT": self.path("output"), "GITHUB_STEP_SUMMARY": self.path("summary"), "GITHUB_REPOSITORY": "o/r",
+                "GITHUB_SERVER_URL": "https://example.invalid", "GITHUB_SHA": sha, "GH_TOKEN": "x", "GH_LOG": self.path("gh.log"),
+                "CHECK_RUNS": self.path("checks.json"), "REQUIRED": self.required, "WAIT": "0"}
+        os.makedirs(self.path("runner"), exist_ok=True)
+        flags = ["-eo", "pipefail"] if step.get("shell") == "bash" else ["-e"]   # as Actions runs it
+        p = subprocess.run(["bash", *flags, "-c", step["run"]], cwd=self.repo.work, env={**base, **env}, capture_output=True,
+                           text=True, check=False)
+        return p.returncode, p.stdout + p.stderr
+
+    def test_the_guard_step_wants_main_and_a_full_toolkit_sha(self):
+        good = {"REF": "refs/heads/main", "TOOLKIT_REF": "a" * 40}
+        self.assertEqual(self.bash(self.guard, self.sha, **good)[0], 0)
+        for bad, word in (({"REF": "refs/heads/release"}, "runs on main only"), ({"TOOLKIT_REF": "main"}, "full 40-char"),
+                          ({"TOOLKIT_REF": "a" * 39}, "full 40-char")):
+            rc, out = self.bash(self.guard, self.sha, **{**good, **bad})
+            self.assertEqual(rc, 1, out)
+            self.assertIn(word, out)
+
+    def test_the_plan_step_hands_date_and_action_to_the_cut_job_and_pushes_nothing(self):
+        rc, out = self.bash(self.plan_step, self.sha)
+        self.assertEqual(rc, 0, out)
+        self.assertRegex(self.read("output"), r"\Adate=\d{4}-\d\d-\d\d\naction=cut\n\Z")
+        self.assertIn("Dry run, nothing pushed", self.read("summary"))
+        self.assertIn(f"commits/{self.sha}/check-runs", self.read("gh.log"))
+        self.assertEqual(self.repo.refs(), {"main": self.sha})
+
+    def test_the_plan_step_fails_when_a_required_check_is_red(self):
+        self.answer([check("repo checks"), check("gitleaks", "failure")])
+        rc, out = self.bash(self.plan_step, self.sha)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("not green", self.read("summary"))
+        self.assertNotIn("action=", self.read("output"))
+
+    def test_the_cut_step_releases_after_a_hotfix_with_the_actions_bot_as_author_and_committer(self):
+        rc, out = self.bash(self.cut_step, self.sha, DATE=DAY.isoformat())
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.repo.refs(), {"main": self.sha, "release": self.sha, "releases/2026-01-05": self.sha})
+        self.repo.hotfix(self.repo.write("app", "fixed\n"))
+        second = self.repo.write("other", "x\n")
+        rc, out = self.bash(self.cut_step, second, DATE=DAY.isoformat())
+        self.assertEqual(rc, 0, out)
+        new = self.repo.refs()["release"]
+        self.assertEqual(self.repo.refs()["releases/2026-01-05-2"], new)
+        bot = "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
+        self.repo.git("fetch", "-q", "origin")
+        self.assertEqual(self.repo.git("log", "-1", "--format=%an <%ae>%n%cn <%ce>", new).splitlines(), [bot, bot])
 
 
 if __name__ == "__main__":

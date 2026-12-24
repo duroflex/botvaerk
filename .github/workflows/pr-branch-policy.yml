@@ -32,7 +32,7 @@ on:
         default: ubuntu-latest
   pull_request:
     types: [opened, edited, reopened, synchronize]
-  # refresh-open-prs (and the release PR bot, #225): a token push or token-opened PR starts no pull_request run
+  # refresh-open-prs: a token push or token-opened PR starts no pull_request run (#225)
   workflow_dispatch:
     inputs:
       pr:
