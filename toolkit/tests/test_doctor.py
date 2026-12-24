@@ -163,6 +163,9 @@ class DoctorTest(unittest.TestCase):
                                   "part.workflow-pin:all", "doctor.stages"})
         self.assertIn("Unknown part kind 'hologram'", res["part.hologram:?"].findings[0])
 
+    def test_full_run_has_the_role_coverage_row(self):
+        self.assertIn("doctor.role-coverage", by_id(doctor.diagnose(MemoryRoot(FILES), manifest(), inventory=EMPTY_INV)))
+
     def test_owner_mismatch_fails(self):
         files = {**FILES, ".botvaerk/config.json": json.dumps({"owner": "someone"})}
         self.assertEqual(by_id(doctor.diagnose(MemoryRoot(files), manifest()))["doctor.config"].status, Status.FAIL)
@@ -171,6 +174,66 @@ class DoctorTest(unittest.TestCase):
         # a kind is just a module with KIND/FIELDS/validate; an unknown one fails, never passes silently
         r = doctor.check_part({"kind": "x"}, {}, MemoryRoot())
         self.assertEqual(r.status, Status.FAIL)
+
+
+class RoleCoverageTest(unittest.TestCase):
+    CMD = "python3 -P -m botvaerk_checks run --event {} --only {} --context github --trusted-root /srv/base"
+
+    def row(self, rules, **workflows):
+        files = {f".github/workflows/{n}.yml": text for n, text in workflows.items()}
+        if rules is not None:
+            files[".botvaerk/rules.json"] = json.dumps({"rules": rules})
+        return doctor.check_role_coverage(MemoryRoot(files), {"build.a11y", "operate.slo-review", "project.x"})
+
+    def wf(self, on, event, check):
+        return f"on:\n  {on}:\njobs:\n  j:\n    steps:\n      - run: {self.CMD.format(event, check)}\n"
+
+    def rule(self, role, **by):
+        return {"id": f"r-{role}-{'-'.join(by)}", "role": role, "decision": "none-recorded", "enforced_by": by}
+
+    def missing(self, result, role):
+        return next((f.split("] no ")[1].split(";")[0] for f in result.findings if f.startswith(f"[{role}]")), "")
+
+    def test_scheduled_job_rule(self):
+        ok = self.row([], w=self.wf("schedule", "weekly", "operate.slo-review"))
+        self.assertEqual(self.missing(ok, "sre"), "gate")
+        # a weekly check that only runs on dispatch is not scheduled
+        bad = self.row([], w=self.wf("workflow_dispatch", "weekly", "operate.slo-review"))
+        self.assertEqual(self.missing(bad, "sre"), "scheduled job and no gate")
+
+    def test_gate_rule(self):
+        for on, event, check, role in (("pull_request", "pr", "build.a11y", "ux"),
+                                       ("issues", "stage-move", "operate.incident", "sre")):
+            ok = self.row([], w=self.wf(on, event, check))
+            self.assertEqual(self.missing(ok, role), "scheduled job", event)
+        self.assertEqual(self.missing(self.row([]), "ux"), "scheduled job and no gate")
+
+    def test_rules_json_counts_for_its_role(self):
+        rules = [self.rule("product-owner", workflow=".github/workflows/s.yml"),
+                 self.rule("product-owner", check="project.x")]
+        r = self.row(rules, s="on:\n  schedule:\n    - cron: x\n", g=self.wf("pull_request", "pr", "project.x"))
+        self.assertEqual(self.missing(r, "product-owner"), "")
+        self.assertEqual(self.missing(r, "compliance"), "scheduled job and no gate")
+
+    def test_reusable_workflow_and_comma_list_count(self):
+        call = "on:\n  pull_request:\njobs:\n  j:\n    uses: o/botvaerk/.github/workflows/reusable-toolkit-pr.yml@abc\n"
+        self.assertEqual(self.missing(self.row([], w=call), "ux"), "scheduled job")
+        listed = self.wf("pull_request", "pr", "build.plan,build.a11y")
+        self.assertEqual(self.missing(self.row([], w=listed), "ux"), "scheduled job")
+
+    def test_unresolvable_only_value_counts_for_nothing(self):
+        for value in ('"$VAR"', "${VAR}", "'$VAR'"):
+            r = self.row([], w=self.wf("pull_request", "pr", value))
+            self.assertEqual(self.missing(r, "ux"), "scheduled job and no gate", value)
+
+    def test_every_role_covered_passes(self):
+        rules = [self.rule(role, workflow=".github/workflows/b.yml") for role, _ in doctor.roles.ROLES]
+        r = self.row(rules, b="on:\n  pull_request:\n  schedule:\n    - cron: x\n")
+        self.assertEqual((r.status, r.findings), (Status.PASS, ()))
+
+    def test_warns_never_fails_and_skips_without_rules(self):
+        self.assertEqual(self.row([]).status, Status.WARN)
+        self.assertEqual(self.row(None).status, Status.SKIP)
 
 
 class DoctorCliTest(unittest.TestCase):

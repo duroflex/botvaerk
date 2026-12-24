@@ -1,0 +1,1 @@
+- `doctor` has a new `doctor.role-coverage` row: it warns for each role that has no scheduled job (a weekly check, or a scheduled workflow) or no gate (a PR or stage-move check), derived from check owners, wired workflows and `.botvaerk/rules.json` (#111). WARN only, never a FAIL; SKIP without `rules.json`.
