@@ -235,6 +235,21 @@ class HttpApiTest(unittest.TestCase):
                 GitHubForge(api=HttpApi("t", "o/r")).get_pr(1)
         self.assertEqual((c.exception.status, str(c.exception)), (404, "HTTP 404: gone"))
 
+    def test_http_errors_are_closed(self):
+        import io
+        import urllib.error
+        api = HttpApi("t", "o/r")
+        for name, target, call in (
+                ("request", "urllib.request.urlopen", lambda: api.request("GET", "/x")),
+                ("download", "urllib.request.OpenerDirector.open", lambda: api.download("/x"))):
+            with self.subTest(name):
+                body = io.BytesIO(b"gone")
+                err = urllib.error.HTTPError("u", 404, "nf", {}, body)
+                with mock.patch(target, side_effect=err):
+                    with self.assertRaises(ApiError):
+                        call()
+                self.assertTrue(body.closed)
+
 
 class FilePathQuotingTest(unittest.TestCase):
     """A workflow name with `?` or `#` must not change which file (or ref) is read."""

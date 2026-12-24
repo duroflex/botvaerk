@@ -1,0 +1,1 @@
+- New `toolkit/botvaerk_packages.py`: list, collect and install exactly the packages that `package-lock.json` and hash-locked requirements pin, from a folder or a GitHub release, so installing needs no public registry (#474). See `toolkit/docs/package-mirror.md`.
