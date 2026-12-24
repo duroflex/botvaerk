@@ -127,6 +127,86 @@ def check_role_liveness(root, known_ids, today=None):
     return result
 
 
+GATE_TRIGGERS = frozenset({"pull_request", "pull_request_target", "merge_group"})
+
+
+def _engine_runs(tree):
+    """(event, check ids or None for all of the event) for each engine run in one workflow: a `botvaerk_checks run` line of a
+    step, or a job calling the toolkit-pr reusable workflow. Deliberately looser than rl.wired_workflows: `if:`, `-P` and the
+    trusted root decide whether a run is proof (doctor.role-liveness), not whether the job exists."""
+    jobs = tree.get("jobs")
+    for job in jobs.values() if isinstance(jobs, dict) else ():
+        if not isinstance(job, dict):
+            continue
+        if "reusable-toolkit-pr.yml" in str(job.get("uses", "")):
+            with_ = job.get("with")
+            yield str(with_.get("event", "pr")) if isinstance(with_, dict) else "pr", None
+        steps = job.get("steps")
+        for step in steps if isinstance(steps, list) else ():
+            run = str(step.get("run", "")) if isinstance(step, dict) else ""
+            for line in run.replace("\\\n", " ").split("\n"):
+                _, found, args = line.partition("botvaerk_checks run ")
+                if not found or line.lstrip().startswith("#"):
+                    continue
+                opts = dict(re.findall(r"(--event|--only)[ =]+[\"']?([\w.,-]+)", args))
+                if "--event" in opts:
+                    yield opts["--event"], set(opts["--only"].split(",")) if "--only" in opts else None
+
+
+def check_role_coverage(root, known_ids):
+    """Every role of roles.py has a scheduled job (a weekly check or a workflow on `schedule`) and a gate (a PR or stage-move
+    check, or a workflow on a PR trigger). Derived from what already exists: check owners and events, the workflows that run
+    them and rules.json. WARN only, and SKIP without rules.json, so a project that only installs the toolkit never fails on it."""
+    rid = "doctor.role-coverage"
+    text = root.read_code(rl.PATH)
+    if text is None:
+        return _result(rid, [f"no {rl.PATH} at the trusted root; role coverage not checked"], skip=True)
+    try:
+        rules = rl.parse(text)
+    except rl.RulesError:
+        return _result(rid, [f"{rl.PATH} is unreadable (see doctor.role-liveness); role coverage not checked"], skip=True)
+    builtin = {c.id: c for c in runner.discover(project_dir=None)}
+    triggers, runs = {}, []  # runs: (event, check ids or None) that a trigger of its workflow can start
+    for path in root.list_code(".github/workflows/"):
+        if not path.endswith((".yml", ".yaml")):
+            continue
+        try:
+            tree = rl.load_workflow(root.read_code(path) or "")
+        except (RecursionError, IndexError, ValueError):
+            continue  # unreadable: counts for nothing, as in any.rules-alive
+        if not isinstance(tree, dict):
+            continue
+        triggers[path] = on = rl._triggers(tree.get("on"))
+        runs += [(e, ids) for e, ids in _engine_runs(tree) if ("schedule" in on if e == "weekly" else rl._trigger_ok(e, on))]
+
+    def ran(check_id, *events):
+        check = builtin.get(check_id)
+        return any(e in events and (check is None or e in check.events) and (check_id in ids if ids else check is not None)
+                   for e, ids in runs)
+
+    checks = {(c.owner, c.id) for c in builtin.values()}
+    scheduled, gated = set(), set()
+    for rule in rules:
+        for kind, name in rl.enforcers(rule):
+            if kind == "check" and name in known_ids:
+                checks.add((rule["role"], name))
+            elif kind == "workflow":
+                if "schedule" in triggers.get(name, ()):
+                    scheduled.add(rule["role"])
+                if GATE_TRIGGERS & triggers.get(name, set()):
+                    gated.add(rule["role"])
+    scheduled |= {role for role, check_id in checks if ran(check_id, "weekly")}
+    gated |= {role for role, check_id in checks if ran(check_id, "pr", "stage-move")}
+    findings = []
+    for role, _ in roles.ROLES:
+        missing = ([] if role in scheduled else ["scheduled job"]) + ([] if role in gated else ["gate"])
+        if missing:
+            findings.append(f"[{role}] no {' and no '.join(missing)}; wire one of its checks into a workflow, or add a rule "
+                            f"for the role to {rl.PATH} with enforced_by a workflow that runs on schedule or on a pull request.")
+    result = _result(rid, findings, f"{len(scheduled)}/{len(roles.ROLES)} roles scheduled, {len(gated)}/{len(roles.ROLES)} gated")
+    return dataclasses.replace(result, status=Status.WARN) if findings else result
+
+
 _INPUT_RE = re.compile(r"^( *)protected_paths:[ \t]*(.*)$")
 
 
@@ -245,6 +325,7 @@ def diagnose(root, manifest_text, known_ids=(), inventory=None, mode="all", toda
             ids.update(check_module.check_ids(p["path"], root))
     results.append(check_inventory(m, root, ids, inventory))
     results.append(check_role_liveness(root, ids, today))
+    results.append(check_role_coverage(root, ids))
     results += [r for r in (check_protected_paths(root),) if r]
     results += check_pin_age(root, mode)
     return _unique(results)
