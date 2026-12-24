@@ -1,0 +1,1 @@
+- Release cut (#461): tests run the workflow's three scripts (including the bot as author and committer of a result commit) and cover refusing a hand-made merge of `main` into `release`; two outdated workflow comments fixed. No behaviour change.
