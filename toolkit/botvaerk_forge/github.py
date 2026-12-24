@@ -35,7 +35,8 @@ class HttpApi:
                 raw = r.read()
                 return json.loads(raw) if raw else {}
         except urllib.error.HTTPError as e:
-            raise ApiError(e.code, e.read().decode(errors="replace")[:300]) from None
+            with e:
+                raise ApiError(e.code, e.read().decode(errors="replace")[:300]) from None
 
     def _headers(self, accept):
         headers = {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "botvaerk-merge-bot",
@@ -51,7 +52,8 @@ class HttpApi:
             with urllib.request.build_opener(_SameHostAuth).open(req, timeout=120) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
-            raise ApiError(e.code, e.read().decode(errors="replace")[:300], f"GET {path}") from None
+            with e:
+                raise ApiError(e.code, e.read().decode(errors="replace")[:300], f"GET {path}") from None
 
     def get(self, path):
         return self.request("GET", path)
