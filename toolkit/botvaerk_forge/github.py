@@ -227,7 +227,11 @@ class GitHubForge(Forge):
                           {"message": message, "tree": tree, "parents": list(parents)})
 
     def release_by_tag(self, tag):
-        return self._call(self.api.get, f"/repos/{self.repo}/releases/tags/{urllib.parse.quote(tag, safe='/')}")
+        parts = tag.split("/")
+        if {"", ".", ".."} & set(parts):
+            raise ForgeError(0, f"not a valid tag: {tag!r}", "release_by_tag")
+        quoted = "/".join(urllib.parse.quote(part, safe="") for part in parts)
+        return self._call(self.api.get, f"/repos/{self.repo}/releases/tags/{quoted}")
 
     def release_assets(self, release_id):
         return self._call(self.api.paged, f"/repos/{self.repo}/releases/{int(release_id)}/assets")

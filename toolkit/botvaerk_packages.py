@@ -41,7 +41,8 @@ _COMMENT = re.compile(r"(^|\s+)#.*$")
 _WHEEL = re.compile(r"(?P<name>[A-Za-z0-9._]+)-(?P<version>[A-Za-z0-9._+!]+)(?:-\d[A-Za-z0-9._]*)?"
                     r"(?:-[A-Za-z0-9._]+){3}\.whl")
 _ASSET_SAFE = re.compile(r"[A-Za-z0-9._-]+")   # characters a GitHub release asset name keeps unchanged
-_RELEASE = re.compile(r"release:([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)@(.+)")
+_RELEASE = re.compile(r"release:([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)@(.+)")
+_TAG = re.compile(r"[A-Za-z0-9._+@=,/-]+")
 
 
 class Refusal(Exception):
@@ -66,7 +67,7 @@ def _npm_lock(path, text):
         raise Refusal(f"{path}: not valid JSON ({e}); regenerate it with npm") from None
     if lock.get("lockfileVersion") not in (2, 3) or not isinstance(lock.get("packages"), dict):
         raise Refusal(f"{path}: need lockfileVersion 2 or 3; regenerate it with npm 7 or newer")
-    found = {}
+    found, by_url = {}, {}
     for key, pkg in lock["packages"].items():
         if key == "":
             continue
@@ -95,6 +96,10 @@ def _npm_lock(path, text):
             digest = base64.b64decode(hashes[0][7:], validate=True).hex()
         except ValueError:
             raise Refusal(f"{path}: {name} has a malformed `integrity`; regenerate the lock") from None
+        first, locked = by_url.setdefault(url, (key, hashes))
+        if locked != hashes:
+            raise Refusal(f"{path}: {first} and {key} have the same URL {url} but a different `integrity`; "
+                          "regenerate the lock")
         flat = name.lstrip("@").replace("/", "__")
         filename = re.sub(r"[^A-Za-z0-9._-]", "_", f"{flat}-{version}") + f".{digest[:16]}.tgz"
         found[(filename, url)] = {"type": "npm", "name": name, "version": version, "filename": filename, "url": url,
@@ -189,9 +194,13 @@ def _open_source(source, wanted, scratch):
     """{file name: path} of the files in `source` that `wanted` accepts."""
     m = _RELEASE.fullmatch(source)
     if m:
+        owner, repo, tag = m.groups()
+        if {owner, repo} & {".", ".."} or not _TAG.fullmatch(tag) or {"", ".", ".."} & set(tag.split("/")):
+            raise Refusal(f"{source}: not a valid owner, repo or tag; "
+                          "write it as release:<owner>/<repo>@<tag> with the release's real names")
         folder = scratch / "download"
         folder.mkdir()
-        _release_assets(m[1], m[2], wanted, folder)
+        _release_assets(f"{owner}/{repo}", tag, wanted, folder)
     elif source.startswith("release:"):
         raise Refusal(f"{source}: write it as release:<owner>/<repo>@<tag>")
     else:

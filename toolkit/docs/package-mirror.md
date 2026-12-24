@@ -21,7 +21,7 @@ A refusal is one line on stderr naming the package and what to do, with exit cod
 
 ## Release as the source
 
-Upload the files of the collect folder to a published GitHub release, for example in the same workflow: `gh release upload <tag> mirror/*`. `--from release:<owner>/<repo>@<tag>` then reads it over the REST API (release by tag, assets by id). The tag may contain slashes. Set `GH_TOKEN` or `GITHUB_TOKEN` for a private repository (for example `GH_TOKEN=$(gh auth token)`); the token is not sent along when GitHub redirects the download to another host.
+Upload the files of the collect folder to a published GitHub release, for example in the same workflow: `gh release upload <tag> mirror/*`. `--from release:<owner>/<repo>@<tag>` then reads it over the REST API (release by tag, assets by id). The tag may contain slashes; its characters are limited to letters, digits and `._+@=,/-`, and an owner, repo or tag part that is empty, `.` or `..` is refused. Set `GH_TOKEN` or `GITHUB_TOKEN` for a private repository (for example `GH_TOKEN=$(gh auth token)`); the token is not sent along when GitHub redirects the download to another host.
 
 ## File names
 
@@ -34,7 +34,7 @@ The same names in a folder and as release assets:
 
 - npm: `lockfileVersion` 2 or 3; every package from `https://registry.npmjs.org/` with a `sha512` integrity (old lock entries with only `sha1` must be regenerated). Bundled dependencies travel inside their parent's tarball.
 - pip: every requirement is `name==version` with `--hash=sha256:`. The only option lines allowed are `--require-hashes`, `--only-binary` and `--index-url https://pypi.org/simple`.
-- Refused: `git`, `file:`, URL and path dependencies, other registries, and npm `link: true` entries. That includes **npm workspaces**: their packages are local folders the mirror has no hash for.
+- Refused: `git`, `file:`, URL and path dependencies, other registries, npm `link: true` entries, and two npm entries with the same URL but a different `integrity`. That includes **npm workspaces**: their packages are local folders the mirror has no hash for.
 
 ## Limits
 

@@ -21,7 +21,7 @@ from pathlib import Path
 from unittest import mock
 
 import botvaerk_packages as pk
-from botvaerk_forge import HttpApi
+from botvaerk_forge import ForgeError, GitHubForge, HttpApi
 
 SCRIPT = str(Path(pk.__file__))
 PYVER = f"{sys.version_info[0]}.{sys.version_info[1]}"
@@ -210,6 +210,21 @@ class RefusalTest(Base):
                 self.refused_npm(key, {**npm_entry("a", b""), **more}, "not a package")
         self.assert_refused(lambda: pk.read_lock(self.write("r.txt", requirement("../x", b""))), "../x")
 
+    def test_one_url_with_two_integrities(self):
+        lock = self.npm_project({"node_modules/a": npm_entry("a", b"1"),
+                                 "node_modules/b/node_modules/a": npm_entry("a", b"2")})
+        out = self.tmp / "out"
+        with mock.patch.object(pk, "_fetch", side_effect=AssertionError("downloaded")):
+            for call in (lambda: pk.plan([lock]), lambda: pk.collect(out, [lock]),
+                         lambda: pk.npm_ci(str(self.mirror), self.tmp / "app")):
+                self.assert_refused(call, "node_modules/a and node_modules/b/node_modules/a", "integrity")
+        self.assertFalse(out.exists())
+
+    def test_one_url_with_one_integrity(self):
+        lock = self.npm_project({"node_modules/a": npm_entry("a", b"1"),
+                                 "node_modules/b/node_modules/a": npm_entry("a", b"1")})
+        self.assertEqual(len(pk.plan([lock])), 1)
+
     def test_old_lockfile(self):
         self.assert_refused(lambda: pk.read_lock(self.write("l.json", '{"lockfileVersion": 1}')), "lockfileVersion")
 
@@ -251,6 +266,22 @@ class RefusalTest(Base):
             self.assert_refused(lambda: pk.collect(out, [lock]), "b@1.0.0", "sha512")
         self.assertFalse(out.exists())
 
+    def test_collect_checks_the_hash_of_what_pip_downloaded(self):
+        name, data = wheel("pkg")
+        req = self.write("r.txt", requirement("pkg", data))
+        out = self.tmp / "out"
+
+        def pip(command, **kwargs):
+            into = Path(command[command.index("--dest") + 1])
+            into.mkdir(parents=True)
+            (into / name).write_bytes(data + b"x")
+            return subprocess.CompletedProcess(command, 0)
+
+        with mock.patch.object(pk.subprocess, "run", pip):
+            self.assert_refused(lambda: pk.collect(out, [req], ["manylinux_2_28_x86_64"], PYVER),
+                                name, "does not match any hash")
+        self.assertFalse(out.exists())
+
     def test_collect_needs_the_pip_target(self):
         req = self.write("r.txt", requirement("pkg", b"x"))
         self.assert_refused(lambda: pk.collect(self.tmp / "out", [req]), "--platform", "--python-version")
@@ -290,6 +321,66 @@ class CollectTest(Base):
 
 
 class ReleaseSourceTest(Base):
+    @contextlib.contextmanager
+    def api(self, answer):
+        """`release:` sources talk to a localhost server; yields the requests it saw."""
+        with serve(answer) as (url, seen), mock.patch("botvaerk_forge.HttpApi", partial(HttpApi, base=url)), \
+                mock.patch.dict(os.environ, {"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}):
+            yield seen
+
+    def test_no_token_sends_no_authorization(self):
+        with serve(lambda h: (200, {}, b"{}")) as (url, seen), \
+                mock.patch.dict(os.environ, {"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}):
+            for token in (None, ""):
+                api = HttpApi(token, "o/r", base=url)
+                api.request("GET", "/x")
+                api.download("/y")
+        self.assertEqual([path for path, _ in seen], ["/x", "/y"] * 2)
+        for path, headers in seen:
+            self.assertNotIn("Authorization", headers, path)
+
+    def test_assets_starting_with_a_dot_are_skipped(self):
+        def answer(h):
+            if h.path == "/repos/o/r/releases/tags/v1":
+                return 200, {}, b'{"id": 9}'
+            if h.path.startswith("/repos/o/r/releases/9/assets?"):
+                return 200, {}, b'[{"id": 1, "name": ".hidden"}, {"id": 2, "name": "shown"}]'
+            return 200, {}, b"bytes"
+
+        with self.api(answer) as seen:
+            found = pk._open_source("release:o/r@v1", lambda n: True, self.tmp)
+        self.assertEqual(list(found), ["shown"])
+        self.assertNotIn("/repos/o/r/releases/assets/1", [path for path, _ in seen])
+
+    def test_unsafe_names_are_refused_before_any_request(self):
+        sources = ["release:./r@v1", "release:../r@v1", "release:o/.@v1", "release:o/..@v1"]
+        sources += [f"release:o/r@{tag}" for tag in (".", "..", "a/../b", "a/./b", "/a", "a/", "a//b",
+                                                     "a b", "a?b", "a#b", "a%2e", "a\\b", "a:b")]
+        with self.api(lambda h: (404, {}, b"{}")) as seen:
+            for source in sources:
+                with self.subTest(source=source):
+                    with self.assertRaises(pk.Refusal) as c:
+                        pk._open_source(source, bool, self.tmp)
+                    self.assertIn("not a valid owner, repo or tag", str(c.exception))
+        self.assertEqual(seen, [])
+
+    def test_tag_with_slashes_at_and_plus(self):
+        with self.api(lambda h: (404, {}, b"{}")) as seen:
+            with self.assertRaises(pk.Refusal):
+                pk._open_source("release:o/r@mirror/Org__name@1a2f925+int8", bool, self.tmp)
+        self.assertEqual([path for path, _ in seen],
+                         ["/repos/o/r/releases/tags/mirror/Org__name%401a2f925%2Bint8"])
+
+    def test_release_by_tag_is_safe_on_its_own(self):
+        api = mock.Mock(repo="o/r")
+        forge = GitHubForge(api=api)
+        for tag in ("", ".", "..", "a/../b", "a/./b", "/a", "a/", "a//b"):
+            with self.subTest(tag=tag), self.assertRaises(ForgeError):
+                forge.release_by_tag(tag)
+        api.get.assert_not_called()
+        forge.release_by_tag("a b/c?d#e")
+        api.get.assert_called_once_with("/repos/o/r/releases/tags/a%20b/c%3Fd%23e")
+
     def test_assets_by_tag_paged_and_the_token_stays_on_the_api_host(self):
         wanted = [{"id": 500, "name": "pkg-1.0.0-py3-none-any.whl"}, {"id": 501, "name": "other-1.0-py3-none-any.whl"}]
         pages = [[{"id": i, "name": f"f{i}"} for i in range(100)], wanted]
