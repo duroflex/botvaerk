@@ -138,5 +138,17 @@ class Forge:
     def create_commit(self, message, tree, parents):
         raise NotImplementedError
 
+    def release_by_tag(self, tag):
+        """The published release with tag `tag`."""
+        raise NotImplementedError
+
+    def release_assets(self, release_id):
+        """All assets of a release, as dicts with `id` and `name`."""
+        raise NotImplementedError
+
+    def asset_bytes(self, asset_id):
+        """The content of one release asset."""
+        raise NotImplementedError
+
     def rerun_failed_jobs(self, run_id):
         raise NotImplementedError

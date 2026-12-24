@@ -9,6 +9,14 @@ from botvaerk_forge.base import Forge, ForgeError
 from botvaerk_gate.gh_rest import ApiError, GhApi
 
 
+class _SameHostAuth(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new and urllib.parse.urlsplit(newurl)[:2] != urllib.parse.urlsplit(req.full_url)[:2]:
+            new.remove_header("Authorization")
+        return new
+
+
 class HttpApi:
     """GhApi-like client that calls api.github.com with a token (urllib, no `gh`). With dry_run, every non-GET call is
     refused locally."""
@@ -20,19 +28,30 @@ class HttpApi:
         if self.dry_run and method != "GET":
             raise RuntimeError(f"dry-run: refusing to send {method} {path}")
         data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(self.base + path, data=data, method=method, headers={
-            "Authorization": f"Bearer {self.token}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-            "User-Agent": "botvaerk-merge-bot",
-            "Content-Type": "application/json",
-        })
+        req = urllib.request.Request(self.base + path, data=data, method=method,
+                                     headers=self._headers("application/vnd.github+json"))
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
                 raw = r.read()
                 return json.loads(raw) if raw else {}
         except urllib.error.HTTPError as e:
             raise ApiError(e.code, e.read().decode(errors="replace")[:300]) from None
+
+    def _headers(self, accept):
+        headers = {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "botvaerk-merge-bot",
+                   "Content-Type": "application/json"}
+        if self.token:   # none: only public repositories answer
+            headers["Authorization"] = f"Bearer {self.token}"
+        return headers
+
+    def download(self, path):
+        """The bytes of a binary GET, such as a release asset. The token does not follow a redirect to another host."""
+        req = urllib.request.Request(self.base + path, headers=self._headers("application/octet-stream"))
+        try:
+            with urllib.request.build_opener(_SameHostAuth).open(req, timeout=120) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            raise ApiError(e.code, e.read().decode(errors="replace")[:300], f"GET {path}") from None
 
     def get(self, path):
         return self.request("GET", path)
@@ -206,6 +225,15 @@ class GitHubForge(Forge):
     def create_commit(self, message, tree, parents):
         return self._call(self.api.request, "POST", f"/repos/{self.repo}/git/commits",
                           {"message": message, "tree": tree, "parents": list(parents)})
+
+    def release_by_tag(self, tag):
+        return self._call(self.api.get, f"/repos/{self.repo}/releases/tags/{urllib.parse.quote(tag, safe='/')}")
+
+    def release_assets(self, release_id):
+        return self._call(self.api.paged, f"/repos/{self.repo}/releases/{int(release_id)}/assets")
+
+    def asset_bytes(self, asset_id):
+        return self._call(self.api.download, f"/repos/{self.repo}/releases/assets/{int(asset_id)}")
 
     def rerun_failed_jobs(self, run_id):
         return self._call(self.api.request, "POST", f"/repos/{self.repo}/actions/runs/{run_id}/rerun-failed-jobs")
