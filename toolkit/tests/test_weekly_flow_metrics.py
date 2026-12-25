@@ -108,6 +108,10 @@ class OwnerWaitTest(unittest.TestCase):
     def test_merge_ready_green_pr_to_main_does_not_wait(self):
         self.assertEqual(self.pulls([self.main_pr(labels=[{"name": "merge:ready"}])], runs=self.green(3)), [])
 
+    def test_only_the_merge_ready_pr_is_left_out(self):
+        w = self.pulls([self.pr(labels=[{"name": "merge:ready"}]), self.pr(number=6, labels=[{"name": "qa:done"}])])
+        self.assertEqual([x["number"] for x in w], [6])
+
     def test_draft_non_release_and_base_next_do_not_wait(self):
         self.assertEqual(self.pulls([self.main_pr(draft=True)], runs=self.green(3)), [])
         self.assertEqual(self.pulls([self.main_pr(base={"ref": "next"})], runs=self.green(3)), [])
