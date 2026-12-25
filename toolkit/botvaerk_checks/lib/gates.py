@@ -17,7 +17,7 @@ KEY_LINE = re.compile(r"^[\s>*\-]*\**[A-Za-z][A-Za-z ]{1,30}:")
 # The gate's own check runs (stage-gates job, toolkit workflow job "toolkit pr"); matched exactly, never by substring.
 SELF_CHECK_NAMES = ("stage-gates", "stage gates", "toolkit pr")
 PENDING = ("queued", "in_progress", "waiting", "pending", "requested")
-FAILED = ("failure", "timed_out", "cancelled", "action_required")
+FAILED = ("failure", "timed_out", "cancelled", "action_required", "stale", "startup_failure")
 PLAN_HEAD = re.compile(r"test\s*plan", re.I)
 AC_HEAD = re.compile(r"acceptance\s*criteria", re.I)
 BRANCH_ISSUE = re.compile(r"^claude/[A-Za-z]+-(\d+)(?:-|$)")
@@ -337,24 +337,27 @@ def workflow_key(run):
 
 
 def latest_runs_per_workflow(workflow_runs):
-    """Actions runs, keeping only the latest run (highest id, then run_attempt) of each workflow."""
+    """Actions runs, keeping only the latest run (highest id, then run_attempt) of each workflow. A cancelled latest run
+    gives way to its twin from the same second (the merge bot's rule, see botvaerk_merge_bot.same_second_twin)."""
+    from botvaerk_merge_bot import same_second_twin
     best = {}
     for r in workflow_runs:
         k = workflow_key(r)
         rank = (r.get("id") or 0, r.get("run_attempt") or 0)
         if k not in best or rank >= best[k][0]:
             best[k] = (rank, r)
-    return [r for _, r in best.values()]
+    return [same_second_twin(r, workflow_runs) for _, r in best.values()]
 
 
 def scope_check_runs(check_runs, workflow_runs):
     """Map each check run to its workflow through the Actions runs of the head sha (check_suite_id, or the run id in
     details_url for earlier attempts), drop runs of superseded workflow runs, and tag the rest with 'workflow'.
-    Check runs that match no Actions run (other apps) are kept as they are."""
+    Check runs that match no Actions run (other apps) are kept as they are. An unfinished newest run none of whose check
+    runs is unfinished is added as a pending entry."""
     by_suite = {r["check_suite_id"]: r for r in workflow_runs if r.get("check_suite_id") is not None}
     by_id = {r.get("id"): r for r in workflow_runs}
     newest = {workflow_key(r): r.get("id") for r in latest_runs_per_workflow(workflow_runs)}
-    out, seen = [], set()
+    out, busy = [], set()
     for c in check_runs:
         suite = workflow_of(c)
         run = by_suite.get(suite[1]) if suite and suite[0] == "suite" else None
@@ -367,14 +370,16 @@ def scope_check_runs(check_runs, workflow_runs):
         k = workflow_key(run)
         if newest[k] != run.get("id"):
             continue
-        seen.add(run.get("id"))
+        if c.get("status") in PENDING:
+            busy.add(run.get("id"))
         out.append(dict(c, workflow=k))
-    # A newest run that is still queued/in progress and has no check runs yet must not let the older (failed) run
-    # disappear silently: report it as pending.
+    # A newest run that is still queued/in progress is not finished even when all its check runs are: jobs behind
+    # `needs:` have none yet (and a run without any must not let the older, failed run disappear silently). An
+    # unfinished check run already says so. The entry has its own key: a finished job of that name must not replace it.
     for r in latest_runs_per_workflow(workflow_runs):
-        if r.get("status") in PENDING and r.get("id") not in seen:
+        if r.get("status") in PENDING and r.get("id") not in busy:
             out.append({"id": 0, "name": r.get("name") or f"workflow {workflow_key(r)}", "status": r.get("status"),
-                        "conclusion": None, "workflow": workflow_key(r)})
+                        "conclusion": None, "workflow": ("run", workflow_key(r))})
     return out
 
 
@@ -413,16 +418,12 @@ def check_ci(check_runs, workflow_runs=(), skip=SELF_CHECK_NAMES):
     return [m for _, m in ci_findings(check_runs, workflow_runs, skip)]
 
 
-def unfinished_workflows(workflow_runs):
-    """Keys of the workflows whose newest Actions run is not finished."""
-    return {workflow_key(r) for r in latest_runs_per_workflow(workflow_runs) if r.get("status") in PENDING}
-
-
-def ended_without_check_runs(check_runs, workflow_runs, waited, ignore=()):
-    """Findings for workflows in `waited` (keys seen unfinished) whose newest run now ended unsuccessfully without any
-    check run (cancelled or broken before a job started): nothing else would report them."""
-    have = {c.get("workflow") for c in scope_check_runs(check_runs, list(workflow_runs))}
-    return [f"workflow run failed on the head commit before any check run: {r.get('name') or workflow_key(r)}"
+def unreported_failed_runs(check_runs, workflow_runs, ignore=()):
+    """Findings for workflows whose newest run ended with a FAILED conclusion that none of its check runs shows (a broken
+    workflow file has no job at all): nothing else would report it. A failed ignored or own check run does show it."""
+    said = {c.get("workflow") for c in latest_per_name(scope_check_runs(check_runs, list(workflow_runs)))
+            if c.get("conclusion") in FAILED}
+    return [f"workflow run ended {r['conclusion']} on the head commit without a failed check run: "
+            f"{r.get('name') or workflow_key(r)}"
             for r in latest_runs_per_workflow(workflow_runs)
-            if workflow_key(r) in waited and workflow_key(r) not in have and r.get("name") not in ignore
-            and r.get("conclusion") in FAILED + ("startup_failure", "stale")]
+            if r.get("conclusion") in FAILED and workflow_key(r) not in said and r.get("name") not in ignore]

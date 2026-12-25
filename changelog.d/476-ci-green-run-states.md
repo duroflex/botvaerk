@@ -1,0 +1,1 @@
+- Fix: `build.ci-green` judges every state of a workflow run on the head commit. A gate listed in `ignore` should be alone in its workflow.
