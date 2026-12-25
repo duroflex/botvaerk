@@ -18,9 +18,6 @@ KEY_LINE = re.compile(r"^[\s>*\-]*\**[A-Za-z][A-Za-z ]{1,30}:")
 SELF_CHECK_NAMES = ("stage-gates", "stage gates", "toolkit pr")
 PENDING = ("queued", "in_progress", "waiting", "pending", "requested")
 FAILED = ("failure", "timed_out", "cancelled", "action_required", "stale", "startup_failure")
-# A workflow run ending so without any check run never ran its jobs: always a finding. (failure, timed_out and
-# action_required without jobs can be runs parked for approval; they count only for a workflow seen unfinished.)
-NEVER_RAN = ("cancelled", "startup_failure", "stale")
 PLAN_HEAD = re.compile(r"test\s*plan", re.I)
 AC_HEAD = re.compile(r"acceptance\s*criteria", re.I)
 BRANCH_ISSUE = re.compile(r"^claude/[A-Za-z]+-(\d+)(?:-|$)")
@@ -421,17 +418,12 @@ def check_ci(check_runs, workflow_runs=(), skip=SELF_CHECK_NAMES):
     return [m for _, m in ci_findings(check_runs, workflow_runs, skip)]
 
 
-def unfinished_workflows(workflow_runs):
-    """Keys of the workflows whose newest Actions run is not finished."""
-    return {workflow_key(r) for r in latest_runs_per_workflow(workflow_runs) if r.get("status") in PENDING}
-
-
-def ended_without_check_runs(check_runs, workflow_runs, waited=(), ignore=()):
-    """Findings for workflows whose newest run ended unsuccessfully without any check run (cancelled or broken before a
-    job started): nothing else would report them. Any workflow for NEVER_RAN, one in `waited` (keys seen unfinished) for
-    every FAILED conclusion."""
-    have = {c.get("workflow") for c in scope_check_runs(check_runs, list(workflow_runs))}
-    return [f"workflow run failed on the head commit before any check run: {r.get('name') or workflow_key(r)}"
+def unreported_failed_runs(check_runs, workflow_runs, ignore=()):
+    """Findings for workflows whose newest run ended with a FAILED conclusion that none of its check runs shows (a broken
+    workflow file has no job at all): nothing else would report it. A failed ignored or own check run does show it."""
+    said = {c.get("workflow") for c in latest_per_name(scope_check_runs(check_runs, list(workflow_runs)))
+            if c.get("conclusion") in FAILED}
+    return [f"workflow run ended {r['conclusion']} on the head commit without a failed check run: "
+            f"{r.get('name') or workflow_key(r)}"
             for r in latest_runs_per_workflow(workflow_runs)
-            if workflow_key(r) not in have and r.get("name") not in ignore
-            and r.get("conclusion") in (FAILED if workflow_key(r) in waited else NEVER_RAN)]
+            if r.get("conclusion") in FAILED and workflow_key(r) not in said and r.get("name") not in ignore]

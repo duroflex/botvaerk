@@ -109,13 +109,46 @@ class CiGreenRunStatesTest(unittest.TestCase):
             self.assertEqual(r.status, Status.FAIL, conclusion)
             self.assertIn("unit", r.findings[0])
 
-    def test_run_that_ended_without_check_runs_fails(self):
-        green = cr(1, "check", "success", 20)
-        for conclusion in ("cancelled", "startup_failure", "stale"):
-            r = run([green], [ended(100, 1, 10, conclusion), ended(200, 2, 20, "success")])
-            self.assertEqual(r.status, Status.FAIL, conclusion)
-            self.assertEqual(len(r.findings), 1)
-            self.assertIn("before any check run: w1", r.findings[0])
+    def assert_unreported(self, conclusion, checks):
+        """Judged once, and again after waiting for the run to end: the same single finding."""
+        green = cr(9, "other", "success", 20)
+        other = ended(200, 2, 20, "success")
+        over = ([green] + checks, [ended(100, 1, 10, conclusion), other])
+        running = ([green, cr(1, "check", None, 10, status="in_progress")], [wfrun(100, 1, 10, status="in_progress"), other])
+        for minutes, seq in ((0, [over]), (5, [running, over])):
+            ctx, t = Polls(seq, {"wait_minutes": minutes}), [0]
+            r = CiGreen(clock=lambda: t[0], sleep=lambda s: t.__setitem__(0, t[0] + s)).run(ctx)
+            self.assertEqual((r.status, len(r.findings), ctx.fetches), (Status.FAIL, 1, len(seq) - 1), r.findings)
+            self.assertIn(f"ended {conclusion} on the head commit without a failed check run: w1", r.findings[0])
+
+    def test_failure_run_without_a_failed_check_run(self):
+        self.assert_unreported("failure", [])
+
+    def test_timed_out_run_without_a_failed_check_run(self):
+        self.assert_unreported("timed_out", [])
+
+    def test_action_required_run_without_a_failed_check_run(self):
+        self.assert_unreported("action_required", [])
+
+    def test_cancelled_run_without_a_failed_check_run(self):
+        self.assert_unreported("cancelled", [])
+
+    def test_stale_run_without_a_failed_check_run(self):
+        self.assert_unreported("stale", [])
+
+    def test_startup_failure_run_without_a_failed_check_run(self):
+        self.assert_unreported("startup_failure", [])
+
+    def test_failed_run_showing_only_green_jobs_fails(self):
+        for conclusion in ("failure", "cancelled"):
+            self.assert_unreported(conclusion, [cr(2, "check", "success", 10)])
+
+    def test_failed_ignored_or_own_job_explains_its_failed_run(self):
+        for name, ignore in (("stage-gates", []), ("advisory", ["advisory"])):
+            ctx = FixtureContext({"check_runs": [cr(1, "build", "success", 10), cr(2, name, "failure", 10)],
+                                  "workflow_runs": [ended(100, 1, 10, "failure")],
+                                  "config": {"params": {"build.ci-green": {"ignore": ignore}}}})
+            self.assertEqual(CiGreen().run(ctx).status, Status.PASS, name)
 
     def test_superseded_run_without_check_runs_passes(self):
         runs = [cr(1, "check", "success", 11)]
