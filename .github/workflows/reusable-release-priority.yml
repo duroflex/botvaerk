@@ -28,7 +28,7 @@ on:
         required: false
         default: pull_request
       protected_workflows:
-        description: "cancel: workflow file names never cancelled. Empty = merge-bot.yml, next-bot.yml, merge-request.yml, merge-refresh-prs.yml. Runs that call a Botvaerk merge bot reusable are never cancelled either."
+        description: "cancel: workflow file names never cancelled. Empty = merge-bot.yml, merge-request.yml, merge-refresh-prs.yml. Runs that call a Botvaerk merge bot reusable are never cancelled either."
         type: string
         required: false
         default: ""

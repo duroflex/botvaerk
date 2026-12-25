@@ -13,7 +13,7 @@ A run is cancelled only when all of this holds:
 - an open PR has exactly its head commit, so it can be run again;
 - it is not the release run itself, not on the default branch and not on a branch starting with `test_branch_prefix`
   (default `<default branch>-test/`);
-- its workflow file is not in `protected_workflows` (default `merge-bot.yml`, `next-bot.yml`, `merge-request.yml`,
+- its workflow file is not in `protected_workflows` (default `merge-bot.yml`, `merge-request.yml`,
   `merge-refresh-prs.yml`; your own list replaces it) and it calls no merge bot reusable workflow;
 - none of its PRs has the `repair_label` (default `next:unblock`).
 

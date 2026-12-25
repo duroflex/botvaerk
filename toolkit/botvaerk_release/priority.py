@@ -21,7 +21,7 @@ import botvaerk_merge_bot as bot
 from botvaerk_forge import ForgeError, GitHubForge, HttpApi
 
 ACTIVE = ("queued", "in_progress", "waiting", "requested", "pending")
-DEFAULT_PROTECTED = ("merge-bot.yml", "next-bot.yml", "merge-request.yml", "merge-refresh-prs.yml")
+DEFAULT_PROTECTED = ("merge-bot.yml", "merge-request.yml", "merge-refresh-prs.yml")
 # the merge bot's reusable workflows: a run that calls one is the bot's, whatever its file is called
 BOT_REUSABLES = ("reusable-next-bot.yml", "reusable-merge-bot.yml", "reusable-refresh-open-prs.yml")
 WAIT_SECONDS, POLL_SECONDS, TRIES = 600, 10, 3
