@@ -5,5 +5,5 @@
   "check": "weekly.flow-report",
   "stamp": null,
   "planned": true,
-  "step": "Flow policy breaches (class label, blocked reason and owner, age vs class target, WIP cap, idle capacity: an open Build slot while items are ready) and PR-based cycle time and throughput, in the weekly flow report (scripts/flow_report.py; the report is the enforcement path, no separate check)"
+  "step": "Flow policy breaches (class label, blocked reason and owner, age vs class target, WIP cap, idle capacity: an open Build slot while items are ready) and PR-based cycle time and throughput, in the weekly flow report on the workflow run page (scripts/flow_report.py; the report is the enforcement path, no separate check)"
 }

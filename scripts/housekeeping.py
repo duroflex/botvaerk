@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Housekeeping: delete parked runs, expire old logs and artifacts, and flag stale work in one tracking issue.
+"""Housekeeping: delete parked runs, expire old logs and artifacts, and flag stale work on the run page.
 
 1. Parked runs: workflow runs waiting for approval (conclusion or status action_required) whose head repository is this
    repository and whose head commit is the head of an open PR opened by github-actions[bot], or that are older than 1 day
@@ -10,7 +10,7 @@
    unless the run's head commit is the head of an open PR. Artifacts that were deliberately kept
    longer (expires_at more than 31 days after creation) stay. Run records stay.
 3. Flag, never delete or close: open issues with a `stage:` label and open draft PRs with no update for STALE_DAYS, listed
-   in the single open issue "Housekeeping: stale items" (label `cleanup`), which is rewritten each run and closed when empty.
+   in the step summary of the run ("nothing stale" when there are none). No issue is written.
 At most MAX_DELETIONS deletions and MAX_CALLS API calls per run (list calls are not counted in MAX_CALLS; a dry run counts what it would do), one second between
 writes. The first rate-limit answer (403/429) stops all deletions and exits 1. An error on one item does not stop the rest.
 Environment: GITHUB_REPOSITORY, GITHUB_TOKEN, DRY_RUN (anything but "false" sends no writes), RETENTION_DAYS (30),
@@ -25,11 +25,8 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from botvaerk_gh import Api  # noqa: E402
 from monthly_cleanup import safe  # noqa: E402
-from stage_bot import ensure_label  # noqa: E402
 
 BOT = "github-actions[bot]"
-TITLE = "Housekeeping: stale items"
-LABEL = "cleanup"
 MIN_RETENTION_DAYS = 7
 CLOSED_PR_GRACE = timedelta(days=1)
 MAX_DELETIONS = 300
@@ -38,7 +35,7 @@ EXPIRY_WINDOW = timedelta(days=30)  # GitHub itself drops logs after 90 days
 MAX_ARTIFACT_LIFETIME = timedelta(days=31)  # an artifact kept longer than this was kept on purpose
 MAX_DAYS = 3650
 WRITE_DELAY = 1.0
-MAX_LISTED = 200  # lines in the tracking issue, so the body stays far below the size limit
+MAX_LISTED = 200  # lines in the step summary, so it stays far below the size limit
 
 
 def parse(date):
@@ -73,6 +70,7 @@ class Housekeeping:
         self.gone = set()  # ids of runs deleted in step 1
         self.counts = {"runs": 0, "run logs": 0, "artifacts": 0, "flagged": 0}
         self.open_prs = []
+        self.stale_items = None  # None until step 3 has run
 
     def say(self, line):
         print(line, file=self.out)
@@ -213,26 +211,18 @@ class Housekeeping:
         return f"no update for {(self.now - parse(item['updated_at'])).days} days"
 
     def flag(self):
-        found, dry = self.findings(), self.api.dry_run
+        self.stale_items = found = self.findings()
         self.counts["flagged"] = len(found)
-        tracking = next((i for i in self.api.paginate(f"issues?state=open&labels={LABEL}")
-                         if "pull_request" not in i and i["title"] == TITLE), None)
         self.say("\n".join(["stale items:"] + found) if found else "no stale items")
-        if found:
-            body = ("Written by `scripts/housekeeping.py`. Nothing here is closed or deleted for you; "
-                    "this list is rewritten on every run.\n\n" + "\n".join(found[:MAX_LISTED])
-                    + (f"\n... {len(found) - MAX_LISTED} more, see the workflow log" if len(found) > MAX_LISTED else ""))
-            if tracking is None:
-                ensure_label(self.api, LABEL, "c5def5")
-                self.api.post("issues", {"title": TITLE, "labels": [LABEL], "body": body})
-                self.say(f"{'would open' if dry else 'opened'} issue '{TITLE}'")
-            elif tracking["body"] != body:
-                self.api.patch(f"issues/{tracking['number']}", {"body": body})
-                self.say(f"{'would update' if dry else 'updated'} issue #{tracking['number']}")
-        elif tracking is not None:
-            self.api.post(f"issues/{tracking['number']}/comments", {"body": "Nothing is stale any more, closing."})
-            self.api.patch(f"issues/{tracking['number']}", {"state": "closed"})
-            self.say(f"{'would close' if dry else 'closed'} issue #{tracking['number']}")
+
+    def stale_report(self):
+        found = self.stale_items
+        if found is None:
+            return "Stale items: not checked, see the workflow log."
+        if not found:
+            return "nothing stale"
+        more = f"\n... {len(found) - MAX_LISTED} more, see the workflow log" if len(found) > MAX_LISTED else ""
+        return "Stale items (nothing is closed or deleted for you):\n\n" + "\n".join(found[:MAX_LISTED]) + more
 
     def run(self):
         if self.run_step("open PRs", lambda: setattr(self, "open_prs", self.api.paginate("pulls?state=open"))):  # without them nothing is deleted
@@ -278,7 +268,7 @@ def main(env=os.environ, out=sys.stdout, sleep=time.sleep):
     errors = work.run()
     if env.get("GITHUB_STEP_SUMMARY"):
         with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
-            f.write(f"## Housekeeping ({'dry run' if dry_run else 'live'})\n\n{work.summary}\n")
+            f.write(f"## Housekeeping ({'dry run' if dry_run else 'live'})\n\n{work.summary}\n\n{work.stale_report()}\n")
     return 1 if errors else 0
 
 

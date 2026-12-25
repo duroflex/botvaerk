@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "changes: post only when the breaches changed. full: the whole report with the role-skip table"
+        description: "changes: the current breaches only. full: the whole report with the role-skip table"
         type: choice
         options: [changes, full]
         default: changes
@@ -27,7 +27,7 @@ jobs:
     permissions:
       checks: read
       contents: read
-      issues: write
+      issues: read
       pull-requests: read
     steps:
       - uses: actions/checkout@<full-commit-sha> # pin to a full commit SHA
@@ -35,7 +35,7 @@ jobs:
           repository: duroflex/botvaerk
           ref: <botvaerk-commit-sha>              # pin to a full commit SHA
           persist-credentials: false
-      - name: Post the flow report
+      - name: Write the flow report
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}

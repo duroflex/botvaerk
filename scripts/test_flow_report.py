@@ -1,8 +1,9 @@
 """Tests for flow_report.py. Run: python3 -m unittest discover -s scripts"""
+import contextlib
 import datetime
+import io
 import json
 import os
-import re
 import sys
 import tempfile
 import unittest
@@ -139,7 +140,7 @@ class Render(unittest.TestCase):
         issues = [issue(n, ["stage:build"], type_=None) for n in range(1, 15)]
         rows = fr.analyse(issues, {}, OWNERS)
         text = fr.render(rows, issues, datetime.date(2026, 12, 10))
-        self.assertIn("botvaerk:flow-report week=2026-W50", text)
+        self.assertIn("## Flow report 2026-W50", text)
         self.assertIn("| Metadata | GitHub Type | 14 | 14 |", text)
         self.assertIn("+4 more", text)
         self.assertIn("Biggest gap", text)
@@ -229,68 +230,6 @@ class NetLines(unittest.TestCase):
         self.assertEqual(len(got), 99)
 
 
-class FakeApi:
-    def __init__(self, existing_issue=None, comments=()):
-        self.issue, self.comments, self.writes = existing_issue, list(comments), []
-
-    def paginate(self, path):
-        if path.startswith("issues?state=all&labels=flow-report"):
-            return [self.issue] if self.issue else []
-        return list(self.comments)
-
-    def post(self, path, data=None):
-        self.writes.append(("POST", path, data))
-        if path == "issues":
-            self.issue = {"number": 9, "body": data["body"], "node_id": "N"}
-            return self.issue
-        return None
-
-    def patch(self, path, data=None):
-        self.writes.append(("PATCH", path, data))
-
-    def graphql(self, q, v=None):
-        self.writes.append(("GRAPHQL", q.split("{")[0], v))
-
-
-class Post(unittest.TestCase):
-    def test_creates_issue_pins_and_comments(self):
-        api = FakeApi()
-        n = fr.post(api, "body", "2026-W50")
-        self.assertEqual(n, 9)
-        kinds = [w[0] for w in api.writes]
-        self.assertIn("GRAPHQL", kinds)
-        self.assertEqual(api.writes[-1], ("POST", "issues/9/comments", {"body": "body"}))
-
-    def test_same_week_edits_not_duplicates(self):
-        existing = {"number": 9, "body": fr.ISSUE_MARK, "node_id": "N"}
-        api = FakeApi(existing, [{"id": 5, "body": "<!-- botvaerk:flow-report week=2026-W50 -->\nold", "user": {"login": fr.BOT_LOGIN}}])
-        fr.post(api, "new", "2026-W50")
-        self.assertEqual(api.writes, [("PATCH", "issues/comments/5", {"body": "new"})])
-
-    def test_new_week_adds_comment(self):
-        existing = {"number": 9, "body": fr.ISSUE_MARK}
-        api = FakeApi(existing, [{"id": 5, "body": "<!-- botvaerk:flow-report week=2026-W49 -->\nold"}])
-        fr.post(api, "new", "2026-W50")
-        self.assertEqual(api.writes, [("POST", "issues/9/comments", {"body": "new"})])
-
-    def test_marker_in_user_comment_is_not_overwritten(self):
-        existing = {"number": 9, "body": fr.ISSUE_MARK}
-        api = FakeApi(existing, [{"id": 7, "body": "<!-- botvaerk:flow-report week=2026-W50 -->", "user": {"login": "mallory"}}])
-        fr.post(api, "new", "2026-W50")
-        self.assertEqual(api.writes, [("POST", "issues/9/comments", {"body": "new"})])
-
-    def test_closed_report_issue_is_reopened(self):
-        existing = {"number": 9, "body": fr.ISSUE_MARK, "state": "closed"}
-        api = FakeApi(existing)
-        fr.post(api, "new", "2026-W50")
-        self.assertEqual(api.writes[0], ("PATCH", "issues/9", {"state": "open"}))
-
-    def test_pin_failure_is_not_fatal(self):
-        api = FakeApi()
-        api.graphql = lambda q, v=None: (_ for _ in ()).throw(RuntimeError("limit"))
-        self.assertEqual(fr.post(api, "b", "2026-W50"), 9)
-
-
 class FlowDataOwners(unittest.TestCase):
     PR_WAIT = {"number": 7, "kind": "pr", "since": "2026-12-13T00:00:00Z"}
 
@@ -371,74 +310,36 @@ class Changes(unittest.TestCase):
         f = "PR #7 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready"
         self.assertEqual(self.keys([f], waiting_on_owner=1), [f])
 
-    def test_first_breach_posts_then_same_set_posts_nothing(self):
-        keys = self.keys(["#1 has no class label: x"])
-        action, state = fr.decide(keys, None)
-        self.assertEqual(action, "post")
-        self.assertEqual(fr.decide(keys, state), (None, state))
-
     def test_new_item_changes_the_set(self):
         a = self.keys(["#1 has no class label: x"])
         b = self.keys(["#1 has no class label: x", "#2 has no class label: x"])
-        _, sa = fr.decide(a, None)
-        self.assertEqual(fr.decide(b, sa)[0], "post")
+        self.assertNotEqual(a, b)
 
     def test_order_does_not_matter(self):
-        a = self.keys(["a", "b"])
-        b = self.keys(["b", "a"])
-        self.assertEqual(fr.decide(a, None), fr.decide(b, None))
+        self.assertEqual(self.keys(["a", "b"]), self.keys(["b", "a"]))
 
-    def test_recovery_posts_one_clear_note_once(self):
-        _, state = fr.decide(self.keys(["#1 x"]), None)
-        action, clear = fr.decide([], state)
-        self.assertEqual((action, clear), ("clear", fr.CLEAR))
-        self.assertEqual(fr.decide([], clear), (None, fr.CLEAR))
+    def test_every_run_writes_the_breaches_or_clear_to_the_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "summary.md")
+            with unittest.mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": path}):
+                for found in (["#1 has no class label: x"], ["#1 has no class label: x"], []):
+                    with unittest.mock.patch.object(fr, "flow_data", return_value=(self.M, found, [])):
+                        self.assertEqual(fr.run_changes(None, NOW), 0)
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+        self.assertEqual(text.count("## Flow: 1 breach\n\n- #1 has no class label: x\n"), 2)
+        self.assertIn("## Flow: clear", text)
 
-    def test_no_breach_and_nothing_posted_before_stays_silent(self):
-        self.assertEqual(fr.decide([], None), (None, None))
-
-    def test_breach_after_clear_posts_again(self):
-        self.assertEqual(fr.decide(self.keys(["#1 x"]), fr.CLEAR)[0], "post")
-
-    def test_body_carries_the_state_marker_and_reads_back(self):
-        keys = self.keys(["#1 x"])
-        _, state = fr.decide(keys, None)
-        body = fr.changes_body(keys, state, self.M)
-        c = {"body": body, "user": {"login": fr.BOT_LOGIN}}
-        api = FakeApi({"number": 9, "body": fr.ISSUE_MARK}, [c])
-        self.assertEqual(fr.last_state(api, 9), state)
-        self.assertIn("- #1 x", body)
-        self.assertIsNone(fr.last_state(FakeApi({"number": 9}, [{"body": body, "user": {"login": "mallory"}}]), 9))
-
-    def test_post_changes_edits_own_comment_not_a_new_one(self):
-        c = {"id": 5, "body": fr.CHANGES_MARK + " state=abc -->", "user": {"login": fr.BOT_LOGIN}}
-        api = FakeApi({"number": 9, "body": fr.ISSUE_MARK}, [c])
-        fr.post_changes(api, "new", "s")
-        self.assertEqual(api.writes, [("PATCH", "issues/comments/5", {"body": "new"})])
-
-    def test_no_bare_mention_in_changes_body(self):
-        keys = self.keys(["#1 is blocked without an owner: comment a line Unblock owner: @login", "#2 x @dev"])
-        body = fr.changes_body(keys, "abc", self.M)
-        self.assertNotRegex(re.sub(r"`[^`]*`", "", body), r"@\w")
-        self.assertIn("`@login`", body)
-
-    def test_run_changes_scans_comments_once(self):
-        class Scan(FakeApi):
-            n = 0
-
-            def paginate(self, path, stop=None):
-                self.n += path.endswith("/comments") or "/comments?" in path
-                return super().paginate(path)
-        api = Scan({"number": 9, "body": fr.ISSUE_MARK, "state": "open"})
-        with unittest.mock.patch.object(fr, "flow_data", return_value=({"waiting_on_owner": 0, "wip_build": 4, "wip_cap": 3},
-                                                                        ["#1 has no class label: x"], [])):
-            fr.run_changes(api, NOW)
-        self.assertEqual(api.n, 1)
-        self.assertEqual(api.writes[-1][0], "POST")
+    def test_without_a_summary_file_the_report_is_printed(self):
+        out = io.StringIO()
+        with unittest.mock.patch.dict(os.environ, {}), contextlib.redirect_stdout(out):
+            os.environ.pop("GITHUB_STEP_SUMMARY", None)
+            fr.publish("report")
+        self.assertEqual(out.getvalue(), "report\n")
 
     def test_mode_must_be_known(self):
         with unittest.mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "tok", "FLOW_REPORT_MODE": "weekly"}):
-            self.assertEqual(fr.main([]), 2)
+            self.assertEqual(fr.main(), 2)
 
     def test_full_mode_passes_seven_day_since(self):
         env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "tok", "FLOW_REPORT_MODE": "full"}
@@ -448,10 +349,10 @@ class Changes(unittest.TestCase):
                 unittest.mock.patch.object(fr, "stage_owners", return_value=OWNERS), \
                 unittest.mock.patch.object(fr, "merged_prs", return_value=[]), \
                 unittest.mock.patch.object(fr, "flow_section", return_value=""), \
-                unittest.mock.patch.object(fr, "post"), \
+                unittest.mock.patch.object(fr, "publish"), \
                 unittest.mock.patch.object(fr.Api, "paginate", return_value=[]), \
                 unittest.mock.patch.object(fr.learning_ledger, "repeat_rate_line", side_effect=lambda since=None: seen.append(since) or "x"):
-            self.assertEqual(fr.main([]), 0)
+            self.assertEqual(fr.main(), 0)
         self.assertEqual(seen, [(today - datetime.timedelta(days=7)).isoformat()])
 
     def test_full_mode_reads_misses_from_env(self):
@@ -466,9 +367,9 @@ class Changes(unittest.TestCase):
                     unittest.mock.patch.object(fr, "stage_owners", return_value=OWNERS), \
                     unittest.mock.patch.object(fr, "merged_prs", return_value=[]), \
                     unittest.mock.patch.object(fr, "flow_section", return_value=""), \
-                    unittest.mock.patch.object(fr, "post", side_effect=lambda api, body, week: bodies.append(body)), \
+                    unittest.mock.patch.object(fr, "publish", side_effect=bodies.append), \
                     unittest.mock.patch.object(fr.Api, "paginate", return_value=[]):
-                self.assertEqual(fr.main([]), 0)
+                self.assertEqual(fr.main(), 0)
         self.assertIn("Repeat rate: 100% (1 repeats of 1 recorded misses)", bodies[0])
 
 

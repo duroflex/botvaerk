@@ -4,13 +4,15 @@ Role audit 2026-12-10: flow reviews had run 0 times, because the review lived on
 
 Files (not part of the plugin): `scripts/flow_report.py` (self-contained, standard library only), `scripts/test_flow_report.py`, and `flow-report.yml.example` here.
 
-## Cadence: hourly on change, weekly full
-- **Hourly, mode `changes`** (`FLOW_REPORT_MODE=changes`): computes only the flow metrics and breaches (no role-skip table), and edits ONE marker comment on the report issue only when the set of breaches (WIP over the cap, aging, blocked or unlabelled items, items waiting on the owner) differs from the last posted one (a hash in the comment). Growing ages are not a change. No change posts nothing and exits 0; going back to no breaches posts one "clear" note, once. Cheap on runners: no issue-comment scan, one short job.
+## Cadence: hourly breaches, weekly full
+Both runs print the report and append it to the step summary, so read it on the workflow run page (Actions tab). No issue or comment is written. Through the API, read the job log; or run the script locally (below).
+
+- **Hourly, mode `changes`** (`FLOW_REPORT_MODE=changes`): computes only the flow metrics and breaches (no role-skip table) and writes the current breaches (WIP over the cap, aging, blocked or unlabelled items, items waiting on the owner), or "clear", every run. Cheap on runners: no issue-comment scan, one short job.
 - **Monday, mode `full`** (the default): the whole report below. Kept only because it carries the role-skip table, which the hourly run does not compute.
-- **Triggers:** `workflow_dispatch` (input `mode`), the hourly `schedule` (`17 * * * *`) and the Monday one. The hourly cron is a backup only, because GitHub schedules are unreliable and can skip or delay runs. Any external scheduler (for example a CronJob that calls `workflow_dispatch` with `mode=changes`) can drive the hourly run instead; nothing in Botvaerk depends on one. `concurrency: flow-report` (no cancel) keeps two runs from posting at once.
+- **Triggers:** `workflow_dispatch` (input `mode`), the hourly `schedule` (`17 * * * *`) and the Monday one. The hourly cron is a backup only, because GitHub schedules are unreliable and can skip or delay runs. Any external scheduler (for example a CronJob that calls `workflow_dispatch` with `mode=changes`) can drive the hourly run instead; nothing in Botvaerk depends on one. `concurrency: flow-report` (no cancel) keeps two runs from overlapping.
 
 ## What the full report does
-Every Monday a scheduled workflow reads all issues and issue comments, runs a fixed list of checks and posts one comment (per ISO week; a re-run edits it) on the pinned issue "Flow report" (created and pinned on first run; pinning is best effort). The table lists, per role, how many issues skipped the artifact and which ones:
+Every Monday a scheduled workflow reads all issues and issue comments, runs a fixed list of checks and writes the report to the run page. The table lists, per role, how many issues skipped the artifact and which ones:
 
 | Role | Artifact checked | Due from |
 |---|---|---|
@@ -31,15 +33,15 @@ Below the role table the report adds a flow section (computed by `toolkit/botvae
 ## Add it to a project
 1. Copy `flow-report.yml.example` to `.github/workflows/flow-report.yml`; pin both SHAs.
 2. Set `STAGE_BOT_OWNERS`, `FLOW_REPORT_CLOSE_MIN_STAGE` (last stage in real use) and optionally `FLOW_REPORT_SINCE` so old issues from before the rules do not drown the signal.
-3. Run it once by hand (`workflow_dispatch`), or locally: `GITHUB_REPOSITORY=<owner/repo> GITHUB_TOKEN=<token> python3 scripts/flow_report.py --dry-run` prints the report and sends nothing.
+3. Run it once by hand (`workflow_dispatch`), or locally: `GITHUB_REPOSITORY=<owner/repo> GITHUB_TOKEN=<token> python3 scripts/flow_report.py` prints the report (it only reads from GitHub).
 
 ## Safety
-`issues: write`, `pull-requests: read` and `contents: read` only (add `actions: read` for the runner queue). No third-party action beyond checkout; the only network is the GitHub API. Issue text is only searched for headings; none of it is copied into the report except issue numbers.
+`issues: read`, `pull-requests: read` and `contents: read` only (add `actions: read` for the runner queue). No third-party action beyond checkout; the only network is the GitHub API. Issue text is only searched for headings; none of it is copied into the report except issue numbers.
 
 ## Monthly cleanup (separate job)
 `.github/workflows/reusable-monthly-cleanup.yml` (caller: `monthly-cleanup.yml.example` here) opens ONE issue "Monthly cleanup <YYYY-MM>" on the 1st with the dead paths and stale phrases from context-lint (doctor already runs per PR; waiver and duplicate-check detection is a follow-up). A tool that failed shows as "Not checked, see the workflow log". Permissions: `contents: read` and `issues: write` only. The check step has no token in its environment but shares the job with the token step and runs the caller's own default-branch code. It skips while an open or this month's issue exists.
 
 ## Limits
-Issues closed as done count as due for every check up to Validate, whatever their label says. Pull requests are read only for the net-lines figure (the PR evidence checks belong to the stage-gates check). The report comment is only edited when the bot wrote it.
+Issues closed as done count as due for every check up to Validate, whatever their label says. Pull requests are read only for the net-lines figure (the PR evidence checks belong to the stage-gates check). Report issues written by earlier versions (title "Flow report ...") are left out of the statistics; you can close them.
 
 A heading found means the artifact exists, not that it is good; reviewers and the `self-check` judge quality. The stage bot (`docs/stage-bot/`) shares the gate rules but this script ships alone, so it carries a small copy of them.

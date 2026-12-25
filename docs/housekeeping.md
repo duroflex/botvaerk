@@ -20,7 +20,7 @@ jobs:
   housekeeping:
     permissions:
       actions: write
-      issues: write
+      issues: read
       pull-requests: read
       contents: read
     uses: duroflex/botvaerk/.github/workflows/reusable-housekeeping.yml@<botvaerk-commit-sha> # pin to a full commit SHA
@@ -41,7 +41,7 @@ jobs:
 
 1. **Parked runs.** A run with conclusion `action_required` (waiting for approval) is deleted (the run record) when its head repository is YOUR repo and its head commit is the head commit of an open PR opened by `github-actions[bot]` on that branch, or when it is older than 1 day, belongs to this repo, all its linked PRs are closed and its head commit is not the head of any open PR (a run on a commit that a closed and an open PR share is kept). A run from a fork is never touched, even when its branch has the same name as a bot PR branch, and neither is a run of another commit. No other run is touched. A failed look-up of one PR is logged and the other runs go on.
 2. **Expiry.** Logs and artifacts of completed runs are deleted for runs created in a moving window: between `retention_days` + 30 days ago and `retention_days` ago, except for a run whose head commit is the head of an open PR. The run records stay. Runs older than the window are not looked at (GitHub itself expires logs after 90 days), so a backlog older than that is not cleaned up. GitHub lists runs newest first and returns at most 1000 per query, so in a window with more runs than that the oldest ones are not reached; they are left to GitHub's own 90-day expiry. The runs that were listed are handled oldest first. Each day the window moves one day on; logs that are already gone count as a call, not as a deletion. Artifacts whose own `expires_at` is more than 31 days after their creation were kept long on purpose and stay.
-3. **Flagging.** Open issues with a `stage:` label and open draft PRs with no update for `stale_days` are listed in ONE open issue "Housekeeping: stale items" (label `cleanup`). Its body is rewritten on every run, and the issue is closed with a comment when the list is empty. Nothing is ever closed or deleted for you.
+3. **Flagging.** Open issues with a `stage:` label and open draft PRs with no update for `stale_days` are listed in the step summary on the workflow run page, or "nothing stale" (at most 200 lines; the rest is in the log). No issue is written. Nothing is ever closed or deleted for you.
 
 Each deletion is one log line: `deleted run <id> (<why>)`, `deleted logs of run <id> (...)`, `deleted artifacts <n> of run <id>`. A dry run prints `would delete ...` instead. The last line is `# summary: ...`, also written to the job summary.
 

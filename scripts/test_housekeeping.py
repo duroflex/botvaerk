@@ -1,7 +1,9 @@
 import io
 import os
 import re
+import tempfile
 import unittest
+import unittest.mock
 import urllib.error
 from datetime import datetime, timedelta, timezone
 
@@ -50,8 +52,6 @@ class FakeApi:
         if not self.dry_run:
             self.writes.append((method, path, data))
 
-    post = lambda self, path, data=None: self._write("POST", path, data)  # noqa: E731
-    patch = lambda self, path, data=None: self._write("PATCH", path, data)  # noqa: E731
     delete = lambda self, path: self._write("DELETE", path)  # noqa: E731
 
 
@@ -269,47 +269,40 @@ class Errors(unittest.TestCase):
 
 
 class Flagging(unittest.TestCase):
-    def tracking(self, body="old"):
-        return issue(3, ("cleanup",), 1, hk.TITLE, body=body)
-
     def test_stage_label_is_made_safe(self):
-        api = FakeApi(issues=[issue(1, ("stage:@x",), updated=9)])
-        go(api)
-        self.assertIn("stage:@\u200bx", [w for w in api.writes if w[1] == "issues"][0][2]["body"])
+        work = go(FakeApi(issues=[issue(1, ("stage:@x",), updated=9)]))[0]
+        self.assertIn("stage:@\u200bx", work.stale_report())
 
-    def test_stale_stage_issues_and_draft_prs_are_listed_in_a_new_issue(self):
+    def test_stale_stage_issues_and_draft_prs_are_listed_and_nothing_is_written(self):
         api = FakeApi(prs=[pr(5, draft=True, updated=9), pr(6, draft=True, updated=1), pr(7, draft=False, updated=9)],
                       issues=[issue(1, updated=9, title="Fix `x` @dad #4"), issue(2, ("bug",), 30), issue(4, updated=1), issue(8, updated=30, pull_request={})])
-        work, errors, _ = go(api)
-        method, path, data = [w for w in api.writes if w[1] == "issues"][0]
-        self.assertEqual(data["title"], hk.TITLE)
-        self.assertEqual(data["labels"], ["cleanup"])
-        lines = data["body"].split("\n\n", 1)[1].split("\n")
+        work = go(api)[0]
+        lines = work.stale_report().split("\n\n", 1)[1].split("\n")
         self.assertEqual(len(lines), 2)
-        self.assertIn("issue #1 Fix 'x' @​dad #​4 (stage:build): no update for 9 days", lines[0])
+        self.assertIn("issue #1 Fix 'x' @\u200bdad #\u200b4 (stage:build): no update for 9 days", lines[0])
         self.assertIn("draft PR #5", lines[1])
-        self.assertEqual(deletes(api), [])
+        self.assertEqual(api.writes, [])
 
-    def test_existing_issue_is_rewritten_and_never_duplicated(self):
-        api = FakeApi(issues=[issue(1, updated=9), self.tracking()])
-        go(api)
-        self.assertEqual([w[:2] for w in api.writes], [("PATCH", "issues/3")])
+    def test_nothing_stale(self):
+        self.assertEqual(go(FakeApi(issues=[issue(1, updated=1)]))[0].stale_report(), "nothing stale")
 
-    def test_issue_is_closed_with_a_comment_when_nothing_is_stale(self):
-        api = FakeApi(issues=[self.tracking()])
-        go(api)
-        self.assertEqual([w[:2] for w in api.writes], [("POST", "issues/3/comments"), ("PATCH", "issues/3")])
-        self.assertEqual(api.writes[1][2], {"state": "closed"})
-
-    def test_nothing_stale_and_no_issue_writes_nothing(self):
-        api = FakeApi(issues=[issue(1, updated=1)])
-        self.assertEqual(go(api)[0].api.writes, [])
+    def test_a_skipped_check_does_not_claim_nothing_stale(self):
+        work = go(FakeApi(runs=[run(1, age=40)], fail={"actions/runs/1/logs": 429}))[0]
+        self.assertIn("not checked", work.stale_report())
 
     def test_long_lists_are_cut(self):
-        api = FakeApi(issues=[issue(i, updated=9) for i in range(1, hk.MAX_LISTED + 4)])
-        go(api)
-        body = [w for w in api.writes if w[1] == "issues"][0][2]["body"]
-        self.assertIn("... 3 more, see the workflow log", body)
+        work = go(FakeApi(issues=[issue(i, updated=9) for i in range(1, hk.MAX_LISTED + 4)]))[0]
+        self.assertIn("... 3 more, see the workflow log", work.stale_report())
+
+    def test_main_appends_the_list_to_the_step_summary(self):
+        class Api(FakeApi):
+            def __init__(self, repo, token, dry_run):
+                super().__init__(dry_run=dry_run, issues=[issue(1, updated=100000)])
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(hk, "Api", Api):
+            path = os.path.join(tmp, "summary.md")
+            self.assertEqual(hk.main({"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t", "GITHUB_STEP_SUMMARY": path}, io.StringIO()), 0)
+            with open(path, encoding="utf-8") as f:
+                self.assertIn("- issue #1 An issue (stage:build)", f.read())
 
 
 class DryRun(unittest.TestCase):
@@ -318,7 +311,7 @@ class DryRun(unittest.TestCase):
                       artifacts=[artifact(7, 2)], issues=[issue(1, updated=9)])
         work, errors, out = go(api)
         self.assertEqual((api.writes, errors), ([], 0))
-        for line in ("would delete run 1 (parked on bot PR #5)", "would delete logs of run 2", "would delete artifacts 1 of run 2", "would open issue"):
+        for line in ("would delete run 1 (parked on bot PR #5)", "would delete logs of run 2", "would delete artifacts 1 of run 2", "stale items:"):
             self.assertIn(line, out)
         self.assertNotIn("deleted run", out)
         self.assertRegex(out, r"# summary: 1 run\(s\), 1 run log\(s\) and 1 artifact\(s\) would be deleted, 1 stale item\(s\), 0 error\(s\)")
@@ -329,6 +322,7 @@ class Workflow(unittest.TestCase):
         self.assertRegex(WF, r"\non:\n  workflow_call:\n")
         self.assertRegex(WF, r"\npermissions: \{\}\n")
         self.assertEqual(re.findall(r"^\s+([\w-]+): (?:read|write)$", WF, re.M), ["actions", "issues", "pull-requests", "contents"])
+        self.assertIn("      issues: read\n", WF)
 
     def test_dry_run_default_and_defaults(self):
         self.assertRegex(WF, r"dry_run:\n(?:        .*\n)*?        default: true\n")

@@ -1,22 +1,18 @@
 #!/usr/bin/env python3
-"""Flow report: what each role skipped (weekly, full) and flow breaches (hourly, on change). Standard library only.
+"""Flow report: what each role skipped (weekly, full) and flow breaches (hourly). Standard library only.
 
 Reads every issue and issue comment of the repository, runs a fixed list of checks per role on the
-issues that have passed the check's stage, and posts a markdown report as one comment on the pinned
-"Flow report" issue (with the net lines of the week's merged PRs; found by marker, created and pinned if missing; one comment per ISO week,
-re-running the same week edits it).
+issues that have passed the check's stage, and appends a markdown report (with the net lines of the week's merged PRs)
+to $GITHUB_STEP_SUMMARY, the workflow run page, and prints it to the log. It writes nothing to GitHub.
 
-Mode `changes` (env FLOW_REPORT_MODE=changes; default `full`): only the flow metrics and breaches are computed (no role table) and
-ONE marker comment on the report issue is edited or created, only when the set of breaches differs from the one last posted
-(a hash in the comment); no change posts nothing. Back to no breaches posts one "clear" note.
+Mode `changes` (env FLOW_REPORT_MODE=changes; default `full`): only the flow metrics and breaches are computed (no role table)
+and the current breaches, or "clear", are written every run.
 
-Usage: flow_report.py [--dry-run] [--print]
+Usage: flow_report.py
 Environment: GITHUB_REPOSITORY, GITHUB_TOKEN; FLOW_REPORT_MODE (full|changes); optional FLOW_REPORT_SINCE (YYYY-MM-DD, only issues
-created on or after), FLOW_REPORT_CLOSE_MIN_STAGE (default deliver), STAGE_BOT_OWNERS (who may waive).
+created on or after), FLOW_REPORT_CLOSE_MIN_STAGE (default deliver), STAGE_BOT_OWNERS (who may waive), GITHUB_STEP_SUMMARY.
 """
-import argparse
 import datetime
-import hashlib
 import json
 import os
 import re
@@ -36,7 +32,6 @@ META_MARK = "<!-- botvaerk:metadata-flag -->"
 GUARD_MARK = "<!-- botvaerk:close-guard -->"
 FENCE = re.compile(r"```.*?```|~~~.*?~~~", re.S)
 HEADER = re.compile(r"^### Gate:\s*([A-Za-z]+)\s*(?:→|->)\s*([A-Za-z]+)", re.M)
-BOT_LOGIN = "github-actions[bot]"
 
 
 def stage_of(issue):
@@ -45,24 +40,18 @@ def stage_of(issue):
 
 
 class Api:
-    """Tiny GitHub REST client. Self-contained on purpose: this script ships alone."""
+    """Tiny read-only GitHub REST client. Self-contained on purpose: this script ships alone."""
 
-    def __init__(self, repo, token, dry_run=False, base="https://api.github.com"):
-        self.repo, self.token, self.dry_run, self.base = repo, token, dry_run, base
+    def __init__(self, repo, token, base="https://api.github.com"):
+        self.repo, self.token, self.base = repo, token, base
 
-    def _call(self, method, path, data=None):
-        url = path if path.startswith("http") else f"{self.base}/repos/{self.repo}/{path.lstrip('/')}"
-        req = urllib.request.Request(url, data=json.dumps(data).encode() if data is not None else None, method=method, headers={
+    def _call(self, method, path):
+        req = urllib.request.Request(f"{self.base}/repos/{self.repo}/{path.lstrip('/')}", method=method, headers={
             "Authorization": f"Bearer {self.token}", "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "botvaerk-bot"})
-        try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                raw = r.read()
-                return json.loads(raw) if raw else None
-        except urllib.error.HTTPError as e:
-            if e.code == 422 and method == "POST" and path == "labels":
-                return None  # already exists (labels)
-            raise
+        with urllib.request.urlopen(req, timeout=30) as r:
+            raw = r.read()
+            return json.loads(raw) if raw else None
 
     def paginate(self, path, stop=None):
         """All pages; with stop(item), no further page once an item of the page satisfies it."""
@@ -74,29 +63,7 @@ class Api:
                 return out
             page += 1
 
-    def _write(self, method, path, data=None):
-        if self.dry_run:
-            print(f"DRY-RUN {method} {path}", file=sys.stderr)
-            return None
-        return self._call(method, path, data)
-
-    def post(self, path, data=None):
-        return self._write("POST", path, data)
-
-    def patch(self, path, data=None):
-        return self._write("PATCH", path, data)
-
-    def graphql(self, query, variables=None):
-        if self.dry_run:
-            print("DRY-RUN GRAPHQL pinIssue", file=sys.stderr)
-            return None
-        res = self._call("POST", f"{self.base}/graphql", {"query": query, "variables": variables or {}})
-        if res and res.get("errors"):
-            raise RuntimeError(str(res["errors"])[:200])
-        return res
-
-ISSUE_MARK = "<!-- botvaerk:flow-report-issue -->"
-TITLE = "Flow report (weekly, by the flow-report workflow)"
+ISSUE_MARK = "<!-- botvaerk:flow-report-issue -->"  # the report issues written before #267; still left out of the statistics
 LIST_CAP = 10
 
 
@@ -248,88 +215,36 @@ def flow_section(api, now):
     return d[2] if d else None
 
 
-def flow_defang(text):
-    from botvaerk_checks.lib import flow
-    return flow.defang(text)
-
-
-CHANGES_MARK = "<!-- botvaerk:flow-changes"
-CLEAR = "clear"
-
-
 def breach_keys(found, m):
-    """The breaches as a sorted list of stable strings. Ages and dates are dropped so a growing age is not a change;
-    a new item, a new kind of breach or a different WIP count is. Work waiting on the owner for over 2 hours is one finding per item, so it needs no key of its own."""
+    """The breaches as a sorted list of strings, without ages (each item is named once per kind of breach)."""
     keys = {re.sub(r"is \d+ days old, over its \d+ days", "is over its target age", f) for f in found}
     return sorted(keys)
 
 
-def decide(keys, last):
-    """(action, new_state) from the breach keys and the state last posted (None: nothing posted yet, else a hash or CLEAR).
-    action is 'post' (breaches differ from the last posted set), 'clear' (recovery, once) or None (post nothing)."""
-    state = hashlib.sha256("\n".join(keys).encode()).hexdigest()[:12] if keys else CLEAR
-    if state == last or (last is None and not keys):
-        return None, last
-    return ("post" if keys else "clear"), state
-
-
-def changes_body(keys, state, m):
-    keys = [flow_defang(k) for k in keys]
-    head = f"{CHANGES_MARK} state={state} -->"
+def changes_body(keys, m):
     if not keys:
-        return f"{head}\n## Flow: clear\n\nNo flow breaches now (WIP in Build {m['wip_build']}/{m['wip_cap']})."
-    return (f"{head}\n## Flow: {len(keys)} breach{'es' if len(keys) != 1 else ''}\n\n" + "\n".join(f"- {k}" for k in keys)
-            + f"\n\nWIP in Build {m['wip_build']}/{m['wip_cap']}. Hourly check, posts only when this list changes; the Monday report has the full numbers.")
+        return f"## Flow: clear\n\nNo flow breaches now (WIP in Build {m['wip_build']}/{m['wip_cap']})."
+    return (f"## Flow: {len(keys)} breach{'es' if len(keys) != 1 else ''}\n\n" + "\n".join(f"- {k}" for k in keys)
+            + f"\n\nWIP in Build {m['wip_build']}/{m['wip_cap']}. Hourly check; the Monday report has the full numbers.")
 
 
-def find_changes_comment(api, n):
-    """The bot-written changes comment on report issue n, or None. One scan of the comments."""
-    for c in api.paginate(f"issues/{n}/comments"):
-        if (c.get("body") or "").startswith(CHANGES_MARK) and (c.get("user") or {}).get("login") == BOT_LOGIN:
-            return c
-    return None
-
-
-_SCAN = object()
-
-
-def post_changes(api, body, state, found=_SCAN):
-    """Edit the one bot-written changes comment on the report issue, or create it. `found`: the comment already located."""
-    n = report_issue(api)
-    if n is None:
-        return None
-    c = find_changes_comment(api, n) if found is _SCAN else found
-    if c:
-        api.patch(f"issues/comments/{c['id']}", {"body": body})
-        return n
-    api.post(f"issues/{n}/comments", {"body": body})
-    return n
-
-
-def state_of(comment):
-    mt = re.match(re.escape(CHANGES_MARK) + r" state=(\w+) -->", (comment or {}).get("body") or "")
-    return mt.group(1) if mt else None
-
-
-def last_state(api, n):
-    return state_of(find_changes_comment(api, n))
+def publish(text):
+    """Print (the log is what agents can read through the API) and append to the run's step summary."""
+    print(text)
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(text + "\n")
 
 
 def run_changes(api, now):
-    """One hourly check. Returns 0 (also when nothing is posted)."""
+    """One hourly check. Returns 0."""
     d = flow_data(api, now)
     if d is None:
         return 0  # warning printed; the next hour tries again
     m, found, _ = d
-    keys = breach_keys(found, m)
-    issue = find_report_issue(api)
-    found_c = find_changes_comment(api, issue["number"]) if issue else None
-    action, state = decide(keys, state_of(found_c))
-    if action is None:
-        print("flow changes: no change, nothing posted")
-        return 0
-    post_changes(api, changes_body(keys, state, m), state, found_c)
-    print(f"flow changes: {action}")
+    publish(changes_body(breach_keys(found, m), m))
     return 0
 
 
@@ -340,7 +255,7 @@ def render(rows, issues, today, prs=None, flow=None, misses=None):
         k = stage_of(i) or "none"
         by_stage.setdefault(k, [0, 0])
         by_stage[k][0 if i["state"] == "open" else 1] += 1
-    lines = [f"<!-- botvaerk:flow-report week={week} -->", f"## Flow report {week}", "",
+    lines = [f"## Flow report {week}", "",
              f"{len(issues)} issues read. Skips are counted over the issues that reached the stage where the role's artifact is due.", "",
              "| Role | Skipped artifact | Skipped | Of | Issues |", "|---|---|---|---|---|"]
     for r in rows:
@@ -373,49 +288,7 @@ def waiver_by_owner(events, owners):
     return bool(last) and last[-1]["event"] == "labeled" and (last[-1].get("actor") or {}).get("login", "").lower() in owners
 
 
-def find_report_issue(api):
-    for i in api.paginate("issues?state=all&labels=flow-report"):
-        if ISSUE_MARK in (i.get("body") or "") and "pull_request" not in i:
-            return i
-    return None
-
-
-def report_issue(api):
-    """Number of the pinned report issue: found by marker, reopened, or created and pinned."""
-    issue = find_report_issue(api)
-    if issue is not None and issue.get("state") == "closed":
-        api.patch(f"issues/{issue['number']}", {"state": "open"})
-    if issue is None:
-        api.post("labels", {"name": "flow-report", "color": "c5def5"})
-        issue = api.post("issues", {"title": TITLE, "labels": ["flow-report"],
-                                    "body": f"{ISSUE_MARK}\nOne comment per week: what each role skipped. Written by `scripts/flow_report.py`; do not edit the comments."})
-        if issue and issue.get("node_id"):
-            try:
-                api.graphql("mutation($id:ID!){pinIssue(input:{issueId:$id}){issue{number}}}", {"id": issue["node_id"]})
-            except Exception as e:  # pinning is best effort (limit of 3 pinned issues)
-                print(f"::warning::could not pin the flow report issue: {e}")
-        if not issue:
-            return None
-    return issue["number"]
-
-
-def post(api, body, week):
-    n = report_issue(api)
-    if n is None:
-        return None
-    for c in api.paginate(f"issues/{n}/comments"):
-        if f"botvaerk:flow-report week={week} " in (c.get("body") or "") and (c.get("user") or {}).get("login") == BOT_LOGIN:
-            api.patch(f"issues/comments/{c['id']}", {"body": body})
-            return n
-    api.post(f"issues/{n}/comments", {"body": body})
-    return n
-
-
-def main(argv=None):
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--print", action="store_true", dest="show", help="print the report")
-    a = ap.parse_args(argv)
+def main():
     repo, token = os.environ.get("GITHUB_REPOSITORY"), os.environ.get("GITHUB_TOKEN")
     if not repo or not token:
         print("::error::GITHUB_REPOSITORY and GITHUB_TOKEN are required")
@@ -430,7 +303,7 @@ def main(argv=None):
     if mode not in ("full", "changes"):
         print("::error::FLOW_REPORT_MODE must be full or changes")
         return 2
-    api = Api(repo, token, dry_run=a.dry_run)
+    api = Api(repo, token)
     if mode == "changes":
         return run_changes(api, datetime.datetime.now(datetime.timezone.utc))
     issues = [i for i in api.paginate("issues?state=all") if "pull_request" not in i
@@ -443,11 +316,8 @@ def main(argv=None):
     rows = analyse(issues, by, owners, min_stage, waived)
     now = datetime.datetime.now(datetime.timezone.utc)
     today = now.date()
-    body = render(rows, issues, today, merged_prs(api, now), flow_section(api, now),
-                  learning_ledger.repeat_rate_line(since=(today - datetime.timedelta(days=7)).isoformat()))
-    if a.show or a.dry_run:
-        print(body)
-    post(api, body, iso_week(today))
+    publish(render(rows, issues, today, merged_prs(api, now), flow_section(api, now),
+                   learning_ledger.repeat_rate_line(since=(today - datetime.timedelta(days=7)).isoformat())))
     return 0
 
 
