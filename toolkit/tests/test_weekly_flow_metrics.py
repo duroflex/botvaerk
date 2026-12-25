@@ -1,13 +1,14 @@
 import contextlib
 import datetime
 import io
+import pathlib
 import re
 import unittest
 
 from types import SimpleNamespace
 
 from botvaerk_checks.config import Profile
-from botvaerk_checks.lib import flow
+from botvaerk_checks.lib import flow, rules
 
 NOW = datetime.datetime(2026, 12, 14, 12, tzinfo=datetime.timezone.utc)
 
@@ -100,6 +101,16 @@ class OwnerWaitTest(unittest.TestCase):
     def test_base_main_bot_author_does_not_wait(self):
         for u in ({"login": "dependabot[bot]", "type": "Bot"}, {"login": "x[bot]", "type": "User"}):
             self.assertEqual(self.pulls([self.main_pr(user=u)], runs=self.green(3)), [])
+
+    def test_merge_ready_pr_with_owner_review_requested_does_not_wait(self):
+        self.assertEqual(self.pulls([self.pr(labels=[{"name": "merge:ready"}])]), [])
+
+    def test_merge_ready_green_pr_to_main_does_not_wait(self):
+        self.assertEqual(self.pulls([self.main_pr(labels=[{"name": "merge:ready"}])], runs=self.green(3)), [])
+
+    def test_only_the_merge_ready_pr_is_left_out(self):
+        w = self.pulls([self.pr(labels=[{"name": "merge:ready"}]), self.pr(number=6, labels=[{"name": "qa:done"}])])
+        self.assertEqual([x["number"] for x in w], [6])
 
     def test_draft_non_release_and_base_next_do_not_wait(self):
         self.assertEqual(self.pulls([self.main_pr(draft=True)], runs=self.green(3)), [])
@@ -646,6 +657,16 @@ class FetchTest(unittest.TestCase):
         self.assertEqual(sorted(c for c in calls if c.startswith("issues/")),
                          ["issues/1/events", "issues/3/comments", "issues/3/events", "issues/4/comments", "issues/4/events",
                           "issues/6/events"])
+
+
+class FlowReportPermissionTest(unittest.TestCase):
+    def test_job_may_comment_on_pull_requests(self):
+        # the owner-wait notice on a PR is refused (403) with pull-requests: read, even with issues: write
+        root = pathlib.Path(__file__).resolve().parents[2]
+        for path in (".github/workflows/chore-flow-report.yml", "docs/flow-report/flow-report.yml.example"):
+            with self.subTest(path):
+                job = rules.load_workflow((root / path).read_text(encoding="utf-8"))["jobs"]["flow-report"]
+                self.assertEqual(job["permissions"]["pull-requests"], "write")
 
 
 if __name__ == "__main__":

@@ -27,8 +27,8 @@ jobs:
     permissions:
       checks: read
       contents: read
-      issues: write   # only for the owner-wait comment on the waiting PR or issue
-      pull-requests: read
+      issues: write   # only for the owner-wait comment on the waiting issue
+      pull-requests: write   # only for the owner-wait comment on the waiting PR (read gets 403)
     steps:
       - uses: actions/checkout@<full-commit-sha> # pin to a full commit SHA
         with:
