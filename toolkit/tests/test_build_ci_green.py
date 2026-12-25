@@ -98,6 +98,52 @@ class CiGreenWorkflowTest(unittest.TestCase):
         self.assertEqual(run([c, d], [old, new]).status, Status.PASS)
 
 
+def ended(id_, wf, suite, conclusion, **extra):
+    return dict(wfrun(id_, wf, suite), conclusion=conclusion, **extra)
+
+
+class CiGreenRunStatesTest(unittest.TestCase):
+    def test_stale_and_startup_failure_check_runs_fail(self):
+        for conclusion in ("stale", "startup_failure"):
+            r = run([done(1, "unit", conclusion)])
+            self.assertEqual(r.status, Status.FAIL, conclusion)
+            self.assertIn("unit", r.findings[0])
+
+    def test_run_that_ended_without_check_runs_fails(self):
+        green = cr(1, "check", "success", 20)
+        for conclusion in ("cancelled", "startup_failure", "stale"):
+            r = run([green], [ended(100, 1, 10, conclusion), ended(200, 2, 20, "success")])
+            self.assertEqual(r.status, Status.FAIL, conclusion)
+            self.assertEqual(len(r.findings), 1)
+            self.assertIn("before any check run: w1", r.findings[0])
+
+    def test_superseded_run_without_check_runs_passes(self):
+        runs = [cr(1, "check", "success", 11)]
+        self.assertEqual(run(runs, [ended(100, 1, 10, "cancelled"), ended(101, 1, 11, "success")]).status, Status.PASS)
+
+    def test_cancelled_same_second_twin_is_judged_on_the_other(self):
+        at = {"event": "pull_request", "head_sha": "abc", "created_at": "2026-01-01T10:00:00Z"}
+        wf = [ended(100, 1, 10, "success", **at), ended(101, 1, 11, "cancelled", **at)]
+        self.assertEqual(run([cr(1, "check", "success", 10)], wf).status, Status.PASS)
+        r = run([cr(1, "check", "failure", 10)], wf)
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("failed on the head commit: check", r.findings[0])
+
+    def test_running_workflow_with_all_shown_jobs_done_is_unfinished(self):
+        # a job with `needs:` has no check run until the jobs before it are done; the job may share the workflow's name
+        for name in ("build", "w1"):
+            r = run([cr(1, name, "success", 10)], [wfrun(100, 1, 10, status="in_progress")])
+            self.assertEqual(r.status, Status.FAIL, name)
+            self.assertIn("not finished", r.findings[0])
+
+    def test_own_running_job_explains_its_running_workflow(self):
+        for name, ignore in (("stage-gates", []), ("repo checks", ["repo checks"])):
+            runs = [cr(1, "build", "success", 10), cr(2, name, None, 10, status="in_progress")]
+            ctx = FixtureContext({"check_runs": runs, "workflow_runs": [wfrun(100, 1, 10, status="in_progress")],
+                                  "config": {"params": {"build.ci-green": {"ignore": ignore}}}})
+            self.assertEqual(CiGreen().run(ctx).status, Status.PASS, name)
+
+
 def scr(name, status="completed", conclusion="success"):
     return {"name": name, "status": status, "conclusion": conclusion}
 
@@ -223,6 +269,14 @@ class WaitTest(unittest.TestCase):
             self.assertEqual(self.wait([queued, ended]).status, Status.FAIL, conclusion)
         ok = ([], [dict(wfrun(100, 1, 10), conclusion="success")])
         self.assertEqual(self.wait([queued, ok]).status, Status.PASS)
+
+    def test_later_job_of_a_running_workflow_is_judged(self):
+        running = [wfrun(100, 1, 10, status="in_progress")]
+        first = cr(1, "build", "success", 10)
+        later = ([first, cr(2, "deploy", "failure", 10)], [wfrun(100, 1, 10)])
+        r = self.wait([([first], running), later])
+        self.assertEqual((r.status, self.slept), (Status.FAIL, [30]))
+        self.assertIn("deploy", " ".join(r.findings))
 
     def test_ignored_unfinished_gate_is_not_waited_for_through_its_workflow(self):
         other = dict(cr(1, "other gate", None, 10), status="in_progress")
