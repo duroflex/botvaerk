@@ -3,16 +3,19 @@
 
 Reads every issue and issue comment of the repository, runs a fixed list of checks per role on the
 issues that have passed the check's stage, and appends a markdown report (with the net lines of the week's merged PRs)
-to $GITHUB_STEP_SUMMARY, the workflow run page, and prints it to the log. It writes nothing to GitHub.
+to $GITHUB_STEP_SUMMARY, the workflow run page, and prints it to the log. It creates no report issue.
 
 Mode `changes` (env FLOW_REPORT_MODE=changes; default `full`): only the flow metrics and breaches are computed (no role table)
 and the current breaches, or "clear", are written every run.
+The only write to GitHub is in this mode: one comment on each PR or issue that has waited on the owner for too long,
+mentioning the owner(s), once per wait.
 
 Usage: flow_report.py
 Environment: GITHUB_REPOSITORY, GITHUB_TOKEN; FLOW_REPORT_MODE (full|changes); optional FLOW_REPORT_SINCE (YYYY-MM-DD, only issues
 created on or after), FLOW_REPORT_CLOSE_MIN_STAGE (default deliver), STAGE_BOT_OWNERS (who may waive), GITHUB_STEP_SUMMARY.
 """
 import datetime
+import http.client
 import json
 import os
 import re
@@ -30,6 +33,10 @@ TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
 STUB_MARK = "<!-- botvaerk:gate-stub:validate -->"
 META_MARK = "<!-- botvaerk:metadata-flag -->"
 GUARD_MARK = "<!-- botvaerk:close-guard -->"
+WAIT_MARK = "<!-- botvaerk:owner-wait "  # followed by since=<start of the wait> -->
+BOT_MARKS = (STUB_MARK, META_MARK, GUARD_MARK, WAIT_MARK)
+BOT_LOGIN = "github-actions[bot]"
+LOGIN = re.compile(r"[a-z0-9][a-z0-9-]{0,38}")
 FENCE = re.compile(r"```.*?```|~~~.*?~~~", re.S)
 HEADER = re.compile(r"^### Gate:\s*([A-Za-z]+)\s*(?:→|->)\s*([A-Za-z]+)", re.M)
 
@@ -40,13 +47,17 @@ def stage_of(issue):
 
 
 class Api:
-    """Tiny read-only GitHub REST client. Self-contained on purpose: this script ships alone."""
+    """Tiny GitHub REST client, read-only except for `comment`. Self-contained on purpose: this script ships alone."""
 
     def __init__(self, repo, token, base="https://api.github.com"):
         self.repo, self.token, self.base = repo, token, base
 
-    def _call(self, method, path):
-        req = urllib.request.Request(f"{self.base}/repos/{self.repo}/{path.lstrip('/')}", method=method, headers={
+    def comment(self, number, body):
+        return self._call("POST", f"issues/{number}/comments", {"body": body})
+
+    def _call(self, method, path, data=None):
+        req = urllib.request.Request(f"{self.base}/repos/{self.repo}/{path.lstrip('/')}", method=method,
+                                     data=None if data is None else json.dumps(data).encode(), headers={
             "Authorization": f"Bearer {self.token}", "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "botvaerk-bot"})
         with urllib.request.urlopen(req, timeout=30) as r:
@@ -79,7 +90,7 @@ def gate_events(comments, owners):
         if c.get("author_association") not in TRUSTED:
             continue  # gates from outsiders never count (public repos)
         raw = c.get("body") or ""
-        if any(m in raw for m in (STUB_MARK, META_MARK, GUARD_MARK)):
+        if any(m in raw for m in BOT_MARKS):
             continue
         body = FENCE.sub("", raw)
         h, v = HEADER.search(body), VERDICT.search(body)
@@ -149,7 +160,7 @@ def analyse(issues, comments_by_issue, owners, min_stage="deliver", waived=()):
                 continue
             cs = comments_by_issue.get(i["number"], [])
             texts = [i.get("body") or ""] + [c.get("body") or "" for c in cs
-                                              if not any(m in (c.get("body") or "") for m in (STUB_MARK, META_MARK, GUARD_MARK))]
+                                              if not any(m in (c.get("body") or "") for m in BOT_MARKS)]
             pool += 1
             if not done(i, texts, gate_events(cs, owners), ctx):
                 skipped.append(i["number"])
@@ -238,6 +249,24 @@ def publish(text):
         f.write(text + "\n")
 
 
+def notify_owner_waits(api, waits, owners, hours):
+    """One comment per PR or issue and wait (the marker carries the wait's start), mentioning the owners. The body holds
+    nothing but checked logins and numbers, so no title or text can add a mention. A failure never stops the other items."""
+    mentions = " ".join(f"@{o}" for o in sorted({o.lstrip("@") for o in owners}) if LOGIN.fullmatch(o))
+    if waits and not mentions:
+        print("::warning::no valid login in STAGE_BOT_OWNERS: nobody was told about the work that waits on the owner")
+        return
+    for w in waits:
+        n, mark = int(w["number"]), f"{WAIT_MARK}since={w['since']} -->"
+        try:
+            if any(mark in (c.get("body") or "") and (c.get("user") or {}).get("login") == BOT_LOGIN
+                   for c in api.paginate(f"issues/{n}/comments")):
+                continue
+            api.comment(n, f"{mark}\n{mentions} this has waited on you for over {hours:g} hours.")
+        except (OSError, ValueError, http.client.HTTPException) as e:  # OSError covers URLError and TimeoutError
+            print(f"::warning::owner-wait notice on #{n} failed: {getattr(e, 'code', None) or e}")
+
+
 def run_changes(api, now):
     """One hourly check. Returns 0."""
     d = flow_data(api, now)
@@ -245,6 +274,7 @@ def run_changes(api, now):
         return 0  # warning printed; the next hour tries again
     m, found, _ = d
     publish(changes_body(breach_keys(found, m), m))
+    notify_owner_waits(api, m["waiting_over"], stage_owners(api.repo), m["policy"]["owner_wait_hours"])
     return 0
 
 

@@ -293,7 +293,7 @@ class FlowSection(unittest.TestCase):
 
 
 class Changes(unittest.TestCase):
-    M = {"waiting_on_owner": 0, "wip_build": 4, "wip_cap": 3}
+    M = {"waiting_on_owner": 0, "wip_build": 4, "wip_cap": 3, "waiting_over": [], "policy": {"owner_wait_hours": 2}}
 
     def keys(self, found, **m):
         return fr.breach_keys(found, {**self.M, **m})
@@ -324,7 +324,7 @@ class Changes(unittest.TestCase):
             with unittest.mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": path}):
                 for found in (["#1 has no class label: x"], ["#1 has no class label: x"], []):
                     with unittest.mock.patch.object(fr, "flow_data", return_value=(self.M, found, [])):
-                        self.assertEqual(fr.run_changes(None, NOW), 0)
+                        self.assertEqual(fr.run_changes(unittest.mock.Mock(repo="o/r"), NOW), 0)
             with open(path, encoding="utf-8") as f:
                 text = f.read()
         self.assertEqual(text.count("## Flow: 1 breach\n\n- #1 has no class label: x\n"), 2)
@@ -371,6 +371,81 @@ class Changes(unittest.TestCase):
                     unittest.mock.patch.object(fr.Api, "paginate", return_value=[]):
                 self.assertEqual(fr.main(), 0)
         self.assertIn("Repeat rate: 100% (1 repeats of 1 recorded misses)", bodies[0])
+
+
+class OwnerWaitNotice(unittest.TestCase):
+    class A(fr.Api):
+        """Fake GitHub: posted comments are kept and listed back as the bot's."""
+        def __init__(self, fail=(), author="github-actions[bot]"):
+            super().__init__("o/r", "t")
+            self.fail, self.author, self.posted, self.comments = fail, author, [], {}
+
+        def paginate(self, path, stop=None):
+            return self.comments.get(int(path.split("/")[1]), [])
+
+        def _call(self, method, path, data=None):
+            n = int(path.split("/")[1])
+            assert (method, path) == ("POST", f"issues/{n}/comments")
+            if n in self.fail:
+                raise urllib.error.HTTPError(path, 403, "Forbidden", {}, None)
+            self.posted.append((n, data["body"]))
+            self.comments.setdefault(n, []).append({"body": data["body"], "user": {"login": self.author}})
+
+    @staticmethod
+    def wait(n, since="2026-12-10T01:00:00Z"):
+        return {"number": n, "kind": "pr", "since": since}
+
+    def notify(self, api, waits, owners=("dad",)):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            fr.notify_owner_waits(api, waits, set(owners), 2)
+        return out.getvalue()
+
+    def test_once_per_wait_and_again_for_a_new_wait(self):
+        api = self.A()
+        self.notify(api, [self.wait(7)])
+        self.notify(api, [self.wait(7)])
+        self.assertEqual(api.posted, [(7, "<!-- botvaerk:owner-wait since=2026-12-10T01:00:00Z -->\n@dad this has waited on you for over 2 hours.")])
+        self.notify(api, [self.wait(7, "2026-12-10T09:00:00Z")])
+        self.assertEqual(len(api.posted), 2)
+
+    def test_a_marker_from_anyone_else_is_ignored(self):
+        api = self.A(author="mallory")
+        self.notify(api, [self.wait(7)])
+        self.notify(api, [self.wait(7)])
+        self.assertEqual(len(api.posted), 2)
+
+    def test_a_failed_post_warns_and_the_others_are_told(self):
+        api = self.A(fail=(7,))
+        out = self.notify(api, [self.wait(7), self.wait(8)])
+        self.assertIn("::warning::owner-wait notice on #7 failed: 403", out)
+        self.assertEqual([n for n, _ in api.posted], [8])
+
+    def test_only_checked_logins_are_mentioned(self):
+        api = self.A()
+        self.notify(api, [self.wait(7)], ("@mom", "dad", "x @mallory", "org/team"))
+        self.assertEqual(api.posted[0][1].split("\n")[1], "@dad @mom this has waited on you for over 2 hours.")
+        self.assertIn("::warning::", self.notify(self.A(), [self.wait(7)], ("x y",)))
+
+    def test_hourly_run_writes_the_report_even_when_the_post_fails(self):
+        m = {**Changes.M, "waiting_over": [self.wait(7)]}
+        out = io.StringIO()
+        with unittest.mock.patch.object(fr, "flow_data", return_value=(m, [], [])), \
+                unittest.mock.patch.dict(os.environ, {"STAGE_BOT_OWNERS": "Dad"}), contextlib.redirect_stdout(out):
+            os.environ.pop("GITHUB_STEP_SUMMARY", None)
+            self.assertEqual(fr.run_changes(self.A(fail=(7,)), NOW), 0)
+            api = self.A()
+            self.assertEqual(fr.run_changes(api, NOW), 0)
+        self.assertIn("## Flow: clear", out.getvalue())
+        self.assertIn("@dad this has waited", api.posted[0][1])
+
+    def test_the_notice_is_never_an_artifact(self):
+        from botvaerk_checks.lib import flow
+        self.assertEqual(fr.WAIT_MARK, flow.WAIT_MARK)
+        notice = c(fr.WAIT_MARK + "since=x -->\nQA by: nobody\n### Gate: Build → Validate\nVerdict: PASS\n")
+        i = issue(1, ["stage:validate"])
+        self.assertEqual(fr.analyse([i], {1: [notice]}, OWNERS), fr.analyse([i], {}, OWNERS))
+        self.assertEqual(fr.gate_events([notice], OWNERS), [])
 
 
 if __name__ == "__main__":

@@ -27,7 +27,7 @@ jobs:
     permissions:
       checks: read
       contents: read
-      issues: read
+      issues: write   # only for the owner-wait comment on the waiting PR or issue
       pull-requests: read
     steps:
       - uses: actions/checkout@<full-commit-sha> # pin to a full commit SHA

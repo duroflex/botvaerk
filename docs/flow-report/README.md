@@ -5,9 +5,10 @@ Role audit 2026-12-10: flow reviews had run 0 times, because the review lived on
 Files (not part of the plugin): `scripts/flow_report.py` (self-contained, standard library only), `scripts/test_flow_report.py`, and `flow-report.yml.example` here.
 
 ## Cadence: hourly breaches, weekly full
-Both runs print the report and append it to the step summary, so read it on the workflow run page (Actions tab). No issue or comment is written. Through the API, read the job log; or run the script locally (below).
+Both runs print the report and append it to the step summary, so read it on the workflow run page (Actions tab). No report issue or report comment is written. Through the API, read the job log; or run the script locally (below).
 
 - **Hourly, mode `changes`** (`FLOW_REPORT_MODE=changes`): computes only the flow metrics and breaches (no role-skip table) and writes the current breaches (WIP over the cap, aging, blocked or unlabelled items, items waiting on the owner), or "clear", every run. Cheap on runners: no issue-comment scan, one short job.
+- **Owner notice (mode `changes` only):** each PR or issue that has waited on the owner for over `Owner wait hours` (default 2) gets one comment that mentions the `STAGE_BOT_OWNERS` logins, so it reaches them as a notification. A hidden marker with the start of the wait stops repeats; only a marker in a `github-actions[bot]` comment counts. A new wait is told again. For a green PR to `main`, the wait starts at its latest check completion, so a re-run of the checks starts a new one. A failed post is a warning and the next hour tries again.
 - **Monday, mode `full`** (the default): the whole report below. Kept only because it carries the role-skip table, which the hourly run does not compute.
 - **Triggers:** `workflow_dispatch` (input `mode`), the hourly `schedule` (`17 * * * *`) and the Monday one. The hourly cron is a backup only, because GitHub schedules are unreliable and can skip or delay runs. Any external scheduler (for example a CronJob that calls `workflow_dispatch` with `mode=changes`) can drive the hourly run instead; nothing in Botvaerk depends on one. `concurrency: flow-report` (no cancel) keeps two runs from overlapping.
 
@@ -33,10 +34,10 @@ Below the role table the report adds a flow section (computed by `toolkit/botvae
 ## Add it to a project
 1. Copy `flow-report.yml.example` to `.github/workflows/flow-report.yml`; pin both SHAs.
 2. Set `STAGE_BOT_OWNERS`, `FLOW_REPORT_CLOSE_MIN_STAGE` (last stage in real use) and optionally `FLOW_REPORT_SINCE` so old issues from before the rules do not drown the signal.
-3. Run it once by hand (`workflow_dispatch`), or locally: `GITHUB_REPOSITORY=<owner/repo> GITHUB_TOKEN=<token> python3 scripts/flow_report.py` prints the report (it only reads from GitHub).
+3. Run it once by hand (`workflow_dispatch`), or locally: `GITHUB_REPOSITORY=<owner/repo> GITHUB_TOKEN=<token> python3 scripts/flow_report.py` prints the report (in the default mode `full` it only reads from GitHub; mode `changes` also posts the owner notices).
 
 ## Safety
-`issues: read`, `pull-requests: read` and `contents: read` only (add `actions: read` for the runner queue). No third-party action beyond checkout; the only network is the GitHub API. Issue text is only searched for headings; none of it is copied into the report except issue numbers.
+`issues: write` (only for the owner notice; no title or issue text goes into it), `pull-requests: read` and `contents: read` only (add `actions: read` for the runner queue). No third-party action beyond checkout; the only network is the GitHub API. Issue text is only searched for headings; none of it is copied into the report except issue numbers.
 
 ## Monthly cleanup (separate job)
 `.github/workflows/reusable-monthly-cleanup.yml` (caller: `monthly-cleanup.yml.example` here) opens ONE issue "Monthly cleanup <YYYY-MM>" on the 1st with the dead paths and stale phrases from context-lint (doctor already runs per PR; waiver and duplicate-check detection is a follow-up). A tool that failed shows as "Not checked, see the workflow log". Permissions: `contents: read` and `issues: write` only. The check step has no token in its environment but shares the job with the token step and runs the caller's own default-branch code. It skips while an open or this month's issue exists.
