@@ -16,7 +16,7 @@ from botvaerk_forge import ForgeError
 
 from . import plan
 from . import wake
-from .common import commit_state, dispatch, pusher
+from .common import PROVEN, commit_state, dispatch, log_proof, pusher, tested_proof
 from .watch import freeze
 
 MOVED = "moved"   # the base branch moved while the group was tested: nothing is landed, the next run starts over
@@ -180,9 +180,13 @@ def land(forge, cfg, group, tested_base, tip):
 
 
 def landed_rows(forge, cfg, landed, rows):
-    """Result rows of a landing, then the watched checks on base."""
+    """Result rows of a landing, then the watched checks on base, unless its group test already proves the new head."""
     rows += [{"pr": n, "decision": "merged", "reasons": []} for n in landed]
     if landed:   # a merge made with the Actions token starts no push run: the bot dispatches the watched checks
+        head, verdict, why = tested_proof(forge, cfg)
+        log_proof(cfg, head, verdict, why)
+        if verdict == PROVEN:
+            return
         try:
             dispatch(forge, cfg, cfg["base"])
         except ForgeError as e:

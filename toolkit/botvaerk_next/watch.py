@@ -13,7 +13,8 @@ import botvaerk_merge_bot as bot
 from botvaerk_forge import ForgeError
 
 from . import plan, report, wake
-from .common import age_minutes, commit_state, dispatch, pusher
+from .common import (PROVEN, UNPROVEN, age_minutes, commit_state, dispatch, log_proof, pusher, tested_proof,
+                     unbuilt)
 
 
 def known_flakes(forge, cfg):
@@ -121,6 +122,10 @@ def freeze(forge, cfg, strict=False):
     st = commit_state(forge, head, cfg["base"], cfg["tested_checks"], cfg["check_workflows"])
     if st["state"] == plan.GREEN:
         return None
+    if st["state"] == plan.WAIT and unbuilt(st, cfg):
+        proven_head, verdict, _ = tested_proof(forge, cfg)
+        if verdict == PROVEN and proven_head == head:
+            return None
     if st["state"] == plan.WAIT:
         if not (st["seen"] or strict) or plan.is_revert_commit(forge.get_commit(head)):
             return None
@@ -194,6 +199,13 @@ def run(forge, cfg, dry_run):
     action = "report" if st["missing"] else plan.watch_decision(st["state"], st["attempt"], st["failed"], flakes)
     if st["rerun_now"]:   # a finished run failed for the first time: re-run it now, do not wait for the other runs (nor revert before it ran again)
         action = "rerun"
+    if action == "wait" and unbuilt(st, cfg):   # no check run on base: did the group test already prove this head?
+        proven_head, verdict, why = tested_proof(forge, cfg)
+        log_proof(cfg, proven_head, verdict, why)
+        if proven_head == head and verdict == PROVEN:
+            action = "ok"
+        elif proven_head == head and verdict == UNPROVEN:
+            action = "dispatch"   # the queue may have skipped these checks: run them now
     if action == "wait" and st["unchecked"] and (st["seen"] or settled(forge, cfg, head)):
         action = "dispatch"   # no bot verdict on this head (a person merged or dispatched): the watch starts the checks itself
     if action == "wait" and not st["seen"] and not cfg["check_workflows"]:

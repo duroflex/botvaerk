@@ -1,6 +1,7 @@
 """Shared config and check-reading code of the merge bot (queue and watch). Standard library only; reuses the rules of botvaerk_merge_bot."""
 import os
 import re
+import sys
 import time
 from datetime import datetime, timezone
 
@@ -13,6 +14,11 @@ BRANCH_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9._-]+)*")
 
 
 DEFAULT_BOT_LOGIN = "github-actions[bot]"
+
+# what `tested_proof` says about a head: proven green by its group test; tested but not proven (the checks are run);
+# unknown (not a queue landing, no test run, or the API failed)
+PROVEN, UNPROVEN, UNKNOWN = "proven", "unproven", "unknown"
+TESTED_NAME_RE = re.compile(r"(\d{1,9}(?:-\d{1,9})*)(?:\.t\d{1,12}(?:\.again)?)?")   # a test branch name after the prefix
 
 
 def pusher(forge, cfg):
@@ -146,6 +152,58 @@ def commit_state(forge, sha, branch, required, check_workflows=()):
             "since": min((started(r) for r in latest), default=None),
             "pending_since": min((started(r) for r in latest if r.get("status") != "completed"), default=None),
             "failed_runs": failed_runs, "rerun_now": rerun_now}
+
+
+def unbuilt(st, cfg):
+    """True when the bot has no run of any check workflow on the commit of `st` (commit_state of the base head)."""
+    return bool(cfg["check_workflows"]) and len(st["unchecked"]) == len(cfg["check_workflows"])
+
+
+def tested_proof(forge, cfg):
+    """(head, verdict, why): is the head of base a commit whose group test passed, so that checking it again proves nothing
+    new? Read from the API alone: the head is a queue landing, and the bot's runs on its full sha from ONE test branch of
+    exactly these PRs, one per check workflow, have every `tested_checks` job concluded success. Anything else, and any
+    error, is not PROVEN."""
+    head = None
+    try:
+        head = forge.branch_sha(cfg["base"])
+        return (head,) + _judge(forge, cfg, head)
+    except Exception as e:   # fail closed: whatever cannot be read is checked
+        return head, UNKNOWN, f"reading the test results failed ({bot.code(e, 200)})"
+
+
+def _judge(forge, cfg, head):
+    required, workflows = cfg["tested_checks"], cfg["check_workflows"]
+    if not required or not workflows:
+        return UNKNOWN, "tested_checks or check_workflows is not set"
+    commit = forge.get_commit(head)
+    numbers = plan.group_numbers(commit)
+    if not numbers or plan.revert_target(commit)[0] is None:
+        return UNKNOWN, "the head is not a queue landing"
+    prefix = cfg["test_prefix"]
+    runs = [r for r in forge.check_runs(head)
+            if r.get("event") == "workflow_dispatch" and str(r.get("head_branch")).startswith(prefix)
+            and bot.in_scope(r, forge.repo, None, r["head_branch"], True, head_sha=head) and workflow_file(r) in workflows]
+    if not runs:
+        return UNKNOWN, "no test run of the bot is on this exact commit"
+    branches = {r["head_branch"] for r in runs}
+    named = TESTED_NAME_RE.fullmatch(min(branches)[len(prefix):])
+    if len(branches) != 1 or not named or [int(n) for n in named[1].split("-")] != numbers:
+        return UNPROVEN, "the test runs are not from one test branch of these PRs"
+    if sorted(workflow_file(r) for r in runs) != sorted(set(workflows)):
+        return UNPROVEN, "there is not exactly one test run per check workflow"
+    if any(r.get("status") != "completed" and bot.run_attempt(r) > 1 for r in runs):
+        return UNPROVEN, "a test run is being re-run"
+    jobs = [j for r in runs for j in forge.run_jobs(r["id"])]
+    failures, waits = bot.check_status(jobs, required, True)
+    if failures or waits:
+        return UNPROVEN, "; ".join(failures + waits)
+    return PROVEN, f"every tested check succeeded on this exact commit on {bot.code(min(branches))}"
+
+
+def log_proof(cfg, head, verdict, why):
+    what = "not dispatching the checks again" if verdict == PROVEN else "not skipping the checks"
+    print(f"{what} on {cfg['base']} at {head or 'an unread head'}: {why}", file=sys.stderr)
 
 
 def dispatch(forge, cfg, ref):
