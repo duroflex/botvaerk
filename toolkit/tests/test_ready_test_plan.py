@@ -24,6 +24,17 @@ class ReadyTestPlanTest(unittest.TestCase):
     def test_pass(self):
         self.assertEqual(run().status, Status.PASS)
 
+    def test_letter_suffix_ids_are_criteria_of_their_own(self):
+        body = "## Acceptance criteria\n- AC1: a\n- AC1b: b\n## Test plan\n- AC1: unit\n"
+        self.assertIn("AC1b", " ".join(run(body).findings))
+        self.assertEqual(run(body + "- AC1b: e2e\n").status, Status.PASS)
+        one = "## Acceptance criteria\n- AC1: a\n- AC1b: b\n\nTest plan: AC1 unit, AC1b e2e\n"
+        self.assertEqual(run(one).status, Status.PASS)
+
+    def test_prose_after_an_id_is_not_a_new_id(self):
+        body = "## Acceptance criteria\n- AC1: a\n\nTest plan: AC1 b) unit\n"
+        self.assertEqual(run(body).status, Status.PASS)
+
     def test_fail_no_test_plan(self):
         r = run(ISSUE.split("## Test plan")[0])
         self.assertEqual(r.status, Status.FAIL)

@@ -5,14 +5,16 @@ No network, no argparse, no waivers: the engine fetches the context and applies 
 import re
 
 LEVELS = ("unit", "integration", "e2e")
-AC_LINE = re.compile(r"^[\s>*\-+|]*(?:\[[ xX]\][\s*]*)?\**(AC\s?\d+)\**\s*[:.)\-–—|]", re.I)
+# A criterion id, one rule for criteria lines, test plans and verdict rows: 'AC1', 'AC 2', 'AC1b'. A suffix sits on the number.
+AC_PATTERN = r"AC\s?\d+[A-Za-z]*"
+AC_LINE = re.compile(r"^[\s>*\-+|]*(?:\[[ xX]\][\s*]*)?\**(" + AC_PATTERN + r")\**\s*[:.)\-–—|]", re.I)
 HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
 LEVEL_WORD = re.compile(r"\b(unit|integration|e2e|end[- ]to[- ]end)\b", re.I)
 BUILT_BY = re.compile(r"^[\s>*\-]*\**Built by:\**\s*(.+?)\s*\|\s*(.+?)\s*$", re.I | re.M)
 QA_BY = re.compile(r"^[\s>*\-]*\**QA by:\**\s*(.+?)\s*\|\s*(.+?)\s*$", re.I | re.M)
 OVERALL = re.compile(r"^[\s>*\-]*\**Overall:\**[ \t]*(.*?)[ \t]*$", re.I | re.M)
 ONE_LINE_PLAN = re.compile(r"^[\s>*\-]*\**Test\s*plan:\**[ \t]*(.*)$", re.I)
-INLINE_AC = re.compile(r"\bAC\s?\d+\b", re.I)
+INLINE_AC = re.compile(r"\b" + AC_PATTERN + r"\b", re.I)
 KEY_LINE = re.compile(r"^[\s>*\-]*\**[A-Za-z][A-Za-z ]{1,30}:")
 # The gate's own check runs (stage-gates job, toolkit workflow job "toolkit pr"); matched exactly, never by substring.
 SELF_CHECK_NAMES = ("stage-gates", "stage gates", "toolkit pr")
@@ -22,7 +24,7 @@ PLAN_HEAD = re.compile(r"test\s*plan", re.I)
 AC_HEAD = re.compile(r"acceptance\s*criteria", re.I)
 BRANCH_ISSUE = re.compile(r"^claude/[A-Za-z]+-(\d+)(?:-|$)")
 BODY_CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)", re.IGNORECASE)
-AC_ID = re.compile(r"AC\s?\d+[A-Za-z]*\b", re.I)
+AC_ID = re.compile(AC_PATTERN + r"\b", re.I)
 LINE_RESULT = re.compile(r"([*`_~]*(?:PASS|FAIL)[*`_~]*)(?:$|\s*[:|–—]|\s+-(?=\s|$))[\s*]*(.*)$", re.I)
 AC_ROW = "'| AC1 | PASS | <pasted real output> |'"
 
@@ -34,7 +36,8 @@ def linked_issue_number(head_ref, pr_body):
 
 
 def norm_ac(s):
-    return re.sub(r"\s", "", s).upper()
+    """'ac 1B' -> 'AC1b'."""
+    return "AC" + re.sub(r"\s", "", s)[2:].lower()
 
 
 def section(text, head_re):

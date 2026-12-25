@@ -122,7 +122,7 @@ def heading(name):
 CHECKS = [
     ("Discovery", "Problem & Premise Brief", "ready", lambda i, t, g, c: has(heading("(?:problem\\s*(?:&|and)\\s*premise brief|premise brief)"), t)),
     ("Spec", "spec", "build", lambda i, t, g, c: has(heading("spec"), t)),
-    ("Spec", "acceptance criteria", "build", lambda i, t, g, c: has(heading("acceptance criteria") + r"|^\s*[-*]?\s*AC\d+\b", t)),
+    ("Spec", "acceptance criteria", "build", lambda i, t, g, c: has(heading("acceptance criteria") + r"|^\s*[-*]?\s*AC\d+[A-Za-z]*\b", t)),
     ("Test plan", "test plan", "build", lambda i, t, g, c: has(heading("test plan"), t)),
     ("Gate owner", "gate into Build (PASS or owner WAIVED)", "build", lambda i, t, g, c: passed(g, "build")),
     ("Reviewer", "`Self-check:` stamp", "validate", lambda i, t, g, c: has(r"^\s*self-?check:", t)),
