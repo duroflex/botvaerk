@@ -63,12 +63,16 @@ class OwnerWaitTest(unittest.TestCase):
         w = self.pulls([self.pr()], ev)
         self.assertEqual(w, [{"number": 5, "kind": "pr", "since": hrs(3)}])
         o, found = self.over(w)
-        self.assertEqual(o, [{"number": 5, "kind": "pr"}])
+        self.assertEqual(o, [{"number": 5, "kind": "pr", "since": hrs(3)}])
         self.assertEqual(found, ["PR #5 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready"])
         self.assertEqual(self.over(self.pulls([self.pr()], ev[:1] and [{**ev[1], "created_at": hrs(1)}]))[1], [])
 
     def test_pr_without_owner_review_is_ignored(self):
         self.assertEqual(self.pulls([self.pr(requested_reviewers=[{"login": "other"}])]), [])
+
+    def test_bot_pr_with_owner_review_requested_does_not_wait(self):
+        for u in ({"login": "dependabot[bot]", "type": "Bot"}, {"login": "x[bot]", "type": "User"}):
+            self.assertEqual(self.pulls([self.pr(user=u)]), [])
 
     def main_pr(self, **kw):
         return self.pr(**{"base": {"ref": "main"}, "requested_reviewers": [], "user": {"login": "someone", "type": "User"}, **kw})
@@ -116,7 +120,7 @@ class OwnerWaitTest(unittest.TestCase):
         p = flow.policy_from_profile(Profile("## Flow policy\n- Owner wait hours: 1.5\n"))
         self.assertEqual(p["owner_wait_hours"], 1.5)
         m = flow.metrics([], NOW, p, waiting=[{"number": 5, "kind": "pr", "since": hrs(1.75)}])
-        self.assertEqual(m["waiting_over"], [{"number": 5, "kind": "pr"}])
+        self.assertEqual(m["waiting_over"], [{"number": 5, "kind": "pr", "since": hrs(1.75)}])
 
     def test_api_error_is_swallowed(self):
         def pages(path):
@@ -130,9 +134,26 @@ class OwnerWaitTest(unittest.TestCase):
             return item(3, labels=("blocked:waiting-on-owner",), age=5,
                         events=[{"label": "blocked:waiting-on-owner", "action": "labeled", "at": hrs(h)}])
         o, found = self.over(items=[issue(3)])
-        self.assertEqual(o, [{"number": 3, "kind": "issue"}])
+        self.assertEqual(o, [{"number": 3, "kind": "issue", "since": hrs(3)}])
         self.assertEqual(found, ["issue #3 waits on the owner for over 2 hours: review it, or tell the owner why it is not ready"])
         self.assertEqual(self.over(items=[issue(1)]), ([], []))
+
+    def test_only_the_current_wait_counts(self):
+        label = "blocked:waiting-on-owner"
+        ev = [{"label": label, "action": a, "at": hrs(h)} for a, h in (("labeled", 20), ("unlabeled", 10), ("labeled", 3))]
+        self.assertEqual(self.over(items=[item(3, labels=(label,), age=5, events=ev)])[0],
+                         [{"number": 3, "kind": "issue", "since": hrs(3)}])
+        done = item(3, labels=("stage:build", "class:standard"), age=5, events=ev[:2])
+        self.assertEqual(self.over(items=[done])[0], [])
+
+    def test_the_notice_is_no_item_text(self):
+        def pages(path):
+            if path == "issues?state=open":
+                return [{"number": 3, "state": "open", "labels": [{"name": "blocked"}], "created_at": hrs(30), "body": "b"}]
+            if path == "issues/3/comments":
+                return [{"body": flow.WAIT_MARK + "since=x -->\nParked: no"}, {"body": "real"}]
+            return []
+        self.assertEqual(flow.fetch(pages, lambda p: {}, NOW)["items"][0]["texts"], ["b", "real"])
 
 
 class PureTest(unittest.TestCase):

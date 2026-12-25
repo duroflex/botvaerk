@@ -19,11 +19,10 @@
   {"name": "qa:tier-deep", "prefix": false, "reader": ".github/workflows/merge-qa-queue.yml"},
   {"name": "changelog-edit", "prefix": false, "reader": "toolkit/botvaerk_checks/checks/build_changelog_fragment.py"},
   {"name": "no-changelog", "prefix": false, "reader": "scripts/check_fragments.py"},
-  {"name": "flow-report", "prefix": false, "reader": "scripts/flow_report.py"},
   {"name": "gate:waived", "prefix": false, "reader": "scripts/stage_bot.py"},
   {"name": "gate:waived:", "prefix": true, "reader": "toolkit/botvaerk_checks/waivers.py"},
   {"name": "next:reverted", "prefix": false, "reader": "toolkit/botvaerk_next/common.py"},
   {"name": "next:unblock", "prefix": false, "reader": "toolkit/botvaerk_next/common.py"},
   {"name": "next-red", "prefix": false, "reader": "toolkit/botvaerk_next/report.py"},
-  {"name": "cleanup", "prefix": false, "reader": "scripts/housekeeping.py"}
+  {"name": "cleanup", "prefix": false, "reader": "scripts/monthly_cleanup.py"}
 ]

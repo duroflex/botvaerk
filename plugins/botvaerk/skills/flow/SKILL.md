@@ -37,7 +37,7 @@ Rules in the `factory` skill, "Token cost": a finished thread is resolved by its
 - Shift-left escapes: a problem found in Validate or Operate that an earlier stage could have caught.
 
 ## Flow review (weekly, or after each outcome)
-0. **Read the weekly flow report** the `flow-report` workflow posts on the pinned "Flow report" issue (`docs/flow-report/` in the Botværk repo). It is a script, not your memory: per role, which issues skipped their artifact. If the project has no such workflow, adding it is the first improvement.
+0. **Read the weekly flow report** on the run page of the Monday run of the `flow-report` workflow, or print it with `python3 scripts/flow_report.py` (`docs/flow-report/` in the Botværk repo). It is a script, not your memory: per role, which issues skipped their artifact. If the project has no such workflow, adding it is the first improvement.
 1. **Collect numbers** (Small model): cycle time per stage and end to end, throughput, net lines (in the report), blocked time, FAIL and rework count, shift-left escapes, SLO status (from Operate).
 2. **Read them** (Top model): where does work wait? What repeats?
 3. **Pick ONE improvement** and file it as an issue: to Botværk if the fix is generic, to the project if specific. If an escape was found, the improvement is the missing check in the earliest stage.

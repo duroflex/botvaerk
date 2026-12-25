@@ -27,6 +27,7 @@ UNBLOCK = re.compile(r"^\s*Unblock owner:\s*@?\w", re.M)
 FETCH_DAYS = 90  # closed issues older than this are not read
 WINDOW_DAYS = 28
 SIZE_LOOKUPS = 100  # per run, newest closed first: the hourly report must stay well inside the API's hourly limit
+WAIT_MARK = "<!-- botvaerk:owner-wait "  # the owner-wait notice of scripts/flow_report.py; never an item's text
 CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)", re.I)
 
 
@@ -175,12 +176,13 @@ def metrics(items, now, policy, runner_queue=None, prs=(), waiting=(), queue_wai
             d = overlap(sp, lo, now)
             if d:
                 blocked_by_reason[sp[0] or "no reason"] = blocked_by_reason.get(sp[0] or "no reason", 0.0) + d
-    waiting_issues = {i["number"]: min(s for r, s, _ in blocked_spans(i, now) if r == "waiting-on-owner")
-                      for i in open_items if any(r == "waiting-on-owner" for r, _, _ in blocked_spans(i, now))}
+    waiting_issues = {i["number"]: max(s for r, s, _ in blocked_spans(i, now) if r == "waiting-on-owner")  # the current wait
+                      for i in open_items if "blocked:waiting-on-owner" in i["labels"]}
     waiting_since = list(waiting_issues.values())
     limit = datetime.timedelta(hours=policy["owner_wait_hours"])
-    waiting_over = [{"number": n, "kind": "issue"} for n, s in waiting_issues.items() if now - s > limit]
-    waiting_over += [{"number": w["number"], "kind": w["kind"]} for w in waiting if now - ts(w["since"]) > limit]
+    waits = [(n, "issue", s) for n, s in waiting_issues.items()] + [(w["number"], w["kind"], ts(w["since"])) for w in waiting]
+    waiting_over = [{"number": n, "kind": k, "since": s.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+                    for n, k, s in waits if now - s > limit]
     dflt = policy.get("default_class", "standard")
     done = [(default_class(i["labels"], dflt), i.get("size", 1), "size" not in i) for i in items if i["state"] == "closed" and i.get("state_reason") == "completed"
             and i.get("closed_at") and ts(i["closed_at"]) >= lo
@@ -307,22 +309,24 @@ def _green_runs(p, get):
 
 
 def owner_waits(pages, get, owners):
-    """[{number, kind: pr, since}] of open PRs that wait on an owner, one entry per PR: a non-draft PR with a review requested
-    from one (since the latest request or ready-for-review event); or a non-draft PR from a non-bot author that targets main (only the
+    """[{number, kind: pr, since}] of open PRs that wait on an owner, one entry per PR: a non-draft PR from a non-bot author with a review requested
+    from one (since the latest request or ready-for-review event); or one that targets main (only the
     owner merges main) with all checks green (since it was both ready and green). Best effort: any API error leaves the rest out."""
     owners, out = {o.lower() for o in owners}, []
     try:
         for p in pages("pulls?state=open"):
             n = p["number"]
             if not p.get("draft"):
+                user = p.get("user") or {}
+                if user.get("type") == "Bot" or (user.get("login") or "").lower().endswith("[bot]"):
+                    continue
                 if owners & {(r.get("login") or "").lower() for r in p.get("requested_reviewers") or []}:
                     at = [e["created_at"] for e in pages(f"issues/{n}/events")
                           if e.get("event") == "ready_for_review"
                           or (e.get("event") == "review_requested" and ((e.get("requested_reviewer") or {}).get("login") or "").lower() in owners)]
                     out.append({"number": n, "kind": "pr", "since": max(at) if at else p["created_at"]})
                     continue
-                user = p.get("user") or {}
-                if p["base"]["ref"] != "main" or user.get("type") == "Bot" or (user.get("login") or "").lower().endswith("[bot]"):
+                if p["base"]["ref"] != "main":
                     continue
                 runs = _green_runs(p, get)
                 if runs:
@@ -359,7 +363,8 @@ def fetch(pages, get, now, size_cap=DEFAULTS["size_cap"], owners=()):
         events = [{"label": e["label"]["name"], "action": e["event"], "at": e["created_at"]}
                   for e in (pages(f"issues/{n}/events") if flying or held else [])
                   if e.get("event") in ("labeled", "unlabeled") and e.get("label")]
-        texts = [r.get("body") or ""] + ([c.get("body") or "" for c in pages(f"issues/{n}/comments")] if held and r["state"] == "open" else [])
+        texts = [r.get("body") or ""] + ([c.get("body") or "" for c in pages(f"issues/{n}/comments") if WAIT_MARK not in (c.get("body") or "")]
+                                        if held and r["state"] == "open" else [])
         item = {"number": n, "state": r["state"], "state_reason": r.get("state_reason"),
                 "labels": labels, "created_at": r["created_at"],
                 "closed_at": r.get("closed_at"),
