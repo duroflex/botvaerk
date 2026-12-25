@@ -189,3 +189,17 @@ class FakeForge(Forge):
 
     def rerun_failed_jobs(self, run_id):
         self.writes.append(("rerun_failed_jobs", run_id))
+
+    def list_runs(self, status):
+        self.reads.append(("list_runs", status))
+        return [r for runs in self.runs.values() for r in runs if r.get("status") == status]
+
+    def get_run(self, run_id):
+        self.reads.append(("get_run", run_id))
+        return self._need({r["id"]: r for runs in self.runs.values() for r in runs}, run_id, "run")
+
+    def cancel_run(self, run_id):
+        self.writes.append(("cancel_run", run_id))
+
+    def rerun_run(self, run_id):
+        self.writes.append(("rerun_run", run_id))

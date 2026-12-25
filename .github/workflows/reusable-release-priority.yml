@@ -1,0 +1,101 @@
+# Reusable "releases go first" (toolkit/docs/release-priority.md). Rules live in toolkit/botvaerk_release/priority.py.
+#   mode cancel  cancels the queued and running PR check runs and returns them in the output `cancelled`
+#   mode resume  runs exactly those again (PR still open, same head); the caller runs it with `if: always()`
+# The caller grants `actions: write`, `contents: read` and `pull-requests: read` on the calling job only.
+# Identity: the built-in GITHUB_TOKEN, no other secret. Trusted code: the script comes from duroflex/botvaerk at
+# `toolkit_ref`; the caller's repository is not checked out. Only actions/checkout is used.
+name: "Reusable: Release priority"
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: "cancel or resume."
+        type: string
+        required: true
+      toolkit_ref:
+        description: Commit SHA of duroflex/botvaerk that provides the script. Set it to the same SHA the caller pins this workflow at.
+        type: string
+        required: true
+      cancelled:
+        description: "resume: the output cancelled of the cancel job."
+        type: string
+        required: false
+        default: ""
+      events:
+        description: "cancel: events whose runs may be cancelled, comma or newline separated. Only pull_request is supported."
+        type: string
+        required: false
+        default: pull_request
+      protected_workflows:
+        description: "cancel: workflow file names never cancelled. Empty = merge-bot.yml, merge-request.yml, merge-refresh-prs.yml. Runs that call a Botvaerk merge bot reusable are never cancelled either."
+        type: string
+        required: false
+        default: ""
+      repair_label:
+        description: "cancel: runs of PRs with this label are never cancelled (the merge bot's unblock label)."
+        type: string
+        required: false
+        default: "next:unblock"
+      test_branch_prefix:
+        description: "cancel: runs on branches starting with this are never cancelled. Empty = the default branch name plus -test/."
+        type: string
+        required: false
+        default: ""
+      dry_run:
+        description: "cancel: only list what would be cancelled."
+        type: boolean
+        required: false
+        default: false
+      runs_on:
+        description: "Runner label. Keep it on a pool that the PR checks do not use, else this job waits behind them. Default: GitHub-hosted ubuntu-latest."
+        type: string
+        required: false
+        default: ubuntu-latest
+    outputs:
+      cancelled:
+        description: "cancel: JSON list of the cancelled runs, for mode resume."
+        value: ${{ jobs.priority.outputs.cancelled }}
+
+permissions: {}
+
+jobs:
+  priority:
+    name: release priority
+    runs-on: ${{ inputs.runs_on }}
+    timeout-minutes: 20
+    permissions:
+      actions: write        # cancel and re-run runs
+      contents: read        # checkout of the toolkit
+      pull-requests: read   # which PRs are open, their head and labels
+    outputs:
+      cancelled: ${{ steps.priority.outputs.cancelled }}
+    steps:
+      - name: A known mode and a full toolkit SHA
+        env:
+          MODE: ${{ inputs.mode }}
+          TOOLKIT_REF: ${{ inputs.toolkit_ref }}
+        run: |
+          [[ "$MODE" == cancel || "$MODE" == resume ]] || { echo "::error::mode must be cancel or resume"; exit 1; }
+          [[ "$TOOLKIT_REF" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::toolkit_ref must be a full 40-char lowercase commit SHA"; exit 1; }
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ inputs.toolkit_ref }}
+          path: .botvaerk-toolkit
+          persist-credentials: false
+
+      - name: Cancel or resume the PR checks
+        id: priority
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: .botvaerk-toolkit/toolkit
+          MODE: ${{ inputs.mode }}
+          INPUT_CANCELLED: ${{ inputs.cancelled }}
+          INPUT_EVENTS: ${{ inputs.events }}
+          INPUT_PROTECTED_WORKFLOWS: ${{ inputs.protected_workflows }}
+          INPUT_REPAIR_LABEL: ${{ inputs.repair_label }}
+          INPUT_TEST_BRANCH_PREFIX: ${{ inputs.test_branch_prefix }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: python3 -m botvaerk_release.priority "$MODE"

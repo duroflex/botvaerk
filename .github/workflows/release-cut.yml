@@ -1,6 +1,7 @@
 # Botvaerk's own release cut (toolkit/docs/release-cut.md, #459): the owner presses "Run workflow" on main. It creates
 # releases/<date> from that commit of main and fast-forwards `release` to it, when the checks below are green on the commit.
 # The repo calls its own reusable workflow by relative path, so the script comes from the same commit (toolkit_ref).
+# Releases go first (toolkit/docs/release-priority.md): PR check runs are cancelled at the start and run again at the end.
 # The required checks are the jobs that run on main: `repo checks` (pr-checks.yml) and `gitleaks` (security-secret-scan.yml).
 name: "Release: Cut"
 
@@ -15,7 +16,20 @@ on:
 permissions: {}
 
 jobs:
+  priority:
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/reusable-release-priority.yml
+    with:
+      mode: cancel
+      toolkit_ref: ${{ github.sha }}
+      dry_run: ${{ inputs.dry_run }}
+
   cut:
+    needs: priority
+    if: ${{ !cancelled() }}   # cuts even when the priority job failed: it only frees runners
     permissions:
       contents: write
       checks: read
@@ -26,3 +40,16 @@ jobs:
       required_checks: |
         repo checks
         gitleaks
+
+  resume:
+    needs: [priority, cut]
+    if: ${{ always() }}   # also after a failed or cancelled release: the PRs get their runners back
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/reusable-release-priority.yml
+    with:
+      mode: resume
+      toolkit_ref: ${{ github.sha }}
+      cancelled: ${{ needs.priority.outputs.cancelled }}

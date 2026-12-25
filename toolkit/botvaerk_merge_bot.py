@@ -32,6 +32,9 @@ the head sha (paged), the jobs of each latest run, its files (paged) and the rep
 branch: config.json is read from both).
 A pull_request run that completed unsuccessfully with zero jobs (a parked run turned failed) never counts.
 A cancelled run that a newer run of the same workflow replaced is a wait, never a refusal.
+A run cancelled less than CANCELLED_WAIT_MINUTES ago (e.g. by release priority, which runs it again later) is not finished:
+the names of its unfinished, cancelled and skipped jobs are a wait, also when a job of that name succeeded elsewhere, so
+the label stays; a completed failed job stays a failure. After that the whole run is judged as red.
 A cancelled latest run with a twin started in the same second is judged on that twin: green passes, running waits, red
 refuses (#447).
 A failed required check from a run that started before a merge:ready label less than 60 seconds old is not refused at
@@ -327,6 +330,29 @@ def close_linked_issues(forge, pr, base):
     return warnings
 
 
+CANCELLED_WAIT_MINUTES = 180   # longer than a release takes, short enough that a hung check is reported the same day
+
+
+def interrupted(run, cfg):
+    """True for a run that was cancelled recently: it judged nothing yet and may be run again (release priority cancels PR
+    checks and re-runs them after the release; a person can too). The bot cannot tell who cancelled, so the rule is general.
+    It can only delay a merge, never allow one. A run cancelled longer ago (a job timeout also ends as cancelled), or one
+    without a readable `updated_at`, is judged as before."""
+    if run.get("conclusion") != "cancelled":
+        return False
+    at = parse_time(run.get("updated_at"))
+    if at is None:
+        return False
+    now = cfg.get("now", lambda: datetime.now(timezone.utc))()
+    return (now - at).total_seconds() < CANCELLED_WAIT_MINUTES * 60
+
+
+def judged(job):
+    """True for a job of an interrupted run that has a result of its own. A cancelled job and a skipped one (a job that
+    needed a cancelled job ends so) have none."""
+    return job.get("status") == "completed" and job.get("conclusion") not in ("cancelled", "skipped")
+
+
 def check_status(jobs, required, runs_done=False):
     """(failures, waits) for required job names. A name must exist; EVERY job with that name must be
     completed+success. Not completed is a wait; a completed non-success is a failure. A missing name is a wait while
@@ -403,14 +429,25 @@ def judge_runs(forge, pr, cfg, runs):
     for r in dropped:   # cancelled by a newer run of the same workflow: wait for that one, never refuse
         waits.append(f"workflow run {code(r.get('name') or r.get('workflow_id'))} was cancelled and a newer run of it "
                      "exists; waiting for that run")
+    cut = [r for r in scoped if interrupted(r, cfg)]
+    unjudged = set()   # names an interrupted run has not judged yet: each is a wait, whatever succeeded under it elsewhere
     for r in scoped:
         if r["id"] not in jobs_of:
             jobs_of[r["id"]] = forge.run_jobs(r["id"])
-        jobs += jobs_of[r["id"]]
-    runs_done = bool(scoped) and not dropped and all(r.get("status") == "completed" for r in scoped)
+        for j in jobs_of[r["id"]]:
+            if r in cut and not judged(j):
+                unjudged.add(j.get("name"))
+            else:
+                jobs.append(j)
+    jobs += [{"name": n, "status": "pending"} for n in sorted(unjudged, key=str)]
+    runs_done = bool(scoped) and not dropped and not cut and all(r.get("status") == "completed" for r in scoped)
     f, w = check_status(jobs, cfg["required_checks"], runs_done)
+    if w:
+        waits += [f"workflow run {code(r.get('name') or r.get('workflow_id'))} was cancelled; waiting for it to run again"
+                  for r in cut]
     red = [r for r in scoped if any(j.get("name") in cfg["required_checks"] and j.get("status") == "completed"
-                                    and j.get("conclusion") != "success" for j in jobs_of[r["id"]])]
+                                    and j.get("conclusion") != "success" and (r not in cut or judged(j))
+                                    for j in jobs_of[r["id"]])]
     return failures + f, waits + w, jobs, runs_done, red
 
 

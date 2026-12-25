@@ -152,3 +152,19 @@ class Forge:
 
     def rerun_failed_jobs(self, run_id):
         raise NotImplementedError
+
+    def list_runs(self, status):
+        """CI workflow runs of the repository that are in `status` (queued, in_progress, ...)."""
+        raise NotImplementedError
+
+    def get_run(self, run_id):
+        """One CI workflow run, at its latest attempt."""
+        raise NotImplementedError
+
+    def cancel_run(self, run_id):
+        """Ask to cancel a run; 409 when it already ended."""
+        raise NotImplementedError
+
+    def rerun_run(self, run_id):
+        """Run every job of a finished run again."""
+        raise NotImplementedError
