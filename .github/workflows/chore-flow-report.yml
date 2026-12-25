@@ -27,8 +27,8 @@ jobs:
     permissions:
       checks: read
       contents: read
-      issues: write   # only for the owner-wait comment on the waiting PR or issue
-      pull-requests: read
+      issues: write   # only for the owner-wait comment on the waiting issue
+      pull-requests: write   # only for the owner-wait comment on the waiting PR (read gets 403)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

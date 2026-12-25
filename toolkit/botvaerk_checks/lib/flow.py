@@ -311,7 +311,7 @@ def _green_runs(p, get):
 def owner_waits(pages, get, owners):
     """[{number, kind: pr, since}] of open PRs that wait on an owner, one entry per PR: a non-draft PR from a non-bot author with a review requested
     from one (since the latest request or ready-for-review event); or one that targets main (only the
-    owner merges main) with all checks green (since it was both ready and green). Best effort: any API error leaves the rest out."""
+    owner merges main) with all checks green (since it was both ready and green). A PR labelled `merge:ready` waits on the merge bot and is left out. Best effort: any API error leaves the rest out."""
     owners, out = {o.lower() for o in owners}, []
     try:
         for p in pages("pulls?state=open"):
@@ -319,6 +319,8 @@ def owner_waits(pages, get, owners):
             if not p.get("draft"):
                 user = p.get("user") or {}
                 if user.get("type") == "Bot" or (user.get("login") or "").lower().endswith("[bot]"):
+                    continue
+                if any(label.get("name") == "merge:ready" for label in p.get("labels") or []):
                     continue
                 if owners & {(r.get("login") or "").lower() for r in p.get("requested_reviewers") or []}:
                     at = [e["created_at"] for e in pages(f"issues/{n}/events")
