@@ -70,6 +70,10 @@ class OwnerWaitTest(unittest.TestCase):
     def test_pr_without_owner_review_is_ignored(self):
         self.assertEqual(self.pulls([self.pr(requested_reviewers=[{"login": "other"}])]), [])
 
+    def test_bot_pr_with_owner_review_requested_does_not_wait(self):
+        for u in ({"login": "dependabot[bot]", "type": "Bot"}, {"login": "x[bot]", "type": "User"}):
+            self.assertEqual(self.pulls([self.pr(user=u)]), [])
+
     def main_pr(self, **kw):
         return self.pr(**{"base": {"ref": "main"}, "requested_reviewers": [], "user": {"login": "someone", "type": "User"}, **kw})
 
