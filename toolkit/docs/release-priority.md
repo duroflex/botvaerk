@@ -28,9 +28,9 @@ again makes the job red and is named in the log: run it again by hand.
 ## The merge bot
 
 A cancelled check does not cost a PR its `merge:ready` label and does not make it a draft. The merge bot treats a run
-cancelled less than 180 minutes ago as not finished: its unfinished and cancelled jobs are a wait, and a job that finished
-with any other result counts as usual (a cancelled run keeps its completed failed jobs as failures). It
-cannot tell who cancelled, so this also holds for a run a person cancelled or a job that hit its timeout; after 180 minutes
+cancelled less than 180 minutes ago as not finished: the names of its unfinished, cancelled and skipped jobs are a wait,
+also when a job of that name succeeded elsewhere. A job that finished with any other result counts as usual (a cancelled
+run keeps its completed failed jobs as failures). It cannot tell who cancelled, so this also holds for a run a person cancelled or a job that hit its timeout; after 180 minutes
 that is refused as before. Re-pin the merge bot (`reusable-next-bot.yml` and its `toolkit_ref`) to a version with this rule
 before you use release priority, else it refuses the PRs whose checks were cancelled.
 

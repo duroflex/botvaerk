@@ -256,6 +256,8 @@ class MergeBotOnACancelledCheck(unittest.TestCase):
 
     def test_cancelled_jobs_wait_and_keep_the_label(self):
         for jobs in ([("build", "cancelled"), ("lint", "cancelled")], [("build", "success"), ("lint", "cancelled")],
+                     [("build", "success"), ("lint", "skipped")],
+                     [("build", "success"), ("build", "skipped"), ("lint", "success")],
                      [("build", "success"), ("lint", None)], []):   # None = not finished; [] = no job yet
             self.assertEqual(self.evaluate(jobs), ("wait", []), jobs)
 
@@ -263,7 +265,7 @@ class MergeBotOnACancelledCheck(unittest.TestCase):
         self.assertEqual(self.evaluate([("build", "success"), ("lint", "success")])[0], "merge")
 
     def test_a_completed_failed_job_of_a_cancelled_run_stays_a_failure(self):
-        for result in ("failure", "timed_out", "action_required", "skipped", "neutral"):
+        for result in ("failure", "timed_out", "action_required", "neutral"):
             decision, writes = self.evaluate([("build", "success"), ("build", result), ("lint", "success")])
             self.assertEqual(decision, "refuse", result)
             self.assertIn(("remove_label", 7, bot.LABEL), writes)
@@ -271,6 +273,15 @@ class MergeBotOnACancelledCheck(unittest.TestCase):
     def test_a_success_in_another_run_does_not_outweigh_that_failure(self):
         decision, _ = self.evaluate([("build", "failure")], other=[("build", "success"), ("lint", "success")])
         self.assertEqual(decision, "refuse")
+
+    def test_a_success_in_another_run_does_not_outweigh_an_unjudged_job(self):
+        for result in ("cancelled", "skipped", None):
+            got = self.evaluate([("build", result)], other=[("build", "success"), ("lint", "success")])
+            self.assertEqual(got, ("wait", []), result)
+
+    def test_a_skipped_job_of_an_old_cancel_is_refused_as_before(self):
+        jobs = [("build", "success"), ("build", "skipped"), ("lint", "success")]
+        self.assertEqual(self.evaluate(jobs, ago=500)[0], "refuse")
 
     def test_a_failed_run_is_still_refused(self):
         decision, writes = self.evaluate([("build", "failure"), ("lint", "success")], conclusion="failure")
