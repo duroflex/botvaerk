@@ -1,0 +1,1 @@
+- Merge bot (trunk flow): when the landed commit is exactly the one whose group test passed, with every `tested_checks` job successful on it, the checks are no longer dispatched on the base branch a second time; any doubt runs them as before (#481).

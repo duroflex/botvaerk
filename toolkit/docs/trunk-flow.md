@@ -39,7 +39,7 @@ and `tested_checks` point at the checks that run on `main`.
    PR merge API is not used (it would merge onto a possibly moved base). GitHub normally marks the PRs merged because
    their heads are now in `base`; that is not guaranteed for a REST ref update, so the bot reads each PR afterwards and,
    if it is not merged, comments the landing commit and closes it. Then it dispatches `check_workflows` on `base` (a
-   token update starts no run by itself). Red: a group of several is split in halves, tested one after the other (the
+   token update starts no run by itself), unless the group test already proves the new head (below). Red: a group of several is split in halves, tested one after the other (the
    second half on the new `base`); a single red PR is refused with the failed check names. The test branch is always
    deleted, also stale ones of a crashed run.
 
@@ -47,6 +47,22 @@ Timeouts: `freeze_timeout_minutes` (default 90) is the age after which queued or
 freeze it; `timeout_minutes` (default 45) limits the wait of one group; the job's `timeout-minutes` (180) must stay at
 least three times that. A run cut by the job timeout leaves only a temp branch (removed by the next run) and lands
 nothing half-way, because landing is one ref update.
+
+## No second run for a proven commit
+
+The landed commit is the one the group test ran on, so the checks are not dispatched on `base` again, and `base` counts as
+green (queue, freeze and watch), when all of this holds for the head of `base`, by its full sha:
+
+- it is a queue landing (`Merge pull request #N` with the `Next-group:` trailer) and the bot has no run of a check workflow
+  on `base` for it (a run there is judged as before: red, re-run and revert are unchanged);
+- the bot's own `workflow_dispatch` runs on that sha come from one `<base>-test/*` branch of exactly those PRs, one run per
+  `check_workflows` file, none being re-run;
+- every `tested_checks` job in them concluded `success`.
+
+Anything else, including an API error, runs the checks as before. The watch also dispatches them when such a head has test
+runs that no longer prove it. The run log says `not dispatching the checks again` or `not skipping the checks`, and why.
+A workflow of `check_workflows` therefore must not rely on running on `base` itself (for example a job limited to
+`github.ref_name == 'main'`, or a `workflow_run` on `base` that publishes or deploys): after a proven landing it does not run there.
 
 ## Releasing the runner while the checks run (`wait: release`, opt-in)
 

@@ -104,7 +104,12 @@ class ReleaseTest(Base):
     def test_a_double_wake_after_green_lands_once_and_waits_for_the_checks_on_main(self):
         self.run_queue()
         self.gh.finish()
-        real = self.gh.dispatch_workflow
+        real, move = self.gh.dispatch_workflow, self.gh.move_branch
+
+        def move_branch(branch, sha, force=False):   # a second test branch of the commit: the landing is not proven (#481)
+            self.gh.add_run(sha, "main-test/3.t1", True)
+            return move(branch, sha, force)
+        self.gh.move_branch = move_branch
 
         def dispatch_workflow(workflow, ref, inputs=None):   # the checks on main stay running
             real(workflow, ref, inputs)
