@@ -18,6 +18,8 @@ The required checks are read on the `main` commit. A result commit is new and ha
 
 In this repository: Actions, "Release: Cut", Run workflow on `main`. Tick `dry_run` to see what would happen without changing anything.
 
+The run cancels the PR check runs when it starts and runs them again when it ends: [release priority](release-priority.md).
+
 ## What stops a cut
 
 Nothing moves, and the run summary says why:

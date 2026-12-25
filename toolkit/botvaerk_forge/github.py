@@ -243,3 +243,16 @@ class GitHubForge(Forge):
 
     def rerun_failed_jobs(self, run_id):
         return self._call(self.api.request, "POST", f"/repos/{self.repo}/actions/runs/{run_id}/rerun-failed-jobs")
+
+    def list_runs(self, status):
+        return self._call(self.api.paged, f"/repos/{self.repo}/actions/runs?status={urllib.parse.quote(status, safe='')}",
+                          "workflow_runs")
+
+    def get_run(self, run_id):
+        return self._call(self.api.get, f"/repos/{self.repo}/actions/runs/{int(run_id)}")
+
+    def cancel_run(self, run_id):
+        return self._call(self.api.request, "POST", f"/repos/{self.repo}/actions/runs/{int(run_id)}/cancel")
+
+    def rerun_run(self, run_id):
+        return self._call(self.api.request, "POST", f"/repos/{self.repo}/actions/runs/{int(run_id)}/rerun")

@@ -1,0 +1,1 @@
+- Releases go first: `reusable-release-priority.yml` cancels queued and running PR check runs when a release starts and runs them again after it; the merge bot waits for a recently cancelled check instead of refusing the PR (#485).
