@@ -1,0 +1,1 @@
+- The owner-wait notice can now comment on pull requests: the flow report job needs `pull-requests: write` (with `read` every comment on a PR failed with 403). **Callers: change it in your copy of `flow-report.yml`.** A PR labelled `merge:ready` no longer counts as waiting on the owner, because it waits on the merge bot.
