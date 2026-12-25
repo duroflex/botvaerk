@@ -23,7 +23,7 @@ on:
         required: false
         default: ""
       events:
-        description: "cancel: events whose runs may be cancelled, comma or newline separated: pull_request, pull_request_target."
+        description: "cancel: events whose runs may be cancelled, comma or newline separated. Only pull_request is supported."
         type: string
         required: false
         default: pull_request

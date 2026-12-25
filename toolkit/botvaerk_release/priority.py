@@ -3,7 +3,7 @@
 `cancel`: cancel the queued and running PR check runs, and record them. `resume`: run exactly those again, when the PR is
 still open with the same head. Only runs that can be run again for an open PR are ever cancelled. Never cancelled: the
 calling run, the merge bot's workflows, runs on the default branch or a test branch of the merge bot, any other event
-than the pull request ones, and the runs of a PR with the repair label.
+than pull_request, and the runs of a PR with the repair label.
 
 Standard library only. Run names, branch names and PR text are untrusted data: only compared and printed.
 
@@ -21,6 +21,7 @@ import botvaerk_merge_bot as bot
 from botvaerk_forge import ForgeError, GitHubForge, HttpApi
 
 ACTIVE = ("queued", "in_progress", "waiting", "requested", "pending")
+EVENTS = ("pull_request",)   # a pull_request_target run carries the base branch and sha, so it would never match a PR head
 DEFAULT_PROTECTED = ("merge-bot.yml", "merge-request.yml", "merge-refresh-prs.yml")
 # the merge bot's reusable workflows: a run that calls one is the bot's, whatever its file is called
 BOT_REUSABLES = ("reusable-next-bot.yml", "reusable-merge-bot.yml", "reusable-refresh-open-prs.yml")
@@ -33,10 +34,10 @@ def file_name(path):
 
 def load_cfg(env, default_branch):
     """Config from the INPUT_* variables; ValueError names the first bad input."""
-    events = tuple(bot.split_list(env.get("INPUT_EVENTS"))) or ("pull_request",)
-    bad = [e for e in events if e not in bot.PR_EVENTS]
+    events = tuple(bot.split_list(env.get("INPUT_EVENTS"))) or EVENTS
+    bad = [e for e in events if e not in EVENTS]
     if bad:
-        raise ValueError(f"events may only hold {', '.join(bot.PR_EVENTS)}, got {', '.join(bad)}")
+        raise ValueError(f"events may only hold {', '.join(EVENTS)}, got {', '.join(bad)}")
     if not default_branch:
         raise ValueError("the default branch is unknown")
     run_id = (env.get("GITHUB_RUN_ID") or "").strip()
@@ -76,21 +77,23 @@ def select(runs, prs, cfg):
     return [out[i] for i in sorted(out)]
 
 
-def cancel(forge, cfg, dry_run=False):
-    """The records of the runs that were cancelled. Never raises for one run: a release must not stop for this."""
+def cancel(forge, cfg, dry_run=False, done=None):
+    """The records of the runs that were cancelled, also appended to `done` one by one, so the caller keeps them if a
+    later step fails. Never raises for one run: a release must not stop for this."""
     runs = [r for status in ACTIVE for r in forge.list_runs(status)]
     records = select(runs, forge.list_prs("open"), cfg)
     if dry_run:
         for r in records:
             print(f"dry run: would cancel run {r['id']}")
         return []
-    done = []
+    done = [] if done is None else done
     for record in records:
         try:
             forge.cancel_run(record["id"])
-        except ForgeError as e:
+        except Exception as e:   # also a network error or timeout
             print(f"::warning::could not cancel run {record['id']}: {bot.code(e, 200)}")
-            if 400 <= e.status < 500:   # 409 = it ended by itself; after a 5xx or no answer it may have been cancelled
+            status = e.status if isinstance(e, ForgeError) else 0
+            if 400 <= status < 500:   # 409 = it ended by itself; after a 5xx or no answer it may have been cancelled
                 continue
         done.append(record)
         print(f"cancelled run {record['id']} (PR {', '.join('#' + str(n) for n in record['prs'])})")
@@ -146,7 +149,7 @@ def resume(forge, records, sleep=time.sleep, clock=time.monotonic):
                     forge.rerun_run(run_id)
                     print(f"running run {run_id} again")
                 break
-            except ForgeError as e:
+            except Exception as e:   # also a network error or timeout: the other runs still get their turn
                 if attempt == TRIES:
                     print(f"::warning::could not run run {run_id} again: {bot.code(e, 200)}")
                     failed.append(run_id)
@@ -185,15 +188,16 @@ def main(argv=None, env=None, forge=None):
     done = []
     try:
         cfg = load_cfg(env, forge.default_branch())
-        done = cancel(forge, cfg, env.get("INPUT_DRY_RUN", "").strip().lower() == "true")
+        cancel(forge, cfg, env.get("INPUT_DRY_RUN", "").strip().lower() == "true", done)
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
-    except ForgeError as e:   # best effort: the release goes on without the runners
+    except Exception as e:   # best effort: the release goes on without the runners
         print(f"::warning::release priority could not cancel PR checks: {bot.code(e, 200)}")
-    text = json.dumps(done, separators=(",", ":"))
-    write("GITHUB_OUTPUT", f"cancelled={text}", env)
-    write("GITHUB_STEP_SUMMARY", f"Release priority cancelled {len(done)} run(s): `{text}`", env)
+    finally:   # the record is what resume runs again: write it however this step ends
+        text = json.dumps(done, separators=(",", ":"))
+        write("GITHUB_OUTPUT", f"cancelled={text}", env)
+        write("GITHUB_STEP_SUMMARY", f"Release priority cancelled {len(done)} run(s): `{text}`", env)
     return 0
 
 

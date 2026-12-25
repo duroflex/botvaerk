@@ -26,8 +26,9 @@ and `tested_checks` point at the checks that run on `main`.
 1. Open PRs on `base` with the label `merge:ready`, oldest first (creation time, then number).
 2. Each one goes through the same `evaluate` as `reusable-merge-bot.yml`, with the label treated as a request only: same repository,
    open, not a draft, mergeable, no protected path (`.github/workflows/**`, `.botvaerk/**`, `toolkit/`, `protected_paths` of `.botvaerk/config.json`),
-   `pr_checks` green on the head by runs of this repository. A failure is a comment plus the label removed. A run cancelled
-   less than 180 minutes ago is not a failure but a wait ([release priority](release-priority.md)).
+   `pr_checks` green on the head by runs of this repository. A failure is a comment plus the label removed. In a run cancelled
+   less than 180 minutes ago, unfinished and cancelled jobs are a wait, and completed failed jobs stay failures
+   ([release priority](release-priority.md)).
 3. The first `group_size` ready PRs (default 1) become one group. The bot reads the head of `base`, creates the branch
    `<base>-test/<numbers>` (`main-test/...`) there, and merges each PR head into it (merge commits through the merges API, no force push).
    The messages are GitHub's own (`Merge pull request #N from owner/branch`, so the watch can revert them) plus a

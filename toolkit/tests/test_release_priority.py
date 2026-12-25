@@ -5,6 +5,7 @@ import os
 import re
 import tempfile
 import unittest
+import urllib.error
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 from io import StringIO
@@ -54,11 +55,10 @@ class Select(unittest.TestCase):
         for event in ("push", "schedule", "workflow_dispatch", "workflow_run", "issue_comment", "pull_request_target"):
             self.assertEqual(chosen([run(event=event)]), [], event)
 
-    def test_pull_request_target_only_when_listed(self):
-        env = {**ENV, "INPUT_EVENTS": "pull_request\npull_request_target"}
-        self.assertEqual(chosen([run(event="pull_request_target")], env=env), [1])
-        with self.assertRaisesRegex(ValueError, "events"):
-            priority.load_cfg({**ENV, "INPUT_EVENTS": "push"}, "main")
+    def test_only_pull_request_can_be_listed(self):
+        for event in ("push", "pull_request_target"):
+            with self.assertRaisesRegex(ValueError, "events"):
+                priority.load_cfg({**ENV, "INPUT_EVENTS": f"pull_request\n{event}"}, "main")
 
     def test_never_the_merge_bot_workflows(self):
         for name in priority.DEFAULT_PROTECTED:
@@ -131,6 +131,36 @@ class Cancel(unittest.TestCase):
                 text = f.read().strip().removeprefix("cancelled=")
         self.assertEqual(priority.parse_records(text), [{"id": 1, "attempt": 1, "sha": "abc", "prs": [7]}])
 
+    def test_a_network_error_on_one_cancel_keeps_the_record(self):
+        for error in (urllib.error.URLError("down"), TimeoutError("slow"), OSError("reset")):
+            class Flaky(Forge):
+                def cancel_run(self, run_id):
+                    if run_id == 2:
+                        raise error
+                    super().cancel_run(run_id)
+            forge = Flaky([run(1), run(2), run(3)])
+            with tempfile.TemporaryDirectory() as tmp:
+                out = os.path.join(tmp, "out")
+                self.assertEqual(quiet(priority.main, ["cancel"], {**ENV, "GITHUB_OUTPUT": out}, forge), 0)
+                with open(out, encoding="utf-8") as f:
+                    records = priority.parse_records(f.read().strip().removeprefix("cancelled="))
+            self.assertEqual([r["id"] for r in records], [1, 2, 3], error)   # 2 may have been cancelled
+            self.assertEqual(forge.writes, [("cancel_run", 1), ("cancel_run", 3)])
+
+    def test_the_record_is_written_when_the_step_is_interrupted(self):
+        class Stopped(Forge):
+            def cancel_run(self, run_id):
+                if run_id == 2:
+                    raise KeyboardInterrupt
+                super().cancel_run(run_id)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "out")
+            with self.assertRaises(KeyboardInterrupt):
+                quiet(priority.main, ["cancel"], {**ENV, "GITHUB_OUTPUT": out}, Stopped([run(1), run(2)]))
+            with open(out, encoding="utf-8") as f:
+                records = priority.parse_records(f.read().strip().removeprefix("cancelled="))
+        self.assertEqual([r["id"] for r in records], [1])
+
     def test_an_api_failure_does_not_fail_the_release(self):
         class Down(Forge):
             def list_runs(self, status):
@@ -185,6 +215,14 @@ class Resume(unittest.TestCase):
                 super().rerun_run(run_id)
         self.assertEqual(again(Refuses([ended(1), ended(2, workflow_id=2)]), [record(1), record(2)]), ([2], [1]))
 
+    def test_a_network_error_on_one_run_does_not_stop_the_others(self):
+        class Flaky(Forge):
+            def rerun_run(self, run_id):
+                if run_id == 1:
+                    raise urllib.error.URLError("down")
+                super().rerun_run(run_id)
+        self.assertEqual(again(Flaky([ended(1), ended(2, workflow_id=2)]), [record(1), record(2)]), ([2], [1]))
+
     def test_nothing_recorded_is_fine_and_garbage_is_not(self):
         self.assertEqual(priority.parse_records(""), [])
         for bad in ("{}", '[{"id":"1; x","attempt":1,"prs":[]}]', "nope"):
@@ -200,24 +238,39 @@ def stamp(minutes):
 
 
 class MergeBotOnACancelledCheck(unittest.TestCase):
-    def evaluate(self, jobs, conclusion="cancelled", ago=5):
+    def evaluate(self, jobs, conclusion="cancelled", ago=5, other=None):
         head = run(status="completed", conclusion=conclusion, updated_at=stamp(ago))
+        runs, by_run = [head], {1: jobs}
+        if other:   # a second workflow on the same head
+            runs.append(run(2, workflow_id=2, status="completed", conclusion="success"))
+            by_run[2] = other
         p = {**pr(labels=[bot.LABEL]), "draft": False, "mergeable": True,
              "base": {"ref": "batch/x", "repo": {"full_name": REPO}}}
-        forge = FakeForge(prs={7: p}, files={7: [{"filename": "src/a.py"}]}, repo=REPO, runs={"abc": [head]},
-                          jobs={1: [{"name": n, "status": "completed", "conclusion": c} for n, c in jobs]})
+        forge = FakeForge(prs={7: p}, files={7: [{"filename": "src/a.py"}]}, repo=REPO, runs={"abc": runs},
+                          jobs={i: [{"name": n, "status": "completed" if c else "in_progress", "conclusion": c}
+                                    for n, c in js] for i, js in by_run.items()})
         cfg = {"target_branches": ["batch/*"], "required_checks": ["build", "lint"], "sleep": lambda s: None,
                "now": lambda: NOW}
         out = bot.run(forge, {"pull_request": {"number": 7}}, cfg, False)
         return out[0]["decision"], forge.writes
 
     def test_cancelled_jobs_wait_and_keep_the_label(self):
-        for jobs in ([("build", "cancelled"), ("lint", "cancelled")], [("build", "success"), ("lint", "skipped")],
-                     [("build", "failure")], []):   # [] = cancelled while queued: no job yet
+        for jobs in ([("build", "cancelled"), ("lint", "cancelled")], [("build", "success"), ("lint", "cancelled")],
+                     [("build", "success"), ("lint", None)], []):   # None = not finished; [] = no job yet
             self.assertEqual(self.evaluate(jobs), ("wait", []), jobs)
 
     def test_what_succeeded_before_the_cancel_counts(self):
         self.assertEqual(self.evaluate([("build", "success"), ("lint", "success")])[0], "merge")
+
+    def test_a_completed_failed_job_of_a_cancelled_run_stays_a_failure(self):
+        for result in ("failure", "timed_out", "action_required", "skipped", "neutral"):
+            decision, writes = self.evaluate([("build", "success"), ("build", result), ("lint", "success")])
+            self.assertEqual(decision, "refuse", result)
+            self.assertIn(("remove_label", 7, bot.LABEL), writes)
+
+    def test_a_success_in_another_run_does_not_outweigh_that_failure(self):
+        decision, _ = self.evaluate([("build", "failure")], other=[("build", "success"), ("lint", "success")])
+        self.assertEqual(decision, "refuse")
 
     def test_a_failed_run_is_still_refused(self):
         decision, writes = self.evaluate([("build", "failure"), ("lint", "success")], conclusion="failure")

@@ -33,7 +33,8 @@ branch: config.json is read from both).
 A pull_request run that completed unsuccessfully with zero jobs (a parked run turned failed) never counts.
 A cancelled run that a newer run of the same workflow replaced is a wait, never a refusal.
 A run cancelled less than CANCELLED_WAIT_MINUTES ago (e.g. by release priority, which runs it again later) is not finished:
-only its successful jobs count and anything it still owes is a wait, so the label stays. After that it is judged as red.
+its unfinished and cancelled jobs are a wait, so the label stays; a job that finished with any other result counts as
+usual, so a completed failed job stays a failure. After that the whole run is judged as red.
 A cancelled latest run with a twin started in the same second is judged on that twin: green passes, running waits, red
 refuses (#447).
 A failed required check from a run that started before a merge:ready label less than 60 seconds old is not refused at
@@ -346,6 +347,11 @@ def interrupted(run, cfg):
     return (now - at).total_seconds() < CANCELLED_WAIT_MINUTES * 60
 
 
+def judged(job):
+    """True for a job that finished with a result of its own (anything but cancelled)."""
+    return job.get("status") == "completed" and job.get("conclusion") != "cancelled"
+
+
 def check_status(jobs, required, runs_done=False):
     """(failures, waits) for required job names. A name must exist; EVERY job with that name must be
     completed+success. Not completed is a wait; a completed non-success is a failure. A missing name is a wait while
@@ -426,15 +432,16 @@ def judge_runs(forge, pr, cfg, runs):
     for r in scoped:
         if r["id"] not in jobs_of:
             jobs_of[r["id"]] = forge.run_jobs(r["id"])
-        # of an interrupted run only what already succeeded counts: the rest has not been judged yet
-        jobs += [j for j in jobs_of[r["id"]] if r not in cut or j.get("conclusion") == "success"]
+        # of an interrupted run the unfinished and cancelled jobs have not been judged yet; every other result counts
+        jobs += [j for j in jobs_of[r["id"]] if r not in cut or judged(j)]
     runs_done = bool(scoped) and not dropped and not cut and all(r.get("status") == "completed" for r in scoped)
     f, w = check_status(jobs, cfg["required_checks"], runs_done)
     if w:
         waits += [f"workflow run {code(r.get('name') or r.get('workflow_id'))} was cancelled; waiting for it to run again"
                   for r in cut]
-    red = [r for r in scoped if r not in cut and any(j.get("name") in cfg["required_checks"] and j.get("status") == "completed"
-                                    and j.get("conclusion") != "success" for j in jobs_of[r["id"]])]
+    red = [r for r in scoped if any(j.get("name") in cfg["required_checks"] and j.get("status") == "completed"
+                                    and j.get("conclusion") != "success" and (r not in cut or judged(j))
+                                    for j in jobs_of[r["id"]])]
     return failures + f, waits + w, jobs, runs_done, red
 
 
