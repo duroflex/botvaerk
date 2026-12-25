@@ -116,6 +116,12 @@ class ValidateQaReportTest(unittest.TestCase):
         self.assertEqual(run(issue=no_plan).status, Status.PASS)
         self.assertEqual(run(QA.replace(row, ""), issue=no_plan).status, Status.FAIL)
 
+    def test_letter_suffix_id_needs_and_accepts_its_own_row(self):
+        issue = ISSUE.replace("- AC1: it works\n", "- AC1: it works\n- AC1b: and again\n")
+        self.assertIn("no PASS/FAIL verdict for AC1b", " ".join(run(issue=issue).findings))
+        both = QA.replace("| AC1 | PASS | ran suite, 3 passed |", "| AC1 | PASS | ran suite, 3 passed |\n| AC1b | PASS | ran again, 3 passed |")
+        self.assertEqual(run(qa=both, issue=issue).status, Status.PASS, run(qa=both, issue=issue).findings)
+
     def test_overall_concerns_is_not_a_pass(self):
         qa = QA.replace("Overall: PASS", "Overall: CONCERNS")
         r = run(qa)

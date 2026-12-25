@@ -49,6 +49,10 @@ class Analyse(unittest.TestCase):
         self.assertEqual(skipped(rows, "Metadata", "assignee"), ([2], 3))
         self.assertNotIn("area: label", [r["what"] for r in rows])
 
+    def test_letter_suffix_id_counts_as_acceptance_criteria(self):
+        rows = fr.analyse([issue(1, ["stage:build", "area:x"], body="- AC1b: it works")], {}, OWNERS)
+        self.assertEqual(skipped(rows, "Spec", "acceptance criteria"), ([], 1))
+
     def test_new_issues_not_counted_for_later_roles(self):
         rows = fr.analyse([issue(1, ["stage:new", "area:x"])], {}, OWNERS)
         self.assertEqual(skipped(rows, "Spec", "spec"), ([], 0))
