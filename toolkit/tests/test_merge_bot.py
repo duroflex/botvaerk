@@ -429,6 +429,14 @@ class LandProtectedEnvOnly(unittest.TestCase):
         self.assertEqual(d, "refuse")
         self.assertIn("allowed_reusables", r[0])
 
+    def test_an_older_toolkit_pin_is_refused(self):
+        config = json.dumps({"params": {"build.merge-bot-env-only": {"allowed_files": []}}})
+        head = ("on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: actions/checkout@v4\n        with:\n"
+                "          repository: duroflex/botvaerk\n          ref: {}\n")
+        d, r = self.go(head=head.format("2" * 40), base_text=head.format("3" * 40), config=config)
+        self.assertEqual(d, "refuse")
+        self.assertIn("a toolkit pin only moves forward", r[0])
+
     def test_toolkit_path_entry_needs_a_commit_on_main(self):
         path = "duroflex/botvaerk/.github/workflows/reusable-wake-merge-bot.yml"
         config = json.dumps({"params": {"build.merge-bot-env-only": {"allowed_files": [], "allowed_reusables": [path]}}})

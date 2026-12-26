@@ -1,5 +1,6 @@
 """FixtureContext: a Context backed by a JSON file (for tests and dry runs)."""
 import json
+import re
 
 from ..config import Config, Profile
 
@@ -50,7 +51,8 @@ class FixtureContext:
         return self._compare.get(f"{base}...{head}")
 
     def reachable_from(self, repo, base, sha):
-        return self._reach.get(f"{repo}@{sha}")
+        # `base` is a branch in `owner/repo@sha` keys; asked against a commit, the key is `owner/repo@<commit>...<sha>`
+        return self._reach.get(f"{repo}@{base}...{sha}" if re.fullmatch(r"[0-9a-f]{40}", base) else f"{repo}@{sha}")
 
     def read(self, path):
         return self._files.get(path)

@@ -21,7 +21,11 @@ Params (trusted config only): `allowed_files` (list of `{"file": <workflow path>
 SKIPs, `[]` = no job is allowed), `allowed_reusables` (default none) and `environment` (default "merge-bot"). An entry of
 `allowed_reusables` is an exact `owner/repo/path@<40 hex sha>`, or, only for the toolkit's own reusables, the path without `@`:
 `uses:` may then pin any commit that the API confirms is on the toolkit's `main`, and `with.toolkit_ref`, when set, must be that
-commit, so a re-pin needs no config change. Runs on the `pr` event; the merge bot also runs it itself before it lands a protected-path PR
+commit, so a re-pin needs no config change.
+A toolkit pin in a changed workflow (a job's `uses:` or `with.toolkit_ref` with a 40 hex sha, or the `ref` of a checkout
+step of the toolkit), in any job, only moves forward: a new one that is a strict ancestor of the base copy's pin of the same
+reusable (or of the checkout) in that job fails, and so does one the API cannot compare. A job without such a pin on base is
+compared with all of them in the file, and may repeat one. Unchanged pins never fail. Runs on the `pr` event; the merge bot also runs it itself before it lands a protected-path PR
 (botvaerk_merge_bot.env_only_failures), so a PR cannot drop it by editing its own CI job.
 """
 import re
@@ -377,6 +381,54 @@ def _shared(doc):
     return {k: v for k, v in _lower(doc) if k in ("env", "defaults")}
 
 
+def _toolkit_pins(text):
+    """Counter of (job id, what is pinned, sha) of the toolkit pins of a workflow that `_load` accepts."""
+    out = Counter()
+    for name, job in _load(text)[1].items():
+        if not isinstance(job, dict):
+            continue
+        pairs, found = _lower(job), []
+        uses = next((str(v) for k, v in pairs if k == "uses"), "")
+        path, _, ref = uses.partition("@")
+        if path.lower().startswith(TOOLKIT_REPO + "/"):
+            found.append((path.lower(), ref))
+        found += [(path.lower(), str(v)) for k, m in pairs if k == "with" and isinstance(m, dict)
+                  for n, v in _lower(m) if n == "toolkit_ref"]
+        for step in _steps(job) or []:
+            step = dict(_lower(step))
+            args = dict(_lower(step["with"])) if isinstance(step.get("with"), dict) else {}
+            if (_action(str(step.get("uses"))) == "actions/checkout"
+                    and str(args.get("repository")).lower() == TOOLKIT_REPO):
+                found.append(("checkout", str(args.get("ref"))))
+        out.update((name, what, sha.lower()) for what, sha in found if SHA.fullmatch(sha.lower()))
+    return out
+
+
+def downgrade_problems(head, base, older):
+    """Why a toolkit pin of this workflow moves back. `older(sha, pin)`: True when `sha` is an ancestor of `pin`, False
+    when it is not, None when unknown (fails)."""
+    try:
+        old = _toolkit_pins(base) if base is not None else Counter()
+    except rules.WorkflowError:
+        return []   # no readable base pin to compare with
+    new = _toolkit_pins(head)
+    out = []
+    for name, what, sha in sorted(new - old):
+        against = [s for j, w, s in old - new if (j, w) == (name, what)]   # the pins this one replaces
+        if not against:
+            against = [s for j, w, s in old if (j, w) == (name, what)] or [s for _, w, s in old if w == what]
+            if sha in against:
+                continue
+        for pin in sorted(set(against) - {sha}):
+            answer = older(sha, pin)
+            if answer is not False:
+                why = "older than" if answer is True else "not confirmed to be as new as"
+                out.append(f"job {name}: pins the toolkit at {sha}, which is {why} {pin} on the base branch "
+                           "(a toolkit pin only moves forward)")
+                break
+    return out
+
+
 def judge(head, base, environment, allowed_jobs=None, reusables=(), on_main=lambda sha: None):
     """Findings for one workflow: its added or changed jobs and, when `allowed_jobs` is not None (the file is listed in
     `allowed_files`), its workflow level. Raises WorkflowError when the head cannot be read."""
@@ -458,6 +510,8 @@ class MergeBotEnvOnly:
             return Result(self.id, Status.SKIP, ("the PR adds or changes no workflow file",))
         trusted_read = getattr(ctx, "trusted_read", None)
         may = ", ".join(f"{p} job {j}" for p in sorted(jobs_of) for j in sorted(jobs_of[p])) or "no job"
+        renamed = {c["filename"]: c.get("previous_filename") for c in changes if c.get("status") == "renamed"}
+        older = lambda sha, pin: ctx.reachable_from(TOOLKIT_REPO, pin, sha)
         errs = []
         for path in files:
             head = ctx.read(path)
@@ -465,13 +519,17 @@ class MergeBotEnvOnly:
                 errs.append(f"{path}: cannot be read at the PR head, so it cannot be judged")
                 continue
             try:
-                found = judge(head, trusted_read(path) if trusted_read else None, environment,
-                              jobs_of.get(path), reusables,
+                base = trusted_read(path) if trusted_read else None
+                found = judge(head, base, environment, jobs_of.get(path), reusables,
                               lambda sha: ctx.reachable_from(TOOLKIT_REPO, TOOLKIT_BRANCH, sha))
+                if base is None and trusted_read and renamed.get(path):
+                    base = trusted_read(renamed[path])
+                back = downgrade_problems(head, base, older)
             except (rules.WorkflowError, RecursionError) as e:
                 errs.append(f"{path}: cannot be parsed ({e}), so it cannot be judged; write it as plain block YAML")
                 continue
             errs += [f"{path} {f}; only {may} may use the environment {environment}" for f in found]
+            errs += [f"{path} {f}" for f in back]
         return Result(self.id, Status.FAIL if errs else Status.PASS, tuple(errs), f"{len(files)} workflow files")
 
 

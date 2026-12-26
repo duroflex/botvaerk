@@ -52,7 +52,7 @@ def run(head, base=None, params=None, path=NEW, changes=None, reach=None):
     params = {"allowed_files": [allow()]} if params is None else params
     ctx = FixtureContext({"changed_files": [path], "files": {path: head} if head is not None else {},
                           "pr_file_changes": changes or [],
-                          "reachable": {f"duroflex/botvaerk@{sha}": on for sha, on in (reach or {}).items()}})
+                          "reachable": {f"duroflex/botvaerk@{key}": on for key, on in (reach or {}).items()}})
     with tempfile.TemporaryDirectory() as d:
         if base is not None:
             os.makedirs(os.path.join(d, W))
@@ -184,12 +184,12 @@ class MergeBotEnvOnlyTest(unittest.TestCase):
         path = TK[:-1]
         params = {"allowed_files": [allow()], "allowed_reusables": [path]}
         base = call(TK + SHA1, SHA1)
-        reach = {SHA2: True}
+        reach = {SHA2: True, f"{SHA1}...{SHA2}": False}
         self.assertPasses(call(TK + SHA2, SHA2), base=base, path=BOT, params=params, reach=reach)
         self.assertFails(call(TK + SHA2, SHA1), call(TK + SHA2, "main"), call(TK + SHA2, ""), call(TK + "main", "main"),
                          call(TK + SHA2[:7], SHA2[:7]), call(TK.replace("next", "merge") + SHA2, SHA2),
                          base=base, path=BOT, params=params, reach=reach)
-        for unconfirmed in ({SHA2: False}, {}):   # not on main, or the API cannot say
+        for unconfirmed in ({**reach, SHA2: False}, {f"{SHA1}...{SHA2}": False}):   # not on main, or the API cannot say
             with self.subTest(reach=unconfirmed):
                 r = run(call(TK + SHA2, SHA2), base=base, path=BOT, params=params, reach=unconfirmed)
                 self.assertEqual(r.status, Status.FAIL)
@@ -204,6 +204,68 @@ class MergeBotEnvOnlyTest(unittest.TestCase):
         self.assertFails(job + ref.format(SHA1), job + ref.format("main"), job + "    with: {toolkit_ref: x}\n",
                          params=params, reach={SHA2: True})
         self.assertFails(job, params=params, reach={SHA2: False})
+
+    def test_a_toolkit_pin_only_moves_forward(self):
+        def pins(uses=SHA2, ref=None, checkouts=(), job="a"):
+            out = f"on: push\njobs:\n  {job}:\n"
+            if uses:
+                return out + f"    uses: {TK}{uses}\n    with:\n      toolkit_ref: {ref or uses}\n"
+            return out + "    runs-on: x\n    steps:\n" + "".join(
+                f"      - uses: actions/checkout@{SHA1}\n        with:\n          repository: duroflex/botvaerk\n"
+                f"          ref: {sha} # c\n" for sha in checkouts)
+
+        def steps(*shas, job="a"):
+            return pins(None, checkouts=shas, job=job)
+
+        # SHA1 is older than SHA2, SHA2 older than SHA3
+        order = [SHA1, SHA2, SHA3]
+        reach = {f"{b}...{a}": order.index(a) < order.index(b) for a in order for b in order if a != b}
+        reach |= {sha: True for sha in order}
+        params = {"allowed_files": [], "allowed_reusables": [TK[:-1]]}
+        kw = {"params": params, "reach": reach}
+        for make in (pins, steps):
+            with self.subTest(make=make.__name__):
+                self.assertPasses(make(SHA2), make(SHA3), base=make(SHA2), **kw)
+                r = run(make(SHA1), base=make(SHA2), **kw)
+                self.assertEqual(r.status, Status.FAIL)
+                self.assertIn(f"{NEW} job a: pins the toolkit at {SHA1}, which is older than {SHA2}", r.findings[0])
+                self.assertNotIn("environment", r.findings[0])
+                for unknown in ({SHA1: True}, {f"{SHA2}...{SHA1}": None, SHA1: True}):
+                    r = run(make(SHA1), base=make(SHA2), params=params, reach=unknown)
+                    self.assertEqual(r.status, Status.FAIL)
+                    self.assertIn("not confirmed to be as new as", r.findings[0])
+        # each of uses, toolkit_ref and checkout on its own
+        self.assertFails(pins(SHA2, SHA1), pins(SHA1, SHA2), base=pins(SHA2), **kw)
+        r = run(pins(SHA2, SHA1), base=pins(SHA2), **kw)   # the older toolkit_ref is named, not only the mismatch
+        self.assertIn(f"pins the toolkit at {SHA1}", " ".join(r.findings))
+        # an older pin kept beside the common one: unchanged, moved, repeated
+        both = steps(SHA2, SHA1)
+        self.assertPasses(both, both + "# c\n", steps(SHA3, SHA1), steps(SHA1, SHA2), steps(SHA2, SHA1, SHA1),
+                          base=both, **kw)
+        self.assertFails(steps(SHA1, SHA1), base=both, **kw)
+        # a job that the base does not have is compared with every pin in the file, and may repeat one
+        base = steps(SHA1, SHA3)
+        self.assertPasses(steps(SHA1, job="b"), steps(SHA3, job="b"), base=base, **kw)
+        self.assertFails(steps(SHA2, job="b"), base=base, **kw)
+        self.assertFails(pins(SHA1, job="b"), base=pins(SHA2), **kw)
+        # nothing to compare with: no base copy, no pin of the same thing on base, an unreadable base
+        self.assertPasses(pins(SHA1), **kw)
+        for base in (wf(), steps(SHA2), "not yaml\n"):
+            self.assertPasses(pins(SHA1), base=base, **kw)
+
+    def test_a_renamed_workflow_keeps_its_pins(self):
+        old = W + "old.yml"
+        base = call(TK + SHA2, SHA2)
+        ctx = FixtureContext({"changed_files": [NEW, old], "files": {NEW: call(TK + SHA1, SHA1)},
+                              "trusted_files": {old: base},
+                              "pr_file_changes": [{"filename": NEW, "status": "renamed", "previous_filename": old}],
+                              "reachable": {f"duroflex/botvaerk@{SHA1}": True,
+                                            f"duroflex/botvaerk@{SHA2}...{SHA1}": True}})
+        ctx.config = Config({"params": {"build.merge-bot-env-only": {"allowed_files": [allow(NEW)],
+                                                                     "allowed_reusables": [TK[:-1]]}}})
+        r = MergeBotEnvOnly().run(ctx)
+        self.assertEqual(r.status, Status.FAIL, r.findings)
+        self.assertTrue(any("older than" in f for f in r.findings), r.findings)
 
     def test_path_entry_is_only_for_the_toolkit(self):
         for value in ("o/r/.github/workflows/x.yml", "duroflex/other/.github/workflows/x.yml", "actions/checkout",
@@ -348,9 +410,10 @@ class MergeBotEnvOnlyTest(unittest.TestCase):
         old, new = TK + SHA1, TK + SHA2
         params = {"allowed_files": [allow()], "allowed_reusables": [old, new]}
         base = call(old, SHA1)
-        self.assertPasses(call(new, SHA2), base=base, path=BOT, params=params)
+        reach = {f"{SHA1}...{SHA2}": False}
+        self.assertPasses(call(new, SHA2), base=base, path=BOT, params=params, reach=reach)
         self.assertFails(call(new, SHA1), call(old, SHA2), call(TK + SHA3, SHA3), call(new, "main"),
-                         base=base, path=BOT, params=params)
+                         base=base, path=BOT, params=params, reach=reach)
 
     def test_new_trigger_in_an_allowed_file(self):
         base = call()

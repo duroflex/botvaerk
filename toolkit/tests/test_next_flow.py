@@ -41,7 +41,7 @@ class FakeGh(FakeForge):
 
     def __init__(self, prs=(3, 5, 8), bad=(), conflict=()):
         super().__init__(repo=REPO, branches={"main": "base0"}, prs={
-            n: {"number": n, "state": "open", "draft": False, "mergeable": True, "created_at": f"2026-01-0{n}",
+            n: {"number": n, "title": f"PR {n}", "state": "open", "draft": False, "mergeable": True, "created_at": f"2026-01-0{n}",
                 "labels": [{"name": "merge:ready"}], "base": {"ref": "main", "repo": {"full_name": REPO}},
                 "head": {"sha": f"h{n}", "ref": f"claude/feat-{n}-x", "repo": {"full_name": REPO}}} for n in prs})
         self.contains = {"base0": set()}
@@ -593,7 +593,7 @@ class LandGuardTest(unittest.TestCase):
 
     def test_a_head_whose_group_trailer_does_not_end_with_its_own_pr_is_not_reverted(self):
         gh = FakeGh(prs=())
-        gh.commits = {"m1": {"commit": {"message": "Merge pull request #41 from o/claude/feat-41-x\n\nNext-group: 42"},
+        gh.commits = {"m1": {"commit": {"message": "Merge pull request #41 from o/claude/feat-41-x\n\nT\n\nNext-group: 41,42"},
                              "parents": [{"sha": "p1"}, {"sha": "p2"}]},
                       "p1": {"commit": {"message": "x", "tree": {"sha": "tree-before"}}, "parents": []}}
         numbers, tree, why, _ = watch.revert_plan(gh, cfg(), "m1")
@@ -885,7 +885,7 @@ class WatchTest(unittest.TestCase):
 
     def test_a_red_group_is_reverted_as_a_whole_so_no_culprit_stays(self):
         gh = self.red_next(attempt=2)
-        trailer = "\n\nNext-group: 41,42,43"
+        trailer = "\n\nT\n\nNext-group: 41,42,43"
         gh.commits = {
             "m1": {"commit": {"message": "Merge pull request #43 from o/b" + trailer}, "parents": [{"sha": "m2"}, {"sha": "x"}]},
             "m2": {"commit": {"message": "Merge pull request #42 from o/b" + trailer}, "parents": [{"sha": "m3"}, {"sha": "x"}]},
@@ -900,7 +900,7 @@ class WatchTest(unittest.TestCase):
 
     def test_a_group_whose_merges_are_not_all_on_top_is_reported_not_reverted(self):
         gh = self.red_next(attempt=2)
-        trailer = "\n\nNext-group: 41,43"
+        trailer = "\n\nT\n\nNext-group: 41,43"
         gh.commits["m1"]["commit"]["message"] = "Merge pull request #43 from o/b" + trailer
         gh.commits["p1"] = {"commit": {"message": "Fix by hand"}, "parents": [{"sha": "q"}, {"sha": "x"}]}
         self.assertEqual(self.watch(gh)["decision"], "report")
@@ -1051,7 +1051,7 @@ class WatchHeadWithoutRunTest(unittest.TestCase):
     def test_a_queue_landing_with_an_old_commit_date_is_not_dispatched(self):
         """The merge commit was built on main-test before the checks ran (old date); it just reached next, green there."""
         for author, message in (({"login": "github-actions[bot]"}, "Merge pull request #3 from o/b"),
-                                (None, "Merge pull request #3 from o/b\n\nNext-group: 3")):
+                                (None, "Merge pull request #3 from o/b\n\nT\n\nNext-group: 3")):
             gh = FakeGh(prs=())
             gh.branches["main"], gh.compare_result = "landed", {"status": "diverged"}
             gh.commits["landed"] = {"author": author, "commit": {"message": message, "committer": {"date": "2026-01-01T11:00:00Z"}},

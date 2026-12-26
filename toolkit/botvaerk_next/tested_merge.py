@@ -47,10 +47,12 @@ def queue(forge, cfg, dry_run):
 
 
 def merge_message(pr, numbers):
-    """GitHub's own message of a PR merge commit (watch's revert_target matches it) plus the group trailer."""
+    """GitHub's own message of a PR merge commit (watch's revert_target matches it) plus the group trailer. The title is
+    kept on one line: plan.group_numbers reads this exact shape."""
     head = pr["head"]
+    title = " ".join((pr.get("title") or "").splitlines())
     return (f"Merge pull request #{pr['number']} from {head['repo']['full_name'].split('/')[0]}/{head['ref']}\n\n"
-            f"{pr.get('title') or ''}\n\nNext-group: {','.join(str(n) for n in numbers)}")
+            f"{title}\n\nNext-group: {','.join(str(n) for n in numbers)}")
 
 
 def github_message(err):
