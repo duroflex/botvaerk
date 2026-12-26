@@ -44,7 +44,7 @@ class Context(Protocol):
     check_runs: list
     open_pr_files: dict  # {number: [paths]} of the other open PRs (GitHub context only; empty elsewhere)
     commits: list  # [{sha, author_date}] of the commits on the PR branch that are not on base; author_date ISO 8601 (GitHub and local contexts; empty elsewhere unless a fixture sets it)
-    pr_file_changes: list  # [{filename, status, previous_filename?}] of the PR (GitHub context; empty elsewhere)
+    pr_file_changes: list  # [{filename, status, previous_filename?, patch?}] of the PR (GitHub context; empty elsewhere)
     workflow_runs: list  # raw Actions run dicts of the head sha: id, workflow_id, path, name, check_suite_id, run_attempt, status, conclusion
     profile: object  # config.Profile
     config: object  # config.Config

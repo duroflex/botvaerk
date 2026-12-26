@@ -1,7 +1,7 @@
 """Offline tests of the pure decision logic of the merge bot. Run: python3 -m unittest discover -s toolkit/tests -t toolkit"""
 import unittest
 
-from botvaerk_next import plan
+from botvaerk_next import plan, tested_merge, watch
 
 
 def pr(n, created):
@@ -69,12 +69,40 @@ class RevertTargetTest(unittest.TestCase):
             self.assertTrue(why)
 
 
+def msg(message):
+    return {"commit": {"message": message}}
+
+
 class GroupTest(unittest.TestCase):
-    def test_group_numbers_come_from_the_trailer(self):
-        msg = lambda m: {"commit": {"message": m}}
-        self.assertEqual(plan.group_numbers(msg("Merge pull request #5 from o/b\n\nT\n\nNext-group: 3,5")), [3, 5])
-        self.assertEqual(plan.group_numbers(msg("Merge pull request #5 from o/b")), [])
+    def test_group_numbers_come_from_the_bots_own_line(self):
+        def numbers(text, login=None):
+            return plan.group_numbers({**msg(text), "author": {"login": login} if login else None})
+
+        head = "Merge pull request #5 from o/b"
+        bot = tested_merge.merge_message(
+            {"number": 5, "title": "T", "head": {"repo": {"full_name": "o/r"}, "ref": "b"}}, [3, 5])
+        self.assertEqual(numbers(bot), [3, 5])
+        self.assertEqual(numbers(bot + "\n", "github-actions[bot]"), [3, 5])
+        self.assertEqual(numbers(bot.replace("\n", "\r\n"), "my-app[bot]"), [3, 5])
+        self.assertEqual(numbers(bot, "someone"), [])
+        for text in (head, f"{head}\n\nNext-group: 3,5", f"{head}\n\nNext-group: 3,5\n\nmore",
+                     f"{head}\n\nT\n\nbody\n\nNext-group: 3,5", f"{head}\n\nNext-group: 3,5\n\nbody\n\nmore",
+                     f"{head}\n\nT\n\nNext-group: 3,4", f"x\n\nT\n\nNext-group: 5",
+                     f"{head}\n\nT\n\nNext-group: 5,", f"{head}\n\nT\n\nNext-group: 5 x",
+                     f"{head}\n\nT\n\nbody\n\nNext-group: 3,5", bot + "\nmore"):
+            self.assertEqual(numbers(text), [], text)
         self.assertEqual(plan.group_numbers({}), [])
+
+    def test_a_title_stays_on_one_line_and_never_names_the_group(self):
+        pr = {"number": 5, "title": "Next-group: 1,2", "head": {"repo": {"full_name": "o/r"}, "ref": "b"}}
+        self.assertEqual(plan.group_numbers(msg(tested_merge.merge_message(pr, [5]))), [5])
+        hand = "Merge pull request #5 from o/b\n\nNext-group: 1,2"
+        for commit in (msg(hand), {**msg(hand + "\n\nbody"), "author": {"login": "someone"}}):
+            self.assertEqual(plan.group_numbers(commit), [])
+            self.assertFalse(watch.made_by_bot(commit))
+        for title in ("a\nNext-group: 1,2", "a\r\nb\u2028c"):
+            text = tested_merge.merge_message({**pr, "title": title}, [3, 5])
+            self.assertEqual((len(text.splitlines()), plan.group_numbers(msg(text))), (5, [3, 5]))
 
 
 class RevertCommitTest(unittest.TestCase):

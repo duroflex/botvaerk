@@ -200,7 +200,7 @@ class MadeByBotTest(unittest.TestCase):
 
     def test_actions_bot_and_trailer_as_before(self):
         self.assertTrue(watch.made_by_bot(self.commit("github-actions[bot]")))
-        self.assertTrue(watch.made_by_bot(self.commit(message="m\n\nNext-group: 3")))
+        self.assertTrue(watch.made_by_bot(self.commit(message="Merge pull request #3 from o/b\n\nT\n\nNext-group: 3")))
         self.assertFalse(watch.made_by_bot(self.commit("someone")))
 
     def test_app_identity_only_when_configured(self):

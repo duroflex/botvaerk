@@ -174,13 +174,12 @@ BOT_LOGIN = "github-actions[bot]"
 
 def made_by_bot(commit, bot_login=None):
     """The bot's own heads (queue landings, reverts) are made with GITHUB_TOKEN: author `github-actions[bot]`
-    (or a `Next-group:` trailer). With a push App (`push_environment`) the revert commit's author is the App's bot, so
+    (or the bot's own group message, see plan.group_numbers). With a push App (`push_environment`) the revert commit's author is the App's bot, so
     `bot_login` (e.g. `my-merge-app[bot]`) is accepted too; github-actions[bot] always is. Their commit date is when they were built (a landing: on the test branch, before the checks
     ran), not when they reached base, and the queue and revert paths dispatch their own checks."""
     author = (commit.get("author") or {}).get("login") or ((commit.get("commit") or {}).get("author") or {}).get("name") or ""
-    message = (commit.get("commit") or {}).get("message") or ""
     logins = {BOT_LOGIN, (bot_login or "").strip().lower()} - {""}
-    return author.lower() in logins or any(line.startswith("Next-group:") for line in message.splitlines())
+    return author.lower() in logins or bool(plan.group_numbers(commit))
 
 
 def settled(forge, cfg, head):

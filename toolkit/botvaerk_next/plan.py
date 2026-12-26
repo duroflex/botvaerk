@@ -72,11 +72,19 @@ def is_revert_commit(commit):
     return msg.startswith("Revert #") and len(commit.get("parents") or []) == 1
 
 
-GROUP_TRAILER = re.compile(r"^Next-group: ([\d,]+)$", re.M)
+GROUP_TRAILER = re.compile(r"Next-group: (\d+(?:,\d+)*)")
 
 
 def group_numbers(commit):
-    """PR numbers tested and landed together with this PR merge commit (its `Next-group:` trailer, oldest first);
-    just the PR itself for a merge without the trailer."""
-    m = GROUP_TRAILER.search((commit.get("commit") or {}).get("message") or "")
-    return [int(n) for n in m[1].split(",")] if m else []
+    """PR numbers tested and landed together with this PR merge commit, oldest first, else [].
+
+    The group is read only from the line the bot itself wrote: the message must have the bot's whole shape (the merge
+    line with #N, one title line, then `Next-group:` as the last line, with N in it; blank lines do not count), and a
+    GitHub author of the commit, when known, must be a bot."""
+    login = (commit.get("author") or {}).get("login")
+    lines = [line.rstrip() for line in ((commit.get("commit") or {}).get("message") or "").splitlines() if line.strip()]
+    if len(lines) != 3 or (login and not login.endswith("[bot]")):
+        return []
+    merge, trailer = MERGE_MESSAGE.match(lines[0]), GROUP_TRAILER.fullmatch(lines[2])
+    numbers = [int(n) for n in trailer[1].split(",")] if trailer else []
+    return numbers if merge and int(merge[1]) in numbers else []

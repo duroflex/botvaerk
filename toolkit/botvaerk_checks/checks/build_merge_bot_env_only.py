@@ -6,7 +6,8 @@ to it), or passes it on as `with.push_environment` to a reusable workflow. Every
 when its job-level `uses:` is neither a `./.github/workflows/<file>` path nor allowed by `allowed_reusables`: a called workflow
 from elsewhere (or from another ref of this repository) can declare the environment itself. Workflows are read from the PR head;
 a changed workflow the strict reader cannot parse fails (anchors, tags, multi-line quotes or flow collections, several documents,
-no `jobs` mapping). A job whose text, and the workflow's `env` and `defaults`, are the same on the trusted base is not judged;
+no `jobs` mapping). A workflow is refused when it has a line break other than LF or CRLF, or a mapping with two keys
+that differ only by case or surrounding space (the entries of an `env` map aside). A job whose text, and the workflow's `env` and `defaults`, are the same on the trusted base is not judged;
 without a base copy it is.
 An allowed job is judged by its shape. One that calls a reusable workflow (`uses:`) may hold only the keys of such a call, pass
 secrets by name (no `inherit`), keep `with.toolkit_ref` when the base job has it and, when it has one, set it to the sha its `uses:` is pinned to (`main` for a local
@@ -21,11 +22,20 @@ Params (trusted config only): `allowed_files` (list of `{"file": <workflow path>
 SKIPs, `[]` = no job is allowed), `allowed_reusables` (default none) and `environment` (default "merge-bot"). An entry of
 `allowed_reusables` is an exact `owner/repo/path@<40 hex sha>`, or, only for the toolkit's own reusables, the path without `@`:
 `uses:` may then pin any commit that the API confirms is on the toolkit's `main`, and `with.toolkit_ref`, when set, must be that
-commit, so a re-pin needs no config change. Runs on the `pr` event; the merge bot also runs it itself before it lands a protected-path PR
+commit, so a re-pin needs no config change.
+A changed toolkit pin must be on the toolkit's `main` and not older than the one it replaces; only the PR's own change counts.
+A toolkit pin in a changed workflow (a job's `uses:` or `with.toolkit_ref` with a 40 hex sha, or the `ref` of a checkout
+step of the toolkit), in any job, is changed when it differs from the pin in the same place in the file as it was where the
+branch started (the PR's patch applied backwards; without a patch that fits, the base copy). A checkout step is the same place by
+its `with.path`, then its `name`, then its position. A changed sha must be confirmed to be on `main`, and fails when it is a
+strict ancestor of the pin in the same place on the base copy (without one there, the start copy) or the API cannot compare them.
+A branch, tag, expression or missing ref in place of a sha fails too. A place without a pin in either copy is compared with all
+pins of that reusable (or of checkouts) in the job, else in the file, and may repeat one. A changed toolkit checkout must write
+its `with` in block form. Runs on the `pr` event; the merge bot also runs it itself before it lands a protected-path PR
 (botvaerk_merge_bot.env_only_failures), so a PR cannot drop it by editing its own CI job.
 """
 import re
-from collections import Counter
+from collections import Counter, namedtuple
 
 from ..api import Result, Status
 from ..lib import rules
@@ -41,7 +51,11 @@ EXPRESSION = re.compile(r"""\$\{\{((?:'[^']*'|[^'}]|\}(?!\}))*)\}\}""")
 EXPRESSION_SECRET = re.compile(r"""\bsecrets\b|\bgithub\b(?!\s*(?:\.\s*(?!token\b)[a-z_]|\[\s*'(?!token')[\w-]+'\s*\]))""", re.I)
 CALL_KEYS = {"name", "if", "needs", "permissions", "concurrency", "uses", "with", "secrets"}   # a job that calls a reusable workflow
 SHA = re.compile(r"[0-9a-f]{40}")
+HUNK = re.compile(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+Pin = namedtuple("Pin", "job place what path name value")
 SECRET_USE = re.compile(r"\bsecrets\s*[.\[]|\(\s*secrets\s*\)|\bgithub\s*(\.\s*token\b|\[\s*'token')", re.I)
+# line breaks to `str.splitlines` other than LF and CRLF
+OTHER_BREAK = re.compile("[\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]|\r(?!\n)")
 SAFE_TRIGGERS = {"workflow_run", "workflow_dispatch", "schedule", "workflow_call"}   # none of them runs a PR's copy of the file
 
 
@@ -337,9 +351,30 @@ def workflow_problems(doc, old_doc):
             for t in sorted(new - SAFE_TRIGGERS)]
 
 
+def _duplicate_key(node, name=None):
+    """The first key that a mapping at any depth holds twice after `_lower`, else None. `name`: the key `node` is under."""
+    if isinstance(node, list):
+        return next((found for v in node if (found := _duplicate_key(v)) is not None), None)
+    if not isinstance(node, dict):
+        return None
+    pairs = _lower(node)
+    if name != "env":   # variable names differ by case
+        twice = next((k for k, n in Counter(k for k, _ in pairs).items() if n > 1), None)
+        if twice is not None:
+            return twice
+    # under `jobs` a key is a job id, so a job called `env` is not an `env` map
+    return next((found for k, v in pairs if (found := _duplicate_key(v, None if name == "jobs" else k)) is not None), None)
+
+
 def _load(text):
-    """(document, jobs mapping). Raises WorkflowError when the jobs cannot be listed."""
+    """(document, jobs mapping). Raises WorkflowError when the jobs cannot be listed, and for the line breaks and keys that the
+    module docstring names."""
+    if OTHER_BREAK.search(text):
+        raise rules.WorkflowError("a line break other than LF or CRLF")
     doc = rules.load_workflow(text.lstrip("\ufeff"))
+    twice = _duplicate_key(doc)
+    if twice is not None:
+        raise rules.WorkflowError(f"duplicate key {twice!r} (upper and lower case are the same)")
     jobs = [v for k, v in _lower(doc) if k == "jobs"] if isinstance(doc, dict) else []
     if len(jobs) != 1 or not isinstance(jobs[0], dict):
         raise rules.WorkflowError("no single block mapping `jobs`")
@@ -375,6 +410,129 @@ def _job_texts(text):
 def _shared(doc):
     """Workflow-level keys that change what an unchanged job does."""
     return {k: v for k, v in _lower(doc) if k in ("env", "defaults")}
+
+
+def _toolkit_places(text):
+    """A Pin for every place of a workflow that `_load` accepts that says which toolkit commit runs: the `uses:` and
+    `with.toolkit_ref` of a job that calls the toolkit, and the `ref` of each checkout step of the toolkit."""
+    out = []
+
+    def add(job, place, what, value, path="", name=""):
+        value = str(value or "")
+        out.append(Pin(job, place, what, path, name, value.lower() if SHA.fullmatch(value.lower()) else value))
+
+    for job_id, job in _load(text)[1].items():
+        if not isinstance(job, dict):
+            continue
+        pairs = _lower(job)
+        uses = next((str(v) for k, v in pairs if k == "uses"), "")
+        path, _, ref = uses.partition("@")
+        path = path.lower()
+        args = {n: v for k, m in pairs if k == "with" and isinstance(m, dict) for n, v in _lower(m)}
+        called = path.startswith(TOOLKIT_REPO + "/")
+        if called:
+            add(job_id, "uses", path, ref)
+        if called or "toolkit_ref" in args:
+            add(job_id, "toolkit_ref", path, args.get("toolkit_ref"))
+        for step in _steps(job) or []:
+            step = dict(_lower(step))
+            if _action(str(step.get("uses"))) != "actions/checkout":
+                continue
+            with_ = step.get("with")
+            if isinstance(with_, str) and TOOLKIT_REPO in with_.lower():
+                add(job_id, "flow", "checkout", with_)   # flow style comes back as text, so its ref is not read
+            args = dict(_lower(with_)) if isinstance(with_, dict) else {}
+            if str(args.get("repository")).lower() == TOOLKIT_REPO:
+                add(job_id, "checkout", "checkout", args.get("ref"), str(args.get("path") or ""), str(step.get("name") or ""))
+    return out
+
+
+def _paired(new, old):
+    """[(Pin of `new`, the Pin of `old` in the same place or None)]. A checkout step is known by its `with.path`, then its
+    `name`, then its position, so whole steps that only change order keep their pins."""
+    found, left = {}, list(old)
+    for same in (("path", "name", "value"), ("path", "name"), ("path", "value"), ("path",), ("name",), ()):
+        for i, pin in enumerate(new):
+            if i in found or (same in (("path", "name"), ("name",)) and not pin.name):
+                continue
+            key = ("job", "place", *same)
+            match = next((o for o in left if all(getattr(o, f) == getattr(pin, f) for f in key)), None)
+            if match is not None:
+                found[i] = match
+                left.remove(match)
+    return [(pin, found.get(i)) for i, pin in enumerate(new)]
+
+
+def _before(head, patch):
+    """The file where the branch started: GitHub's `patch` applied backwards to `head`. None without a patch that fits."""
+    if not patch:
+        return None
+    lines, out, done = head.split("\n"), [], 0
+    for hunk in re.split(r"\n(?=@@ )", patch.removesuffix("\n")):
+        header, *body = hunk.split("\n")
+        found = HUNK.match(header)
+        if not found or any(l[:1] not in (" ", "+", "-", "\\") for l in body):   # a backslash marks a missing last newline
+            return None
+        old_count, start, new_count = (int(n or 1) for n in found.groups())
+        start -= 1 if new_count else 0   # an empty side names the line before it
+        was = [l[1:] for l in body if l[:1] in (" ", "-")]
+        now = [l[1:] for l in body if l[:1] in (" ", "+")]
+        fits = done <= start <= len(lines) and lines[start:start + new_count] == now
+        if not fits or (len(was), len(now)) != (old_count, new_count):
+            return None
+        out += lines[done:start] + was
+        done = start + new_count
+    return "\n".join(out + lines[done:])
+
+
+def _places_of(text):
+    """The toolkit places of a copy of the file, or None without a readable one."""
+    try:
+        return None if text is None else _toolkit_places(text)
+    except rules.WorkflowError:
+        return None
+
+
+def pin_problems(head, base, older, on_main, patch=None):
+    """Why a toolkit pin the PR changes may not merge. `older(sha, pin)`: True when `sha` is an ancestor of `pin`, False
+    when it is not, None when unknown (fails). `on_main(sha)`: True when the commit is on the toolkit's main. `patch` is the
+    PR's own diff of the file, which tells its changes apart from those of the base branch since the branch started."""
+    old = _places_of(base) or []
+    start = _places_of(_before(head, patch))
+    places = _toolkit_places(head)
+    out = []
+    for (pin, at_base), (_, at_start) in zip(_paired(places, old), _paired(places, old if start is None else start)):
+        if at_start and at_start.value == pin.value:
+            continue
+        if pin.place == "flow":
+            out.append(f"job {pin.job}: has a toolkit checkout whose `with` is in flow style; write it in block form")
+            continue
+        before = at_base or at_start
+        was = before.value if before and SHA.fullmatch(before.value) else None
+        if not SHA.fullmatch(pin.value):
+            if was:
+                what = f"at {pin.value}, which is not a 40 hex sha" if pin.value else "with no ref"
+                out.append(f"job {pin.job}: runs the toolkit {what}, where {was} was pinned (a toolkit pin only moves forward)")
+            continue
+        if on_main(pin.value) is not True:
+            out.append(f"job {pin.job}: pins the toolkit at {pin.value}, which is not confirmed to be on {TOOLKIT_BRANCH} "
+                       f"of {TOOLKIT_REPO}; pin a commit of {TOOLKIT_BRANCH}")
+        if before and before.value == pin.value:
+            continue
+        against = [was] if was else []
+        if not was:
+            pins = [o for o in old if o.what == pin.what and SHA.fullmatch(o.value)]
+            against = [o.value for o in pins if o.job == pin.job] or [o.value for o in pins]
+            if pin.value in against:
+                continue
+        for other in sorted(set(against)):
+            answer = older(pin.value, other)
+            if answer is not False:
+                why = "older than" if answer is True else "not confirmed to be as new as"
+                out.append(f"job {pin.job}: pins the toolkit at {pin.value}, which is {why} {other} "
+                           "(a toolkit pin only moves forward)")
+                break
+    return list(dict.fromkeys(out))
 
 
 def judge(head, base, environment, allowed_jobs=None, reusables=(), on_main=lambda sha: None):
@@ -458,6 +616,9 @@ class MergeBotEnvOnly:
             return Result(self.id, Status.SKIP, ("the PR adds or changes no workflow file",))
         trusted_read = getattr(ctx, "trusted_read", None)
         may = ", ".join(f"{p} job {j}" for p in sorted(jobs_of) for j in sorted(jobs_of[p])) or "no job"
+        renamed = {c["filename"]: c.get("previous_filename") for c in changes if c.get("status") == "renamed"}
+        older = lambda sha, pin: ctx.reachable_from(TOOLKIT_REPO, pin, sha)
+        on_main = lambda sha: ctx.reachable_from(TOOLKIT_REPO, TOOLKIT_BRANCH, sha)
         errs = []
         for path in files:
             head = ctx.read(path)
@@ -465,13 +626,17 @@ class MergeBotEnvOnly:
                 errs.append(f"{path}: cannot be read at the PR head, so it cannot be judged")
                 continue
             try:
-                found = judge(head, trusted_read(path) if trusted_read else None, environment,
-                              jobs_of.get(path), reusables,
-                              lambda sha: ctx.reachable_from(TOOLKIT_REPO, TOOLKIT_BRANCH, sha))
+                base = trusted_read(path) if trusted_read else None
+                found = judge(head, base, environment, jobs_of.get(path), reusables, on_main)
+                if base is None and trusted_read and renamed.get(path):
+                    base = trusted_read(renamed[path])
+                patch = next((c.get("patch") for c in changes if c.get("filename") == path), None)
+                back = pin_problems(head, base, older, on_main, patch)
             except (rules.WorkflowError, RecursionError) as e:
                 errs.append(f"{path}: cannot be parsed ({e}), so it cannot be judged; write it as plain block YAML")
                 continue
             errs += [f"{path} {f}; only {may} may use the environment {environment}" for f in found]
+            errs += [f"{path} {f}" for f in back]
         return Result(self.id, Status.FAIL if errs else Status.PASS, tuple(errs), f"{len(files)} workflow files")
 
 

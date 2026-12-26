@@ -412,7 +412,7 @@ class LandProtectedEnvOnly(unittest.TestCase):
             forge.texts = {k: v for k, v in texts.items() if v is not None}
             return real(forge, path, ref)
         def reachable_from(forge, repo, branch, sha):
-            return on_main if (repo, branch, sha) == ("duroflex/botvaerk", "main", "1" * 40) else None
+            return on_main if (repo, branch) == ("duroflex/botvaerk", "main") and sha in ("1" * 40, "2" * 40) else None
         with mock.patch.object(Fake, "file_text", file_text), mock.patch.object(Fake, "reachable_from", reachable_from), mock.patch.object(inner, "PATH", files):
             return inner.go()   # QA PASS and the CI job `env-only` green
 
@@ -428,6 +428,19 @@ class LandProtectedEnvOnly(unittest.TestCase):
         d, r = self.go(head="on: push\njobs:\n  a:\n    uses: x/y/.github/workflows/z.yml@main\n")
         self.assertEqual(d, "refuse")
         self.assertIn("allowed_reusables", r[0])
+
+    def test_an_older_toolkit_pin_is_refused(self):
+        config = json.dumps({"params": {"build.merge-bot-env-only": {"allowed_files": []}}})
+        head = ("on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: actions/checkout@v4\n        with:\n"
+                "          repository: duroflex/botvaerk\n          ref: {}\n")
+        d, r = self.go(head=head.format("2" * 40), base_text=head.format("3" * 40), config=config, on_main=True)
+        self.assertEqual(d, "refuse")
+        self.assertIn("a toolkit pin only moves forward", r[0])
+        # the base re-pinned after the branch started: the PR's own diff changes no pin
+        patch = f"@@ -9 +9,2 @@\n           ref: {'2' * 40}\n+# c"
+        files = [{"filename": self.PATH, "status": "modified", "patch": patch}]
+        self.assertEqual(self.go(head=head.format("2" * 40) + "# c\n", base_text=head.format("3" * 40), config=config,
+                                 files=files), ("merge", []))
 
     def test_toolkit_path_entry_needs_a_commit_on_main(self):
         path = "duroflex/botvaerk/.github/workflows/reusable-wake-merge-bot.yml"

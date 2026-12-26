@@ -32,7 +32,8 @@ and `tested_checks` point at the checks that run on `main`.
 3. The first `group_size` ready PRs (default 1) become one group. The bot reads the head of `base`, creates the branch
    `<base>-test/<numbers>` (`main-test/...`) there, and merges each PR head into it (merge commits through the merges API, no force push).
    The messages are GitHub's own (`Merge pull request #N from owner/branch`, so the watch can revert them) plus a
-   `Next-group: 3,5` trailer. A conflict is red.
+   `Next-group: 3,5` trailer. The group is read only from the line the bot itself wrote: the whole message must have the
+   bot's shape, with the trailer last and the PR's own number in it. A conflict is red.
 4. It dispatches `check_workflows` on the test branch and waits (polling, up to `timeout_minutes`) for `tested_checks`,
    counting only `workflow_dispatch` runs the bot itself dispatched.
 5. Green: every PR is re-checked with `evaluate`; if one fails nothing lands. Then the bot advances `base` to the tested
@@ -163,7 +164,7 @@ Run it when the checks on `base` finish (`workflow_run` with `head_branch == 'ma
   counts as "still being checked". It does so once: while a bot run of such a workflow exists (queued, running or
   finished) it does not dispatch again; a finished bot run without the job is a real red. The watch job needs
   `check_workflows` (as for the revert). The watch only does this for a head a person made: a head the bot made itself
-  (author `github-actions[bot]`, or a `Next-group:` trailer: queue landings, reverts) is skipped, because
+  (author `github-actions[bot]`, or the bot's `Next-group:` message: queue landings, reverts) is skipped, because
   those paths dispatch their own checks and their commit date is not when they reached `base`. A person's hand merge
   into `main` gets its checks after 10 minutes, and until then (and while they run) the queue pauses on it. Red means
   a re-run and then a revert as usual, also of a `Merge pull request #N` commit a person made with the merge button.
@@ -359,8 +360,8 @@ events for the caller). Note that App-token pushes also start the `on: push` wor
   commit made once per red head (re-run once, then revert), and the revert commit gets its own checks.
 - Keep the caller's existing `if:` that skips `workflow_run` events of `main-test/*`.
 
-`made_by_bot` (the watch's test for "this head is the bot's own, its paths dispatch their own checks") accepts the author `github-actions[bot]`, a
-`Next-group:` trailer, and `bot_login`. The revert commit is created with the App token, so its author is the App's bot user; landings are commits the
+`made_by_bot` (the watch's test for "this head is the bot's own, its paths dispatch their own checks") accepts the author `github-actions[bot]`, the bot's
+own `Next-group:` message, and `bot_login`. The revert commit is created with the App token, so its author is the App's bot user; landings are commits the
 queue merged with `GITHUB_TOKEN` onto the test branch, so they stay `github-actions[bot]`. Set `bot_login` to the App's exact bot login, or the watch treats
 the App's revert as a person's merge once it is older than ten minutes.
 
