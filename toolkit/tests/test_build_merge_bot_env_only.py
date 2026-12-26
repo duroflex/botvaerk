@@ -1,3 +1,4 @@
+import difflib
 import json
 import os
 import re
@@ -39,6 +40,12 @@ def call(uses="./.github/workflows/reusable-next-bot.yml", ref="main", extra="",
     toolkit = f"      toolkit_ref: {ref}\n" if ref else ""
     return (f"name: x\non:\n  {on}:\n{top}jobs:\n  a:\n    uses: {uses}\n    secrets:\n      k: ${{{{ secrets.K }}}}\n"
             f"{extra}    with:\n      push_environment: merge-bot\n{toolkit}")
+
+
+def patch_of(old, new):
+    """The diff as GitHub gives it: hunks only, with the marker for a missing last newline."""
+    lines = difflib.unified_diff(old.splitlines(True), new.splitlines(True))
+    return "".join(l if l.endswith("\n") else l + "\n\\ No newline at end of file\n" for l in list(lines)[2:]).rstrip("\n")
 
 
 def steps_job(more=""):
@@ -254,29 +261,81 @@ class MergeBotEnvOnlyTest(unittest.TestCase):
             self.assertPasses(pins(SHA1), base=base, **kw)
 
     def test_only_the_prs_own_pin_change_is_judged(self):
+        start = call(TK + SHA1, SHA1)
         base = call(TK + SHA2, SHA2)   # the base has moved on since the branch started from SHA1
         params = {"allowed_files": [], "allowed_reusables": [TK[:-1]]}
         reach = {SHA1: True, SHA2: True, SHA3: True, f"{SHA2}...{SHA1}": True, f"{SHA2}...{SHA3}": False}
 
-        def check(head, patch, against=base):
+        def pins(head, patch):
             changes = [{"filename": NEW, "status": "modified", **({"patch": patch} if patch else {})}]
-            return run(head, base=against, params=params, reach=reach, changes=changes)
+            return " ".join(run(head, base=base, params=params, reach=reach, changes=changes).findings)
 
-        def diff(*lines):
-            return "@@ -1 +1 @@\n" + "\n".join(lines)
-
-        old = call(TK + SHA1, SHA1)
-        for patch in (diff("+# c"), diff(f" uses: {TK}{SHA1}", "+# c", "-# was")):
-            self.assertNotIn("toolkit at", " ".join(check(old + "# c\n", patch).findings))
-        for patch in (diff(f"+    uses: {TK}{SHA1}"), diff(f"+      toolkit_ref: {SHA1.upper()}"), None):
-            with self.subTest(patch=patch):
-                self.assertIn("older than", " ".join(check(old, patch).findings))
+        commented = start + "# c\n"
+        for head in (commented, commented.rstrip("\n")):
+            self.assertNotIn("toolkit at", pins(head, patch_of(start, head)))
+        self.assertNotIn("toolkit at", pins(start, patch_of(start.rstrip("\n"), start)))
         forward = call(TK + SHA3, SHA3)
-        self.assertNotIn("toolkit at", " ".join(check(forward, diff(f"-    uses: {TK}{SHA1}", f"+    uses: {TK}{SHA3}")).findings))
-        # a ref that is not a sha: the PR's change when its diff takes a sha away
-        stale = call(TK + "main", "main")
-        self.assertNotIn("pins", " ".join(check(stale, diff("+# main")).findings))
-        self.assertIn("not a 40 hex sha", " ".join(check(stale, diff(f"-    uses: {TK}{SHA1}")).findings))
+        self.assertNotIn("toolkit at", pins(forward, patch_of(start, forward)))
+        self.assertIn("not a 40 hex sha", pins(call(TK + "main", "main"), patch_of(start, call(TK + "main", "main"))))
+        # no patch, or one that does not fit the head: every difference from the base copy counts
+        for patch in (None, "@@ -1 +1 @@\n-x\n+y", "@@ -1,2 +1,2 @@\n name: x", "@@ -99,0 +99 @@\n+# c", "junk",
+                      patch_of(start, commented) + "\n@@ -1 +1 @@\n name: x",
+                      patch_of(start, start + "# another head\n")):
+            with self.subTest(patch=patch):
+                self.assertIn("older than", pins(commented, patch))
+
+    def test_a_branch_behind_a_re_pin_is_judged_only_on_what_it_changed(self):
+        def jobs(a, b, note=""):
+            steps = "".join(f"      - run: echo {i}\n" for i in range(9))
+            return "on: push\njobs:\n" + "".join(
+                f"  {name}:\n    uses: {TK}{sha}\n    with:\n      toolkit_ref: {sha}\n  {name}x:\n    runs-on: x\n"
+                f"    steps:\n{steps}" for name, sha in (("a", a), ("b", b))) + note
+
+        params = {"allowed_files": [], "allowed_reusables": [TK[:-1]]}
+        reach = {SHA1: True, SHA2: True, SHA3: True, f"{SHA1}...{SHA2}": False, f"{SHA3}...{SHA2}": True}
+        start, head = jobs(SHA1, SHA1), jobs(SHA2, SHA1, "# c\n")   # two hunks
+        patch = patch_of(start, head)
+        self.assertGreater(patch.count("@@ -"), 1)
+        changes = [{"filename": NEW, "status": "modified", "patch": patch}]
+        r = run(head, base=jobs(SHA1, SHA3), params=params, reach=reach, changes=changes)
+        self.assertNotIn("toolkit at", " ".join(r.findings))
+
+    def test_swapped_paths_and_refs_are_changes(self):
+        def job(*steps):
+            return "on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n" + "".join(
+                f"      - uses: actions/checkout@{SHA1}\n        with:\n          repository: duroflex/botvaerk\n"
+                f"          ref: {sha}\n          path: {path}\n" for sha, path in steps)
+
+        kw = {"params": {"allowed_files": []}, "reach": {SHA1: True, SHA2: True, f"{SHA2}...{SHA1}": True,
+                                                          f"{SHA1}...{SHA2}": False}}
+        base = job((SHA2, "x"), (SHA1, "y"))
+        for head in (job((SHA2, "y"), (SHA1, "x")), job((SHA1, "x"), (SHA2, "y"))):
+            with self.subTest(head=head):
+                changes = [{"filename": NEW, "status": "modified", "patch": patch_of(base, head)}]
+                r = run(head, base=base, changes=changes, **kw)
+                self.assertIn("older than", " ".join(r.findings))
+
+    def test_a_changed_pin_is_on_the_toolkits_main(self):
+        params = {"allowed_files": [], "allowed_reusables": [TK[:-1]]}
+        base, head = call(TK + SHA1, SHA1), call(TK + SHA2, SHA2)
+        for known in ({SHA2: False}, {}):
+            reach = {SHA1: True, f"{SHA1}...{SHA2}": False, **known}
+            r = run(head, base=base, params=params, reach=reach)
+            self.assertIn(f"pins the toolkit at {SHA2}, which is not confirmed to be on main", " ".join(r.findings))
+        added = [{"filename": NEW, "status": "added", "patch": patch_of("", head)}]
+        self.assertIn("not confirmed to be on main", " ".join(run(head, params=params, changes=added).findings))
+        unchanged = head + "# c\n"   # the pins the PR leaves alone are not asked about
+        changes = [{"filename": NEW, "status": "modified", "patch": patch_of(head, unchanged)}]
+        self.assertPasses(unchanged, base=head, params=params, changes=changes)
+
+    def test_a_changed_toolkit_checkout_is_not_in_flow_style(self):
+        def job(ref, note=""):
+            return (f"on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: actions/checkout@{SHA1}\n"
+                    f"        with: {{repository: duroflex/botvaerk, ref: {ref}}}\n{note}")
+
+        kw = {"params": {"allowed_files": []}}
+        self.assertIn("flow style", " ".join(run(job("main"), base=job(SHA1), **kw).findings))
+        self.assertPasses(job(SHA1, "# c\n"), base=job(SHA1), **kw)
 
     def test_a_pin_is_not_swapped_for_a_name(self):
         def job(uses=SHA2, ref=SHA2, checkout=SHA2):
@@ -311,6 +370,7 @@ class MergeBotEnvOnlyTest(unittest.TestCase):
 
         order = [SHA1, SHA2, SHA3]
         reach = {f"{b}...{a}": order.index(a) < order.index(b) for a in order for b in order if a != b}
+        reach |= {sha: True for sha in order}
         kw = {"params": {"allowed_files": []}, "reach": reach}
         for x, y in ((("x", ""), ("y", "")), (("", "one"), ("", "two"))):   # told apart by path, or by name
             with self.subTest(x=x, y=y):
@@ -479,7 +539,7 @@ class MergeBotEnvOnlyTest(unittest.TestCase):
         old, new = TK + SHA1, TK + SHA2
         params = {"allowed_files": [allow()], "allowed_reusables": [old, new]}
         base = call(old, SHA1)
-        reach = {f"{SHA1}...{SHA2}": False}
+        reach = {SHA2: True, f"{SHA1}...{SHA2}": False}
         self.assertPasses(call(new, SHA2), base=base, path=BOT, params=params, reach=reach)
         self.assertFails(call(new, SHA1), call(old, SHA2), call(TK + SHA3, SHA3), call(new, "main"),
                          base=base, path=BOT, params=params, reach=reach)
