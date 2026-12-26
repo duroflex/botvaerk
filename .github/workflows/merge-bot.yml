@@ -20,7 +20,7 @@ name: "Merge: Bot"
 
 on:
   workflow_run:   # zizmor: ignore[dangerous-triggers] runs the default-branch copy, never checks out PR code
-    workflows: ["Merge: Gate", "Merge: Request", "PR: Checks", "PR: Changelog fragments", "Security: Secret scan", "PR: Branch policy"]
+    workflows: ["Merge: Gate", "Merge: Request", "PR: Checks", "PR: Changelog fragments", "Security: Secret scan", "PR: Branch policy", "Release: Cut"]
     types: [completed]
   workflow_dispatch:   # the wake: runs the queue and the watch
     inputs:
@@ -35,9 +35,9 @@ on:
 permissions: {}
 
 jobs:
-  # A gate or label event or a wake wakes the queue. Runs on main (the watch's) and main-test/* are the bot's own: they must not wake it again.
+  # A gate or label event, a wake or the end of a release cut wakes the queue. Other runs on main (the watch's) and main-test/* are the bot's own: they must not wake it again.
   queue:
-    if: (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && github.event_name != 'push' && github.event_name != 'schedule' && github.event.workflow_run.head_branch != 'main' && !startsWith(github.event.workflow_run.head_branch, 'main-test/') && github.event.inputs.only != 'watch'
+    if: (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && github.event_name != 'push' && github.event_name != 'schedule' && (github.event.workflow_run.head_branch != 'main' || contains(github.event.workflow_run.path, 'release-cut.yml')) && !startsWith(github.event.workflow_run.head_branch, 'main-test/') && github.event.inputs.only != 'watch'
     permissions:
       contents: write
       pull-requests: write
@@ -67,6 +67,7 @@ jobs:
         pr-checks.yml
         security-secret-scan.yml
       group_size: "1"
+      release_workflows: release-cut.yml   # releases go first: no group and no landing while a cut runs
       # Protected-path PRs land only after a deep-tier QA PASS of the current head and the job `merge-bot-env-only` (pr-checks.yml) green. The bot also runs
       # build.merge-bot-env-only itself from `main`, because that job's definition comes from the PR head.
       land_protected: "true"
@@ -95,6 +96,7 @@ jobs:
       toolkit_ref: main
       base: main
       trunk: "true"   # ADR 0889: land on main, test on main-test/<n>
+      release_workflows: release-cut.yml   # releases go first: no revert while a cut runs
       tested_checks: |
         repo checks
         gitleaks

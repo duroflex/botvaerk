@@ -1,5 +1,7 @@
 # Example caller of reusable-next-bot.yml (toolkit/docs/trunk-flow.md), saved in a project as .github/workflows/merge-bot.yml.
 # Pin BOTH the workflow ref and toolkit_ref to the same botvaerk commit SHA.
+# Releases go first (opt-in): set `release_workflows: <file>.yml` on BOTH jobs and add the release workflow's name to
+# `workflow_run` and to the queue job's `if` (toolkit/docs/trunk-flow.md, "Releases go first").
 # `wait: release` frees the runner while the checks run (default: hold). Switch back with `wait: hold`.
 # Each workflow in check_workflows needs `on: workflow_dispatch` and ends with this job, which wakes the bot:
 #

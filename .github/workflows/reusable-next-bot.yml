@@ -57,6 +57,16 @@ on:
         type: string
         required: false
         default: "hold"
+      release_workflows:
+        description: "queue, watch: comma or newline separated workflow file names of the release runs (e.g. release.yml). While one of them is queued or running, the bot starts no group and does not move base (no landing, repair PR or revert). Set the same value on both jobs. Empty (default) = off. See toolkit/docs/trunk-flow.md."
+        type: string
+        required: false
+        default: ""
+      release_wait_max_minutes:
+        description: "queue, watch: a release run older than this no longer holds the bot (a warning is logged)."
+        type: string
+        required: false
+        default: "360"
       poll_seconds:
         description: "queue: seconds between two reads of the check runs (wait: hold only)."
         type: string
@@ -173,6 +183,8 @@ jobs:
           INPUT_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
           INPUT_WAIT: ${{ inputs.wait }}
           INPUT_POLL_SECONDS: ${{ inputs.poll_seconds }}
+          INPUT_RELEASE_WORKFLOWS: ${{ inputs.release_workflows }}
+          INPUT_RELEASE_WAIT_MAX_MINUTES: ${{ inputs.release_wait_max_minutes }}
           INPUT_FREEZE_TIMEOUT_MINUTES: ${{ inputs.freeze_timeout_minutes }}
           INPUT_TRUNK: ${{ inputs.trunk }}
           INPUT_PUSH_ENVIRONMENT: ${{ inputs.push_environment }}

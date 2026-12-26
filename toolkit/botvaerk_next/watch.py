@@ -12,7 +12,7 @@ import sys
 import botvaerk_merge_bot as bot
 from botvaerk_forge import ForgeError
 
-from . import plan, report, wake
+from . import plan, releases, report, wake
 from .common import (PROVEN, UNPROVEN, age_minutes, commit_state, dispatch, log_proof, pusher, tested_proof,
                      unbuilt)
 
@@ -68,6 +68,7 @@ def revert(forge, cfg, head, failed):
     if not numbers:
         return [], why, "plan"
     prs = ", ".join(f"#{n}" for n in numbers)
+    releases.check(forge, cfg)   # a revert moves base like a landing does
     try:
         push = pusher(forge, cfg)   # the App token (if any) also authors the revert commit: see made_by_bot
         new = push.create_commit(revert_message(cfg, failed, numbers, chain), tree, [head])
@@ -193,6 +194,8 @@ def settled(forge, cfg, head):
 
 
 def run(forge, cfg, dry_run):
+    if not dry_run:
+        wake.wake_after_release(forge, cfg)
     head = forge.branch_sha(cfg["base"])
     st = commit_state(forge, head, cfg["base"], cfg["tested_checks"], cfg["check_workflows"])
     flakes = known_flakes(forge, cfg) if st["state"] == plan.RED else set()
@@ -228,7 +231,12 @@ def run(forge, cfg, dry_run):
         for run_id in st["rerun_now"] or st["failed_runs"]:
             forge.rerun_failed_jobs(run_id)
         return row
-    numbers, why, kind = revert(forge, cfg, head, st["failed"])
+    try:
+        numbers, why, kind = revert(forge, cfg, head, st["failed"])
+    except releases.ReleaseHold as e:
+        print(f"releases go first: {e}; {cfg['base']} is red and is NOT reverted until it has ended", file=sys.stderr)
+        row.update(decision="wait", reasons=[str(e)] + row["reasons"])
+        return row
     if kind == "moved":
         row.update(decision="wait", reasons=[why])
     elif not numbers:

@@ -46,7 +46,7 @@ def load_cfg(env=None):
         "sleep": time.sleep, "clock": time.monotonic, "now": lambda: datetime.now(timezone.utc),
     }
     for key, default in (("group_size", 1), ("timeout_minutes", 45), ("poll_seconds", 30),
-                         ("freeze_timeout_minutes", 90)):
+                         ("freeze_timeout_minutes", 90), ("release_wait_max_minutes", 360)):
         raw = env.get("INPUT_" + key.upper(), "").strip()
         try:
             cfg[key] = int(raw) if raw else default
@@ -67,6 +67,13 @@ def load_cfg(env=None):
     for wf in cfg["check_workflows"]:
         if not WORKFLOW_RE.fullmatch(wf):
             raise ValueError(f"check_workflows: {wf!r} is not a workflow file name like checks.yml")
+    cfg["release_workflows"] = bot.split_list(env.get("INPUT_RELEASE_WORKFLOWS"))
+    caller = cfg["workflow_ref"].split("@")[0].rsplit("/", 1)[-1]
+    for wf in cfg["release_workflows"]:
+        if not WORKFLOW_RE.fullmatch(wf):
+            raise ValueError(f"release_workflows: {wf!r} is not a workflow file name like release.yml")
+        if wf == caller:   # its own run would hold it for ever
+            raise ValueError(f"release_workflows: {wf!r} is the merge bot's own workflow")
     return cfg
 
 
