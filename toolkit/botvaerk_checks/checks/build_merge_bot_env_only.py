@@ -6,7 +6,8 @@ to it), or passes it on as `with.push_environment` to a reusable workflow. Every
 when its job-level `uses:` is neither a `./.github/workflows/<file>` path nor allowed by `allowed_reusables`: a called workflow
 from elsewhere (or from another ref of this repository) can declare the environment itself. Workflows are read from the PR head;
 a changed workflow the strict reader cannot parse fails (anchors, tags, multi-line quotes or flow collections, several documents,
-no `jobs` mapping). A job whose text, and the workflow's `env` and `defaults`, are the same on the trusted base is not judged;
+no `jobs` mapping). A workflow is refused when it has a line break other than LF or CRLF, or a mapping with two keys
+that differ only by case or surrounding space (the entries of an `env` map aside). A job whose text, and the workflow's `env` and `defaults`, are the same on the trusted base is not judged;
 without a base copy it is.
 An allowed job is judged by its shape. One that calls a reusable workflow (`uses:`) may hold only the keys of such a call, pass
 secrets by name (no `inherit`), keep `with.toolkit_ref` when the base job has it and, when it has one, set it to the sha its `uses:` is pinned to (`main` for a local
@@ -53,6 +54,8 @@ SHA = re.compile(r"[0-9a-f]{40}")
 HUNK = re.compile(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 Pin = namedtuple("Pin", "job place what path name value")
 SECRET_USE = re.compile(r"\bsecrets\s*[.\[]|\(\s*secrets\s*\)|\bgithub\s*(\.\s*token\b|\[\s*'token')", re.I)
+# line breaks to `str.splitlines` other than LF and CRLF
+OTHER_BREAK = re.compile("[\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]|\r(?!\n)")
 SAFE_TRIGGERS = {"workflow_run", "workflow_dispatch", "schedule", "workflow_call"}   # none of them runs a PR's copy of the file
 
 
@@ -348,9 +351,30 @@ def workflow_problems(doc, old_doc):
             for t in sorted(new - SAFE_TRIGGERS)]
 
 
+def _duplicate_key(node, name=None):
+    """The first key that a mapping at any depth holds twice after `_lower`, else None. `name`: the key `node` is under."""
+    if isinstance(node, list):
+        return next((found for v in node if (found := _duplicate_key(v)) is not None), None)
+    if not isinstance(node, dict):
+        return None
+    pairs = _lower(node)
+    if name != "env":   # variable names differ by case
+        twice = next((k for k, n in Counter(k for k, _ in pairs).items() if n > 1), None)
+        if twice is not None:
+            return twice
+    # under `jobs` a key is a job id, so a job called `env` is not an `env` map
+    return next((found for k, v in pairs if (found := _duplicate_key(v, None if name == "jobs" else k)) is not None), None)
+
+
 def _load(text):
-    """(document, jobs mapping). Raises WorkflowError when the jobs cannot be listed."""
+    """(document, jobs mapping). Raises WorkflowError when the jobs cannot be listed, and for the line breaks and keys that the
+    module docstring names."""
+    if OTHER_BREAK.search(text):
+        raise rules.WorkflowError("a line break other than LF or CRLF")
     doc = rules.load_workflow(text.lstrip("\ufeff"))
+    twice = _duplicate_key(doc)
+    if twice is not None:
+        raise rules.WorkflowError(f"duplicate key {twice!r} (upper and lower case are the same)")
     jobs = [v for k, v in _lower(doc) if k == "jobs"] if isinstance(doc, dict) else []
     if len(jobs) != 1 or not isinstance(jobs[0], dict):
         raise rules.WorkflowError("no single block mapping `jobs`")

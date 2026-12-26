@@ -7,7 +7,7 @@ import unittest
 
 from botvaerk_checks import runner
 from botvaerk_checks.api import Status
-from botvaerk_checks.checks.build_merge_bot_env_only import MergeBotEnvOnly
+from botvaerk_checks.checks.build_merge_bot_env_only import MergeBotEnvOnly, _before, pin_problems
 from botvaerk_checks.config import Config, Profile
 from botvaerk_checks.context.fixture import FixtureContext
 from botvaerk_merge_bot import PROTECTED_PREFIXES
@@ -395,6 +395,66 @@ class MergeBotEnvOnlyTest(unittest.TestCase):
         r = MergeBotEnvOnly().run(ctx)
         self.assertEqual(r.status, Status.FAIL, r.findings)
         self.assertTrue(any("older than" in f for f in r.findings), r.findings)
+
+    def test_keys_that_differ_only_by_case_are_refused(self):
+        head = (f"on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: actions/checkout@{SHA1}\n"
+                f"        with:\n          repository: duroflex/botvaerk\n          ref: {SHA2}\n")
+        kw = {"params": {"allowed_files": []}, "reach": {SHA1: True, SHA2: True}}
+        self.assertPasses(head, base=head, **kw)
+        for key, old, new in (
+                ("ref", f"ref: {SHA2}\n", f"ref: {SHA1}\n          REF: {SHA2}\n"),
+                ("ref", f"ref: {SHA2}\n", f"ref: {SHA2}\n          'Ref': {SHA2}\n"),
+                ("repository", f"ref: {SHA2}\n", f"ref: {SHA2}\n          REPOSITORY: o/r\n"),
+                ("with", f"ref: {SHA2}\n", f"ref: {SHA2}\n        WITH:\n          ref: {SHA2}\n"),
+                ("uses", "        with:\n", "        USES: o/r@v1\n        with:\n"),
+                ("uses", "    runs-on: x\n", f"    runs-on: x\n    uses: {TK}{SHA1}\n    Uses: {TK}{SHA2}\n"),
+                ("a", "jobs:\n", "jobs:\n  A:\n    runs-on: x\n"),
+                ("env", "jobs:\n", "env:\n  A: x\nENV:\n  A: x\njobs:\n"),
+                # a job id, an input or a list entry is not an `env` map
+                ("uses", "jobs:\n", "jobs:\n  env:\n    uses: o/r@v1\n    USES: o/r@v1\n"),
+                ("b", "    runs-on: x\n", "    runs-on: x\n    strategy:\n      matrix:\n        include:\n"
+                                         "          - b: 1\n            B: 2\n")):
+            with self.subTest(new=new):
+                r = run(head.replace(old, new), base=head, **kw)
+                self.assertEqual(r.status, Status.FAIL, r.findings)
+                self.assertIn(f"duplicate key '{key}' (upper and lower case are the same)", " ".join(r.findings))
+
+    def test_env_names_that_differ_by_case_pass(self):
+        names = "  Path: x\n  PATH: y\n"
+        indented = lambda pad: "".join(pad + l + "\n" for l in names.splitlines())
+        self.assertPasses(wf(extra="env:\n" + names), wf("    env:\n" + indented("    ")),
+                          wf("    Env:\n" + indented("    ")),
+                          wf(jobs="  b:\n    runs-on: x\n    steps:\n      - run: x\n        env:\n" + indented("        ")))
+
+    def test_line_breaks_other_than_lf_and_crlf_are_refused(self):
+        for ch in ("\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029", "\r"):
+            with self.subTest(ch=ch):
+                r = run(wf(extra=f"# note{ch}env:\n"))
+                self.assertEqual(r.status, Status.FAIL, r.findings)
+                self.assertIn("a line break other than LF or CRLF", r.findings[0])
+        self.assertFails(wf() + "\r")
+        self.assertPasses(wf().replace("\n", "\r\n"), "\ufeff" + wf().replace("\n", "\r\n"))
+
+    def test_a_patch_is_applied_backwards_only_when_it_fits(self):
+        self.assertEqual(_before("a\nb", "@@ -1 +2 @@\n b"), "a\nb")
+        # the line counts of the header do not match the body: old side, new side
+        self.assertIsNone(_before("a\nb", "@@ -1,2 +2 @@\n b"))
+        self.assertIsNone(_before("a\nb", "@@ -1 +2,5 @@\n b"))
+        # nothing on the new side: a pure deletion, after the named line
+        self.assertEqual(_before("a\nb\nd\n", "@@ -3 +2,0 @@\n-c"), "a\nb\nc\nd\n")
+        self.assertEqual(_before("b\n", "@@ -1 +0,0 @@\n-a"), "a\nb\n")
+        first, last = "@@ -1 +1 @@\n-A\n+a", "@@ -3 +3 @@\n-C\n+c"
+        self.assertEqual(_before("a\nb\nc", f"{first}\n{last}"), "A\nb\nC")
+        self.assertIsNone(_before("a\nb\nc", f"{last}\n{first}"))
+
+    def test_a_place_the_base_branch_no_longer_has_is_compared_with_the_start_copy(self):
+        start = call(TK + SHA2, SHA2)
+        older = lambda sha, pin: (sha, pin) == (SHA1, SHA2)
+        for new, text in ((SHA1, f"older than {SHA2}"), ("main", "not a 40 hex sha")):
+            with self.subTest(new=new):
+                head = call(TK + new, new)
+                found = pin_problems(head, wf(), older, lambda sha: True, patch_of(start, head))
+                self.assertIn(text, " ".join(found))
 
     def test_path_entry_is_only_for_the_toolkit(self):
         for value in ("o/r/.github/workflows/x.yml", "duroflex/other/.github/workflows/x.yml", "actions/checkout",
