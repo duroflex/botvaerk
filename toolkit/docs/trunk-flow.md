@@ -105,6 +105,50 @@ gh api "repos/OWNER/REPO/git/matching-refs/heads/main-test/" \
 No new permission: the jobs already hold `contents: write` and `actions: write`. A ruleset must not stop `GITHUB_TOKEN`
 from creating and deleting `<base>-test/*` and `next-bot/*` branches. A complete caller is `examples/next-bot/next-bot-caller.yml`.
 
+## Releases go first (`release_workflows`, opt-in)
+
+A release that takes a commit of `main` at its start and checks later that `main` is still there fails when the bot lands
+something in between. Name the release workflow files and the bot waits for them:
+
+```yaml
+    with:
+      release_workflows: release.yml       # comma or newline separated file names; the SAME value on queue and watch
+      release_wait_max_minutes: "360"      # default
+```
+
+While any run of one of those files in this repository is requested, pending, waiting (for example for an environment
+approval), queued or in progress, whatever event started it:
+
+- the queue starts no group and lands none. It writes `{"decision": "wait", "reasons": ["release run <id> of <file> is in
+  progress"]}` and exits 0; the PRs keep their label. With `wait: release` the test branch stays and lands after the
+  release without a new test (unless `main` or a PR moved, then it is rebuilt). With `wait: hold` the group is tested
+  again. The state is read again before each new group and right before each landing;
+- the `next:unblock` repair is held too, and the watch does not revert: both move `main`, so both would fail the release
+  like any landing. `main` can stay red for as long as the release runs; the log says so. Re-runs and check dispatches go
+  on. To land a repair at once, cancel the release run.
+
+A run older than `release_wait_max_minutes` (from the start of its latest attempt) no longer holds, with a `::warning::` in
+the run log, so a stuck run cannot stop the queue for ever. A run whose state cannot be read holds: the run fails and
+nothing lands. Another run can still start between the last read and the write; the window is one API call.
+
+**Waking after a release.** The held queue leaves the marker branch `next-bot/release-waiting/<base>`, and the first watch
+run that finds no release left dispatches the caller (so the watch needs `release_workflows` too, and a `schedule`). To go on
+at once, also wake the caller when the release ends. The release runs on the default branch, so a queue job that skips
+`workflow_run` events of `main` must let this one through:
+
+```yaml
+on:
+  workflow_run:
+    workflows: ["repo checks", "merge request", "release"]   # add the NAMES (not file names) of the release workflows
+    types: [completed]
+jobs:
+  queue:
+    if: (github.event.workflow_run.head_branch != 'main' || contains(github.event.workflow_run.path, 'release.yml')) && !startsWith(github.event.workflow_run.head_branch, 'main-test/')
+```
+
+Keep the other conditions your queue job has. A release started by another workflow with `GITHUB_TOKEN` may give no
+`workflow_run` event; the watch wake above covers it.
+
 ## Watch (`action: watch`)
 
 Run it when the checks on `base` finish (`workflow_run` with `head_branch == 'main'`):

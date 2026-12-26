@@ -14,7 +14,7 @@ import sys
 import botvaerk_merge_bot as bot
 from botvaerk_forge import ForgeError
 
-from . import plan
+from . import plan, releases
 from . import wake
 from .common import PROVEN, commit_state, dispatch, log_proof, pusher, tested_proof
 from .watch import freeze
@@ -93,6 +93,7 @@ def timed_out(cfg):
 def test_group(forge, cfg, group):
     """Build the temp branch (the PR merge commits on the current base), run the checks on it and, if they are green,
     land it before the branch is deleted. Returns (state, reasons, landed): landed is MOVED or the PR numbers."""
+    releases.check(forge, cfg)
     base_sha = forge.branch_sha(cfg["base"])
     numbers = [p["number"] for p in group]
     name = cfg["test_prefix"] + "-".join(str(n) for n in numbers)
@@ -152,6 +153,7 @@ def land(forge, cfg, group, tested_base, tip):
         decision, _ = bot.evaluate(forge, fresh, pr_cfg)
         if decision != "merge" or fresh["head"]["sha"] != pr["head"]["sha"] or fresh.get("_sync_exempt"):
             return []
+    releases.check(forge, cfg)   # last, right before the write: a release may have started during the test
     try:
         pusher(forge, cfg).move_branch(cfg["base"], tip)
     except ForgeError as e:
@@ -239,9 +241,24 @@ def admit_and_mark(forge, cfg, frozen, ready, rows, dry_run):
 
 
 def run(forge, cfg, dry_run):
-    """One pass over the queue. Returns result rows (one per PR decided, or one `wait` row while base is frozen)."""
+    """One pass over the queue. Returns result rows (one per PR decided, or one `wait` row while base is frozen or a
+    release run is in progress)."""
     frozen = freeze(forge, cfg)   # red or still being checked: land nothing (see watch.freeze)
     ready, rows = queue(forge, cfg, dry_run)
+    try:
+        if ready or cfg["release_workflows"] and forge.list_branches(cfg["test_prefix"]):
+            releases.check(forge, cfg)   # also holds the repair PR: it moves base like any other landing
+        return _pass(forge, cfg, frozen, ready, rows, dry_run)
+    except releases.ReleaseHold as e:
+        print(f"releases go first: {e}; no group is started or landed, also no {cfg['unblock_label']} repair",
+              file=sys.stderr)
+        rows.append({"decision": "wait", "reasons": [str(e)]})
+        if not dry_run:
+            wake.mark_release(forge, cfg)
+        return rows
+
+
+def _pass(forge, cfg, frozen, ready, rows, dry_run):
     if cfg["wait"] == "release" and not dry_run:
         from . import released   # here: released.py imports from this module
         return released.run(forge, cfg, frozen, ready, rows)

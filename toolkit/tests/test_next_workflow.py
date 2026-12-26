@@ -60,14 +60,15 @@ def caller_if(job):
     return re.search(r"(?m)^  %s:\n(?:    #.*\n)*    if: (.*)$" % job, caller)[1]
 
 
-def evaluates(expr, event, head_branch=""):
+def evaluates(expr, event, head_branch="", path=""):
     """Evaluate the small subset of the Actions expression language the caller uses (test-only)."""
     expr = expr.replace("format('refs/heads/{0}', github.event.repository.default_branch)", "'refs/heads/main'")
     py = re.sub(r"startsWith\(([^,]+),\s*'([^']*)'\)", r"str(\1).startswith('\2')", expr)
     py = py.replace("github.event.workflow_run.head_branch", "HB").replace("github.event_name", "EV")
-    py = py.replace("github.event.inputs.only", "ONLY").replace("github.ref", "REF")
+    py = py.replace("github.event.inputs.only", "ONLY").replace("github.ref", "REF").replace("github.event.workflow_run.path", "PATH")
+    py = re.sub(r"contains\(PATH,\s*'([^']*)'\)", r"('\1' in PATH)", py)
     py = re.sub(r"!(?!=)", " not ", py.replace("&&", " and ").replace("||", " or "))
-    return eval(py, {}, {"EV": event, "HB": head_branch, "ONLY": "", "REF": "refs/heads/main"})   # noqa: S307  (our own file)
+    return eval(py, {}, {"EV": event, "HB": head_branch, "ONLY": "", "PATH": path, "REF": "refs/heads/main"})   # noqa: S307  (our own file)
 
 
 class NextCallerWakeTest(unittest.TestCase):

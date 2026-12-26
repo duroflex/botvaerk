@@ -19,7 +19,7 @@ import sys
 import botvaerk_merge_bot as bot
 from botvaerk_forge import ForgeError
 
-from . import plan
+from . import plan, releases
 from .common import age_minutes, commit_state, dispatch
 from .tested_merge import (MOVED, LandError, admit_and_mark, build, land, landed_rows, merge_message, queue,
                            red_reasons, refuse_red, timed_out)
@@ -124,6 +124,7 @@ def start(forge, cfg, group, ready, rows):
         numbers = [p["number"] for p in group]
         if forge.list_branches(cfg["test_prefix"]):
             return waiting_row(rows, numbers, "another run has just started a test")
+        releases.check(forge, cfg)
         base_sha = forge.branch_sha(cfg["base"])
         name = f"{cfg['test_prefix']}{'-'.join(str(n) for n in numbers)}.t{int(cfg['now']().timestamp())}"
         name += AGAIN if isinstance(group, Again) else ""
