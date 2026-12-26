@@ -48,6 +48,11 @@ def fake(extra=None, calls=None):
 
 
 class GitHubContextTest(unittest.TestCase):
+    def test_file_changes_keep_the_diff(self):
+        item = {"filename": "a.py", "status": "modified", "patch": "@@ -1 +1 @@\n+x", "additions": 1}
+        c = GitHubContext(R, 5, gh=lambda path: [item])
+        self.assertEqual(c.pr_file_changes, [{k: item[k] for k in ("filename", "status", "patch")}])
+
     def ctx(self, **kw):
         calls = []
         return GitHubContext(R, 5, gh=fake(calls=calls, **kw)), calls

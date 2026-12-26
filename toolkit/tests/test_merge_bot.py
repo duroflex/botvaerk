@@ -436,6 +436,10 @@ class LandProtectedEnvOnly(unittest.TestCase):
         d, r = self.go(head=head.format("2" * 40), base_text=head.format("3" * 40), config=config)
         self.assertEqual(d, "refuse")
         self.assertIn("a toolkit pin only moves forward", r[0])
+        # the base re-pinned after the branch started: the PR's own diff adds no pin
+        files = [{"filename": self.PATH, "status": "modified", "patch": "@@ -1 +1 @@\n+# c"}]
+        self.assertEqual(self.go(head=head.format("2" * 40) + "# c\n", base_text=head.format("3" * 40), config=config,
+                                 files=files), ("merge", []))
 
     def test_toolkit_path_entry_needs_a_commit_on_main(self):
         path = "duroflex/botvaerk/.github/workflows/reusable-wake-merge-bot.yml"

@@ -17,7 +17,7 @@ class FixtureContext:
         self.diff_stat = d.get("diff_stat", {})
         self.open_pr_files = d.get("open_pr_files", {})  # {"<number>": [paths]} of the other open PRs
         self.commits = d.get("commits", [])  # [{sha, author_date}]
-        self.pr_file_changes = d.get("pr_file_changes", [])  # [{filename, status, previous_filename?}]
+        self.pr_file_changes = d.get("pr_file_changes", [])  # [{filename, status, previous_filename?, patch?}]
         self._compare = d.get("compare_files", {})  # {"base...head": [{filename, status, previous_filename?}]}
         self._reach = d.get("reachable", {})  # {"owner/repo@sha": true|false}; a missing key is unknown
         self.check_runs = d.get("check_runs", [])

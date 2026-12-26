@@ -253,6 +253,75 @@ class MergeBotEnvOnlyTest(unittest.TestCase):
         for base in (wf(), steps(SHA2), "not yaml\n"):
             self.assertPasses(pins(SHA1), base=base, **kw)
 
+    def test_only_the_prs_own_pin_change_is_judged(self):
+        base = call(TK + SHA2, SHA2)   # the base has moved on since the branch started from SHA1
+        params = {"allowed_files": [], "allowed_reusables": [TK[:-1]]}
+        reach = {SHA1: True, SHA2: True, SHA3: True, f"{SHA2}...{SHA1}": True, f"{SHA2}...{SHA3}": False}
+
+        def check(head, patch, against=base):
+            changes = [{"filename": NEW, "status": "modified", **({"patch": patch} if patch else {})}]
+            return run(head, base=against, params=params, reach=reach, changes=changes)
+
+        def diff(*lines):
+            return "@@ -1 +1 @@\n" + "\n".join(lines)
+
+        old = call(TK + SHA1, SHA1)
+        for patch in (diff("+# c"), diff(f" uses: {TK}{SHA1}", "+# c", "-# was")):
+            self.assertNotIn("toolkit at", " ".join(check(old + "# c\n", patch).findings))
+        for patch in (diff(f"+    uses: {TK}{SHA1}"), diff(f"+      toolkit_ref: {SHA1.upper()}"), None):
+            with self.subTest(patch=patch):
+                self.assertIn("older than", " ".join(check(old, patch).findings))
+        forward = call(TK + SHA3, SHA3)
+        self.assertNotIn("toolkit at", " ".join(check(forward, diff(f"-    uses: {TK}{SHA1}", f"+    uses: {TK}{SHA3}")).findings))
+        # a ref that is not a sha: the PR's change when its diff takes a sha away
+        stale = call(TK + "main", "main")
+        self.assertNotIn("pins", " ".join(check(stale, diff("+# main")).findings))
+        self.assertIn("not a 40 hex sha", " ".join(check(stale, diff(f"-    uses: {TK}{SHA1}")).findings))
+
+    def test_a_pin_is_not_swapped_for_a_name(self):
+        def job(uses=SHA2, ref=SHA2, checkout=SHA2):
+            return (f"on: push\njobs:\n  a:\n    uses: {TK}{uses}\n" + (f"    with:\n      toolkit_ref: {ref}\n" if ref else "")
+                    + "  b:\n    runs-on: x\n    steps:\n      - uses: actions/checkout@v4\n        with:\n"
+                    + "          repository: Duroflex/Botvaerk\n" + (f"          ref: {checkout}\n" if checkout else ""))
+
+        kw = {"params": {"allowed_files": [], "allowed_reusables": [TK[:-1]]}, "reach": {SHA2: True}}
+        for other in ("main", "v1", "${{ inputs.ref }}", SHA2[:7]):
+            for head in (job(uses=other), job(ref=other), job(checkout=other)):
+                with self.subTest(head=head):
+                    self.assertIn("not a 40 hex sha", " ".join(run(head, base=job(), **kw).findings))
+        for head in (job(ref=None), job(checkout=None)):
+            self.assertIn("with no ref", " ".join(run(head, base=job(), **kw).findings))
+        for base in (job(uses="main", ref="main", checkout="main"), None):   # no sha on base to compare with
+            self.assertNotIn("moves forward", " ".join(run(job(uses="main", ref="main", checkout=""), base=base, **kw).findings))
+
+    def test_the_case_of_the_repository_and_the_sha_does_not_matter(self):
+        new, old = "a" * 40, "b" * 40
+        mixed = TK.replace("duroflex/botvaerk", "DuroFlex/BotVaerk") + old.upper()
+        head = f"on: push\njobs:\n  a:\n    uses: {mixed}\n"   # `uses:` alone, without toolkit_ref
+        changes = [{"filename": NEW, "status": "modified", "patch": f"@@ -1 +1 @@\n+    uses: {mixed}"}]
+        r = run(head, base=f"on: push\njobs:\n  a:\n    uses: {TK}{new}\n", reach={f"{new}...{old}": True}, changes=changes)
+        self.assertIn(f"pins the toolkit at {old}, which is older than {new}", " ".join(r.findings))
+
+    def test_each_checkout_step_keeps_its_own_pin(self):
+        def job(*steps):
+            return "on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n" + "".join(
+                (f"      - name: {name}\n        uses" if name else "      - uses") + f": actions/checkout@{SHA1}\n"
+                f"        with:\n          repository: duroflex/botvaerk\n          ref: {sha}\n"
+                + (f"          path: {path}\n" if path else "") for sha, path, name in steps)
+
+        order = [SHA1, SHA2, SHA3]
+        reach = {f"{b}...{a}": order.index(a) < order.index(b) for a in order for b in order if a != b}
+        kw = {"params": {"allowed_files": []}, "reach": reach}
+        for x, y in ((("x", ""), ("y", "")), (("", "one"), ("", "two"))):   # told apart by path, or by name
+            with self.subTest(x=x, y=y):
+                base = job((SHA3, *x), (SHA1, *y))
+                self.assertPasses(job((SHA1, *y), (SHA3, *x)), job((SHA3, *x), (SHA2, *y)), base=base, **kw)
+                for head in (job((SHA2, *x), (SHA2, *y)), job((SHA1, *x), (SHA3, *y)), job((SHA3, *y), (SHA1, *x))):
+                    r = run(head, base=base, **kw)
+                    self.assertEqual(r.status, Status.FAIL, head)
+        # a step whose path changes is still the same pin
+        self.assertFails(job(("main", "y", "")), base=job((SHA2, "x", "")), **kw)
+
     def test_a_renamed_workflow_keeps_its_pins(self):
         old = W + "old.yml"
         base = call(TK + SHA2, SHA2)

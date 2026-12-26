@@ -155,8 +155,9 @@ class GitHubContext(TrustDefaults):
 
     @functools.cached_property
     def pr_file_changes(self):
-        """The PR's files as GitHub lists them: {filename, status, previous_filename?} (status added/modified/removed/renamed...)."""
-        return [{k: f[k] for k in ("filename", "status", "previous_filename") if f.get(k)}
+        """The PR's files as GitHub lists them: {filename, status, previous_filename?, patch?} (status added/modified/removed/renamed...;
+        patch is the diff against the merge base, which GitHub leaves out for large files)."""
+        return [{k: f[k] for k in ("filename", "status", "previous_filename", "patch") if f.get(k)}
                 for f in self._pr_files]
 
     def compare_files(self, base, head):

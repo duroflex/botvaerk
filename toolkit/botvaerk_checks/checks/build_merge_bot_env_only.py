@@ -23,13 +23,16 @@ SKIPs, `[]` = no job is allowed), `allowed_reusables` (default none) and `enviro
 `uses:` may then pin any commit that the API confirms is on the toolkit's `main`, and `with.toolkit_ref`, when set, must be that
 commit, so a re-pin needs no config change.
 A toolkit pin in a changed workflow (a job's `uses:` or `with.toolkit_ref` with a 40 hex sha, or the `ref` of a checkout
-step of the toolkit), in any job, only moves forward: a new one that is a strict ancestor of the base copy's pin of the same
-reusable (or of the checkout) in that job fails, and so does one the API cannot compare. A job without such a pin on base is
-compared with all of them in the file, and may repeat one. Unchanged pins never fail. Runs on the `pr` event; the merge bot also runs it itself before it lands a protected-path PR
+step of the toolkit), in any job, only moves forward: a sha that is a strict ancestor of the base copy's pin in the same
+place fails, and so does one the API cannot compare, and a branch, tag, expression or missing ref where the base copy has
+a sha. A checkout step is the same place by its `with.path`, then its `name`, then its position. A place without a pin on
+base is compared with all pins of that reusable (or of checkouts) in the job, else in the file, and may repeat one. Only the
+PR's own change counts: its diff of the file must add the sha (for a ref that is not a sha: remove a sha); without a diff
+every difference from the base copy counts. Runs on the `pr` event; the merge bot also runs it itself before it lands a protected-path PR
 (botvaerk_merge_bot.env_only_failures), so a PR cannot drop it by editing its own CI job.
 """
 import re
-from collections import Counter
+from collections import Counter, namedtuple
 
 from ..api import Result, Status
 from ..lib import rules
@@ -45,6 +48,7 @@ EXPRESSION = re.compile(r"""\$\{\{((?:'[^']*'|[^'}]|\}(?!\}))*)\}\}""")
 EXPRESSION_SECRET = re.compile(r"""\bsecrets\b|\bgithub\b(?!\s*(?:\.\s*(?!token\b)[a-z_]|\[\s*'(?!token')[\w-]+'\s*\]))""", re.I)
 CALL_KEYS = {"name", "if", "needs", "permissions", "concurrency", "uses", "with", "secrets"}   # a job that calls a reusable workflow
 SHA = re.compile(r"[0-9a-f]{40}")
+Pin = namedtuple("Pin", "job place what path name value")
 SECRET_USE = re.compile(r"\bsecrets\s*[.\[]|\(\s*secrets\s*\)|\bgithub\s*(\.\s*token\b|\[\s*'token')", re.I)
 SAFE_TRIGGERS = {"workflow_run", "workflow_dispatch", "schedule", "workflow_call"}   # none of them runs a PR's copy of the file
 
@@ -381,52 +385,91 @@ def _shared(doc):
     return {k: v for k, v in _lower(doc) if k in ("env", "defaults")}
 
 
-def _toolkit_pins(text):
-    """Counter of (job id, what is pinned, sha) of the toolkit pins of a workflow that `_load` accepts."""
-    out = Counter()
-    for name, job in _load(text)[1].items():
+def _toolkit_places(text):
+    """A Pin for every place of a workflow that `_load` accepts that says which toolkit commit runs: the `uses:` and
+    `with.toolkit_ref` of a job that calls the toolkit, and the `ref` of each checkout step of the toolkit."""
+    out = []
+
+    def add(job, place, what, value, path="", name=""):
+        value = str(value or "")
+        out.append(Pin(job, place, what, path, name, value.lower() if SHA.fullmatch(value.lower()) else value))
+
+    for job_id, job in _load(text)[1].items():
         if not isinstance(job, dict):
             continue
-        pairs, found = _lower(job), []
+        pairs = _lower(job)
         uses = next((str(v) for k, v in pairs if k == "uses"), "")
         path, _, ref = uses.partition("@")
-        if path.lower().startswith(TOOLKIT_REPO + "/"):
-            found.append((path.lower(), ref))
-        found += [(path.lower(), str(v)) for k, m in pairs if k == "with" and isinstance(m, dict)
-                  for n, v in _lower(m) if n == "toolkit_ref"]
+        path = path.lower()
+        args = {n: v for k, m in pairs if k == "with" and isinstance(m, dict) for n, v in _lower(m)}
+        called = path.startswith(TOOLKIT_REPO + "/")
+        if called:
+            add(job_id, "uses", path, ref)
+        if called or "toolkit_ref" in args:
+            add(job_id, "toolkit_ref", path, args.get("toolkit_ref"))
         for step in _steps(job) or []:
             step = dict(_lower(step))
             args = dict(_lower(step["with"])) if isinstance(step.get("with"), dict) else {}
             if (_action(str(step.get("uses"))) == "actions/checkout"
                     and str(args.get("repository")).lower() == TOOLKIT_REPO):
-                found.append(("checkout", str(args.get("ref"))))
-        out.update((name, what, sha.lower()) for what, sha in found if SHA.fullmatch(sha.lower()))
+                add(job_id, "checkout", "checkout", args.get("ref"), str(args.get("path") or ""), str(step.get("name") or ""))
     return out
 
 
-def downgrade_problems(head, base, older):
+def _paired(new, old):
+    """[(Pin of `new`, the Pin of `old` in the same place or None)]. A checkout step is known by its `with.path`, then its
+    `name`, then its position, so whole steps that only change order keep their pins."""
+    found, left = {}, list(old)
+    for same in (("path", "name", "value"), ("path", "name"), ("path", "value"), ("path",), ("name",), ()):
+        for i, pin in enumerate(new):
+            if i in found or (same in (("path", "name"), ("name",)) and not pin.name):
+                continue
+            key = ("job", "place", *same)
+            match = next((o for o in left if all(getattr(o, f) == getattr(pin, f) for f in key)), None)
+            if match is not None:
+                found[i] = match
+                left.remove(match)
+    return [(pin, found.get(i)) for i, pin in enumerate(new)]
+
+
+def downgrade_problems(head, base, older, patch=None):
     """Why a toolkit pin of this workflow moves back. `older(sha, pin)`: True when `sha` is an ancestor of `pin`, False
-    when it is not, None when unknown (fails)."""
+    when it is not, None when unknown (fails). `patch` is the PR's own diff of the file: a sha it does not add, or a
+    non-sha where it removes no sha, is not the PR's change. Without it every difference from `base` counts."""
     try:
-        old = _toolkit_pins(base) if base is not None else Counter()
+        old = _toolkit_places(base) if base is not None else []
     except rules.WorkflowError:
         return []   # no readable base pin to compare with
-    new = _toolkit_pins(head)
+    lines = patch.lower().splitlines() if patch else []
+    added = [l for l in lines if l.startswith("+")]
+    removes_a_sha = any(l.startswith("-") and SHA.search(l) for l in lines)
     out = []
-    for name, what, sha in sorted(new - old):
-        against = [s for j, w, s in old - new if (j, w) == (name, what)]   # the pins this one replaces
-        if not against:
-            against = [s for j, w, s in old if (j, w) == (name, what)] or [s for _, w, s in old if w == what]
-            if sha in against:
+    for pin, before in _paired(_toolkit_places(head), old):
+        was = before.value if before and SHA.fullmatch(before.value) else None
+        if before and before.value == pin.value:
+            continue
+        if not SHA.fullmatch(pin.value):
+            if was and (not patch or removes_a_sha):
+                what = f"at {pin.value}, which is not a 40 hex sha" if pin.value else "with no ref"
+                out.append(f"job {pin.job}: runs the toolkit {what}, where the base branch pins {was} "
+                           "(a toolkit pin only moves forward)")
+            continue
+        if patch and not any(pin.value in l for l in added):
+            continue
+        against = [was] if was else []
+        if not was:
+            pins = [o for o in old if o.what == pin.what and SHA.fullmatch(o.value)]
+            against = [o.value for o in pins if o.job == pin.job] or [o.value for o in pins]
+            if pin.value in against:
                 continue
-        for pin in sorted(set(against) - {sha}):
-            answer = older(sha, pin)
+        for other in sorted(set(against)):
+            answer = older(pin.value, other)
             if answer is not False:
                 why = "older than" if answer is True else "not confirmed to be as new as"
-                out.append(f"job {name}: pins the toolkit at {sha}, which is {why} {pin} on the base branch "
+                out.append(f"job {pin.job}: pins the toolkit at {pin.value}, which is {why} {other} on the base branch "
                            "(a toolkit pin only moves forward)")
                 break
-    return out
+    return list(dict.fromkeys(out))
 
 
 def judge(head, base, environment, allowed_jobs=None, reusables=(), on_main=lambda sha: None):
@@ -524,7 +567,8 @@ class MergeBotEnvOnly:
                               lambda sha: ctx.reachable_from(TOOLKIT_REPO, TOOLKIT_BRANCH, sha))
                 if base is None and trusted_read and renamed.get(path):
                     base = trusted_read(renamed[path])
-                back = downgrade_problems(head, base, older)
+                patch = next((c.get("patch") for c in changes if c.get("filename") == path), None)
+                back = downgrade_problems(head, base, older, patch)
             except (rules.WorkflowError, RecursionError) as e:
                 errs.append(f"{path}: cannot be parsed ({e}), so it cannot be judged; write it as plain block YAML")
                 continue

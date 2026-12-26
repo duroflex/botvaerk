@@ -88,7 +88,8 @@ class GroupTest(unittest.TestCase):
         for text in (head, f"{head}\n\nNext-group: 3,5", f"{head}\n\nNext-group: 3,5\n\nmore",
                      f"{head}\n\nT\n\nbody\n\nNext-group: 3,5", f"{head}\n\nNext-group: 3,5\n\nbody\n\nmore",
                      f"{head}\n\nT\n\nNext-group: 3,4", f"x\n\nT\n\nNext-group: 5",
-                     f"{head}\n\nT\n\nNext-group: 5,", f"{head}\n\nT\n\nNext-group: 5 x"):
+                     f"{head}\n\nT\n\nNext-group: 5,", f"{head}\n\nT\n\nNext-group: 5 x",
+                     f"{head}\n\nT\n\nbody\n\nNext-group: 3,5", bot + "\nmore"):
             self.assertEqual(numbers(text), [], text)
         self.assertEqual(plan.group_numbers({}), [])
 
