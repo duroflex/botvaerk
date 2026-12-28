@@ -63,6 +63,19 @@ class PrAreaTest(unittest.TestCase):
     def test_unowned_files_are_ignored(self):
         self.assertEqual(run(["src/a.py", "other.txt"]).status, Status.PASS)
 
+    def test_shared_area_never_counts(self):
+        owners = OWNERS.replace("# area: docs", "# area: docs (shared)")
+        r = run(["src/a.py", "docs/a.md"], owners=owners)
+        self.assertEqual(r.status, Status.PASS)
+        self.assertIn("shared ['docs']", r.evidence)
+        self.assertEqual(run(["docs/a.md", "README.md"], owners=owners).status, Status.PASS)
+
+    def test_shared_files_do_not_hide_two_areas(self):
+        owners = OWNERS + "# area: web\n/web/ @own\n# area: notes (shared)\n/notes/ @own\n"
+        r = run(["src/a.py", "web/b.js", "notes/n.txt"], owners=owners)
+        self.assertEqual(r.status, Status.FAIL)
+        self.assertNotIn("notes/n.txt", r.findings[0])
+
     def test_skip_no_codeowners(self):
         r = run(["a"], owners=None)
         self.assertEqual(r.status, Status.SKIP)

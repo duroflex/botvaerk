@@ -37,6 +37,8 @@ def gh_json(path):
 
 
 class GitHubContext(TrustDefaults):
+    area_claim = None  # a claim belongs to a local worktree
+
     def __init__(self, repo, pr_number, gh=None):
         if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo or ""):
             raise ValueError("--repo must be OWNER/NAME")

@@ -30,6 +30,7 @@ class FixtureContext:
         self._trusted = d.get("trusted_files", self._files)
         self.trusted_checks = d.get("trusted_checks")  # None: only the built-in checks are known
         self.head_sha = d.get("head_sha")
+        self.area_claim = d.get("area_claim")  # the area claimed in this worktree
         self.checkout_roots = d.get("checkout_roots", [])
         self.repo = d.get("repo", "o/r")
         self.has_trusted_root = True

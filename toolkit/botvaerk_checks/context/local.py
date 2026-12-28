@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 
+from ..areas import read_claim
 from ..config import Config, Profile
 from ..lib.codeowners import LOCATIONS
 from .trust import TrustDefaults
@@ -27,6 +28,10 @@ class LocalContext(TrustDefaults):
         self.label_events = []
         self.open_pr_files = {}  # needs GitHub
         self.pr_file_changes = []  # needs GitHub
+
+    @functools.cached_property
+    def area_claim(self):
+        return read_claim(self.cwd)
 
     @functools.cached_property
     def commits(self):

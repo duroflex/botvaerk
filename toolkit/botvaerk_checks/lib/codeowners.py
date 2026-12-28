@@ -1,4 +1,9 @@
-"""GitHub-style CODEOWNERS matching: last match wins, areas from `# area: <name>` headers.
+"""CODEOWNERS matching: last match wins, areas from `# area: <name>` headers.
+
+A header `# area: <name> (shared)` names a shared area: its files may be changed together with any one other area.
+Areas live in comments only, so every forge still reads the file as plain CODEOWNERS. Matching follows the
+gitignore-style glob rules below for every forge; Gitea's regex patterns are not translated. GitLab section header
+lines are skipped: their default owners and per-section matching are not applied.
 
 Pattern rules (gitignore flavoured, as GitHub applies them):
 - a leading `/`, or a `/` anywhere inside the pattern, anchors it to the repo root; otherwise it matches at any depth;
@@ -11,9 +16,12 @@ Also used for `.gitattributes` patterns, which follow the same shape.
 import re
 from collections import namedtuple
 
-LOCATIONS = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")  # GitHub's lookup order
+LOCATIONS = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS",  # GitHub's lookup order, then other forges
+             ".gitlab/CODEOWNERS", ".gitea/CODEOWNERS", ".forgejo/CODEOWNERS", ".bitbucket/CODEOWNERS")
 Rule = namedtuple("Rule", "pattern owners area regex")
 _AREA = re.compile(r"^#\s*area:\s*(.*?)\s*$", re.IGNORECASE)
+_SHARED = re.compile(r"\s*\(\s*shared\s*\)$", re.IGNORECASE)
+_SECTION = ("[", "^[")  # GitLab section headers
 _cache = {}
 
 
@@ -51,14 +59,31 @@ def matches(pattern, path):
     return pattern_regex(pattern).fullmatch(path.lstrip("/")) is not None
 
 
+def _header(line):
+    """(area, shared) of an area header line, or None for any other line."""
+    m = _AREA.match(line)
+    if not m:
+        return None
+    name = _SHARED.sub("", m.group(1))
+    return name or None, name != m.group(1)
+
+
+def shared_areas(text):
+    """Names of the areas that a header marks `(shared)`."""
+    headers = (_header(line.strip()) for line in (text or "").splitlines())
+    return frozenset(h[0] for h in headers if h and h[0] and h[1])
+
+
 def parse(text):
     """Rules in file order. A rule carries the area of the closest `# area: <name>` header above it (None before any)."""
     rules, area = [], None
     for raw in (text or "").splitlines():
         line = raw.strip()
-        m = _AREA.match(line)
-        if m:
-            area = m.group(1) or None
+        header = _header(line)
+        if header:
+            area = header[0]
+            continue
+        if line.startswith(_SECTION):
             continue
         tokens = line.split("#", 1)[0].split() if not line.startswith("#") else []
         if tokens:
@@ -82,6 +107,12 @@ def owning_rule(rules, path):
         if r.regex.fullmatch(path.lstrip("/")):
             hit = r
     return hit if hit and hit.owners else None
+
+
+def area_of(rules, path):
+    """The area that owns `path` (the header name, else the rule's pattern), or None when unowned."""
+    rule = owning_rule(rules, path)
+    return (rule.area or rule.pattern) if rule else None
 
 
 def touched_paths(pr_file_changes, changed_files):
