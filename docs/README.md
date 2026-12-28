@@ -26,6 +26,7 @@ Reference, one topic each:
 | Housekeeping and branch cleanup | [housekeeping.md](housekeeping.md), [branch-cleanup.md](branch-cleanup.md) |
 | Accessibility gate | [a11y/README.md](a11y/README.md) |
 | Design system check | [design-system/README.md](design-system/README.md) |
+| Ops runner: agents operate a k3s cluster without a stored key | [examples/ops-runner/README.md](../examples/ops-runner/README.md) |
 | Which steps are scripts and why | [scripts-audit.md](scripts-audit.md) |
 
 The playbooks themselves are the skills in `plugins/botvaerk/skills/`. Start with `factory`.

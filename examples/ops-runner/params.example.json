@@ -1,0 +1,16 @@
+{
+  "repository": "example-org/example-app",
+  "repository_id": "123456789",
+  "owner_id": "1234567",
+  "trunk": "main",
+  "workflow_path": ".github/workflows/env-ops.yml",
+  "audience": "k3s-example-ops",
+  "pool": "example-k3s-ops",
+  "runner_namespace": "arc-runners-ops",
+  "runner_image": "ghcr.io/example-org/ops-runner:1@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "github_config_secret": "arc-github-app",
+  "controller_service_account": "arc-systems/arc-gha-rs-controller",
+  "protected_namespaces": ["kube-system", "argocd"],
+  "job_namespaces": [],
+  "secrets_to_copy": ["arc-runners/arc-github-app"]
+}

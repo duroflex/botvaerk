@@ -1,0 +1,58 @@
+# Rendered by Botvaerk examples/ops-runner: change params.json and render again.
+# Values of chart gha-runner-scale-set for the ops pool @@POOL@@: release name = pool name, its OWN namespace
+# @@RUNNER_NAMESPACE@@. ONLY for the ops workflow. The pod holds NO Kubernetes credential: no ServiceAccount token. The job
+# signs in with its short-lived GitHub OIDC token. Give no other runner pool a NetworkPolicy that reaches the API.
+# The runner image needs python3 and gh.
+
+githubConfigUrl: https://github.com/@@REPOSITORY@@   # this one repo only
+githubConfigSecret: @@GITHUB_CONFIG_SECRET@@   # made by hand, never in Git
+
+runnerScaleSetName: @@POOL@@   # what the workflow writes in `runs-on:`
+minRunners: 0                           # no warm pod: nothing runs between two ops
+maxRunners: 1                           # one op at a time
+
+# where the ARC controller runs (`helm template` cannot look it up)
+controllerServiceAccount:
+  namespace: @@CONTROLLER_NAMESPACE@@
+  name: @@CONTROLLER_NAME@@
+
+# the listener pod runs beside the controller and watches GitHub for jobs
+listenerTemplate:
+  spec:
+    containers:
+      - name: listener
+        securityContext:
+          runAsNonRoot: true
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: { drop: [ALL] }
+          seccompProfile: { type: RuntimeDefault }
+
+template:
+  spec:
+@@PRIORITY_CLASS_LINE@@@@PULL_SECRET_LINE@@    automountServiceAccountToken: false   # the job gets no key to the Kubernetes API
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 1001      # user "runner" in the runner image
+      runAsGroup: 1001
+      fsGroup: 1001
+      seccompProfile: { type: RuntimeDefault }
+    containers:
+      - name: runner
+        image: @@RUNNER_IMAGE@@
+        command: ["/home/runner/run.sh"]
+        resources:
+          requests: { cpu: 100m, memory: 256Mi, ephemeral-storage: 512Mi }
+          limits: { cpu: "1", memory: 1Gi, ephemeral-storage: 3Gi }
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities: { drop: [ALL] }
+          seccompProfile: { type: RuntimeDefault }
+        volumeMounts:
+          - { name: work, mountPath: /home/runner/_work }
+          - { name: cluster-ca, mountPath: /etc/ops-ca, readOnly: true }   # to verify the API server; a public certificate, no credential
+    volumes:
+      - name: work
+        emptyDir: { sizeLimit: 2Gi }
+      - name: cluster-ca
+        configMap: { name: kube-root-ca.crt }   # Kubernetes publishes it in every namespace

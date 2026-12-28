@@ -1,0 +1,67 @@
+# Rendered by Botvaerk examples/ops-runner: change params.json and render again.
+# Runs ONE allowlisted operation on a k3s cluster. No stored credential: the job's GitHub OIDC token is the only key,
+# and the API server accepts it only from this file on @@TRUNK@@. Renaming or moving this file breaks that rule on purpose.
+# What may run: @@SCRIPT_PATH@@. What the cluster allows: the admission policies and the ClusterRole.
+# Dispatch: gh api -X POST repos/@@REPOSITORY@@/actions/workflows/@@WORKFLOW_FILE@@/dispatches -f ref=@@TRUNK@@ \
+#             -f 'inputs[command]=get pods -A' -f 'inputs[reason]=why'
+name: "@@WORKFLOW_NAME@@"
+run-name: "@@WORKFLOW_NAME@@: ${{ inputs.command }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: "Allowlisted operation, e.g. get pods -A (see @@SCRIPT_PATH@@)"
+        type: string
+        required: true
+      reason:
+        description: "Why (kept in the run log)"
+        type: string
+        required: true
+
+# `queue: max` (up to 100 waiting runs, in order; only with cancel-in-progress false) is a second lock beside the ops
+# pool's maxRunners: 1. Keep it: without it GitHub keeps only one pending run per group and cancels the rest.
+concurrency:
+  group: @@CONCURRENCY_GROUP@@
+  cancel-in-progress: false
+  queue: max
+
+permissions: {}
+
+jobs:
+  ops:
+    if: github.ref == 'refs/heads/@@TRUNK@@'
+    runs-on: @@POOL@@   # a literal on purpose, no vars fallback: only the in-cluster ops pool can reach the API
+    timeout-minutes: 10
+    permissions:
+      actions: read   # only to read when this run was created
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The script refuses a change asked for too long ago (the cluster's machine may have been asleep). A re-run was asked
+      # for when that attempt started. "Now" is the Date header of the same answer, not the runner's clock. If the lookup
+      # fails the values are empty: reads run, changes are refused. `-i` prints headers (CRLF), an empty line, body.
+      - name: Read when this run was asked for
+        id: asked
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          field=created_at
+          if [ "$GITHUB_RUN_ATTEMPT" -gt 1 ]; then field=run_started_at; fi
+          answer=$(gh api -i "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID") || answer=""
+          now=$(printf '%s\n' "$answer" | sed -n '/^\r$/q; s/^Date: \(.*\)\r$/\1/p')
+          at=$(printf '%s\n' "$answer" | sed '1,/^\r$/d' | python3 -I -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$field") || at=""
+          echo "at=$at" >> "$GITHUB_OUTPUT"
+          echo "now=$now" >> "$GITHUB_OUTPUT"
+
+      - name: Run the operation
+        env:
+          OPS_RUN_CREATED_AT: ${{ steps.asked.outputs.at }}
+          OPS_GITHUB_NOW: ${{ steps.asked.outputs.now }}
+          OPS_COMMAND: ${{ inputs.command }}   # through env, never pasted into the shell
+          OPS_REASON: ${{ inputs.reason }}
+        run: python3 -I @@SCRIPT_PATH@@
