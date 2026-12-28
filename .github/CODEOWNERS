@@ -1,0 +1,59 @@
+# Who owns what. One agent owns one area at a time (toolkit/README.md, "Areas"). Last matching rule wins.
+# Drawn from the change history: `python3 -m botvaerk_checks areas fit`. "# protected": see "Protected paths" there.
+
+# area: docs
+/README.md @duroflex
+/LICENSE @duroflex
+/NOTICE @duroflex
+/docs/ @duroflex
+/plugins/botvaerk/ @duroflex
+/.claude-plugin/ @duroflex  # protected
+
+# area: toolkit
+# engine, bots, release flows and metrics, with their workflows, scripts, skills and feature docs
+/toolkit/ @duroflex  # protected
+/scripts/ @duroflex
+/scripts/check_* @duroflex  # protected
+/learning/ @duroflex
+/examples/ @duroflex
+/.botvaerk/ @duroflex  # protected
+/.github/CODEOWNERS @duroflex  # protected
+/.github/workflows/ @duroflex  # protected
+/.gitignore @duroflex
+/plugins/botvaerk/skills/ @duroflex
+/plugins/botvaerk/.claude-plugin/ @duroflex  # protected
+/docs/a11y/ @duroflex
+/docs/design-system/ @duroflex
+/docs/flow-report/ @duroflex
+/docs/kanban/ @duroflex
+/docs/kanban.md @duroflex
+/docs/stage-bot/ @duroflex
+/docs/branch-cleanup.md @duroflex
+/docs/forge-seam.md @duroflex
+/docs/housekeeping.md @duroflex
+/docs/proof.md @duroflex
+
+# area: guard
+# the git guard, branch policy and secret hygiene
+/plugins/botvaerk-guard/ @duroflex
+/plugins/botvaerk-guard/hooks/ @duroflex  # protected
+/plugins/botvaerk-guard/.claude-plugin/ @duroflex  # protected
+/plugins/botvaerk/skills/devsecops/ @duroflex
+/.github/workflows/pr-branch-policy.yml @duroflex  # protected
+/.github/workflows/security-secret-scan.yml @duroflex  # protected
+/.botvaerk/root-files.json @duroflex  # protected
+/toolkit/botvaerk_checks/checks/build_root_files.py @duroflex  # protected
+/toolkit/tests/test_build_root_files.py @duroflex  # protected
+/toolkit/tests/test_branch_policy_workflow.py @duroflex  # protected
+/scripts/test_root_files.py @duroflex
+/.gitleaksignore @duroflex
+/PRIVACY.md @duroflex
+/docs/branch-policy-setup.md @duroflex
+/docs/secret-hygiene.md @duroflex
+
+# area: records (shared)
+# one entry per change, whatever its area
+/changelog.d/ @duroflex
+/CHANGELOG.md @duroflex
+/docs/adr/ @duroflex
+/toolkit/data/inventory.d/ @duroflex  # protected
