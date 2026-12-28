@@ -1,0 +1,29 @@
+# Rendered by Botvaerk examples/ops-runner: change params.json and render again.
+# Lets the k3s API server accept a GitHub Actions OIDC token, and only one of @@WORKFLOW_PATH@@ on @@TRUNK@@.
+# No secret in here: the API server checks the signature against GitHub's public keys. All claim rules are required;
+# the numeric ids stop a deleted-and-recreated name from passing. Every accepted token is the user @@USERNAME@@.
+apiVersion: apiserver.config.k8s.io/v1
+kind: AuthenticationConfiguration
+# With an authentication config file k3s no longer sets --anonymous-auth=false itself: say it here, or an unsigned
+# request is let in as system:anonymous. The setup script checks that it gets 401.
+anonymous:
+  enabled: false
+jwt:
+  - issuer:
+      url: https://token.actions.githubusercontent.com
+      audiences:
+        - @@AUDIENCE@@
+    claimValidationRules:
+      - expression: "claims.repository == '@@REPOSITORY@@'"
+        message: wrong repository
+      - expression: "claims.repository_id == '@@REPOSITORY_ID@@' && claims.repository_owner_id == '@@OWNER_ID@@'"
+        message: wrong repository or owner id
+      - expression: "claims.job_workflow_ref == '@@REPOSITORY@@/@@WORKFLOW_PATH@@@refs/heads/@@TRUNK@@'"
+        message: only @@WORKFLOW_FILE@@ on @@TRUNK@@
+      - expression: "claims.workflow_ref == '@@REPOSITORY@@/@@WORKFLOW_PATH@@@refs/heads/@@TRUNK@@'"
+        message: only @@WORKFLOW_FILE@@ on @@TRUNK@@
+      - expression: "claims.ref == 'refs/heads/@@TRUNK@@' && claims.event_name == 'workflow_dispatch'"
+        message: only a manual dispatch on @@TRUNK@@
+    claimMappings:
+      username:
+        expression: "'@@USERNAME@@'"

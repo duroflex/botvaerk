@@ -1,0 +1,449 @@
+#!/usr/bin/env python3
+"""Run ONE allowlisted cluster operation from the "@@WORKFLOW_NAME@@" workflow. Stdlib only.
+Rendered by Botvaerk examples/ops-runner: change params.json and render again.
+
+The command looks like kubectl but is not run by kubectl (the runner image has none, and nothing is downloaded): it is
+parsed here and turned into a fixed Kubernetes API request. A flag or verb that is not listed below is refused, so there
+is no way to pass an identity, kubeconfig, token or server flag. The token is this job's GitHub OIDC token; it is masked,
+sent only in the Authorization header and never written anywhere. RBAC and admission policies are the second fence.
+
+  get <kind>[,<kind>] [name] [-n ns|-A] [-l sel] [--field-selector f] [-o wide|json|name]
+  describe <kind> <name> [-n ns]                    object + its events
+  logs <pod> -n ns [-c container] [--tail=N] [--previous]     (not in @@PROTECTED_OR@@: logs there can carry tokens)
+  events [-n ns|-A] [--warning]
+  top pods|nodes [-n ns|-A]
+  auth can-i <verb> <resource>[/<subresource>] [-n ns]
+  rollout-restart deploy|sts <name> -n ns           (rollout-restart, scale, delete-pod, delete-job: not in @@PROTECTED_OR@@)
+  scale deploy|sts <name> --replicas=N -n ns        N 0-5; Argo may put Git's number back
+  delete-pod <name> -n ns
+  delete-job <name> -n ns
+  create-job-from-cronjob <cronjob> <job> -n ns     only CronJobs without Secrets or volumes beyond emptyDir/configMap,
+                                                    non-root, RuntimeDefault seccomp; the pod's own labels are dropped;
+                                                    only in a namespace of JOB_NAMESPACES
+  argo-refresh <application> [--hard]
+
+rollout-restart, scale, delete-pod, delete-job and create-job-from-cronjob are refused when the run was asked for more
+than 30 minutes ago (OPS_RUN_CREATED_AT), so waiting changes do not all fire when a sleeping cluster wakes. "Now" is GitHub's
+too (OPS_GITHUB_NOW, the Date header of the same API answer), never the runner's clock. Reads still run, and so does
+argo-refresh: it only asks Argo to compare with Git again.
+"""
+import json
+import os
+import re
+import secrets
+import shlex
+import ssl
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+
+SERVER = "https://kubernetes.default.svc"
+CA_FILE = "/etc/ops-ca/ca.crt"   # ConfigMap kube-root-ca.crt, mounted by the runner pool values
+AUDIENCE = "@@AUDIENCE@@"
+MAX_OUTPUT = 1_000_000
+# Every other verb changes something, a new one too until it is listed here.
+NOT_A_CHANGE = ("get", "describe", "logs", "events", "top", "auth", "argo-refresh")
+MAX_AGE = timedelta(minutes=30)
+CLOCK_SKEW = timedelta(minutes=5)   # a creation time further ahead of GitHub's "now" than this cannot be right
+NO_LOGS = @@PROTECTED_PY@@
+HANDS_OFF = @@PROTECTED_PY@@   # no restart, scale, pod or Job delete (the admission policies say the same)
+# The only namespaces where a Job may be created: the same list as the admission policy ops-agent-job-namespaces.
+JOB_NAMESPACES = @@JOBS_PY@@
+ARGO_NAMESPACE = "@@ARGO_NAMESPACE@@"
+NUMBER_RE = re.compile(r"[0-9]{1,4}")   # ASCII only: str.isdigit() also says yes to "²", which int() cannot read
+NAME_RE = re.compile(r"^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$")
+SELECTOR_RE = re.compile(r"^[A-Za-z0-9_./=!,() -]{1,300}$")
+
+# plural -> (API prefix, namespaced, aliases). Secrets are not here on purpose.
+_KINDS = [
+    ("pods", "/api/v1", True, "pod po"), ("services", "/api/v1", True, "service svc"), ("endpoints", "/api/v1", True, "ep"),
+    ("configmaps", "/api/v1", True, "configmap cm"), ("serviceaccounts", "/api/v1", True, "serviceaccount sa"),
+    ("persistentvolumeclaims", "/api/v1", True, "persistentvolumeclaim pvc"), ("persistentvolumes", "/api/v1", False, "persistentvolume pv"),
+    ("resourcequotas", "/api/v1", True, "resourcequota quota"), ("limitranges", "/api/v1", True, "limitrange limits"),
+    ("nodes", "/api/v1", False, "node no"), ("namespaces", "/api/v1", False, "namespace ns"),
+    ("deployments", "/apis/apps/v1", True, "deployment deploy"), ("statefulsets", "/apis/apps/v1", True, "statefulset sts"),
+    ("daemonsets", "/apis/apps/v1", True, "daemonset ds"), ("replicasets", "/apis/apps/v1", True, "replicaset rs"),
+    ("jobs", "/apis/batch/v1", True, "job"), ("cronjobs", "/apis/batch/v1", True, "cronjob cj"),
+    ("networkpolicies", "/apis/networking.k8s.io/v1", True, "networkpolicy netpol"), ("ingresses", "/apis/networking.k8s.io/v1", True, "ingress ing"),
+    ("endpointslices", "/apis/discovery.k8s.io/v1", True, "endpointslice"),
+    ("poddisruptionbudgets", "/apis/policy/v1", True, "poddisruptionbudget pdb"),
+    ("storageclasses", "/apis/storage.k8s.io/v1", False, "storageclass sc"),
+    ("priorityclasses", "/apis/scheduling.k8s.io/v1", False, "priorityclass pc"),
+    ("horizontalpodautoscalers", "/apis/autoscaling/v2", True, "horizontalpodautoscaler hpa"),
+    ("applications", "/apis/argoproj.io/v1alpha1", True, "application app apps applications.argoproj.io"),
+    ("appprojects", "/apis/argoproj.io/v1alpha1", True, "appproject"),
+    ("scaledobjects", "/apis/keda.sh/v1alpha1", True, "scaledobject"),
+]
+KINDS = {}
+for _plural, _prefix, _ns, _aliases in _KINDS:
+    for _a in [_plural, *_aliases.split()]:
+        KINDS[_a] = (_prefix, _plural, _ns)
+
+# flag -> takes a value. Each verb lists the flags it allows.
+FLAGS = {"-n": True, "--namespace": True, "-A": False, "--all-namespaces": False, "-l": True, "--selector": True,
+         "--field-selector": True, "-o": True, "--output": True, "-c": True, "--container": True, "--tail": True,
+         "--previous": False, "--replicas": True, "--hard": False, "--warning": False}
+ALIASES = {"--namespace": "-n", "--all-namespaces": "-A", "--selector": "-l", "--output": "-o", "--container": "-c"}
+VERB_FLAGS = {
+    "get": {"-n", "-A", "-l", "--field-selector", "-o"}, "describe": {"-n"}, "logs": {"-n", "-c", "--tail", "--previous"},
+    "events": {"-n", "-A", "--warning"}, "top": {"-n", "-A"}, "auth": {"-n"}, "rollout-restart": {"-n"},
+    "scale": {"-n", "--replicas"}, "delete-pod": {"-n"}, "delete-job": {"-n"}, "create-job-from-cronjob": {"-n"},
+    "argo-refresh": {"--hard"},
+}
+
+
+class Refused(Exception):
+    pass
+
+
+def name(v):
+    if not NAME_RE.match(v):
+        raise Refused(f"bad name {v!r}")
+    return v
+
+
+def parse(command):
+    """command string -> (verb, positional args, {flag: value}). Raises Refused for anything not on the list."""
+    if len(command) > 1000 or "\n" in command:
+        raise Refused("command too long or on several lines")
+    try:
+        words = shlex.split(command)
+    except ValueError as e:
+        raise Refused(f"cannot parse the command: {e}")
+    if words[:1] == ["kubectl"]:
+        words = words[1:]
+    if not words:
+        raise Refused("empty command")
+    verb, rest = words[0], words[1:]
+    if verb not in VERB_FLAGS:
+        raise Refused(f"verb {verb!r} is not allowed ({' '.join(sorted(VERB_FLAGS))})")
+    args, flags, i = [], {}, 0
+    while i < len(rest):
+        w = rest[i]
+        i += 1
+        if not w.startswith("-"):
+            args.append(w)
+            continue
+        flag, eq, value = w.partition("=")
+        flag = ALIASES.get(flag, flag)
+        if flag not in VERB_FLAGS[verb]:
+            raise Refused(f"flag {w.partition('=')[0]!r} is not allowed for {verb}")
+        if FLAGS[flag]:
+            if not eq:
+                if i >= len(rest):
+                    raise Refused(f"{flag} needs a value")
+                value, i = rest[i], i + 1
+        elif eq:
+            raise Refused(f"{flag} takes no value")
+        if flag in flags:
+            raise Refused(f"{flag} given twice")
+        flags[flag] = value if FLAGS[flag] else True
+    if "-n" in flags:
+        name(flags["-n"])
+    if "-n" in flags and "-A" in flags:
+        raise Refused("-n and -A together")
+    return verb, args, flags
+
+
+def kind(word):
+    if word not in KINDS:
+        raise Refused(f"kind {word!r} is not readable here (secrets never are)")
+    return KINDS[word]
+
+
+def path(k, ns=None, obj=None, sub=None):
+    prefix, plural, namespaced = k
+    p = prefix
+    if namespaced and ns:
+        p += f"/namespaces/{ns}"
+    p += f"/{plural}"
+    if obj:
+        p += f"/{name(obj)}"
+    return p + (f"/{sub}" if sub else "")
+
+
+def changeable_ns(flags):
+    namespace = need_ns(flags)
+    if namespace in HANDS_OFF:
+        raise Refused(f"nothing is restarted, scaled or deleted in {namespace} (it can stop the self-heal or DNS)")
+    return namespace
+
+
+def need_ns(flags):
+    if "-n" not in flags:
+        raise Refused("this needs -n <namespace>")
+    return flags["-n"]
+
+
+def count(args, n, usage):
+    if len(args) != n:
+        raise Refused(f"usage: {usage}")
+
+
+def query(params):
+    params = {k: v for k, v in params.items() if v}
+    return "?" + urllib.parse.urlencode(params) if params else ""
+
+
+def table(data, wide, with_ns):
+    """Server-side printing (as=Table), the same columns kubectl shows."""
+    cols = data.get("columnDefinitions", [])
+    keep = [i for i, c in enumerate(cols) if wide or c.get("priority", 0) == 0]
+    head = (["NAMESPACE"] if with_ns else []) + [cols[i]["name"].upper() for i in keep]
+    rows = []
+    for r in data.get("rows", []):
+        meta = (r.get("object") or {}).get("metadata", {})
+        rows.append(([meta.get("namespace", "")] if with_ns else []) + [str(r["cells"][i]) for i in keep])
+    if not rows:
+        return "No resources found"
+    widths = [max(len(x[i]) for x in [head, *rows]) for i in range(len(head))]
+    return "\n".join("   ".join(c.ljust(w) for c, w in zip(x, widths)).rstrip() for x in [head, *rows])
+
+
+def clean(obj):
+    for o in [obj, *obj.get("items", [])]:
+        o.get("metadata", {}).pop("managedFields", None)
+    return json.dumps(obj, indent=2, sort_keys=True)
+
+
+def event_lines(items):
+    items = sorted(items, key=lambda e: e.get("lastTimestamp") or e.get("eventTime") or "")
+    return "\n".join(
+        f"{e.get('lastTimestamp') or e.get('eventTime') or '-'}  {e.get('metadata', {}).get('namespace', '')}  {e.get('type', '')}  "
+        f"{e.get('reason', '')}  {e.get('involvedObject', {}).get('kind', '')}/{e.get('involvedObject', {}).get('name', '')}  {e.get('message', '')}"
+        for e in items) or "No events"
+
+
+TABLE = "application/json;as=Table;g=meta.k8s.io;v=v1,application/json"
+
+
+def check_fresh(created, date):
+    """Refuse a change unless `created` (e.g. 2026-12-25T10:00:00Z) is at most MAX_AGE before `date`, the HTTP Date header
+    (e.g. Fri, 25 Dec 2026 10:00:05 GMT). Both are GitHub's, from one API answer."""
+    try:
+        at = datetime.strptime(created, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        raise Refused("no readable creation time for this run, so nothing is changed; dispatch it again")
+    try:
+        now = datetime.strptime(date, "%a, %d %b %Y %H:%M:%S GMT").replace(tzinfo=timezone.utc)
+    except ValueError:
+        raise Refused("no readable time from GitHub (Date header), so nothing is changed; dispatch it again")
+    age = now - at
+    if age > MAX_AGE:
+        raise Refused(f"this run was asked for at {created}, over 30 minutes ago; dispatch it again if still wanted")
+    if age < -CLOCK_SKEW:
+        raise Refused(f"GitHub's time {date} is before the creation time {created}, so nothing is changed")
+
+
+def run(command, api):
+    """api(method, path, body=None, content_type=None, accept=...) -> str. Returns the text to print."""
+    verb, args, flags = parse(command)
+    ns, everywhere = flags.get("-n"), flags.get("-A", False)
+
+    if verb == "get":
+        if len(args) not in (1, 2):
+            raise Refused("usage: get <kind>[,<kind>] [name]")
+        kinds = [kind(k) for k in args[0].split(",")]
+        obj = args[1] if len(args) == 2 else None
+        if obj and len(kinds) != 1:
+            raise Refused("a name needs exactly one kind")
+        out_format = flags.get("-o", "")
+        if out_format not in ("", "wide", "json", "name"):
+            raise Refused("-o may be wide, json or name")
+        for s in (flags.get("-l"), flags.get("--field-selector")):
+            if s is not None and not SELECTOR_RE.match(s):
+                raise Refused("bad selector")
+        out = []
+        for k in kinds:
+            if k[2] and not ns and not everywhere:
+                raise Refused(f"{k[1]} is namespaced: give -n <namespace> or -A")
+            q = query({"labelSelector": flags.get("-l"), "fieldSelector": flags.get("--field-selector")}) if not obj else ""
+            p = path(k, None if everywhere else ns, obj) + q
+            if out_format == "json":
+                out.append(clean(json.loads(api("GET", p))))
+            elif out_format == "name":
+                data = json.loads(api("GET", p))
+                out += [f"{k[1]}/{i['metadata']['name']}" for i in data.get("items", [data])]
+            else:
+                data = json.loads(api("GET", p, accept=TABLE))
+                out.append((f"== {k[1]}\n" if len(kinds) > 1 else "") + table(data, out_format == "wide", bool(everywhere and k[2])))
+        return "\n".join(out)
+
+    if verb == "describe":
+        count(args, 2, "describe <kind> <name> [-n ns]")
+        k = kind(args[0])
+        if k[2]:
+            need_ns(flags)
+        obj = json.loads(api("GET", path(k, ns, args[1])))
+        selector = f"involvedObject.name={args[1]}"
+        ev_path = (f"/api/v1/namespaces/{ns}/events" if k[2] else "/api/v1/events") + query({"fieldSelector": selector})
+        return clean(obj) + "\n\n== events\n" + event_lines(json.loads(api("GET", ev_path)).get("items", []))
+
+    if verb == "logs":
+        count(args, 1, "logs <pod> -n ns")
+        namespace = need_ns(flags)
+        if namespace in NO_LOGS:
+            raise Refused(f"logs in {namespace} are not shown (they can carry tokens)")
+        tail = flags.get("--tail", "500")
+        if not NUMBER_RE.fullmatch(tail) or not 1 <= int(tail) <= 5000:
+            raise Refused("--tail must be 1-5000")
+        q = {"tailLines": tail, "timestamps": "true", "previous": "true" if flags.get("--previous") else None,
+             "container": name(flags["-c"]) if "-c" in flags else None}
+        return api("GET", path(KINDS["pods"], namespace, args[0], "log") + query(q), accept="*/*")
+
+    if verb == "events":
+        count(args, 0, "events [-n ns|-A] [--warning]")
+        if not ns and not everywhere:
+            raise Refused("events needs -n <namespace> or -A")
+        p = f"/api/v1/namespaces/{ns}/events" if ns else "/api/v1/events"
+        q = query({"fieldSelector": "type=Warning" if flags.get("--warning") else None})
+        return event_lines(json.loads(api("GET", p + q)).get("items", [])[-300:])
+
+    if verb == "top":
+        count(args, 1, "top pods|nodes")
+        base = "/apis/metrics.k8s.io/v1beta1"
+        if args[0] in ("nodes", "node"):
+            return "\n".join(f"{i['metadata']['name']}  cpu={i['usage']['cpu']}  memory={i['usage']['memory']}"
+                             for i in json.loads(api("GET", f"{base}/nodes"))["items"])
+        if args[0] not in ("pods", "pod") or (not ns and not everywhere):
+            raise Refused("usage: top pods -n ns|-A, or top nodes")
+        items = json.loads(api("GET", f"{base}/namespaces/{ns}/pods" if ns else f"{base}/pods"))["items"]
+        return "\n".join(f"{i['metadata']['namespace']}  {i['metadata']['name']}  {c['name']}  cpu={c['usage']['cpu']}  memory={c['usage']['memory']}"
+                         for i in items for c in i["containers"]) or "No metrics"
+
+    if verb == "auth":
+        count(args, 3, "auth can-i <verb> <resource>[/<subresource>] [-n ns]")
+        if args[0] != "can-i" or not re.match(r"^[a-z*]+$", args[1]):
+            raise Refused("only 'auth can-i <verb> <resource>'")
+        m = re.match(r"^([a-z*]+)(?:\.([a-z0-9.]+))?(?:/([a-z]+))?$", args[2])
+        if not m:
+            raise Refused("bad resource")
+        resource, group, sub = m.groups()
+        known = KINDS.get(resource)
+        if known:
+            resource = known[1]
+            if group is None:
+                group = known[0].split("/")[2] if known[0].startswith("/apis/") else ""
+        attrs = {"verb": args[1], "resource": resource, "group": group or "", "subresource": sub or "", "namespace": ns or ""}
+        body = {"apiVersion": "authorization.k8s.io/v1", "kind": "SelfSubjectAccessReview", "spec": {"resourceAttributes": attrs}}
+        res = json.loads(api("POST", "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews", body))
+        return "yes" if res.get("status", {}).get("allowed") else "no"
+
+    if verb in ("rollout-restart", "scale"):
+        count(args, 2, f"{verb} deploy|sts <name> -n ns")
+        k = kind(args[0])
+        if k[1] not in ("deployments", "statefulsets"):
+            raise Refused(f"{verb} works on deployments and statefulsets only")
+        namespace = changeable_ns(flags)
+        if verb == "scale":
+            replicas = flags.get("--replicas", "")
+            if not NUMBER_RE.fullmatch(replicas) or int(replicas) > 5:
+                raise Refused("--replicas=N, 0-5")
+            api("PATCH", path(k, namespace, args[1], "scale"), {"spec": {"replicas": int(replicas)}}, "application/merge-patch+json")
+            return f"{k[1]}/{args[1]} scaled to {replicas} (Argo may set Git's number again)"
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        patch = {"spec": {"template": {"metadata": {"annotations": {"kubectl.kubernetes.io/restartedAt": stamp}}}}}
+        api("PATCH", path(k, namespace, args[1]), patch, "application/merge-patch+json")
+        return f"{k[1]}/{args[1]} restarted"
+
+    if verb in ("delete-pod", "delete-job"):
+        count(args, 1, f"{verb} <name> -n ns")
+        k = KINDS["pods" if verb == "delete-pod" else "jobs"]
+        body = {"apiVersion": "v1", "kind": "DeleteOptions", "propagationPolicy": "Background"}
+        namespace = changeable_ns(flags)
+        api("DELETE", path(k, namespace, args[0]), body, "application/json")
+        return f"{k[1]}/{args[0]} deleted"
+
+    if verb == "create-job-from-cronjob":
+        count(args, 2, "create-job-from-cronjob <cronjob> <job> -n ns")
+        namespace = need_ns(flags)
+        if namespace not in JOB_NAMESPACES:
+            raise Refused(f"no Job is created in {namespace}: only in namespaces with a NetworkPolicy on the allowlist "
+                          f"({', '.join(JOB_NAMESPACES) or 'none today'}; see the job-namespaces policy)")
+        cron = json.loads(api("GET", path(KINDS["cronjobs"], namespace, args[0])))
+        template = cron["spec"]["jobTemplate"]
+        job_name = name(args[1])
+        if len(job_name) > 63:
+            raise Refused("job name too long (63)")
+        meta = template.get("metadata", {})
+        # no custom pod labels (admission.yaml): a label could put the Job's pod behind a Service
+        spec = json.loads(json.dumps(template["spec"]))
+        spec.get("template", {}).get("metadata", {}).pop("labels", None)
+        job = {"apiVersion": "batch/v1", "kind": "Job", "spec": spec,
+               "metadata": {"name": job_name, "namespace": namespace, "labels": meta.get("labels", {}),
+                            "annotations": {**meta.get("annotations", {}), "cronjob.kubernetes.io/instantiate": "manual"},
+                            "ownerReferences": [{"apiVersion": "batch/v1", "kind": "CronJob", "name": args[0],
+                                                 "uid": cron["metadata"]["uid"], "controller": True}]}}
+        api("POST", path(KINDS["jobs"], namespace), job, "application/json")
+        return f"jobs/{job_name} created from cronjobs/{args[0]}"
+
+    # argo-refresh
+    count(args, 1, "argo-refresh <application> [--hard]")
+    patch = {"metadata": {"annotations": {"argocd.argoproj.io/refresh": "hard" if flags.get("--hard") else "normal"}}}
+    api("PATCH", path(KINDS["applications"], ARGO_NAMESPACE, args[0]), patch, "application/merge-patch+json")
+    return f"application {args[0]}: refresh asked"
+
+
+# ---- the real API and token (not used by the tests) ----
+
+def oidc_token():
+    url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&audience=" + urllib.parse.quote(AUDIENCE)
+    req = urllib.request.Request(url, headers={"Authorization": "bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.load(r)["value"]
+
+
+def real_api(token):
+    ctx = ssl.create_default_context(cafile=CA_FILE)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx))
+
+    def api(method, p, body=None, content_type=None, accept="application/json"):
+        headers = {"Authorization": f"Bearer {token}", "Accept": accept}
+        if body is not None:
+            headers["Content-Type"] = content_type or "application/json"
+        req = urllib.request.Request(SERVER + p, data=None if body is None else json.dumps(body).encode(), headers=headers, method=method)
+        try:
+            with opener.open(req, timeout=60) as r:
+                return r.read(MAX_OUTPUT * 8).decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            detail = e.read(2000).decode("utf-8", "replace")
+            try:
+                detail = json.loads(detail)["message"]
+            except (ValueError, KeyError):
+                pass
+            raise Refused(f"API server said {e.code}: {detail}")
+
+    return api
+
+
+def emit(text):
+    """Cluster output is data: stop the runner from reading `::command::` lines in it."""
+    stop = "ops-" + secrets.token_hex(16)
+    if len(text) > MAX_OUTPUT:
+        text = text[:MAX_OUTPUT] + "\n... (cut: output too long, narrow the command)"
+    print(f"::stop-commands::{stop}\n{text}\n::{stop}::", flush=True)
+
+
+def main():
+    command = os.environ.get("OPS_COMMAND", "")
+    emit(f"command: {command!r}\nreason: {os.environ.get('OPS_REASON', '')!r}")
+    try:
+        verb = parse(command)[0]   # refuse before any token exists
+        if verb not in NOT_A_CHANGE:
+            check_fresh(os.environ.get("OPS_RUN_CREATED_AT", ""), os.environ.get("OPS_GITHUB_NOW", ""))
+        token = oidc_token()
+        print(f"::add-mask::{token}", flush=True)
+        emit(run(command, real_api(token)))
+    except Refused as e:
+        emit(f"refused: {e}")
+        return 2
+    except (OSError, KeyError, ValueError) as e:
+        emit(f"failed: {type(e).__name__}: {e}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

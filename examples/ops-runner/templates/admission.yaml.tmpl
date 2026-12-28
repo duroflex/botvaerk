@@ -1,0 +1,317 @@
+# Rendered by Botvaerk examples/ops-runner: change params.json and render again.
+# Narrows what @@USERNAME@@ can do with verbs RBAC cannot limit (patch on workloads and Applications, create on Jobs).
+# failurePolicy Fail. Apply these before the RoleBinding exists (the Argo sync wave does that).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: ops-agent-restart-only
+  annotations: { argocd.argoproj.io/sync-wave: "-2" }
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        resources: [deployments, statefulsets, daemonsets]
+        operations: [UPDATE]
+  matchConditions:
+    - name: restart-only-identities
+      expression: request.userInfo.username in [@@RESTART_ONLY_USERS@@]
+  validations:
+    # WHOLE-OBJECT comparisons, so a field nobody listed here is covered too. Only the restartedAt annotation of the pod
+    # template may differ; replicas change through the scale subresource, which this policy does not match.
+    - expression: >-
+        dyn(object.spec).all(k, k == 'template' || (k in oldObject.spec && dyn(oldObject.spec)[k] == dyn(object.spec)[k])) && dyn(oldObject.spec).all(k, k in object.spec)
+      message: 'restart-only identities may only restart: the workload spec must not change'
+    - expression: >-
+        dyn(object.spec.template).all(k, k == 'metadata' || (k in oldObject.spec.template && dyn(oldObject.spec.template)[k] == dyn(object.spec.template)[k])) && dyn(oldObject.spec.template).all(k, k in object.spec.template)
+      message: 'restart-only identities may only restart: the pod template must not change'
+    - expression: >-
+        dyn(object.spec.template.metadata).all(k, k == 'annotations' || (k in oldObject.spec.template.metadata && dyn(oldObject.spec.template.metadata)[k] == dyn(object.spec.template.metadata)[k])) && dyn(oldObject.spec.template.metadata).all(k, k == 'annotations' || k in object.spec.template.metadata)
+      message: 'restart-only identities may only restart: the pod template metadata must not change'
+    - expression: >-
+        dyn(object.metadata).all(k, k in ['managedFields', 'generation', 'resourceVersion'] || (k in oldObject.metadata && dyn(oldObject.metadata)[k] == dyn(object.metadata)[k])) && dyn(oldObject.metadata).all(k, k in ['managedFields', 'generation', 'resourceVersion'] || k in object.metadata)
+      message: 'restart-only identities may not change the metadata of the workload'
+    - expression: >-
+        object.spec.template.spec == oldObject.spec.template.spec
+      message: 'restart-only identities may only restart: the pod spec must not change'
+    - expression: >-
+        object.spec.?replicas == oldObject.spec.?replicas
+      message: 'restart-only identities change replicas only through the scale subresource'
+    - expression: >-
+        object.spec.template.metadata.?annotations.orValue({}).all(k, k == 'kubectl.kubernetes.io/restartedAt' || (k in oldObject.spec.template.metadata.?annotations.orValue({}) && oldObject.spec.template.metadata.?annotations.orValue({})[k] == object.spec.template.metadata.?annotations.orValue({})[k])) && oldObject.spec.template.metadata.?annotations.orValue({}).all(k, k in object.spec.template.metadata.?annotations.orValue({}))
+      message: 'restart-only identities may only set the restartedAt annotation'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: ops-agent-restart-only
+  annotations: { argocd.argoproj.io/sync-wave: "-2" }
+spec:
+  policyName: ops-agent-restart-only
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: ops-agent-plain-jobs
+  annotations: { argocd.argoproj.io/sync-wave: "-2" }
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        resources: [jobs]
+        operations: [CREATE]
+  matchConditions:
+    - name: only-ops-agent
+      expression: request.userInfo.username == '@@USERNAME@@'
+  validations:
+    - expression: >-
+        !(request.namespace in [@@PROTECTED_CEL@@])
+      message: '@@USERNAME@@ may not create Jobs in @@PROTECTED_OR@@'
+    - expression: >-
+        object.spec.template.spec.?serviceAccountName.orValue('') in ['', 'default'] && object.spec.template.spec.?serviceAccount.orValue('') in ['', 'default']
+      message: '@@USERNAME@@ may not create a Job that uses a ServiceAccount'
+    - expression: >-
+        !object.spec.template.spec.?hostNetwork.orValue(false) && !object.spec.template.spec.?hostPID.orValue(false) && !object.spec.template.spec.?hostIPC.orValue(false)
+      message: '@@USERNAME@@ may not create a Job with host namespaces'
+    - expression: >-
+        object.spec.template.spec.?volumes.orValue([]).all(v, has(v.emptyDir) || has(v.configMap))
+      message: '@@USERNAME@@ may only create a Job with emptyDir and configMap volumes (no secret, hostPath, projected or PVC)'
+    - expression: >-
+        (object.spec.template.spec.containers + object.spec.template.spec.?initContainers.orValue([])).all(c, c.?env.orValue([]).all(e, !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef)) && c.?envFrom.orValue([]).all(e, !has(e.secretRef)))
+      message: '@@USERNAME@@ may not create a Job that reads a Secret'
+    - expression: >-
+        (object.spec.template.spec.containers + object.spec.template.spec.?initContainers.orValue([])).all(c, !has(c.securityContext) || (!c.securityContext.?privileged.orValue(false) && !c.securityContext.?allowPrivilegeEscalation.orValue(false) && (!has(c.securityContext.capabilities) || !has(c.securityContext.capabilities.add))))
+      message: '@@USERNAME@@ may not create a privileged Job'
+    # a label of the caller's choosing could put the pod behind a Service: only the Job controller's own labels
+    - expression: >-
+        object.spec.template.?metadata.?labels.orValue({}).all(k, k in ['controller-uid', 'job-name', 'batch.kubernetes.io/controller-uid', 'batch.kubernetes.io/job-name']) && !object.spec.?manualSelector.orValue(false)
+      message: '@@USERNAME@@ may not put its own labels on a Job pod'
+    - expression: >-
+        (object.spec.template.spec.containers + object.spec.template.spec.?initContainers.orValue([])).all(c, c.?securityContext.?runAsNonRoot.orValue(object.spec.template.spec.?securityContext.?runAsNonRoot.orValue(false)))
+      message: '@@USERNAME@@: a Job must set runAsNonRoot: true'
+    - expression: >-
+        (object.spec.template.spec.containers + object.spec.template.spec.?initContainers.orValue([])).all(c, c.?securityContext.?seccompProfile.?type.orValue(object.spec.template.spec.?securityContext.?seccompProfile.?type.orValue('')) == 'RuntimeDefault')
+      message: '@@USERNAME@@: a Job must use seccompProfile RuntimeDefault'
+    - expression: >-
+        object.spec.template.spec.?securityContext.?appArmorProfile.?type.orValue('') != 'Unconfined' && (object.spec.template.spec.containers + object.spec.template.spec.?initContainers.orValue([])).all(c, c.?securityContext.?appArmorProfile.?type.orValue('') != 'Unconfined') && object.spec.template.?metadata.?annotations.orValue({}).all(k, !k.startsWith('container.apparmor.security.beta.kubernetes.io/'))
+      message: '@@USERNAME@@ may not create a Job with AppArmor unconfined'
+    - expression: >-
+        !object.spec.template.spec.?priorityClassName.orValue('').startsWith('system-')
+      message: '@@USERNAME@@ may not use a system priority class'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: ops-agent-plain-jobs
+  annotations: { argocd.argoproj.io/sync-wave: "-2" }
+spec:
+  policyName: ops-agent-plain-jobs
+  validationActions: [Deny]
+---
+# `patch` on an Application could point it at anything: only the refresh annotation may change.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: ops-agent-refresh-only
+  annotations: { argocd.argoproj.io/sync-wave: "-2" }
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [argoproj.io]
+        apiVersions: [v1alpha1]
+        resources: [applications]
+        operations: [UPDATE]
+  matchConditions:
+    - name: only-ops-agent
+      expression: request.userInfo.username == '@@USERNAME@@'
+  validations:
+    - expression: >-
+        dyn(object).all(k, k == 'metadata' || (k in oldObject && dyn(oldObject)[k] == dyn(object)[k])) && dyn(oldObject).all(k, k == 'metadata' || k in object)
+      message: '@@USERNAME@@ may only refresh an Application: nothing else may change'
+    - expression: >-
+        dyn(object.metadata).all(k, k in ['annotations', 'managedFields', 'generation', 'resourceVersion'] || (k in oldObject.metadata && dyn(oldObject.metadata)[k] == dyn(object.metadata)[k])) && dyn(oldObject.metadata).all(k, k in ['annotations', 'managedFields', 'generation', 'resourceVersion'] || k in object.metadata)
+      message: '@@USERNAME@@ may only set the refresh annotation: other metadata must not change'
+    - expression: >-
+        object.spec == oldObject.spec
+      message: '@@USERNAME@@ may only refresh an Application: spec must not change'
+    - expression: >-
+        has(object.operation) == has(oldObject.operation) && (!has(object.operation) || object.operation == oldObject.operation)
+      message: '@@USERNAME@@ may not start or change a sync operation'
+    - expression: >-
+        object.metadata.?finalizers == oldObject.metadata.?finalizers && object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences
+      message: '@@USERNAME@@ may not change finalizers or owners'
+    - expression: >-
+        object.metadata.?annotations.orValue({}).all(k, k == 'argocd.argoproj.io/refresh' || (k in oldObject.metadata.?annotations.orValue({}) && oldObject.metadata.?annotations.orValue({})[k] == object.metadata.?annotations.orValue({})[k])) && oldObject.metadata.?annotations.orValue({}).all(k, k in object.metadata.?annotations.orValue({})) && object.metadata.?labels == oldObject.metadata.?labels
+      message: '@@USERNAME@@ may only set the refresh annotation'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: ops-agent-refresh-only
+  annotations: { argocd.argoproj.io/sync-wave: "-2" }
+spec:
+  policyName: ops-agent-refresh-only
+  validationActions: [Deny]
+---
+# The self-heal and DNS live here: look, never stop, restart or scale. The scale subresource is its own request.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: ops-agent-protected-namespaces
+  annotations: { argocd.argoproj.io/sync-wave: "-2" }
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [apps]
+        apiVersions: ["*"]
+        resources: [deployments, statefulsets, daemonsets, deployments/scale, statefulsets/scale]
+        operations: [UPDATE]
+      - apiGroups: [""]
+        apiVersions: [v1]
+        resources: [pods]
+        operations: [DELETE]
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        resources: [jobs]
+        operations: [DELETE]
+  matchConditions:
+    - name: only-ops-agent
+      expression: request.userInfo.username == '@@USERNAME@@'
+  validations:
+    - expression: >-
+        !(request.namespace in [@@PROTECTED_SORTED_CEL@@])
+      message: '@@USERNAME@@ may not scale, restart or delete pods or Jobs in @@PROTECTED_SORTED_OR@@'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: ops-agent-protected-namespaces
+  annotations: { argocd.argoproj.io/sync-wave: "-2" }
+spec:
+  policyName: ops-agent-protected-namespaces
+  validationActions: [Deny]
+---
+# No new object that carries a pod, except a Job in a namespace on the allowlist. A namespace goes on the list only with
+# the egress NetworkPolicy the renderer writes for it (job-networkpolicy.yaml): change params.json, render, commit all.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: ops-agent-job-namespaces
+  annotations: { argocd.argoproj.io/sync-wave: "-2" }
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        resources: [pods, replicationcontrollers, podtemplates]
+        operations: [CREATE]
+      - apiGroups: [apps]
+        apiVersions: ["*"]
+        resources: [deployments, statefulsets, daemonsets, replicasets]
+        operations: [CREATE]
+      - apiGroups: [batch]
+        apiVersions: ["*"]
+        resources: [jobs, cronjobs]
+        operations: [CREATE]
+  matchConditions:
+    - name: only-ops-agent
+      expression: request.userInfo.username == '@@USERNAME@@'
+  validations:
+    - expression: >-
+        request.resource.resource == 'jobs' && request.namespace in [@@JOBS_CEL@@]
+      message: '@@USERNAME@@ may create a Job only in a namespace on the allowlist (@@JOBS_TEXT@@), and no other pod-bearing object'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: ops-agent-job-namespaces
+  annotations: { argocd.argoproj.io/sync-wave: "-2" }
+spec:
+  policyName: ops-agent-job-namespaces
+  validationActions: [Deny]
+---
+# No host access: CREATE and UPDATE of every kind with a pod spec, also the ones RBAC does not let it write today.
+# One exception: an UPDATE that leaves the pod spec unchanged (a restart annotation) is not judged.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: ops-agent-no-host
+  annotations: { argocd.argoproj.io/sync-wave: "-2" }
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        resources: [pods]
+        operations: [CREATE, UPDATE]
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        resources: [deployments, statefulsets, daemonsets, replicasets]
+        operations: [CREATE, UPDATE]
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        resources: [jobs, cronjobs]
+        operations: [CREATE, UPDATE]
+  matchConditions:
+    - name: only-ops-agent
+      expression: request.userInfo.username == '@@USERNAME@@'
+  variables:
+    - name: pod
+      expression: >-
+        request.resource.resource == 'pods' ? object.spec : (request.resource.resource == 'cronjobs' ? object.spec.jobTemplate.spec.template.spec : object.spec.template.spec)
+    - name: unchanged
+      expression: >-
+        request.operation == 'UPDATE' && variables.pod == (request.resource.resource == 'pods' ? oldObject.spec : (request.resource.resource == 'cronjobs' ? oldObject.spec.jobTemplate.spec.template.spec : oldObject.spec.template.spec))
+    - name: volumes
+      expression: variables.pod.?volumes.orValue([])
+    - name: containers
+      expression: >-
+        variables.pod.containers + variables.pod.?initContainers.orValue([]) + variables.pod.?ephemeralContainers.orValue([])
+  validations:
+    - expression: >-
+        variables.unchanged || variables.volumes.all(v, !has(v.hostPath))
+      message: '@@USERNAME@@ never touches the host: no hostPath volume'
+    - expression: >-
+        variables.unchanged || variables.volumes.all(v, has(v.configMap) || has(v.emptyDir) || has(v.projected) || has(v.downwardAPI))
+      message: '@@USERNAME@@: only configMap, emptyDir, projected and downwardAPI volumes'
+    - expression: >-
+        variables.unchanged || variables.containers.all(c, !c.?securityContext.?privileged.orValue(false))
+      message: '@@USERNAME@@ never touches the host: no privileged container'
+    - expression: >-
+        variables.unchanged || variables.containers.all(c, !c.?securityContext.?allowPrivilegeEscalation.orValue(false))
+      message: '@@USERNAME@@ never touches the host: no allowPrivilegeEscalation'
+    - expression: >-
+        variables.unchanged || variables.containers.all(c, c.?securityContext.?capabilities.?add.orValue([]).size() == 0)
+      message: '@@USERNAME@@ never touches the host: no added capabilities'
+    - expression: >-
+        variables.unchanged || !variables.pod.?hostNetwork.orValue(false)
+      message: '@@USERNAME@@ never touches the host: no hostNetwork'
+    - expression: >-
+        variables.unchanged || !variables.pod.?hostPID.orValue(false)
+      message: '@@USERNAME@@ never touches the host: no hostPID'
+    - expression: >-
+        variables.unchanged || !variables.pod.?hostIPC.orValue(false)
+      message: '@@USERNAME@@ never touches the host: no hostIPC'
+    - expression: >-
+        variables.unchanged || variables.containers.all(c, c.?ports.orValue([]).all(p, p.?hostPort.orValue(0) == 0))
+      message: '@@USERNAME@@ never touches the host: no hostPort'
+    - expression: >-
+        request.operation != 'CREATE' || variables.containers.all(c, c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false)
+      message: '@@USERNAME@@: a new pod must set allowPrivilegeEscalation: false on every container'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: ops-agent-no-host
+  annotations: { argocd.argoproj.io/sync-wave: "-2" }
+spec:
+  policyName: ops-agent-no-host
+  validationActions: [Deny]

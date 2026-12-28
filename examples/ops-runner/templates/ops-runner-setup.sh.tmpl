@@ -1,0 +1,210 @@
+#!/usr/bin/env bash
+# The one-time setup of the ops runner path on a k3s machine. Safe to re-run.
+# Rendered by Botvaerk examples/ops-runner: change params.json and render again.
+#
+#   bash @@SETUP_PATH@@ --check   changes nothing: shows the diff and what is missing
+#   bash @@SETUP_PATH@@           installs what is missing, then verifies
+#   bash @@SETUP_PATH@@ --remove  takes the k3s trust away again (restarts k3s)
+#
+# What it does:
+#   1. installs @@AUTH_PATH@@ to /etc/rancher/k3s/ and points the API server at it with a k3s drop-in
+#      (config.yaml.d/, appended to any other kube-apiserver-arg), then restarts k3s. If the API server does not come back,
+#      the old files are put back and k3s is restarted again.
+#   2. makes namespace @@RUNNER_NAMESPACE@@ and copies the listed Secrets into it. Nothing secret is printed or written
+#      to a file.
+# The rights (RBAC, admission policies) and the runner pool are NOT applied here: deploy them the way you deploy.
+set -euo pipefail
+cd "$(dirname "$0")/@@SETUP_UP@@"
+
+ETC=${OPS_K3S_ETC:-/etc/rancher/k3s}   # overridden by tests only
+WAIT=${OPS_WAIT_SECONDS:-120}
+RESTART=${OPS_RESTART_SECONDS:-180}   # longest a `systemctl restart k3s` may hang
+SRC=@@AUTH_PATH@@
+AUTH=$ETC/github-oidc-auth.yaml
+DROPIN=$ETC/config.yaml.d/50-github-oidc.yaml
+NS=@@RUNNER_NAMESPACE@@
+
+mode=apply
+case "${1:-}" in
+  "") ;;
+  --check) mode=check ;;
+  --remove) mode=remove ;;
+  *) sed -n '2,7p' "$0"; exit 1 ;;
+esac
+[ "$#" -le 1 ] || { sed -n '2,7p' "$0"; exit 1; }
+[ "$(id -u)" != 0 ] || { echo "run as your normal user, not root"; exit 1; }
+export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}"
+
+fails=0
+# `|| true`: with the terminal gone a failed print must not stop the script halfway (set -e)
+ok()   { printf '  ok    %s\n' "$*" || true; }
+pass() { printf '  PASS  %s\n' "$*" || true; }   # a verified fence
+todo() { printf '  TODO  %s\n' "$*"; }
+bad()  { printf '  FAIL  %s\n' "$*" || true; fails=$((fails + 1)); }
+
+dropin_text() {
+  printf '# Written by @@SETUP_PATH@@. "+" appends to kube-apiserver-arg from config.yaml.\n'
+  printf 'kube-apiserver-arg+:\n  - authentication-config=%s\n' "$AUTH"
+}
+same() { sudo test -f "$2" && diff -q <(sudo cat "$2") <(printf '%s\n' "$1") >/dev/null; }
+want_auth=$(cat "$SRC")
+want_dropin=$(dropin_text)
+
+# Another authentication-config or an --oidc-* flag would clash with ours: stop instead of guessing.
+clash() {
+  local f
+  for f in "$ETC/config.yaml" "$ETC"/config.yaml.d/*.yaml; do
+    [ "$f" = "$DROPIN" ] && continue
+    sudo test -f "$f" || continue
+    if sudo grep -Eq '^[^#]*(authentication-config=|oidc-issuer-url)' "$f"; then echo "$f"; return 0; fi
+  done
+  return 1
+}
+
+api_ready() {
+  local end=$(( $(date +%s) + WAIT ))
+  until timeout 10 kubectl get --raw /readyz >/dev/null 2>&1; do
+    [ "$(date +%s)" -lt "$end" ] || return 1
+    sleep 3
+  done
+}
+
+restart_k3s() { sudo timeout "$RESTART" systemctl restart k3s; }
+# an unsigned request must be turned away: the API server's certificate is checked against the kubeconfig's CA
+anonymous_code() {
+  local server ca
+  server=$(kubectl config view --raw --minify -o 'jsonpath={.clusters[0].cluster.server}') || return 0
+  ca=$(kubectl config view --raw --minify -o 'jsonpath={.clusters[0].cluster.certificate-authority-data}') || return 0
+  curl -s -o /dev/null -w '%{http_code}' --max-time 10 --noproxy '*' --cacert <(printf '%s' "$ca" | base64 -d) "$server/version" || true
+}
+
+if other=$(clash); then echo "FAIL $other already sets an authentication config or OIDC flags: merge by hand, nothing changed"; exit 1; fi
+
+if [ "$mode" = remove ]; then
+  sudo rm -f "$DROPIN" "$AUTH"
+  restart_k3s || true
+  api_ready && ok "k3s no longer trusts GitHub tokens" || { bad "API server not ready: journalctl -u k3s -n 50"; exit 1; }
+  exit 0
+fi
+
+echo "== 1. k3s API server trusts GitHub Actions tokens of @@WORKFLOW_FILE@@ on @@TRUNK@@"
+if same "$want_auth" "$AUTH" && same "$want_dropin" "$DROPIN"; then
+  # kubectl reads config.yaml.d as the normal user (the drop-in holds no secret); a mode change needs no restart
+  dropin_mode=$(sudo stat -c %a "$DROPIN")
+  if [ "$dropin_mode" = 644 ]; then ok "$AUTH and $DROPIN are up to date"
+  elif [ "$mode" = check ]; then todo "chmod 644 $DROPIN (is $dropin_mode), no restart"
+  else sudo chmod 644 "$DROPIN"; ok "$DROPIN mode $dropin_mode -> 644, no restart"; fi
+elif [ "$mode" = check ]; then
+  todo "install $AUTH and $DROPIN, restart k3s. Diff (installed -> repo):"
+  diff -u <(sudo cat "$AUTH" 2>/dev/null || true) "$SRC" || true
+  diff -u <(sudo cat "$DROPIN" 2>/dev/null || true) <(printf '%s\n' "$want_dropin") || true
+else
+  old_auth=""; old_dropin=""; had_auth=0; had_dropin=0
+  if sudo test -f "$AUTH"; then old_auth=$(sudo cat "$AUTH"); had_auth=1; fi
+  if sudo test -f "$DROPIN"; then old_dropin=$(sudo cat "$DROPIN"); had_dropin=1; fi
+  restore_files() {
+    if [ "$had_auth" = 1 ]; then printf '%s\n' "$old_auth" | sudo tee "$AUTH" >/dev/null; else sudo rm -f "$AUTH"; fi
+    if [ "$had_dropin" = 1 ]; then printf '%s\n' "$old_dropin" | sudo tee "$DROPIN" >/dev/null; else sudo rm -f "$DROPIN"; fi
+  }
+  # Interrupted between the first write and a working API server: put the old files back. A closed terminal (HUP) is
+  # ignored, so the run finishes by itself; Ctrl-C and kill roll back.
+  interrupted() {
+    trap '' INT TERM HUP PIPE
+    trap - EXIT
+    set +e
+    echo "  interrupted: putting the old files back" 2>/dev/null
+    restore_files
+    restart_k3s
+    exit 1
+  }
+  trap '' HUP PIPE
+  trap interrupted EXIT
+  trap 'exit 130' INT TERM
+  sudo mkdir -p "$ETC/config.yaml.d"
+  printf '%s\n' "$want_auth" | sudo tee "$AUTH" >/dev/null
+  printf '%s\n' "$want_dropin" | sudo tee "$DROPIN" >/dev/null
+  sudo chmod 600 "$AUTH"
+  sudo chmod 644 "$DROPIN"
+  echo "  restarting k3s (the cluster API is away for about a minute)" || true
+  if restart_k3s && api_ready; then
+    ok "k3s restarted with the new authentication config"
+  else
+    echo "  API server did not come back: putting the old files back" || true
+    restore_files
+    restart_k3s || true
+    api_ready && bad "rolled back, the cluster is as before: journalctl -u k3s -n 100 | grep -i auth" \
+      || bad "rolled back but the API server is still not ready: journalctl -u k3s -n 100"
+    trap - EXIT
+    exit 1
+  fi
+  trap - EXIT INT TERM HUP PIPE
+fi
+
+if same "$want_auth" "$AUTH"; then
+  code=$(anonymous_code)
+  if [ "$code" = 401 ]; then pass "an unsigned request is refused (GET /version: 401)"
+  else bad "an unsigned GET /version answered '${code:-nothing}', want 401: run --remove and report it"; fi
+fi
+
+echo "== 2. namespace $NS and its Secrets"
+if kubectl get namespace "$NS" >/dev/null 2>&1; then ok "namespace $NS exists"
+elif [ "$mode" = check ]; then todo "create namespace $NS (pod security restricted)"
+else
+  kubectl create namespace "$NS" >/dev/null
+  kubectl label namespace "$NS" --overwrite pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/warn=restricted >/dev/null
+  ok "namespace $NS created (restricted)"
+fi
+# copy_secret <source namespace> <name>: through a pipe only; only name, type and data travel
+copy_secret() {
+  if ! kubectl -n "$1" get secret "$2" >/dev/null 2>&1; then bad "Secret $2 missing in $1 (make it first)"; return; fi
+  if [ "$mode" = check ]; then
+    if kubectl -n "$NS" get secret "$2" >/dev/null 2>&1; then ok "Secret $2 present in $NS"; else todo "copy Secret $2 from $1"; fi
+    return
+  fi
+  if kubectl -n "$1" get secret "$2" -o json \
+    | python3 -c 'import json,sys
+s = json.load(sys.stdin)
+json.dump({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": s["metadata"]["name"]}, "type": s["type"], "data": s["data"]}, sys.stdout)' \
+    | kubectl -n "$NS" apply --server-side --force-conflicts -f - >/dev/null; then ok "Secret $2 copied into $NS"
+  else bad "could not copy $2 into $NS"; fi
+}
+@@COPY_SECRET_LINES@@
+echo "== 3. rights and policies"
+if ! kubectl get clusterrolebinding ops-agent >/dev/null 2>&1; then
+  todo "ClusterRoleBinding ops-agent not there yet: deploy the RBAC and admission files, then --check again"
+else
+  can() { kubectl auth can-i "$@" --as=@@USERNAME@@ -A 2>/dev/null || true; }
+  [ "$(can list pods)" = yes ] && pass "@@USERNAME@@ can list pods" || bad "@@USERNAME@@ cannot list pods"
+  [ "$(can get secrets)" = no ] && pass "@@USERNAME@@ cannot read secrets (auth can-i get secrets: no)" || bad "@@USERNAME@@ CAN read secrets: run --remove and report it"
+  # server-side dry run as @@USERNAME@@: nothing is created; the admission policy must refuse a Job that reads a Secret
+  probe='{"apiVersion":"batch/v1","kind":"Job","metadata":{"name":"ops-policy-probe"},"spec":{"template":{"spec":{"restartPolicy":"Never","securityContext":{"runAsNonRoot":true,"runAsUser":65534,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"p","image":"registry.invalid/none","securityContext":{"allowPrivilegeEscalation":false},"envFrom":[{"secretRef":{"name":"x"}}]}]}}}}'
+  if out=$(printf '%s' "$probe" | kubectl -n @@PROBE_NAMESPACE@@ create --dry-run=server --as=@@USERNAME@@ -f - 2>&1); then
+    bad "the admission policy did NOT refuse a Job that reads a Secret: run --remove and report it"
+  elif grep -q 'ops-agent-' <<<"$out"; then pass "admission policy refuses a Job that reads a Secret"
+  else bad "the probe was refused for another reason: $out"; fi
+
+  # each denial message names one policy only, so a probe cannot show which others are live: check they are all there
+  for p in restart-only plain-jobs refresh-only protected-namespaces job-namespaces no-host; do
+    kubectl get validatingadmissionpolicy "ops-agent-$p" >/dev/null 2>&1 && kubectl get validatingadmissionpolicybinding "ops-agent-$p" >/dev/null 2>&1 \
+      || bad "admission policy or binding ops-agent-$p is missing: run --remove and report it"
+  done
+
+  # No host access. Server-side dry runs, nothing is created.
+  probe_job() {  # probe_job <pod spec fields> <container fields>
+    printf '{"apiVersion":"batch/v1","kind":"Job","metadata":{"name":"ops-policy-probe"},"spec":{"template":{"spec":{"restartPolicy":"Never","securityContext":{"runAsNonRoot":true,"runAsUser":65534,"seccompProfile":{"type":"RuntimeDefault"}},%s"containers":[{"name":"p","image":"registry.invalid/none","securityContext":{"allowPrivilegeEscalation":false}%s}]}}}}' "$1" "$2" \
+      | kubectl -n @@PROBE_NAMESPACE@@ create --dry-run=server --as=@@USERNAME@@ -f - 2>&1
+  }
+  denied() {  # denied <what> <policy name pattern> <pod spec fields> <container fields>
+    if out=$(probe_job "$3" "$4"); then bad "a Job with $1 was NOT refused: run --remove and report it"
+    elif grep -Eq "$2" <<<"$out"; then pass "a Job with $1 is DENIED"
+    else bad "the Job with $1 was refused for another reason: $out"; fi
+  }
+  # several policies may deny a probe, and any of them may answer
+  denied "a hostPath volume" 'ops-agent-' '"volumes":[{"name":"c","hostPath":{"path":"/etc"}}],' ',"volumeMounts":[{"name":"c","mountPath":"/c"}]'
+  denied "a hostPort" 'ops-agent-' '' ',"ports":[{"containerPort":80,"hostPort":80}]'
+  # a clean Job: only the namespace allowlist can refuse it
+  denied "nothing wrong but a namespace off the allowlist" 'ops-agent-job-namespaces' '' ''
+fi
+
+[ "$fails" = 0 ] && { echo "Done."; exit 0; }
+echo "$fails problem(s)."; exit 1

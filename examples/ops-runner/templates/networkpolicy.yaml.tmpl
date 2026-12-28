@@ -1,0 +1,48 @@
+# Rendered by Botvaerk examples/ops-runner: change params.json and render again.
+# Network rules of the ops pool's namespace. In: nothing. Out: DNS, the public internet on 443 (GitHub) and the
+# Kubernetes API: the pod calls its service address, the node turns that into <node address>:6443, and some network
+# policy engines see the latter, so 6443 is open to private ranges.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: @@RUNNER_NAMESPACE@@
+  annotations: { argocd.argoproj.io/sync-wave: "-2" }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dns-github-apiserver
+  namespace: @@RUNNER_NAMESPACE@@
+  annotations: { argocd.argoproj.io/sync-wave: "-2" }
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:                          # GitHub
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }
+    - to:                          # the Kubernetes API service address
+        - ipBlock: { cidr: @@API_SERVICE_IP@@/32 }
+      ports:
+        - { protocol: TCP, port: 443 }
+    - to:                          # ... and the node it is translated to
+        - ipBlock: { cidr: 10.0.0.0/8 }
+        - ipBlock: { cidr: 172.16.0.0/12 }
+        - ipBlock: { cidr: 192.168.0.0/16 }
+      ports:
+        - { protocol: TCP, port: 6443 }

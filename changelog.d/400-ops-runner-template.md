@@ -1,0 +1,1 @@
+- New template `examples/ops-runner/`: agents run a short allowlist of operations on a k3s cluster through a workflow on an in-cluster runner, signed in with the job's OIDC token (no stored key), held by RBAC and admission policies. `render.py` fills it in from a parameter file, and `render.py --check` shows where a project's copies have drifted (#400).
