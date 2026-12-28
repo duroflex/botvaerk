@@ -55,6 +55,19 @@ class LocalContextTest(unittest.TestCase):
         self.assertEqual(c.profile.bullets("P"), ["one"])
         self.assertEqual((c.label_events, c.comments, c.issue), ([], [], None))
 
+    def test_file_names_are_read_exactly(self):
+        d = make_repo()
+        names = ["web/bop\u00e6l.txt", "with space.txt", "with\ttab.txt", 'with"quote.txt']
+        for name in names:
+            write(d, name, "a\n")
+        git(d, "add", "."); git(d, "commit", "-qm", "names")
+        c = LocalContext(base="main", cwd=d)
+        for name in names:
+            self.assertIn(name, c.changed_files)
+            self.assertIn(name, c.tree)
+            self.assertEqual(c.diff_stat["per_file"][name], {"additions": 1, "deletions": 0})
+            self.assertEqual(c.read(name), "a\n")
+
     def test_commits_not_on_base_with_author_dates(self):
         d = make_repo()
         c = LocalContext(base="main", cwd=d)
@@ -105,6 +118,25 @@ class LocalContextTest(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual(seen["owner"], "boss")
         self.assertFalse(seen["waiver"])
+
+    def test_area_claim_judges_a_non_ascii_file_name(self):
+        d = tempfile.mkdtemp()
+        git(d, "init", "-q", "-b", "main")
+        write(d, "CODEOWNERS", "# area: api\n/api/ @o\n# area: web\n/web/ @o\n")
+        git(d, "add", "."); git(d, "commit", "-qm", "base")
+        git(d, "checkout", "-qb", "claude/feat-3-y")
+        write(d, "web/bop\u00e6l.txt", "a\n")
+        git(d, "add", "."); git(d, "commit", "-qm", "head")
+        old = os.getcwd()
+        os.chdir(d)
+        try:
+            self.assertEqual(cli3("areas", "claim", "api")[0], 0)
+            rc, out, err = cli3("run", "--event", "local", "--context", "local", "--base", "main",
+                                "--only", "build.area-claim")
+        finally:
+            os.chdir(old)
+        self.assertEqual(rc, 1, err)
+        self.assertIn("web/bop\u00e6l.txt -> web", out)
 
     def test_export_trusted_root_empty_when_absent_and_cleanup(self):
         d = make_repo()

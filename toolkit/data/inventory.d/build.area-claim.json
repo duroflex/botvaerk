@@ -1,0 +1,9 @@
+{
+  "id": "build.area-claim",
+  "stage": "build",
+  "kind": "D",
+  "check": "build.area-claim",
+  "stamp": null,
+  "planned": false,
+  "step": "Change stays in the area claimed in this worktree"
+}

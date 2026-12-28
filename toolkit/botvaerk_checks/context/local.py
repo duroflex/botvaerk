@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 
+from ..areas import read_claim
 from ..config import Config, Profile
 from ..lib.codeowners import LOCATIONS
 from .trust import TrustDefaults
@@ -29,6 +30,10 @@ class LocalContext(TrustDefaults):
         self.pr_file_changes = []  # needs GitHub
 
     @functools.cached_property
+    def area_claim(self):
+        return read_claim(self.cwd)
+
+    @functools.cached_property
     def commits(self):
         """[{sha, author_date}] of `git log BASE..HEAD` (commits not on base); [] when there are none."""
         out = self._git("log", "--format=%H%x09%aI", f"{self.base}..HEAD")
@@ -44,7 +49,7 @@ class LocalContext(TrustDefaults):
         return None  # needs GitHub
 
     def _git(self, *args):
-        p = subprocess.run(["git", *args], cwd=self.cwd, capture_output=True, text=True)
+        p = subprocess.run(["git", *args], cwd=self.cwd, capture_output=True, encoding="utf-8", errors="replace")
         if p.returncode != 0:
             raise ValueError(f"git {' '.join(args)} failed: {p.stderr.strip()}")
         return p.stdout
@@ -55,7 +60,8 @@ class LocalContext(TrustDefaults):
 
     @functools.cached_property
     def _numstat(self):
-        rows = [l.split("\t", 2) for l in self._git("diff", "--numstat", "--no-renames", self._merge_base, "HEAD").splitlines()]
+        out = self._git("diff", "--numstat", "-z", "--no-renames", self._merge_base, "HEAD")  # -z: names unquoted
+        rows = [r.split("\t", 2) for r in out.split("\0") if r]
         return [(0 if a == "-" else int(a), 0 if d == "-" else int(d), p) for a, d, p in rows]
 
     @property

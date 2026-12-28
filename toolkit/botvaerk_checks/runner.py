@@ -9,7 +9,7 @@ import pkgutil
 import sys
 
 from . import checks as checks_pkg
-from . import report, roles, waivers
+from . import areas, report, roles, waivers
 from .config import KEYS, Config, ConfigError, Profile
 from .api import Result, Status
 from .context import load as load_context
@@ -230,9 +230,12 @@ def main(argv=None):
     q.add_argument("--pr-body-file", help="file holding the PR body (Built by line); without it the merge gate's Built by check is skipped")
     e = sub.add_parser("explain")
     e.add_argument("id")
+    areas.add_arguments(sub.add_parser("areas", help="list, look up, measure and claim CODEOWNERS areas"))
     a = p.parse_args(argv)
     if a.cmd == "lint-qa-report":
         return lint_qa_report(a.file, a.issue_file, a.pr_body_file)
+    if a.cmd == "areas":
+        return areas.main(a)
     stack = contextlib.ExitStack()  # owns any temp trusted root; closed on every exit path
     try:
         trusted = getattr(a, "trusted_root", None)
