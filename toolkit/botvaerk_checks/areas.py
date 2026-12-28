@@ -91,6 +91,8 @@ def of(m, paths):
 
 def measure(m, last, ref):
     """Judge the last `last` first-parent changes of `ref` against the areas; a change with no owned file is left out."""
+    if ref.startswith("-"):
+        raise ValueError(f"'{ref}' is not a ref: it starts with '-'")
     one = shared_only = crossing = left_out = 0
     combos, strays = Counter(), Counter()
     for line in _git(m.top, "log", "--first-parent", f"-{last}", "--format=%H %P", ref, "--").splitlines():

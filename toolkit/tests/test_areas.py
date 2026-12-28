@@ -97,6 +97,39 @@ class AreasTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("error:", err)
 
+    def test_fit_ref_starting_with_dash_is_rejected(self):
+        target = os.path.join(os.path.dirname(self.root), "x")
+        code, _, err = self.cli("fit", f"--ref=--output={target}")
+        self.assertEqual(code, 2)
+        self.assertIn("error:", err)
+        self.assertFalse(os.path.exists(target))
+
+    def fit_last(self):
+        return json.loads(self.cli("fit", "--ref", "work", "--last", "1", "--format", "json")[1])
+
+    def test_fit_merge_counts_once_along_first_parent(self):
+        self.git("checkout", "-q", "-b", "side")
+        self.commit("src/m1")
+        self.commit("src/m2")
+        self.git("checkout", "-q", "work")
+        self.git("merge", "-q", "--no-ff", "-m", "merge", "side")
+        r = self.fit_last()
+        self.assertEqual((r["changes"], r["one_area"]), (1, 1))
+        r = json.loads(self.cli("fit", "--ref", "work", "--format", "json")[1])
+        self.assertEqual((r["changes"], r["one_area"]), (5, 3))  # the two side commits are not counted apart
+
+    def test_fit_counts_only_the_new_path_of_a_rename(self):
+        self.git("mv", "web/f", "src/f")
+        self.git("commit", "-q", "-m", "c")
+        r = self.fit_last()
+        self.assertEqual((r["changes"], r["one_area"], r["crossing"]), (1, 1, 0))
+
+    def test_fit_leaves_out_deleted_files(self):
+        self.git("rm", "-q", "web/f")
+        self.commit("src/g")
+        r = self.fit_last()
+        self.assertEqual((r["changes"], r["one_area"], r["crossing"]), (1, 1, 0))
+
     def test_claim_set_show_clear(self):
         self.assertEqual(self.cli("claim")[1], "no area claimed\n")
         self.assertEqual(self.cli("claim", "web")[0], 0)
