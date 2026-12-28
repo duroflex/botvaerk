@@ -238,6 +238,78 @@ class GitGuard(unittest.TestCase):
                     "curl -X POST https://api.github.com/graphql -d '{\"query\":\"{viewer{login}}\"}'"]:
             self.assertAllowed(cmd, cwd=self.wt)
 
+TOOLKIT = os.path.abspath(os.path.join(os.path.dirname(HOOK), "..", "..", "..", "toolkit"))
+
+
+class AreaClaim(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = os.path.join(self.tmp.name, "repo")
+        os.makedirs(os.path.join(self.repo, ".github"))
+        git(self.repo, "init", "-q", "-b", "claude/fix-1-x")
+        self.owners("# area: api\n/api/ @a\n# area: web\n/web/ @a\n# area: notes (shared)\n/notes/ @a\n")
+
+    def owners(self, text):
+        with open(os.path.join(self.repo, ".github", "CODEOWNERS"), "w") as f:
+            f.write(text)
+
+    def claim(self, area="api"):
+        with open(os.path.join(self.repo, ".git", "botvaerk-area"), "w") as f:
+            f.write(area + "\n")
+
+    def write(self, path, tool="Write", key="file_path", toolkit=TOOLKIT):
+        env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_PROJECT_DIR", "BOTVAERK_TOOLKIT")}
+        env["CLAUDE_PROJECT_DIR"] = self.tmp.name
+        if toolkit:
+            env["BOTVAERK_TOOLKIT"] = toolkit
+        data = json.dumps({"tool_name": tool, "tool_input": {key: os.path.join(self.repo, path)}, "cwd": self.repo})
+        r = subprocess.run([sys.executable, HOOK], input=data, text=True, env=env, capture_output=True)
+        return r.returncode, r.stderr
+
+    def test_outside_the_claim_is_refused(self):
+        self.claim()
+        for tool, key in (("Write", "file_path"), ("Edit", "file_path"), ("MultiEdit", "file_path"),
+                          ("NotebookEdit", "notebook_path")):
+            code, err = self.write("web/new/deep/x.py", tool, key)
+            self.assertEqual(code, 2, tool)
+            self.assertIn("web/new/deep/x.py is owned by area 'web'", err)
+            self.assertIn("claimed 'api'", err)
+            self.assertIn("own worktree and PR", err)
+            self.assertIn("re-claim", err)
+
+    def test_inside_shared_and_unowned_are_allowed(self):
+        self.claim()
+        for path in ("api/x.py", "notes/x.md", "loose.txt"):
+            self.assertEqual(self.write(path), (0, ""), path)
+
+    def test_without_a_claim_or_codeowners_or_repo(self):
+        self.assertEqual(self.write("web/x.py"), (0, ""))
+        self.claim()
+        self.assertEqual(self.write(os.path.join(self.tmp.name, "elsewhere.py")), (0, ""))
+        os.remove(os.path.join(self.repo, ".github", "CODEOWNERS"))
+        self.assertEqual(self.write("web/x.py"), (0, ""))
+
+    def test_without_a_toolkit_warns_and_allows(self):
+        self.claim()
+        code, err = self.write("web/x.py", toolkit=None)
+        self.assertEqual(code, 0)
+        self.assertIn("warning", err)
+
+    def test_with_a_broken_toolkit_warns_in_one_line_and_allows(self):
+        self.claim()
+        toolkit = os.path.join(self.tmp.name, "toolkit")
+        os.makedirs(os.path.join(toolkit, "botvaerk_checks"))
+        open(os.path.join(toolkit, "botvaerk_checks", "__init__.py"), "w").close()
+        for source in ("def broken(:\n", "raise RuntimeError('x')\n",
+                       "def read_claim(where):\n    raise KeyError('x')\n"):
+            with open(os.path.join(toolkit, "botvaerk_checks", "areas.py"), "w") as f:
+                f.write(source)
+            code, err = self.write("web/x.py", toolkit=toolkit)
+            self.assertEqual(code, 0, source)
+            self.assertEqual(len(err.splitlines()), 1, err)
+            self.assertIn("warning", err)
+
 
 if __name__ == "__main__":
     unittest.main()

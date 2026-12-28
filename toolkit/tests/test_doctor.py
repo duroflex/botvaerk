@@ -6,6 +6,7 @@ import unittest
 from botvaerk_checks import doctor
 from botvaerk_checks import manifest as mf
 from botvaerk_checks.api import Status
+from botvaerk_checks.lib.codeowners import LOCATIONS
 from botvaerk_checks.root import MemoryRoot
 
 from .test_parts import FILES, SHA, USES
@@ -552,3 +553,11 @@ class TrustBoundaryTest(unittest.TestCase):
                 self.assertIn(note, res.evidence)
             self.assertNotIn("keep.yml", res.evidence)
             self.assertNotIn("dependabot", res.evidence)
+
+    def test_rule_change_notice_lists_every_codeowners_location(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t, h = self.pair(tmp)
+            self.write(h, {path: "* @a" for path in LOCATIONS})
+            evidence = doctor.rule_change_notice(t, h).evidence
+            for path in LOCATIONS:
+                self.assertIn(f"{path} (added)", evidence)

@@ -3,6 +3,7 @@ import unittest
 from botvaerk_checks.api import Status
 from botvaerk_checks.checks.build_protected_path_pure import ProtectedPathPure
 from botvaerk_checks.context.fixture import FixtureContext
+from botvaerk_checks.lib.codeowners import LOCATIONS
 
 from .helpers import cli3, fixture_file, pr
 
@@ -54,7 +55,7 @@ class ProtectedPathPureTest(unittest.TestCase):
 
 class MergeBotParityTest(unittest.TestCase):
     def test_defaults_cover_merge_bot_paths(self):
-        for f in [".github/actions/x/action.yml", "CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS"]:
+        for f in [".github/actions/x/action.yml", *LOCATIONS]:
             self.assertEqual(run([f, "src/a.py"]).status, Status.WARN, f)
 
     def test_string_param_is_rejected(self):

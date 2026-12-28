@@ -37,6 +37,13 @@ Setup and details: `toolkit/docs/trunk-flow.md` in the Botværk repository.
 12. **One PR per coherent change.** One PR holds the files that must change together to make one change work, and no more; two open PRs never edit the same file (the WARN check `build.no-file-overlap` lists the overlap). When files overlap, sequence the work or merge the changes into one PR before opening the second; never stack PRs. A related follow-up that can stand alone is its own PR.
 13. **After merge** the branch is deleted. Follow-up work is a new branch from fresh `main`.
 
+## Areas: who works where
+Parallel agents (rule 6) stay out of each other's way when each owns one area of the repo.
+- CODEOWNERS maps every path to its owner; `# area:` headers group rules into areas; an area marked `(shared)` holds files any change may touch.
+- One agent owns an area at a time. Before the first edit, an agent in its own worktree claims its area (`python3 -m botvaerk_checks areas claim <area>`); the guard and `build.area-claim` keep it inside, `build.pr-area` keeps the PR inside.
+- A lead splits work by area and starts one owner agent per area, in parallel. Work that needs a file in another area is handed to that area's owner agent as its own PR, never edited across the border. `Area override: <reason>` in the PR body is for the rare change that truly cannot be split.
+- Areas are drawn from evidence: `areas fit` shows how many past changes stay in one area; redraw the areas when the fit drops.
+
 ## Pre-PR self-check (default)
 The PR is one instance of the `self-check` skill. Before pushing or opening or updating a PR, where the repo has them, run the engine's local checks (`python3 -m botvaerk_checks run --event local --context local`, which includes `build.pr-closes`, `build.pr-evidence`, `build.pr-replaces`, `build.changelog-fragment` and `build.versions`) and then the **Pull request** checklist in `self-check` `references/checklists.md` for the judgement items. It does not replace the Reviewer, QA or CI; the CI check and the guard hook remain the enforcement.
 
@@ -54,8 +61,10 @@ The PR is one instance of the `self-check` skill. Before pushing or opening or u
 | Reusable CI check `pr-branch-policy.yml` | branch name, issue number for `feat`/`fix`, `Closes #N` in the PR body matching the branch | every PR |
 | Botværk repo CI `pr-checks.yml` (this repo only) | script tests, plugin folder free of scripts and command blocks, plugin version equals CHANGELOG, PR body evidence block | every PR to Botværk |
 | Botværk repo CI `pr-changelog-fragments.yml` (this repo only) | fragment names and content, a fragment for the branch issue, no `CHANGELOG.md` edit outside a release branch | every PR to Botværk |
-| Optional plugin `botvaerk-guard` (hook) | refuses commits on protected branches, pushes to them, plain `--force`, wrong branch names (same rule as the CI check), `gh pr merge`, the API and `curl`/`wget` merge forms the hook can see, and pushes to branches matching a `protected_branches` glob; reads the branch of the worktree the command runs in | every Claude Code session with that plugin |
+| Optional plugin `botvaerk-guard` (hook) | refuses commits on protected branches, pushes to them, file edits outside the area claimed in the worktree, plain `--force`, wrong branch names (same rule as the CI check), `gh pr merge`, the API and `curl`/`wget` merge forms the hook can see, and pushes to branches matching a `protected_branches` glob; reads the branch of the worktree the command runs in | every Claude Code session with that plugin |
 | Botværk toolkit check `build.base-allowed` (CI, `pr-checks.yml`) | PR base allowed for its head (`allowed_bases`, config from the trusted root); `claude/*` never onto `claude/*` | every PR |
+| Toolkit check `build.area-claim` (local run, also before a push through the hook) | the change stays in the claimed area plus shared areas | worktrees with a claim |
+| Toolkit checks `build.codeowners-complete` and `build.pr-area` (CI, where the project wires them) | every changed file has an owner; the PR stays in one area or says `Area override:` | every PR |
 | Pre-PR self-check | throw-away Small-model subagent checks name, `Closes #N`, attribution, title, size, the changelog fragment, shared-file overlap, secret file names before the push | every PR by an agent; advisory, not enforcement |
 | Reviewer | checks name, one issue, `Closes #N`, size on every PR | every PR |
 | Merge bot (where the project has one) | lands `merge:ready` PRs whose checks and QA are green, tested on `main-test/<numbers>` first; reverts a landing that turns `main` red | PRs it may land |
