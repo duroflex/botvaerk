@@ -11,10 +11,15 @@ GH_CLI = "import subprocess\nsubprocess.run(['gh', 'api', 'x'])\n"
 HOST = "BASE = 'https://" + "api" + ".github.com/'\n"
 
 
+def run_raw(text, files=None):
+    files = dict(files or {}, **{ALLOWLIST: text})
+    return ForgeSeam().run(FixtureContext({"tree": list(files), "files": files}))
+
+
 def run(files, allow=None):
     files = dict(files)
     if allow is not None:
-        files[ALLOWLIST] = json.dumps(allow)
+        files[ALLOWLIST] = json.dumps({p: "Not migrated yet." for p in allow})
     return ForgeSeam().run(FixtureContext({"tree": list(files), "files": files}))
 
 
@@ -75,13 +80,20 @@ class ForgeSeamTest(unittest.TestCase):
         self.assertEqual(run({"scripts/a.py": GH_CLI}).status, Status.FAIL)
 
     def test_bad_allowlist_fails(self):
-        for bad in ("{nope", '{"a": 1}', "[1]"):
-            r = ForgeSeam().run(FixtureContext({"tree": [ALLOWLIST], "files": {ALLOWLIST: bad}}))
-            self.assertEqual(r.status, Status.FAIL, bad)
+        for bad in ("{nope", "[]", '["scripts/old.py"]', "1", "null"):
+            self.assertEqual(run_raw(bad).status, Status.FAIL, bad)
+
+    def test_missing_or_short_reason_fails(self):
+        for why in ("", "   ", "later", "  later    ", None, 1234567890, ["Not migrated yet."], {"a": "b"}):
+            r = run_raw(json.dumps({"scripts/old.py": why}), {"scripts/old.py": GH_CLI})
+            self.assertEqual(r.status, Status.FAIL, why)
+            self.assertIn("needs a reason", r.findings[0])
 
     def test_duplicate_entry_fails(self):
-        r = run({"scripts/old.py": GH_CLI}, allow=["scripts/old.py", "scripts/old.py"])
+        r = run_raw('{"scripts/old.py": "Not migrated yet.", "scripts/old.py": "Not migrated yet."}',
+                    {"scripts/old.py": GH_CLI})
         self.assertEqual(r.status, Status.FAIL)
+        self.assertIn("listed twice", r.findings[0])
 
     def test_skip_without_tree(self):
         self.assertEqual(ForgeSeam().run(FixtureContext()).status, Status.SKIP)

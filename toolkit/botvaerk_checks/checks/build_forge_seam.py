@@ -4,8 +4,10 @@ A Python module outside that package FAILS when it imports `gh_rest` (also `botv
 (a list or tuple starting with "gh", "gh" as a keyword or default value, or a shell string such as "gh pr list" or
 "x | gh api"), imports it by string (import_module, __import__, spec_from_file_location) or has a string containing the GitHub API host.
 Docstrings, tests (`tests/` folders, `test_*.py`) and workflows are not looked at.
-Today's offenders are listed in `.botvaerk/forge-seam-allowlist.json` (a JSON list of paths). The list only shrinks:
-a path that no longer offends is stale and FAILS until it is removed. Read from the PR head, so a migrating PR removes its own line.
+Today's offenders are listed in `.botvaerk/forge-seam-allowlist.json`: a JSON object, path -> reason (why it still talks to the
+forge directly, at least 10 characters). A missing or short reason, a path listed twice or another JSON shape FAILS. The list only
+shrinks: a path that no longer offends is stale and FAILS until it is removed. Read from the PR head, so a migrating PR removes its
+own line. See docs/forge-seam.md.
 Stdlib `ast` only; no network.
 """
 import ast
@@ -16,6 +18,7 @@ import re
 from ..api import Result, Status
 
 FORGE_DIR = "toolkit/botvaerk_forge/"
+MIN_REASON = 10
 ALLOWLIST = ".botvaerk/forge-seam-allowlist.json"
 HOST = "api" + ".github.com"  # built in two parts so this file does not offend itself
 
@@ -87,16 +90,21 @@ def reasons(source):
     return sorted(found)
 
 
+class _Object(list):
+    """The (key, value) pairs of a JSON object, so a repeated key stays visible."""
+
+
 def _load_allowlist(text):
+    """(pairs of path and reason, error). No file: nothing is allowed."""
     if text is None:
         return [], None
     try:
-        data = json.loads(text)
+        data = json.loads(text, object_pairs_hook=_Object)
     except ValueError as e:
         return [], f"{ALLOWLIST} is not valid JSON ({e})"
-    if not isinstance(data, list) or not all(isinstance(p, str) for p in data):
-        return [], f"{ALLOWLIST} must be a JSON list of repo paths"
-    return data, None
+    if not isinstance(data, _Object):
+        return [], f"{ALLOWLIST} must be a JSON object: repo path -> reason it talks to the forge directly"
+    return list(data), None
 
 
 class ForgeSeam:
@@ -110,7 +118,8 @@ class ForgeSeam:
         tree = list(ctx.tree or [])
         if not tree:
             return Result(self.id, Status.SKIP, ("The repository tree is empty or unavailable, so there is nothing to scan.",))
-        allowed, err = _load_allowlist(ctx.read(ALLOWLIST))
+        entries, err = _load_allowlist(ctx.read(ALLOWLIST))
+        allowed = [p for p, _ in entries]
         if err:
             return Result(self.id, Status.FAIL, (err,))
         offenders = {}
@@ -124,6 +133,8 @@ class ForgeSeam:
                 for p, w in sorted(offenders.items()) if p not in allowed]
         errs += [f"{p} is on {ALLOWLIST} but no longer talks to the forge directly (or is gone); remove the line, the list only shrinks"
                  for p in sorted(set(allowed)) if p not in offenders]
+        errs += [f"{p} on {ALLOWLIST} needs a reason of at least {MIN_REASON} characters"
+                 for p, why in entries if not isinstance(why, str) or len(why.strip()) < MIN_REASON]
         errs += [f"{p} is listed twice in {ALLOWLIST}" for p in sorted({p for p in allowed if allowed.count(p) > 1})]
         return Result(self.id, Status.FAIL if errs else Status.PASS, tuple(errs),
                       f"{len(offenders)} direct forge users, {len(set(allowed))} allowlisted")
