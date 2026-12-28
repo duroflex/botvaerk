@@ -1,17 +1,17 @@
-[
-  "plugins/botvaerk-guard/hooks/content_guard.py",
-  "scripts/botvaerk_gh.py",
-  "scripts/flow_report.py",
-  "scripts/learning_signals.py",
-  "scripts/pr_state.py",
-  "scripts/toolkit_tag.py",
-  "scripts/wait_for_checks.py",
-  "toolkit/botvaerk_checks/context/github.py",
-  "toolkit/botvaerk_checks/root.py",
-  "toolkit/botvaerk_gate/gh_rest.py",
-  "toolkit/botvaerk_gate/merge_gate.py",
-  "toolkit/botvaerk_kanban/__main__.py",
-  "toolkit/botvaerk_next/mint_app_token.py",
-  "toolkit/botvaerk_release/__main__.py",
-  "toolkit/botvaerk_release/collect.py"
-]
+{
+  "plugins/botvaerk-guard/hooks/content_guard.py": "The installed pre-push hook runs standalone and cannot import the Forge package; read calls only (ADR 0285 amendment). Goes when the hook can import it.",
+  "scripts/botvaerk_gh.py": "REST client the repository scripts still use (stage bot, cleanup, housekeeping); not migrated yet, goes when they use GitHubForge.",
+  "scripts/flow_report.py": "Has its own REST client; not migrated yet, moves when next touched (ADR 0285).",
+  "scripts/learning_signals.py": "Reads GitHub with `gh api` under the caller's sign-in; not migrated yet, moves when next touched (ADR 0285).",
+  "scripts/pr_state.py": "Small command that reads one PR's state with `gh api`; not migrated yet, moves when next touched (ADR 0285).",
+  "scripts/toolkit_tag.py": "Creates the toolkit release tag with `gh api`; the Forge interface has no call to create a tag, moves when next touched.",
+  "scripts/wait_for_checks.py": "Standalone `gh api` script that also reads commit statuses, which the Forge interface has no call for; moves when next touched.",
+  "toolkit/botvaerk_checks/context/github.py": "The check engine's read-only GitHub context, reading with `gh api`; not migrated yet, moves when next touched (ADR 0285).",
+  "toolkit/botvaerk_checks/root.py": "Gives project checks and doctor read access with `gh api`; not migrated yet, moves when next touched (ADR 0285).",
+  "toolkit/botvaerk_gate/gh_rest.py": "The `gh` client that GitHubForge is built on and that unmigrated modules still import; moves into botvaerk_forge once they do not.",
+  "toolkit/botvaerk_gate/merge_gate.py": "Uses GhApi and REST paths directly; not migrated yet, moves when next touched (ADR 0285).",
+  "toolkit/botvaerk_kanban/__main__.py": "`--issue` reads the issue timeline through GhApi; the Forge interface has no timeline call, moves when next touched.",
+  "toolkit/botvaerk_next/mint_app_token.py": "Mints the GitHub App token before a Forge can exist, using App endpoints that are not Forge calls; stays while tokens are minted here.",
+  "toolkit/botvaerk_release/__main__.py": "Falls back to `gh auth token` for its token and catches ApiError from gh_rest; not migrated yet, moves when next touched.",
+  "toolkit/botvaerk_release/collect.py": "Builds GitHub REST paths itself and catches ApiError from gh_rest; not migrated yet, moves when next touched (ADR 0285)."
+}
