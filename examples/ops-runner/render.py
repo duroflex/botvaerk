@@ -28,9 +28,13 @@ DEFAULT_PATHS = {
 }
 NAMES = ["workflow.yml", *DEFAULT_PATHS]
 
-WORD = r"[a-z]([-a-z0-9]{0,61}[a-z0-9])?"   # a k8s namespace or name; starts with a letter, so YAML reads a string
+WORD = r"[a-z]([-a-z0-9]{0,61}[a-z0-9])?"   # a k8s namespace or name; starts with a letter
 NUMBER = r"[1-9][0-9]{0,19}"
 PATH_PART = r"[A-Za-z0-9_.-]+"
+YAML_WORDS = {"null", "true", "false", "yes", "no", "on", "off", "y", "n"}   # YAML reads these as no string
+# the keys a template writes into YAML without quotes
+BARE_IN_YAML = ("audience", "pool", "runner_namespace", "github_config_secret", "controller_service_account",
+                "argo_namespace", "priority_class", "image_pull_secret", "protected_namespaces", "job_namespaces")
 # key -> pattern of the string, or of each item of the list
 STRINGS = {
     "repository": r"[A-Za-z0-9]([A-Za-z0-9-]{0,38})/[A-Za-z0-9_.-]{1,100}",
@@ -80,6 +84,11 @@ def _match(key, pattern, value):
         raise Invalid(f"{key}: {value!r} is not allowed (pattern {pattern})")
 
 
+def _yaml_string(key, value):
+    if not value[:1].isalpha() or value.lower() in YAML_WORDS:
+        raise Invalid(f"{key}: {value!r} is not allowed (YAML would not read it as a string)")
+
+
 def _path(key, value):
     _match(key, rf"{PATH_PART}(/{PATH_PART})*", value)
     if any(p in (".", "..", ".git") or p.startswith("-") for p in value.split("/")):
@@ -110,6 +119,13 @@ def validate(params):
             raise Invalid(f"{key}: an item is given twice")
         out[key] = items
 
+    for key in BARE_IN_YAML:
+        value = out[key]
+        for part in value if isinstance(value, list) else value.split("/"):
+            if part:   # empty: an optional line that is left out
+                _yaml_string(key, part)
+    _yaml_string("workflow_path", out["workflow_path"].rsplit("/", 1)[1][:-len(".yml")])   # the concurrency group
+
     if ".." in out["trunk"] or "//" in out["trunk"]:
         raise Invalid("trunk is not a branch name")
     try:
@@ -120,6 +136,8 @@ def validate(params):
     for must in ("kube-system", out["argo_namespace"]):
         if must not in protected:
             raise Invalid(f"protected_namespaces must contain {must}")
+    if out["runner_namespace"] in protected:
+        raise Invalid("runner_namespace must not be a protected namespace")
     closed = {*protected, out["runner_namespace"]}
     if closed & set(out["job_namespaces"]):
         raise Invalid("job_namespaces must not contain a protected namespace or the runner namespace")

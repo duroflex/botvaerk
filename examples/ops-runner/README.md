@@ -26,7 +26,7 @@ A change asked for more than 30 minutes ago is refused, so queued changes do not
 
 ## Adopt
 
-Needs: k3s 1.30 or newer, [Actions Runner Controller](https://github.com/actions/actions-runner-controller) (`gha-runner-scale-set`), and a runner image with `python3` and `gh`, pinned by digest.
+Needs: k3s 1.34 or newer (`AuthenticationConfiguration` `v1`), [Actions Runner Controller](https://github.com/actions/actions-runner-controller) (`gha-runner-scale-set`), and a runner image with `python3` and `gh`, pinned by digest.
 
 1. Copy `params.example.json` into your repository and fill it in. The numeric ids are `id` and `owner.id` of `gh api repos/OWNER/NAME`.
 2. Render into your checkout and commit: `python3 render.py params.json path/to/project`.

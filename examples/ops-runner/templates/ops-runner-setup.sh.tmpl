@@ -162,7 +162,7 @@ copy_secret() {
     return
   fi
   if kubectl -n "$1" get secret "$2" -o json \
-    | python3 -c 'import json,sys
+    | python3 -I -c 'import json,sys
 s = json.load(sys.stdin)
 json.dump({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": s["metadata"]["name"]}, "type": s["type"], "data": s["data"]}, sys.stdout)' \
     | kubectl -n "$NS" apply --server-side --force-conflicts -f - >/dev/null; then ok "Secret $2 copied into $NS"

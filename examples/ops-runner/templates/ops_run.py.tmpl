@@ -53,7 +53,8 @@ HANDS_OFF = @@PROTECTED_PY@@   # no restart, scale, pod or Job delete (the admis
 JOB_NAMESPACES = @@JOBS_PY@@
 ARGO_NAMESPACE = "@@ARGO_NAMESPACE@@"
 NUMBER_RE = re.compile(r"[0-9]{1,4}")   # ASCII only: str.isdigit() also says yes to "²", which int() cannot read
-NAME_RE = re.compile(r"^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$")
+# a DNS subdomain name, as Kubernetes object names are
+NAME_RE = re.compile(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*")
 SELECTOR_RE = re.compile(r"^[A-Za-z0-9_./=!,() -]{1,300}$")
 
 # plural -> (API prefix, namespaced, aliases). Secrets are not here on purpose.
@@ -99,7 +100,7 @@ class Refused(Exception):
 
 
 def name(v):
-    if not NAME_RE.match(v):
+    if len(v) > 253 or not NAME_RE.fullmatch(v):
         raise Refused(f"bad name {v!r}")
     return v
 
@@ -159,7 +160,7 @@ def path(k, ns=None, obj=None, sub=None):
     if namespaced and ns:
         p += f"/namespaces/{ns}"
     p += f"/{plural}"
-    if obj:
+    if obj is not None:   # an empty name is refused, never read as "the whole collection"
         p += f"/{name(obj)}"
     return p + (f"/{sub}" if sub else "")
 
@@ -247,7 +248,7 @@ def run(command, api):
             raise Refused("usage: get <kind>[,<kind>] [name]")
         kinds = [kind(k) for k in args[0].split(",")]
         obj = args[1] if len(args) == 2 else None
-        if obj and len(kinds) != 1:
+        if obj is not None and len(kinds) != 1:
             raise Refused("a name needs exactly one kind")
         out_format = flags.get("-o", "")
         if out_format not in ("", "wide", "json", "name"):
@@ -259,7 +260,7 @@ def run(command, api):
         for k in kinds:
             if k[2] and not ns and not everywhere:
                 raise Refused(f"{k[1]} is namespaced: give -n <namespace> or -A")
-            q = query({"labelSelector": flags.get("-l"), "fieldSelector": flags.get("--field-selector")}) if not obj else ""
+            q = query({"labelSelector": flags.get("-l"), "fieldSelector": flags.get("--field-selector")}) if obj is None else ""
             p = path(k, None if everywhere else ns, obj) + q
             if out_format == "json":
                 out.append(clean(json.loads(api("GET", p))))
@@ -362,11 +363,11 @@ def run(command, api):
         if namespace not in JOB_NAMESPACES:
             raise Refused(f"no Job is created in {namespace}: only in namespaces with a NetworkPolicy on the allowlist "
                           f"({', '.join(JOB_NAMESPACES) or 'none today'}; see the job-namespaces policy)")
-        cron = json.loads(api("GET", path(KINDS["cronjobs"], namespace, args[0])))
-        template = cron["spec"]["jobTemplate"]
         job_name = name(args[1])
         if len(job_name) > 63:
             raise Refused("job name too long (63)")
+        cron = json.loads(api("GET", path(KINDS["cronjobs"], namespace, args[0])))
+        template = cron["spec"]["jobTemplate"]
         meta = template.get("metadata", {})
         # no custom pod labels (admission.yaml): a label could put the Job's pod behind a Service
         spec = json.loads(json.dumps(template["spec"]))
@@ -388,16 +389,22 @@ def run(command, api):
 
 # ---- the real API and token (not used by the tests) ----
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A 3xx is an error: a token goes to the address it is meant for and nowhere else."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def oidc_token():
     url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&audience=" + urllib.parse.quote(AUDIENCE)
     req = urllib.request.Request(url, headers={"Authorization": "bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]})
-    with urllib.request.urlopen(req, timeout=20) as r:
+    with urllib.request.build_opener(NoRedirect()).open(req, timeout=20) as r:
         return json.load(r)["value"]
 
 
 def real_api(token):
     ctx = ssl.create_default_context(cafile=CA_FILE)
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx), NoRedirect())
 
     def api(method, p, body=None, content_type=None, accept="application/json"):
         headers = {"Authorization": f"Bearer {token}", "Accept": accept}
