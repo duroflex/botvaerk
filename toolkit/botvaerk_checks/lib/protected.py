@@ -7,11 +7,11 @@ never from the PR head, and all judge them with `matches`.
 from fnmatch import fnmatchcase
 
 from .. import strict_json
+from .codeowners import LOCATIONS
 
 KEY = "protected_paths"
 CONFIG_PATH = ".botvaerk/config.json"
-BUILTIN_GLOBS = (".github/workflows/*", ".github/actions/*", ".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS",
-                 ".botvaerk/*", "toolkit/*")
+BUILTIN_GLOBS = (".github/workflows/*", ".github/actions/*", *LOCATIONS, ".botvaerk/*", "toolkit/*")
 PREFIX_ENDINGS = ("/", "_", "-")  # an entry ending like this is plainly a prefix: the same text as a glob covers nothing
 
 

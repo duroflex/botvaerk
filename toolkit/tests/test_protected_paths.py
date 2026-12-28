@@ -13,6 +13,7 @@ from botvaerk_checks.checks.build_ready_means_ready import ReadyMeansReady, is_t
 from botvaerk_checks.checks.validate_qa_tier import ValidateQaTier
 from botvaerk_checks.config import Config, ConfigError
 from botvaerk_checks.lib import protected
+from botvaerk_checks.lib.codeowners import LOCATIONS
 from botvaerk_checks.lib.qa_tier import tier
 from botvaerk_checks.root import MemoryRoot, SplitRoot
 from botvaerk_forge import ForgeError, GitHubForge
@@ -48,6 +49,8 @@ class Matcher(unittest.TestCase):
     def test_builtins_are_the_bots(self):
         self.assertEqual({g.rstrip("*") for g in protected.BUILTIN_GLOBS}, set(bot.PROTECTED_PREFIXES))
         self.assertEqual(DEFAULT, list(protected.BUILTIN_GLOBS))
+        for path in LOCATIONS:
+            self.assertTrue(protected.is_protected(path), path)
 
     def test_malformed(self):
         for value in ("ops/", [1], [""], ["/"], {}, ["a", None]):

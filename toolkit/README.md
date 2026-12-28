@@ -104,11 +104,11 @@ The commands run inside the repository and read CODEOWNERS from the working tree
 - `areas fit [--last 150] [--ref origin/main] [--min PCT] [--format md|json]`: judges the last first-parent changes of the ref against the areas. A change fits when it stays in one area (shared files aside) or touches shared areas only. A change with no owned file is left out. Also lists the area combinations and files that cross most often. With `--min`, exit 1 when the fit percent is lower or no change was counted.
 - `areas claim [AREA]`, `areas claim --clear`: shows, sets or clears the area of this worktree. The claim is one line in the file `botvaerk-area` in the worktree's git dir, so it is never committed.
 
-`build.pr-area` keeps a PR in one area. `build.area-claim` checks the claim locally.
+`build.pr-area` keeps a PR in one area. `build.area-claim` checks the claim locally, also before a push through the `botvaerk-guard` plugin, whose hook refuses a Write or Edit of a file in another area (it needs `toolkit_path` or `BOTVAERK_TOOLKIT` to find the toolkit).
 
 ## Protected paths (one source)
 
-The top-level `protected_paths` of `.botvaerk/config.json` lists the project's protected paths, always in addition to the built-ins (`.github/workflows/`, `.github/actions/`, `.github/CODEOWNERS`, `CODEOWNERS`, `docs/CODEOWNERS`, `.botvaerk/`, `toolkit/`):
+The top-level `protected_paths` of `.botvaerk/config.json` lists the project's protected paths, always in addition to the built-ins (`.github/workflows/`, `.github/actions/`, every CODEOWNERS location (`.github/CODEOWNERS`, `CODEOWNERS`, `docs/CODEOWNERS`, `.gitlab/CODEOWNERS`, `.gitea/CODEOWNERS`, `.forgejo/CODEOWNERS`, `.bitbucket/CODEOWNERS`), `.botvaerk/`, `toolkit/`):
 
 ```json
 {"protected_paths": ["scripts/cut_release.py", "ops/", "scripts/check_", "deploy/*.yaml"]}

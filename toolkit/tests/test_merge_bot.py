@@ -13,6 +13,7 @@ from unittest import mock
 import botvaerk_merge_bot as bot
 from botvaerk_forge import ForgeError, GitHubForge
 from botvaerk_forge.fake import FakeForge
+from botvaerk_checks.lib.codeowners import LOCATIONS
 
 REPO = "o/r"
 CFG = {"target_branches": ["batch/*"], "required_checks": ["build"], "post_merge_workflow": "post.yml",
@@ -244,8 +245,8 @@ class Refusals(unittest.TestCase):
             self.assertEqual(d, "refuse", f)
             self.assertIn(f, r[0])
 
-    def test_codeowners_root_and_docs_protected(self):
-        for f in ("CODEOWNERS", "docs/CODEOWNERS"):
+    def test_codeowners_of_every_location_protected(self):
+        for f in LOCATIONS:
             self.assertEqual(decide(Fake(files=[{"filename": f}]))[0], "refuse", f)
 
     def test_extra_protected_paths_from_input(self):

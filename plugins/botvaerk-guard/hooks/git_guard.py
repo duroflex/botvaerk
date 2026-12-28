@@ -22,6 +22,7 @@ Blocks (exit 2, reason on stderr, which Claude sees):
     behind `git --no-pager`, `command git`, `bash -c '...'`, `gh -R o/r pr create`, `gh api -X POST .../pulls`).
     Blocks on exit 1 (findings) and on exit 2 with `error:` on stderr (broken repo config/checks). Tooling
     problems fail open with one warning line: no toolkit, python missing, 60 s timeout, a traceback, other exits.
+  - Write / Edit of a file that another CODEOWNERS area owns, in a worktree with a claimed area (see area_guard.py)
   - in a repo with `.botvaerk/root-files.json`: commands that could switch off the git pre-push hook, any push while
     that hook is not installed, and, opt-in, blanket staging (see root_guard.py). What a push may send is judged by
     the hook itself (prepush.py), not here
@@ -31,7 +32,7 @@ can commit while the main checkout sits on main). If that directory can't be wor
 to the session's directory.
 Optional config: $CLAUDE_PROJECT_DIR/.botvaerk/config.json with protected_branches, branch_prefix,
 allowed_types, require_issue_types, toolkit_path (toolkit dir, relative to CLAUDE_PROJECT_DIR; env
-BOTVAERK_TOOLKIT is the fallback; neither set = no pre-push checks). Everything else passes. This hook does not affect the owner's own terminal (the git pre-push hook of a repo with the root list does); GitHub branch
+BOTVAERK_TOOLKIT is the fallback; neither set = no pre-push checks and no area claim check). Everything else passes. This hook does not affect the owner's own terminal (the git pre-push hook of a repo with the root list does); GitHub branch
 protection covers that.
 """
 
@@ -43,6 +44,7 @@ import shlex
 import subprocess
 import sys
 
+import area_guard
 import root_guard
 
 DEFAULTS = {
@@ -500,6 +502,10 @@ def main() -> int:
         inside = re.search(r"^(.*?)[/\\]\.git[/\\](hooks[/\\]|config$)", str(target))
         if inside and root_guard.install.configured(inside.group(1)):
             refuse_root(f"{target} belongs to git's hooks or config, which the pre-push guard relies on.")
+        why = area_guard.refusal(os.path.join(data.get("cwd") or os.getcwd(), str(target)), toolkit_dir())
+        if why:
+            print(f"Blocked by the area claim: {why}", file=sys.stderr)
+            return 2
         return 0
     cmd = tool_input.get("command") or ""
     if re.search(r"git|\bgh\b|curl|wget", cmd):

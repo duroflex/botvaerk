@@ -158,6 +158,36 @@ class PrePushToolkit(unittest.TestCase):
             self.assertFalse(ran, cmd)
             self.assertEqual(err, "", cmd)
 
+class PrePushAreaClaim(unittest.TestCase):
+    """With the real toolkit: the run before a push includes build.area-claim."""
+
+    def test_a_change_outside_the_claim_blocks_the_push(self):
+        with tempfile.TemporaryDirectory() as repo:
+            def git(*args):
+                subprocess.run(["git", "-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", *args], check=True,
+                               capture_output=True)
+
+            def commit(path, text):
+                os.makedirs(os.path.join(repo, os.path.dirname(path)), exist_ok=True)
+                with open(os.path.join(repo, path), "w") as f:
+                    f.write(text)
+                git("add", "-A")
+                git("commit", "-q", "-m", "x")
+
+            git("init", "-q", "-b", "claude/fix-1-x")
+            commit("CODEOWNERS", "# area: api\n/api/ @a\n# area: web\n/web/ @a\n")
+            git("update-ref", "refs/remotes/origin/main", "HEAD")
+            commit("web/x.py", "x = 1\n")
+            with open(os.path.join(repo, ".git", "botvaerk-area"), "w") as f:
+                f.write("api\n")
+            env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+            env.update(CLAUDE_PROJECT_DIR=repo, BOTVAERK_TOOLKIT=os.path.abspath(
+                os.path.join(os.path.dirname(HOOK), "..", "..", "..", "toolkit")))
+            data = json.dumps({"tool_input": {"command": "git push origin claude/fix-1-x"}, "cwd": repo})
+            r = subprocess.run([sys.executable, HOOK], input=data, text=True, cwd=repo, env=env, capture_output=True)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("web/x.py -> web", r.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

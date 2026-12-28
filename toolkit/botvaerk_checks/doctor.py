@@ -14,6 +14,7 @@ from . import pin_age
 from . import report, roles, runner
 from . import strict_json
 from .lib import protected
+from .lib.codeowners import LOCATIONS
 from .lib import rules as rl
 from .parts import check_module
 from .api import Result, Status
@@ -332,7 +333,7 @@ def diagnose(root, manifest_text, known_ids=(), inventory=None, mode="all", toda
     return _unique(results)
 
 
-RULE_FILES = (".botvaerk/manifest.json", ".botvaerk/config.json", ".botvaerk/profile.md", ".botvaerk/rules.json", ".github/CODEOWNERS")
+RULE_FILES = (".botvaerk/manifest.json", ".botvaerk/config.json", ".botvaerk/profile.md", ".botvaerk/rules.json", *LOCATIONS)
 RULE_DIRS = (CHECK_DIR, ".github/workflows")
 BOOTSTRAP_NOTE = "no manifest at base: bootstrapping, the manifest applies after the owner merges"
 
