@@ -30,18 +30,18 @@ def refusal(target, toolkit):
             raise ImportError
         sys.path.insert(0, toolkit)
         from botvaerk_checks import areas
-    except ImportError:
-        print("botvaerk-guard: warning: an area is claimed, but no toolkit with `areas` was found "
+        try:
+            claim = areas.read_claim(where)
+            found = areas.AreaMap(where)  # ValueError: no CODEOWNERS file
+            path = found.relative(target)
+        except (OSError, ValueError):
+            return None
+        area, shared = found.area(path), found.shared
+    except Exception:  # whatever goes wrong in the toolkit, the hook warns and allows
+        print("botvaerk-guard: warning: an area is claimed, but no toolkit with a working `areas` was found "
               "(toolkit_path / BOTVAERK_TOOLKIT); the write is not checked.", file=sys.stderr)
         return None
-    try:
-        claim = areas.read_claim(where)
-        found = areas.AreaMap(where)  # ValueError: no CODEOWNERS file
-        path = found.relative(target)
-    except (OSError, ValueError):
-        return None
-    area = found.area(path)
-    if not claim or not area or area == claim or area in found.shared:
+    if not claim or not area or area == claim or area in shared:
         return None
     return (f"{path} is owned by area '{area}', but this worktree has claimed '{claim}'. Hand this part to the agent "
             f"that owns '{area}' (its own worktree and PR), or re-claim with "

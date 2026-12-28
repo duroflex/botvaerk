@@ -296,6 +296,20 @@ class AreaClaim(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("warning", err)
 
+    def test_with_a_broken_toolkit_warns_in_one_line_and_allows(self):
+        self.claim()
+        toolkit = os.path.join(self.tmp.name, "toolkit")
+        os.makedirs(os.path.join(toolkit, "botvaerk_checks"))
+        open(os.path.join(toolkit, "botvaerk_checks", "__init__.py"), "w").close()
+        for source in ("def broken(:\n", "raise RuntimeError('x')\n",
+                       "def read_claim(where):\n    raise KeyError('x')\n"):
+            with open(os.path.join(toolkit, "botvaerk_checks", "areas.py"), "w") as f:
+                f.write(source)
+            code, err = self.write("web/x.py", toolkit=toolkit)
+            self.assertEqual(code, 0, source)
+            self.assertEqual(len(err.splitlines()), 1, err)
+            self.assertIn("warning", err)
+
 
 if __name__ == "__main__":
     unittest.main()
