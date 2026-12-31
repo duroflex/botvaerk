@@ -41,7 +41,7 @@ The `botvaerk-guard` plugin installs a git `pre-push` hook in such a repo (at se
 
 - a push when any commit it sends adds an unlisted root entry, including one a later commit deletes. The list is read from the remote default branch once it is there, so an uncommitted edit does not widen it; before that from the working tree.
 - any update or deletion of a protected branch, and a non-fast-forward update of anything but `<branch_prefix>...` branches.
-- a push that would publish secrets or personal data: see [Content check](#content-check).
+- a push that would publish secrets or private content: see [Content check](#content-check).
 
 It uses the hooks directory git uses (`core.hooksPath` included). An existing `pre-push` hook is renamed to `pre-push.local` and run afterwards, never overwritten. If the hook cannot be installed (both files already exist, or the hooks directory is inside the working tree, as with `.githooks` or husky) the plugin says so and refuses pushes. It also runs for pushes from your own terminal; to push to a protected branch yourself, use `git push --no-verify`.
 
@@ -64,16 +64,14 @@ In the same repos, the `pre-push` hook also reads what a push would publish (`co
 | Rule | Finds | Where |
 |---|---|---|
 | `private-key`, `token`, `assigned-secret`, `url-password` | private key blocks (also base64, as in a kubeconfig), common token prefixes (also Tailscale, age and Slack app), DigitalOcean, Shopify, Twilio and Telegram bot tokens, Slack and Discord webhook URLs (these unless the random part says it is made up), AWS secret keys, a literal credential in an `Authorization: Bearer` or `Basic` header, a password in a URL, and a literal of 8 or more characters with letters and digits given to a password, secret, token or key (also a signing key; a GPG key id or a key file path there passes): `name = "value"` (also `env["name"]` and `name: str`), `name: value` or `name=value` on its own line (also after `#`, `//`, `>`, `-`, `*` or `1.`), `NAME_TOKEN=value` inside a line, `--password value`, a bold `**Password:**` label | every destination |
-| `cpr` | Danish CPR numbers with a valid date, with a dash or a space of any kind between the two parts, or with nothing | every destination |
-| `email`, `phone` | e-mail addresses (not `example.*`, `.test`, `.invalid` or noreply ones); Danish phone numbers: with +45 or (+45), in pairs (four groups of two digits), or eight digits after a word such as `tlf`, `mobilnr.` or `phone` | public |
-| `private-title`, `private-term` | titles of issues and PRs of private repos; your own extra terms | public |
+| `private-title` | titles of issues and PRs of private repos | public |
 | `binary` | any file with a NUL byte, and Git LFS pointers | public |
 | `gitleaks:<rule>` | whatever [gitleaks](#gitleaks) finds in the lines the pushed commits add | every destination, when gitleaks is installed |
 | `too-large` | a file over 20 MB, which is not read | every destination |
 
 **Destination.** `gh api repos/<owner>/<repo>` decides. Public is assumed when the lookup fails, for `internal` repos and for any address that is not github.com (a local path, another host, an SSH host alias).
 
-**Normalising.** Every rule and title is matched on the text as a reader sees it, made by one function and used on added lines, paths, ref names, messages, private titles and extra terms: `\uXXXX`, `\xXX`, octal and other backslash escapes, HTML entities and `%XX` resolved (also one inside another, 16 deep); bytes that are not UTF-8 read as Windows-1252 or Latin-1; Unicode compatibility forms folded (NFKC); invisible and control characters removed (which also reads UTF-16); every dash a `-` and every space a space. The secret and personal data rules also read the text as written. A value counts as a placeholder only as a whole (`${NAME}`, `<name>`, `{name}`) or when it says it is made up (`example`, `dummy`, `changeme` and the like).
+**Normalising.** Every rule and title is matched on the text as a reader sees it, made by one function and used on added lines, paths, ref names, messages and private titles: `\uXXXX`, `\xXX`, octal and other backslash escapes, HTML entities and `%XX` resolved (also one inside another, 16 deep); bytes that are not UTF-8 read as Windows-1252 or Latin-1; Unicode compatibility forms folded (NFKC); invisible and control characters removed (which also reads UTF-16); every dash a `-` and every space a space. The secret rules also read the text as written. A value counts as a placeholder only as a whole (`${NAME}`, `<name>`, `{name}`) or when it says it is made up (`example`, `dummy`, `changeme` and the like).
 
 ### gitleaks
 
@@ -92,7 +90,7 @@ The hook looks for `gitleaks` on `PATH`, then in `~/.local/bin` and `/usr/local/
 - **Merges** are compared with each parent, and only lines that no parent had count.
 - **Only file contents:** gitleaks does not read commit or tag messages, author lines or ref names; the guard's rules do.
 
-**Not found.** Anything inside base64 (except private keys) or a compressed file, text split or joined by code, look-alike letters of another alphabet, `ae`/`oe`/`aa` written for æ, ø and å, and an address written as `name (at) host`.
+**Not found.** Anything inside base64 (except private keys) or a compressed file, text split or joined by code, look-alike letters of another alphabet, and `ae`/`oe`/`aa` written for æ, ø and å.
 
 **A new destination.** When the target holds none of the pushed branches, only what it lists itself counts as published, not the remote-tracking refs, so `git remote set-url` to a new repo has the whole history judged.
 
@@ -101,35 +99,35 @@ The hook looks for `gitleaks` on `PATH`, then in `~/.local/bin` and `/usr/local/
 **Private sources.** The private repos among the clones beside the pushed repo (also beside the main checkout of a worktree) and in `CLAUDE_PROJECT_DIR`, plus those listed in `~/.config/botvaerk-guard/private.json` (or under `$XDG_CONFIG_HOME`; `BOTVAERK_PRIVATE_SOURCES=<file>` overrides). Keep that file outside every repo:
 
 ```json
-{"private_repos": ["OWNER/REPO"], "extra_terms": ["a project code name"]}
+{"private_repos": ["OWNER/REPO"]}
 ```
 
-Titles are fetched at push time, kept in memory and never written or printed. Titles and terms match word for word, ignoring case, spacing, line breaks and punctuation (so also in `a-branch-name` or `a_file_name`). A title counts only with at least 3 words, 15 letters and digits, and a word that is not generic (`update`, `fix`, `docs` and the like). A title that the public destination itself already has as an issue or PR title passes.
+Titles are fetched at push time, kept in memory and never written or printed. Titles match word for word, ignoring case, spacing, line breaks and punctuation (so also in `a-branch-name` or `a_file_name`). A title counts only with at least 3 words, 15 letters and digits, and a word that is not generic (`update`, `fix`, `docs` and the like). A title that the public destination itself already has as an issue or PR title passes.
 
 **Output** names rule, commit, file and line, never the matched text. A file name with a finding is withheld too, also by the root allowlist rule, which names an unlisted entry only when the content check passed.
 
 **It fails closed.** An invalid sources or allow file, a failed or cut-off title lookup, a nearby clone whose visibility cannot be looked up, a git error or a bug refuses the push.
 
-**False positives** go in `.botvaerk/content-allow.json`. Only the version on the remote default branch counts, so an entry needs its own reviewed and merged change before the push; the working tree and the pushed commits are ignored. An entry names one rule and either one version of one file or one commit or tag (for its message and author lines). There are no wildcards, private titles and terms cannot be allowed, and a finding in a ref name means renaming the ref.
+**False positives** go in `.botvaerk/content-allow.json`. Only the version on the remote default branch counts, so an entry needs its own reviewed and merged change before the push; the working tree and the pushed commits are ignored. An entry names one rule and either one version of one file or one commit or tag (for its message and author lines). There are no wildcards, private titles cannot be allowed, and a finding in a ref name means renaming the ref.
 
 ```json
 {"allow": [
   {"rule": "binary", "path": "docs/logo.png", "blob": "<full id: git rev-parse HEAD:docs/logo.png>", "reason": "logo"},
-  {"rule": "phone", "commit": "<full commit id>", "reason": "a public switchboard number"}
+  {"rule": "token", "commit": "<full commit id>", "reason": "a made-up token in a commit message"}
 ]}
 ```
+
+**Older settings.** `extra_terms` in the sources file and allow entries for `cpr`, `email` or `phone` are accepted and do nothing.
 
 **What it cannot catch.** It is a net for mistakes, not proof that a push is clean.
 
 - Anything published without `git push`: PR, issue, comment and release text, gists, the API, the web UI.
 - Repos without `.botvaerk/root-files.json`; `git push --no-verify` and the other ways around the hook listed above.
-- Names, addresses, health or family details and any other personal data without one of the shapes above.
+- Personal data of any kind: it does not look for it.
 - Secrets without a known prefix or an assignment: a bare random string, a split, compressed or otherwise encoded one, a passphrase with spaces or without digits, a value under 8 characters. An unquoted value with dots, slashes, quotes or `(`, `[`, or starting like a reference (`$`, `<`, `{`, `*`, `&`, `|`, `>`, `%`); a password in a table cell, in plain prose, in a function argument or list (`setdefault("API_TOKEN", "...")`, `["--password", "..."]`), or after a short flag such as `-p`.
 - A real secret whose value says it is made up, such as one that contains `example` or `fake`.
-- A CPR number written without the hyphen right after a letter, `#`, `.` or `/`, and no "cpr" beside it, or with a dot or a slash between the two parts. Foreign phone numbers, and eight digits with no label. Obfuscated addresses.
 - Other encodings: base64 (except private keys), quoted-printable, UTF-16 text outside ASCII and Western European letters, look-alike letters from other alphabets, ROT13 and the like.
-- Author and committer e-mail addresses (your git identity is published as it is).
-- Private content other than a title said word for word: a paraphrase, translation, part of a title, its body, comments, code or file names, repo names (add them to `extra_terms`), short or generic titles, discussions and milestones.
+- Private content other than a title said word for word: a paraphrase, translation, part of a title, its body, comments, code or file names, repo names, short or generic titles, discussions and milestones.
 - Private repos that are neither listed nor cloned where it looks (deeper folders, non-GitHub remotes).
 - Text inside images, PDFs, archives, LFS objects and submodules, also once a binary is allowed.
 - A repo that is private today and made public later: its history was never checked for the public-only rules.

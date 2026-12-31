@@ -1,16 +1,15 @@
-"""Content check of botvaerk-guard: refuse a push that would publish secrets or personal data. stdlib only.
+"""Content check of botvaerk-guard: refuse a push that would publish secrets or private content. stdlib only.
 
 prepush.py calls check() after its own rules, in the same repos (those with `.botvaerk/root-files.json`); install.py
 copies both files to the hooks directory. It reads what the push adds to the target: the lines every new commit adds
 (not only the net diff), merge resolutions, file paths, commit and tag messages, author lines and new ref names.
 
-  everywhere          private keys, common token prefixes, assigned secrets, passwords in URLs, Danish CPR numbers
-  public destination  also e-mail addresses, Danish phone numbers, binary files, titles of issues and PRs of private
-                      repos, and the extra terms of the local config
+  everywhere          private keys, common token prefixes, assigned secrets, passwords in URLs, files too large to read
+  public destination  also binary files, and titles of issues and PRs of private repos
 
 gitleaks, when installed, also reads the pushed commits, with the config and ignores of the remote default branch only.
 
-Every rule reads the text through normalise() (the secret and data rules also read it as written).
+Every rule reads the text through normalise() (the secret rules also read it as written).
 A finding names rule, commit, file and line, never the matched text. Titles are held in memory only. Anything that
 keeps the check from running refuses the push. Limits: docs/branch-policy-setup.md, "Content check".
 """
@@ -46,9 +45,10 @@ dependencies dependency doc docs documentation feat feature file files fix fixed
 main master md merge new of on pr readme refactor release remove removed revert some style test tests the to typo up
 update updated updates version with wip""".split())
 
-# Rules an entry of the allow file may name. Private titles and terms are deliberately not among them.
-ALLOWABLE = frozenset({"private-key", "token", "assigned-secret", "url-password", "cpr", "email", "phone", "binary",
-                       "too-large"})
+# Rules an entry of the allow file may name. Private titles are deliberately not among them.
+ALLOWABLE = frozenset({"private-key", "token", "assigned-secret", "url-password", "binary", "too-large"})
+# rules that are gone: allow entries written for them stay valid and do nothing
+RETIRED = frozenset({"cpr", "email", "phone"})
 
 
 class Error(Exception):
@@ -230,43 +230,7 @@ def private_key_base64(value):
     return b"PRIVATE KEY" in base64.b64decode(head[:len(head) // 4 * 4])
 
 
-# on normalised text, where every dash is "-" and every space " "
-CPR_SEP = "(?: {0,2}- {0,2}| )"
-CPR = [re.compile(rf"(?<!\d)(?<!\d-)(\d{{6}}){CPR_SEP}\d{{4}}(?!\d)(?!-\d)(?!-[0-9a-f]{{4}}-)"),
-       re.compile(r"(?<![0-9A-Za-z./#_-])(\d{6})\d{4}(?![0-9A-Za-z_])"),
-       re.compile(rf"cpr[^\d\n]{{0,20}}(\d{{6}}){CPR_SEP}?\d{{4}}(?!\d)", re.I)]
-
-
-# in a file or ref name, where _ and - join everything ("fix-2-<number>"), any such group counts
-NAME_CPR = re.compile(rf"(?<!\d)(\d{{6}})(?:{CPR_SEP}|_)?\d{{4}}(?!\d)")
-
-
-def is_date(ddmmyy):
-    day, month = int(ddmmyy[:2]), int(ddmmyy[2:4])
-    return 1 <= month <= 12 and 1 <= day <= (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)[month - 1]
-
-
-EMAIL = re.compile(r"(?<![\w.%+-])([\w.%+-]{1,64})@((?:[\w-]{1,63}\.){1,8}[^\W\d_]{2,24})(?![\w-])")
-NOT_A_DOMAIN = ("png", "jpg", "jpeg", "gif", "svg", "webp", "js", "mjs", "ts", "tsx", "py", "md", "json", "yml",
-                "yaml", "css", "html")
-
-
-def real_address(local, domain):
-    local, domain = local.lower(), domain.lower()
-    labels = domain.split(".")
-    return not (labels[-1] in ("example", "test", "invalid", "localhost") + NOT_A_DOMAIN
-                or labels[-2] == "example"
-                or "noreply" in local or "no-reply" in local or domain == "users.noreply.github.com"
-                or (local == "git" and domain in ("github.com", "gitlab.com", "bitbucket.org", "ssh.github.com")))
-
-
-PHONE = [re.compile(r"(?<![\w+])\(?(?:\+45|0045)\)?(?:[ .-]?\d){8}(?!\d)"),
-         re.compile(r"(?<![\d.,:-])(?<!\d )[2-9]\d(?: \d\d){3}(?! ?\d)(?![.,:-]\d)"),
-         re.compile(r"(?<![A-Za-z])(?:tlf|telefon|mobil|phone|tel|mob)(?:\.?[ -]?(?:nr|nummer|no|number))?(?![A-Za-z])"
-                    r"[^\d\n]{0,10}(?<!\d)\d(?: ?\d){7}(?! ?\d)", re.I)]
-
-
-def matches(text, public):
+def matches(text):
     """(rule, offset) for every hit in `text`, which may hold many lines."""
     for rule, pattern in SECRETS:
         for m in pattern.finditer(text):
@@ -290,22 +254,9 @@ def matches(text, public):
     for m in URLPASS.finditer(text):
         if not placeholder(m.group(1)) and m.group(1).lower() not in PLAIN_WORDS:
             yield "url-password", m.start()
-    for pattern in CPR:
-        for m in pattern.finditer(text):
-            if is_date(m.group(1)):
-                yield "cpr", m.start(1)
-    if not public:
-        return
-    if "@" in text:
-        for m in EMAIL.finditer(text):
-            if real_address(m.group(1), m.group(2)):
-                yield "email", m.start()
-    for pattern in PHONE:
-        for m in pattern.finditer(text):
-            yield "phone", m.start()
 
 
-# ---------------------------------------------------------------- titles and terms
+# ---------------------------------------------------------------- titles
 
 WORD = re.compile(r"[^\W_]+")
 
@@ -321,13 +272,13 @@ def meaningful(title):
 
 class Terms:
     def __init__(self):
-        self.index = {}  # first word -> {(words, rule)}
+        self.index = {}  # first word -> {words}
 
-    def add(self, term, rule):
-        self.index.setdefault(term[0], set()).add((tuple(term), rule))
+    def add(self, term):
+        self.index.setdefault(term[0], set()).add(tuple(term))
 
     def find(self, lines, wanted=None):
-        """(rule, line number, words) for every term in `lines` [(number, text)] that touches a line in `wanted`."""
+        """(line number, words) for every term in `lines` [(number, text)] that touches a line in `wanted`."""
         tokens, numbers = [], []
         for number, text in lines:
             found = words(text)
@@ -336,12 +287,12 @@ class Terms:
         if self.index.keys().isdisjoint(tokens):
             return
         for i, token in enumerate(tokens):
-            for term, rule in self.index.get(token, ()):
+            for term in self.index.get(token, ()):
                 if tuple(tokens[i:i + len(term)]) == term:
                     span = numbers[i:i + len(term)]
                     hit = next((n for n in span if wanted is None or n in wanted), None)
                     if hit is not None:
-                        yield rule, hit, term
+                        yield hit, term
 
 
 # ---------------------------------------------------------------- git and gh
@@ -441,29 +392,28 @@ def titles(repo, what):
 # ---------------------------------------------------------------- private sources
 
 def sources_file(top):
-    """(private repos, extra terms) of the local config."""
+    """The private repos of the local config."""
     path = os.environ.get(SOURCES_ENV)
     if not path:
         base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
         path = os.path.join(base, *SOURCES_DEFAULT)
         if not os.path.lexists(path):
-            return [], []
+            return []
     if top and os.path.realpath(path).startswith(os.path.realpath(top) + os.sep):
         raise Error("the private sources file is inside the repository being pushed; move it outside")
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
+        # "extra_terms" is no longer used; a file that still has it stays valid
         if not isinstance(data, dict) or set(data) - {"private_repos", "extra_terms"}:
             raise ValueError
-        repos, terms = data.get("private_repos", []), data.get("extra_terms", [])
-        if not all(isinstance(x, list) and all(isinstance(v, str) for v in x) for x in (repos, terms)):
-            raise ValueError
-        if not all(re.fullmatch(NAME, r) for r in repos) or not all(words(normalise(t)) for t in terms):
+        repos = data.get("private_repos", [])
+        if not isinstance(repos, list) or not all(isinstance(r, str) and re.fullmatch(NAME, r) for r in repos):
             raise ValueError
     except (OSError, ValueError, RecursionError) as e:
         raise Error(f"the private sources file {path} cannot be used ({type(e).__name__}); it must be "
-                    '{"private_repos": ["owner/repo"], "extra_terms": ["..."]}')
-    return [r.lower() for r in repos], terms
+                    '{"private_repos": ["owner/repo"]}')
+    return [r.lower() for r in repos]
 
 
 def nearby_clones(git, top):
@@ -495,10 +445,8 @@ def nearby_clones(git, top):
 
 def private_terms(git, top, target):
     """The Terms that must not reach a public destination."""
-    repos, extra = sources_file(top)
+    repos = sources_file(top)
     terms = Terms()
-    for term in extra:
-        terms.add(words(normalise(term)), "private-term")
     sources = {r: f"private repo number {i} of the private sources file" for i, r in enumerate(repos, 1)}
     for repo, folder in nearby_clones(git, top).items():
         if repo == target or repo in sources:
@@ -512,7 +460,7 @@ def private_terms(git, top, target):
         if repo != target:
             for title in titles(repo, what):
                 if meaningful(title):
-                    terms.add(title, "private-title")
+                    terms.add(title)
     return terms
 
 
@@ -535,7 +483,7 @@ def allowances(text):
                 rule, path, sha = entry["rule"], None, entry["commit"]
             else:
                 raise ValueError
-            if rule not in ALLOWABLE or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha) or \
+            if rule not in ALLOWABLE | RETIRED or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha) or \
                     not (path is None or isinstance(path, str)):
                 raise ValueError
             found.add((rule, path, sha))
@@ -632,36 +580,33 @@ class Scan:
     def add(self, rule, sha, what, path=None, blob=None, line=0, term=None):
         self.findings.append((rule, sha, what, path, blob, line, term))
 
-    def text(self, lines, sha, what, path=None, blob=None, context=None, public=None):
+    def text(self, lines, sha, what, path=None, blob=None, context=None):
         """Judge `lines` [(number, text)]; `context` holds the lines a title may run into."""
         if not lines:
             return
-        public = self.public if public is None else public
         plain = [(n, normalise(t)) for n, t in lines]
-        self.judge(plain, sha, what, path, blob, public)
+        self.judge(plain, sha, what, path, blob)
         if plain != lines:
             # decoding can also break a match, e.g. a %40 or \t inside a password
-            self.judge(lines, sha, what, path, blob, public)
+            self.judge(lines, sha, what, path, blob)
         if self.terms:
             wanted = {n for n, _ in lines}
             around = [(n, normalise(t)) for n, t in context] if context else plain
-            for rule, line, term in self.terms.find(around, wanted):
-                self.add(rule, sha, what, path, blob, line, term)
+            for line, term in self.terms.find(around, wanted):
+                self.add("private-title", sha, what, path, blob, line, term)
 
-    def judge(self, lines, sha, what, path, blob, public):
+    def judge(self, lines, sha, what, path, blob):
         joined, starts, offset = "\n".join(t for _, t in lines), [], 0
         for _, t in lines:
             starts.append(offset)
             offset += len(t) + 1
-        for rule, at in matches(joined, public):
+        for rule, at in matches(joined):
             self.add(rule, sha, what, path, blob, lines[bisect.bisect_right(starts, at) - 1][0])
 
     def name(self, name, sha, what, path=None, blob=None):
-        """A file or ref name (titles and terms match across - _ / . as they do across spaces)."""
+        """A file or ref name (titles match across - _ / . as they do across spaces)."""
         name = as_text(name.encode("utf-8", "surrogateescape"))
         self.text([(0, name)], sha, what, path, blob)
-        if any(is_date(m.group(1)) for form in (name, normalise(name)) for m in NAME_CPR.finditer(form)):
-            self.add("cpr", sha, what, path, blob)
 
     def blob(self, commit, path, new, olds):
         if new in olds:
@@ -765,8 +710,7 @@ class Scan:
                 people.append(re.sub(r" \d+ [+-]\d{4}$", "", line[len(key) + 1:]))
             else:
                 other.append(line)  # the tag name, a merged signed tag
-        # the address of an author is git's own business; secrets, CPR numbers and titles there are not
-        self.text([(0, p) for p in people], sha, f"{what} author line", public=False)
+        self.text([(0, p) for p in people], sha, f"{what} author line")
         self.text([(0, o) for o in other], sha, f"{what} header")
 
     def commit_object(self, sha):

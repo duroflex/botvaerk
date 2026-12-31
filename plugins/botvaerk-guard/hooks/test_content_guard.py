@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -26,6 +27,8 @@ PEM = "-----BEGIN " + "PRIVATE KEY-----"
 CPR = "010190" + "-" + "1234"
 EMAIL = "someone@" + "postkasse.dk"
 PHONE = "+45 " + "12 34 56 78"
+DASHED = "sk-" + "ant-" + "a1B2-" * 6
+BINARY = "\0 made up\n"  # only a public destination refuses it
 
 TITLES = ["Zebra invoices vanish after the lunar export", "Teach the toaster to speak fluent Walrus",
           "Purple ledger rounding drifts on Tuesdays"]
@@ -164,7 +167,7 @@ class Content(root.Base):
         self.assertIn("Blocked by botvaerk-guard", r.stderr, r.stderr)
         for text in expected:
             self.assertIn(text, r.stderr)
-        for text in (*hidden, TOKEN, CPR, EMAIL, PHONE, *TITLES):
+        for text in (*hidden, TOKEN, *TITLES):
             self.assertNotIn(text.lower(), (r.stdout + r.stderr).lower())
         self.assertEqual(self.remote_refs(), before)
         return r.stderr
@@ -238,8 +241,8 @@ class Titles(Content):
 
     def test_a_private_destination_may_carry_them_an_unknown_one_may_not(self):
         self.clone()
-        commit(self.repo, "src/a", text=f"{TITLES[0]}\n{EMAIL}\n{PHONE}\n")
-        self.refused("private-title", "email", "phone", cmd=f"git push {self.remote} HEAD:claude/fix-3-z")
+        commit(self.repo, "src/a", text=f"{TITLES[0]}\n")
+        self.refused("private-title", cmd=f"git push {self.remote} HEAD:claude/fix-3-z")
         self.destination("me/own")
         self.passes()
 
@@ -247,8 +250,8 @@ class Titles(Content):
         del self.state["me/own"]
         self.save()
         self.destination("me/own")
-        commit(self.repo, "src/a", text=EMAIL + "\n")
-        self.refused("email")
+        commit(self.repo, "src/a", text=BINARY)
+        self.refused("binary")
 
     def test_generic_and_short_titles_are_ignored(self):
         self.clone()
@@ -280,11 +283,10 @@ class Titles(Content):
         commit(self.repo, "src/a", text=TITLES[0] + "\n")
         self.refused("private-title")
 
-    def test_configured_repos_and_extra_terms(self):
-        self.sources({"private_repos": ["acme/hidden"], "extra_terms": ["Project Quokka"]})
-        commit(self.repo, "src/a", text=f"{TITLES[0]}\nabout project\nquokka\n")
-        out = self.refused("private-title", "private-term", "line 2")
-        self.assertNotIn("quokka", out.lower())
+    def test_configured_repos(self):
+        self.sources({"private_repos": ["acme/hidden"]})
+        commit(self.repo, "src/a", text=f"one\n{TITLES[0]}\n")
+        self.refused("private-title", "line 2")
 
     def test_public_clones_are_not_sources(self):
         self.clone(repo="pub/lib")
@@ -302,9 +304,9 @@ class Titles(Content):
 
 
 class Data(Content):
-    def test_secrets_and_cpr_are_refused_everywhere(self):
+    def test_secrets_are_refused_everywhere(self):
         self.destination("me/own")
-        for rule, text in (("token", TOKEN), ("private-key", PEM), ("cpr", "born " + CPR), ("cpr", "cpr: " + CPR[:6] + CPR[7:]),
+        for rule, text in (("token", TOKEN), ("private-key", PEM),
                            ("assigned-secret", "pass" + 'word = "hunter2-' + 'Kd93"'),
                            ("assigned-secret", "DB_PASS" + "WORD=hunter2Kd93xq"),
                            ("token", "aws_secret_" + "access_key = " + "aB3/dE5+" * 5),
@@ -331,28 +333,21 @@ class Data(Content):
         self.refused("token")
 
     def test_messages_names_and_refs(self):
-        self.message("call " + PHONE)
-        self.refused("phone", "commit message, line 1")
+        self.message("use " + TOKEN)
+        self.refused("token", "commit message, line 1")
         self.fresh()
-        commit(self.repo, f"src/{CPR}.txt")
-        self.refused("cpr", "<name withheld")
+        commit(self.repo, f"src/{TOKEN}.txt")
+        self.refused("token", "<name withheld")
         self.fresh()
-        self.refused("cpr", "new ref number 1", cmd=f"git push origin HEAD:claude/fix-2-{CPR}")
-        self.refused("cpr", "new ref number 1", cmd=f"git push origin HEAD:claude/fix-{CPR[:6]}{CPR[7:]}")
-        git(self.repo, "tag", "-a", "-m", "to " + EMAIL, "v1", "main")
+        self.refused("token", "new ref number 1", cmd=f"git push origin HEAD:claude/fix-2-{TOKEN}")
+        self.refused("token", "new ref number 1", cmd=f"git push origin HEAD:claude/fix-{DASHED}")
+        git(self.repo, "tag", "-a", "-m", "to " + TOKEN, "v1", "main")
         git(self.repo, "tag", "-a", "-m", "outer", "v2", "v1")
-        self.refused("email", "tag message", cmd="git push origin v2")
-
-    def test_the_authors_own_address_is_fine(self):
-        git(self.repo, "-c", f"user.email={EMAIL}", "commit", "-q", "--allow-empty", "-m",
-            "x\n\nCo-Authored-By: Bot <noreply@anthropic.com>")
-        self.passes()
+        self.refused("token", "tag message", cmd="git push origin v2")
 
     def test_harmless_values_pass(self):
         commit(self.repo, "src/a", text="\n".join([
-            "a@example.com b@mail.example.org 1+x@users.noreply.github.com git@github.com:o/r.git",
-            "uses actions/checkout@v7.0.1, logo@2x.png, @types/node",
-            "issuecomment-7949231315 run 20261222093000 id 1766400000 date 2026-12-22 at 10 20 30",
+            "git@github.com:o/r.git uses actions/checkout@v7.0.1",
             'password = "<your-password>"', 'token = os.environ["GH_TOKEN"]', "token: ${{ github.token }}",
             "password: str", "TOKEN_TTL=3600", "postgres://user:${DB_PASSWORD}@host/db", ""]))
         self.passes()
@@ -372,8 +367,8 @@ class Data(Content):
         self.destination("me/own")
         make(b"\0\1\n" + TOKEN.encode() + b"\n")
         self.refused("token")
-        make((CPR + "\n").encode("utf-16"))
-        self.refused("cpr")
+        make((TOKEN + "\n").encode("utf-16"))
+        self.refused("token")
         make(b"\0\1\2 harmless")
         self.passes()
 
@@ -404,10 +399,10 @@ SERVICE_VALUES = {
 
 
 class Pure(unittest.TestCase):
-    def rules(self, text, public=True):
+    def rules(self, text):
         found = set()
         for form in (text, content_guard.normalise(text)):
-            found |= {rule for rule, _ in content_guard.matches(form, public)}
+            found |= {rule for rule, _ in content_guard.matches(form)}
         return found
 
     def found(self, rule, *texts):
@@ -456,21 +451,6 @@ class Pure(unittest.TestCase):
                      "${A1}-${B2}", "$(cat /run/pw2)", "********"):
             with self.subTest(slot):
                 self.clean(f'{NAME} = "{slot}"')
-
-    def test_cpr_with_the_dashes_and_spaces_of_word_and_web_pages(self):
-        day, serial = CPR[:6], CPR[7:]
-        for sep in ("-", "\u2013", "\u2014", "\u2011", "\u00a0", "\u202f", " - ", " \u2013 ", "\u00a0-\u00a0",
-                    "&ndash;", "&nbsp;", "\\u2013"):
-            with self.subTest(sep=sep):
-                self.found("cpr", f"born {day}{sep}{serial}.")
-        self.found("cpr", f"nr{CPR}", f"{CPR}x", f"cpr {day} \u2013 {serial}")
-        self.clean("id 0fbc1d2a-4b7e-4c1d-9a2f-0123456789ab", f"range {day}-{serial}-7", f"991399-{serial}")
-
-    def test_danish_phone_numbers_as_written(self):
-        four = "22" + "33 44" + "55"
-        self.found("phone", f"tlf. {four}", f"telefonnr. {four}", f"mobilnr. {four.replace(' ', '')}",
-                   f"tlf.nr.: {four}", f"(+45) {four}", f"+45\u00a0{four}", "tlf. " + four.replace(" ", "\u00a0"))
-        self.clean("tlf. 123456789012", "model 2233 4455")
 
     def test_service_tokens_and_webhooks(self):
         for label, text in SERVICE_VALUES.items():
@@ -582,31 +562,22 @@ SPACE_FORMS = ["\t", "\u00a0", "\u1680", "\u2000", "\u2002", "\u2003", "\u2007",
                "\u205f", "\u3000", "\u2028", "\u2800", "&nbsp;", "&thinsp;", "%20", "%C2%A0", "\\u00a0", "\\t"]
 
 TITLE = "Gr\u00f8d-bordet p\u00e5 l\u00f8rdage f\u00e5r vinger"
-TERM = "Projekt Bl\u00e5-Vombat"
 SAMPLES = [
     ("token", TOKEN),
-    ("token", "sk-" + "ant-" + "a1B2-" * 6),
+    ("token", DASHED),
     ("private-key", PEM),
     ("assigned-secret", "pass" + 'word = "hunter2-' + 'Kd93"'),
     ("url-password", "postgres://admin:" + "s3cretpw" + "@db.internal/x"),
-    ("cpr", "born " + CPR),
-    ("cpr", "born " + CPR.replace("-", " - ")),
-    ("cpr", "born " + CPR.replace("-", " ")),
-    ("email", "write " + EMAIL),
-    ("phone", "call " + PHONE),
-    ("phone", "tlf. 22" + "33 44" + "55"),
     ("private-title", "see " + TITLE),
-    ("private-term", "about " + TERM),
 ]
 
 
 class Variants(unittest.TestCase):
     """Every rule through every encoding and separator, on both sides of a title comparison."""
 
-    def found(self, text, title=TITLE, term=TERM):
+    def found(self, text, title=TITLE):
         terms = content_guard.Terms()
-        terms.add(content_guard.words(content_guard.normalise(title)), "private-title")
-        terms.add(content_guard.words(content_guard.normalise(term)), "private-term")
+        terms.add(content_guard.words(content_guard.normalise(title)))
         scan = content_guard.Scan(None, True, terms)
         scan.text([(7, text)], "0" * 40, "file", "src/a")
         return {(f[0], f[5]) for f in scan.findings}
@@ -635,39 +606,38 @@ class Variants(unittest.TestCase):
                         with self.subTest(form=ascii(form), rule=rule, sample=sample[:8]):
                             self.check(rule, sample.replace(plain, form))
 
-    def test_encoded_titles_and_terms(self):
+    def test_encoded_titles(self):
         for label, encode in ENCODINGS.items():
             with self.subTest(label):
                 self.check("private-title", TITLE, title=encode(TITLE))
-                self.check("private-term", TERM, term=encode(TERM))
+
+    def names(self, name):
+        scan = content_guard.Scan(None, True, None)
+        scan.name(name, "0" * 40, "file name", name)
+        return {f[0] for f in scan.findings}
 
     def test_names(self):
-        for label, name in (("percent", bytes_of("src/" + CPR, "utf-8", "%%%02X")), ("dash", CPR.replace("-", "\u2013")),
-                            ("underscore", CPR.replace("-", "_")), ("surrogate", "\udcf8-" + CPR)):
+        for label, name in (("percent", bytes_of("src/" + TOKEN, "utf-8", "%%%02X")),
+                            ("surrogate", "\udcf8-" + TOKEN)):
             with self.subTest(label):
-                scan = content_guard.Scan(None, True, None)
-                scan.name(name, "0" * 40, "file name", name)
-                self.assertIn("cpr", {f[0] for f in scan.findings})
+                self.assertIn("token", self.names(name))
 
-    def test_names_are_normalised_before_the_cpr_search(self):
-        # after "2-" only the rule for names applies, so the text rules cannot find these by themselves
+    def test_names_are_normalised(self):
         for dash in ("\u2013", "%2D", "&#45;"):
             with self.subTest(dash=dash):
-                scan = content_guard.Scan(None, True, None)
-                scan.name("claude/fix-2-" + CPR.replace("-", dash), "0" * 40, "file name", "x")
-                self.assertIn("cpr", {f[0] for f in scan.findings})
+                self.assertIn("token", self.names("claude/fix-2-" + DASHED.replace("-", dash)))
 
     def test_line_numbers_stay(self):
         scan = content_guard.Scan(None, True, None)
-        scan.text([(3, "a\\nb\\n\\nc\u2028d"), (4, "x\\n" + "pass" + "word: " + VALUE), (9, "born " + CPR)],
+        scan.text([(3, "a\\nb\\n\\nc\u2028d"), (4, "x\\n" + "pass" + "word: " + VALUE), (9, "use " + TOKEN)],
                   "0" * 40, "file", "src/a")
-        self.assertEqual({(f[0], f[5]) for f in scan.findings}, {("assigned-secret", 4), ("cpr", 9)})
+        self.assertEqual({(f[0], f[5]) for f in scan.findings}, {("assigned-secret", 4), ("token", 9)})
 
     def test_what_only_the_text_as_written_shows(self):
         for rule, text in (("assigned-secret", "pass" + 'word = "Hunter2' + '\\tkd93Xq"'),
                            ("url-password", "postgres://admin:" + "ab%40" + "cd9" + "@db.internal/x")):
             with self.subTest(rule):
-                self.assertNotIn(rule, {r for r, _ in content_guard.matches(content_guard.normalise(text), True)})
+                self.assertNotIn(rule, {r for r, _ in content_guard.matches(content_guard.normalise(text))})
                 self.check(rule, text)
 
 
@@ -809,8 +779,8 @@ class Gitleaks(Content):
         self.refused(f"gitleaks:stripe-access-token: commit {self.head()[:12]}, file src/a, line 2")
 
     def test_a_finding_in_a_file_with_a_withheld_name(self):
-        commit(self.repo, f"src/{CPR}")
-        self.answer(report=[self.leak(path=f"src/{CPR}")])
+        commit(self.repo, f"src/{TOKEN}")
+        self.answer(report=[self.leak(path=f"src/{TOKEN}")])
         self.refused("gitleaks:stripe-access-token", "name withheld")
 
     def test_a_merge_counts_only_what_no_parent_had(self):
@@ -1027,7 +997,7 @@ class History(Content):
 
     def test_set_url_to_a_new_public_repo_judges_the_history_again(self):
         self.destination("me/own")
-        commit(self.repo, "src/a", text=EMAIL + "\n")
+        commit(self.repo, "src/a", text=BINARY)
         self.passes()  # to the private repo; the tracking ref now holds the commit
         empty = os.path.join(self.tmp.name, "served", "pub", "new")
         subprocess.run(["git", "init", "-q", "--bare", empty], check=True)
@@ -1037,7 +1007,7 @@ class History(Content):
         commit(self.repo, "src/b")
         r = self.sh(self.PUSH)
         self.assertIn("Blocked by botvaerk-guard", r.stderr, r.stderr)
-        self.assertIn("email", r.stderr)
+        self.assertIn("binary: commit", r.stderr)
         self.assertEqual(subprocess.run(["git", "-C", empty, "for-each-ref"], capture_output=True).stdout, b"")
 
     def test_a_fetched_title_is_normalised(self):
@@ -1057,7 +1027,7 @@ class History(Content):
 
     def old_finding_on_main(self):
         git(self.repo, "switch", "-q", "main")
-        commit(self.repo, "src/old", text=EMAIL + "\n")
+        commit(self.repo, "src/old", text=TOKEN + "\n")
         subprocess.run(["git", "-C", self.repo, "push", "-q", "--no-verify", "origin", "main"], check=True,
                        env=self.env())
         git(self.repo, "switch", "-q", "-C", BRANCH, "main")
@@ -1067,7 +1037,7 @@ class History(Content):
         self.old_finding_on_main()
         self.move_on(self.remote)
         out = self.refused("run git fetch and push again")
-        for text in ("content check", "email", "src/old", "rewrite", "Remove it"):
+        for text in ("content check", "token:", "src/old", "rewrite", "Remove it"):
             self.assertNotIn(text, out)
         subprocess.run(["git", "-C", self.repo, "fetch", "-q", "origin"], check=True, env=self.env())
         self.passes()
@@ -1079,7 +1049,7 @@ class History(Content):
 
     def test_set_url_to_a_public_repo_with_its_own_commit(self):
         self.destination("me/own")
-        commit(self.repo, "src/a", text=EMAIL + "\n")
+        commit(self.repo, "src/a", text=BINARY)
         self.passes()
         new = os.path.join(self.tmp.name, "served", "pub", "new")
         subprocess.run(["git", "init", "-q", "--bare", "-b", "main", new], check=True)
@@ -1088,7 +1058,7 @@ class History(Content):
         self.save()
         self.destination("pub/new")
         commit(self.repo, "src/b")
-        for expected in ("run git fetch and push again", "email"):
+        for expected in ("run git fetch and push again", "binary: commit"):
             r = self.sh(self.PUSH)
             self.assertIn(expected, r.stderr, r.stderr)
             self.assertNotIn(BRANCH, subprocess.run(["git", "-C", new, "for-each-ref"], capture_output=True,
@@ -1112,8 +1082,8 @@ class Edges(Content):
     def test_an_internal_repo_is_public(self):
         self.stub("bin/gh", GH.replace('"private" if repo["private"] else "public"', '"internal"'))
         self.destination("me/own")
-        commit(self.repo, "src/a", text=EMAIL + "\n")
-        self.refused("email")
+        commit(self.repo, "src/a", text=BINARY)
+        self.refused("binary")
 
     def test_a_git_lfs_pointer_is_refused(self):
         commit(self.repo, "src/a", text="version https://git-lfs.github.com/spec/v1\noid sha256:ab\nsize 1\n")
@@ -1154,31 +1124,32 @@ class AllowFile(Content):
         return git(self.repo, "rev-parse", f"HEAD:{path}").strip()
 
     def test_a_merged_entry_allows_exactly_that_file_version(self):
-        commit(self.repo, "src/a", text=EMAIL + "\n")
-        self.allow({"rule": "email", "path": "src/a", "blob": self.blob("src/a"), "reason": "public contact"})
+        commit(self.repo, "src/a", text=TOKEN + "\n")
+        self.allow({"rule": "token", "path": "src/a", "blob": self.blob("src/a"), "reason": "made up"})
         self.passes()
-        commit(self.repo, "src/a", text=EMAIL + "\nmore\n" + "other@" + "postkasse.dk\n")
-        self.refused("email", "line 3")
+        commit(self.repo, "src/a", text=TOKEN + "\nmore\n" + TOKEN[::-1] + " " + DASHED + "\n")
+        self.refused("token", "line 3", hidden=(DASHED,))
 
     def test_a_merged_entry_for_a_commit_message(self):
-        self.message("ring " + PHONE)
-        self.allow({"rule": "phone", "commit": git(self.repo, "rev-parse", "HEAD").strip()})
+        self.message("use " + TOKEN)
+        self.allow({"rule": "token", "commit": git(self.repo, "rev-parse", "HEAD").strip()})
         self.passes()
 
     def test_an_entry_that_is_not_merged_does_nothing(self):
-        commit(self.repo, "src/a", text=EMAIL + "\n")
-        entry = {"rule": "email", "path": "src/a", "blob": self.blob("src/a")}
+        commit(self.repo, "src/a", text=TOKEN + "\n")
+        entry = {"rule": "token", "path": "src/a", "blob": self.blob("src/a")}
         write(self.repo, content_guard.ALLOWFILE, json.dumps({"allow": [entry]}))
-        self.refused("email")
+        self.refused("token")
         git(self.repo, "add", content_guard.ALLOWFILE)
         git(self.repo, "commit", "-q", "-m", "allow myself")
-        self.refused("email")
+        self.refused("token")
 
     def test_private_titles_cannot_be_allowed_and_wildcards_do_not_exist(self):
         commit(self.repo, "src/a", text="x1\n")
         for entry in ({"rule": "private-title", "path": "src/a", "blob": self.blob("src/a")},
-                      {"rule": "private-term", "commit": "a" * 40}, {"rule": "email", "path": "src/a"},
-                      {"rule": "email", "path": "src/a", "blob": "*"}, {"rule": "*", "commit": "a" * 40}):
+                      {"rule": "private-term", "commit": "a" * 40}, {"rule": "token", "path": "src/a"},
+                      {"rule": "token", "path": "src/a", "blob": "*"}, {"rule": "*", "commit": "a" * 40},
+                      {"rule": "cpr", "path": "src/a"}, {"rule": "email", "commit": "*"}):
             with self.subTest(entry):
                 git(self.repo, "switch", "-q", "main")
                 write(self.repo, content_guard.ALLOWFILE, json.dumps({"allow": [entry]}))
@@ -1187,6 +1158,45 @@ class AllowFile(Content):
                 git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
                 git(self.repo, "switch", "-q", BRANCH)
                 self.refused("is not valid")
+
+
+class Retired(Content):
+    """Personal data is no longer looked for; settings written for that check do no harm (#497)."""
+
+    allow = AllowFile.allow
+
+    def test_personal_data_passes_on_public_and_private_destinations(self):
+        data = f"born {CPR}\nwrite {EMAIL}\ncall {PHONE}\ntlf. {PHONE[4:]}\n"
+        name = f"{CPR}-{EMAIL}-{PHONE.replace(' ', '')}"
+        for number, repo in enumerate(("pub/app", "me/own")):
+            with self.subTest(repo):
+                self.destination(repo)
+                self.fresh()
+                commit(self.repo, f"src/{name}", text=data)
+                self.message(data, path=f"src/note{number}")
+                git(self.repo, "tag", "-a", "-m", data, f"v{number}", "HEAD")
+                self.passes(f"git push origin HEAD:claude/fix-{number}-{name} v{number}")
+
+    def test_old_allow_entries_and_extra_terms_do_not_stop_a_push(self):
+        self.sources({"extra_terms": ["nothing to see"]})
+        self.allow({"rule": "cpr", "path": "src/a", "blob": "a" * 40}, {"rule": "email", "commit": "b" * 40},
+                   {"rule": "phone", "commit": "c" * 40, "reason": "old"})
+        commit(self.repo, "src/a", text="nothing to see\n")
+        self.passes()
+        commit(self.repo, "src/a", text=TOKEN + "\n")
+        self.refused("token")
+
+
+class RetiredSettings(unittest.TestCase):
+    def test_extra_terms_are_read_and_ignored(self):
+        with tempfile.TemporaryDirectory() as folder:
+            write(folder, "private.json", json.dumps({"private_repos": ["Acme/Hidden"], "extra_terms": [""]}))
+            with mock.patch.dict(os.environ, {content_guard.SOURCES_ENV: os.path.join(folder, "private.json")}):
+                self.assertEqual(content_guard.sources_file(None), ["acme/hidden"])
+
+    def test_allow_entries_of_gone_rules_are_valid(self):
+        entries = [{"rule": rule, "commit": "a" * 40} for rule in ("cpr", "email", "phone")]
+        self.assertEqual(len(content_guard.allowances(json.dumps({"allow": entries}))), 3)
 
 
 class FailClosed(Content):
@@ -1221,14 +1231,15 @@ class FailClosed(Content):
         self.refused("could not be fetched")
 
     def test_unreadable_sources_file(self):
-        for data in ("{", '{"private_repo": []}', '{"private_repos": ["not a repo"]}', '{"extra_terms": [""]}'):
+        for data in ("{", '{"private_repo": []}', '{"private_repos": ["not a repo"]}'):
             with self.subTest(data):
                 self.sources(data)
                 self.refused("private sources file")
 
     def test_sources_env_override(self):
-        write(self.tmp.name, "mine.json", json.dumps({"extra_terms": ["nothing to see"]}))
-        self.refused("private-term", cmd=f"BOTVAERK_PRIVATE_SOURCES={self.tmp.name}/mine.json {self.PUSH}")
+        write(self.tmp.name, "mine.json", json.dumps({"private_repos": ["acme/hidden"]}))
+        commit(self.repo, "src/a", text=TITLES[0] + "\n")
+        self.refused("private-title", cmd=f"BOTVAERK_PRIVATE_SOURCES={self.tmp.name}/mine.json {self.PUSH}")
         self.refused("cannot be used", cmd=f"BOTVAERK_PRIVATE_SOURCES={self.tmp.name}/none.json {self.PUSH}")
         write(self.repo, "inside.json", "{}")
         self.refused("inside the repository", cmd=f"BOTVAERK_PRIVATE_SOURCES={self.repo}/inside.json {self.PUSH}")
@@ -1308,7 +1319,7 @@ class Self(unittest.TestCase):
         docs = os.path.join(HOOKS, "..", "..", "..", "docs", "branch-policy-setup.md")
         for path in glob.glob(os.path.join(HOOKS, "*.py")) + [docs]:
             with open(path, encoding="utf-8") as f:
-                self.assertEqual(list(content_guard.matches(f.read(), public=True)), [], path)
+                self.assertEqual(list(content_guard.matches(f.read())), [], path)
 
 
 if __name__ == "__main__":
