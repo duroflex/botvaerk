@@ -20,7 +20,7 @@ name: "Merge: Bot"
 
 on:
   workflow_run:   # zizmor: ignore[dangerous-triggers] runs the default-branch copy, never checks out PR code
-    workflows: ["Merge: Gate", "Merge: Request", "PR: Checks", "PR: Changelog fragments", "Security: Secret scan", "PR: Branch policy", "Release: Cut"]
+    workflows: ["Merge: Gate", "Merge: Request", "PR: Checks", "PR: Changelog fragments", "Security: Secret scan", "PR: Branch policy", "Create New Release"]
     types: [completed]
   workflow_dispatch:   # the wake: runs the queue and the watch
     inputs:

@@ -250,7 +250,7 @@ The manifest schema is additive within a major version: old manifests keep passi
 
 ## Release cut
 
-`.github/workflows/reusable-release-cut.yml` creates `releases/<date>` from a commit of `main` and fast-forwards `release` to it, only when the named checks are green on that commit. This repository calls it as "Release: Cut". Owner setup and limits: [`docs/release-cut.md`](docs/release-cut.md).
+`.github/workflows/reusable-release-cut.yml` creates `releases/<date>` from a commit of `main` and fast-forwards `release` to it, only when the named checks are green on that commit. This repository calls it as "Create New Release". Owner setup and limits: [`docs/release-cut.md`](docs/release-cut.md).
 
 ## Package mirror
 

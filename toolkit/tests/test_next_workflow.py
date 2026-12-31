@@ -1,6 +1,7 @@
 """Wiring tests of the merge bot workflow files (text checks, standard library only)."""
 import os
 import re
+import subprocess
 import unittest
 
 
@@ -77,6 +78,27 @@ class NextCallerWakeTest(unittest.TestCase):
     def test_a_dispatch_runs_the_queue_and_the_watch(self):
         self.assertTrue(evaluates(caller_if("queue"), "workflow_dispatch"))
         self.assertTrue(evaluates(caller_if("watch"), "workflow_dispatch"))
+
+    def test_the_workflow_run_list_holds_the_name_of_every_release_workflow(self):
+        text = read(".github", "workflows", "merge-bot.yml")
+        listed = re.findall(r'"([^"]+)"', re.search(r"^    workflows: \[(.*)\]$", text, re.M).group(1))
+        files = {f for v in re.findall(r"^      release_workflows: ([^#\n]+)", text, re.M) for f in re.split(r"[,\s]+", v) if f}
+        self.assertTrue(files)
+        for file in files:
+            name = re.search(r'^name: "?(.*?)"?\s*$', read(".github", "workflows", file), re.M).group(1)
+            self.assertIn(name, listed)
+
+    def test_no_file_uses_the_old_name_of_the_release_button(self):
+        old = ": ".join(("Release", "Cut"))
+        skip = ("CHANGELOG.md", "changelog.d/", "toolkit/tests/test_build_workflow_names.py")
+        files = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\0")
+        found = []
+        for path in files:
+            if path and not path.startswith(skip) and os.path.isfile(os.path.join(ROOT, path)):
+                with open(os.path.join(ROOT, path), encoding="utf-8", errors="ignore") as f:
+                    if old in f.read():
+                        found.append(path)
+        self.assertEqual(found, [])
 
     def test_loop_protection_runs_on_main_and_main_test_do_not_start_the_queue(self):
         self.assertFalse(evaluates(caller_if("queue"), "workflow_run", "main"))
