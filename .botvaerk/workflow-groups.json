@@ -1,3 +1,4 @@
 {
-  "groups": ["PR", "Merge", "Release", "Build", "Env", "Chore", "Security", "Reusable"]
+  "groups": ["PR", "Merge", "Release", "Build", "Env", "Chore", "Security", "Reusable"],
+  "names": {"release-cut.yml": "Create New Release"}
 }

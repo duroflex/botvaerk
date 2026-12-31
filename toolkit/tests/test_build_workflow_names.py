@@ -1,4 +1,5 @@
 """`build.workflow-names` and the rename to `<Group>: <What>` (#386)."""
+import json
 import os
 import re
 import subprocess
@@ -20,11 +21,11 @@ def read(path):
 
 
 class Ctx(TrustDefaults):
-    def __init__(self, files, groups=GROUPS):
-        self.files, self.groups, self.tree = files, groups, sorted(files)
+    def __init__(self, files, groups=GROUPS, head=None):
+        self.files, self.groups, self.head, self.tree = files, groups, head, sorted(files)
 
     def read(self, path):
-        return self.files.get(path)
+        return self.head if path == wn.PATH else self.files.get(path)
 
     def trusted_read(self, path):
         return self.groups if path == wn.PATH else None
@@ -35,8 +36,12 @@ def workflow(name, on="  push:"):
     return f"{head}on:\n{on}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n"
 
 
-def run(files, groups=GROUPS):
-    return wn.WorkflowNames().run(Ctx({f"{WF_DIR}/{n}": t for n, t in files.items()}, groups))
+def run(files, groups=GROUPS, head=None):
+    return wn.WorkflowNames().run(Ctx({f"{WF_DIR}/{n}": t for n, t in files.items()}, groups, head))
+
+
+def named(names):
+    return json.dumps({**json.loads(GROUPS), "names": names})
 
 
 def repo_workflows():
@@ -45,7 +50,7 @@ def repo_workflows():
 
 class RepoFollowsConvention(unittest.TestCase):
     def test_every_workflow_of_this_repo_passes(self):
-        result = wn.WorkflowNames().run(Ctx(repo_workflows(), read(wn.PATH)))
+        result = wn.WorkflowNames().run(Ctx(repo_workflows(), read(wn.PATH), read(wn.PATH)))
         self.assertEqual((result.status, result.findings), (Status.PASS, ()))
 
 
@@ -87,6 +92,49 @@ class Check(unittest.TestCase):
         for bad in ("{", "[]", '{"groups": []}', '{"groups": "PR"}'):
             with self.subTest(bad):
                 self.assertEqual(run(files, bad).status, Status.FAIL)
+
+
+class OwnNames(unittest.TestCase):
+    OWN = "Create New Release"
+
+    def test_the_own_name_and_the_conventional_one_pass(self):
+        head = named({"release-cut.yml": self.OWN})
+        for name in (self.OWN, "Release: Cut"):
+            with self.subTest(name):
+                self.assertEqual(run({"release-cut.yml": workflow(name)}, head=head).status, Status.PASS)
+
+    def test_only_that_exact_name_for_that_file(self):
+        head = named({"release-cut.yml": self.OWN})
+        files = {"release-cut.yml": workflow("Create new release")}
+        self.assertEqual(run(files, head=head).status, Status.FAIL)
+        files = {"release-cut.yml": workflow("Release: Cut"), "release-go.yml": workflow(self.OWN)}
+        self.assertEqual(run(files, head=head).status, Status.FAIL)
+
+    def test_names_come_from_the_change_not_the_base(self):
+        files = {"release-cut.yml": workflow(self.OWN)}
+        self.assertEqual(run(files, named({"release-cut.yml": self.OWN})).status, Status.FAIL)
+        self.assertEqual(run(files, None, named({"release-cut.yml": self.OWN})).status, Status.SKIP)
+
+    def test_workflow_call_only_cannot_use_an_own_name(self):
+        files = {"reusable-x.yml": workflow(self.OWN, "  workflow_call:")}
+        self.assertEqual(run(files, head=named({"reusable-x.yml": self.OWN})).status, Status.FAIL)
+        files = {"x.yml": workflow("Reusable: X")}
+        self.assertEqual(run(files, head=named({"x.yml": "Reusable: X"})).status, Status.FAIL)
+
+    def test_broken_names_fail_with_a_sentence(self):
+        files = {"release-cut.yml": workflow("Release: Cut"), "pr-x.yml": workflow("PR: X")}
+        cases = [(["release-cut.yml"], "must be a map"), ({"release-cut.yml": 1}, "must be a map"), (None, "must be a map"),
+                 ({"release-cut": "A"}, "plain file name"), ({".github/workflows/pr-x.yml": "A"}, "plain file name"),
+                 ({"release-cut.yml": " "}, "non-empty"), ({"release-cut.yml": "A\nB"}, "one-line"),
+                 ({"release-cut.yml": "A", "pr-x.yml": "A"}, "twice"), ({"release-cut.yml": "PR: X"}, "already has"),
+                 ({"gone.yml": "A"}, "no such workflow file")]
+        for names, sentence in cases:
+            with self.subTest(names=names):
+                result = run(files, head=named(names))
+                self.assertEqual(result.status, Status.FAIL)
+                self.assertIn(sentence, " ".join(result.findings))
+        self.assertEqual(run(files, head="{").status, Status.FAIL)
+        self.assertEqual(run({}, head=named({"gone.yml": "A"})).status, Status.FAIL)
 
 
 # old file name (without .yml) -> (new file name, old display name)

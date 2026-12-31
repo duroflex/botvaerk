@@ -5,5 +5,5 @@
   "check": "build.workflow-names",
   "stamp": null,
   "planned": false,
-  "step": "Every workflow is named <Group>: <What> and its file name matches"
+  "step": "Every workflow is named <Group>: <What> and its file name matches, or has its own name from workflow-groups.json"
 }
