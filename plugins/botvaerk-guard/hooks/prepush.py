@@ -5,7 +5,7 @@ so it sees what is really sent, however the push was typed. In a repo with `.bot
   - any sent commit that adds a root file or directory not in `allow` (also one a later commit deletes)
   - any update or deletion of a protected branch (.botvaerk/config.json `protected_branches`, default main, release)
   - a non-fast-forward update of anything but your own branches (`branch_prefix`, default claude/)
-  - whatever content_guard.py finds in what would be published (secrets, personal data, private content), with its
+  - whatever content_guard.py finds in what would be published (secrets, private issue titles, files it cannot read), with its
     own rules and with gitleaks when that is installed
 Then it runs `pre-push.local` (the hook that was there before), if any. In other repos it only does that last step.
 """
@@ -197,7 +197,7 @@ def check_content(repo, remote, url, new_refs, sent, commits):
                      f"{found}\nRemove it from every commit (rewrite them; a later deletion still publishes it) or "
                      f"rename the ref. If the target already has the commit, run git fetch and push again. A false positive needs an entry in {content_guard.ALLOWFILE}, merged to the "
                      "default branch before this push (for a gitleaks:<rule> finding: a line "
-                     "<full commit id>:<file>:<rule>:<line> in .gitleaksignore there); private titles and terms cannot be allowed.")
+                     "<full commit id>:<file>:<rule>:<line> in .gitleaksignore there); private titles cannot be allowed.")
 
 
 def check(remote, url, lines):
