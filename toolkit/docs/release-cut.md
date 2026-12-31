@@ -16,7 +16,7 @@ The required checks are read on the `main` commit. A result commit is new and ha
 
 ## Use
 
-In this repository: Actions, "Release: Cut", Run workflow on `main`. Tick `dry_run` to see what would happen without changing anything.
+In this repository: Actions, "Create New Release", Run workflow on `main`. Tick `dry_run` to see what would happen without changing anything.
 
 The run cancels the PR check runs when it starts and runs them again when it ends: [release priority](release-priority.md).
 
@@ -46,10 +46,10 @@ Do not restrict who may push to `release` or `releases/*`: the cut pushes with `
 
 ## Caller in another repository
 
-`.github/workflows/release-cut.yml`. Pin the workflow and `toolkit_ref` to the same commit SHA, and name only checks that run on `main`.
+`.github/workflows/release-cut.yml`. Pin the workflow and `toolkit_ref` to the same commit SHA, and name only checks that run on `main`. A caller that uses the check `build.workflow-names` also needs `"names": {"release-cut.yml": "Create New Release"}` in `.botvaerk/workflow-groups.json`.
 
 ```yaml
-name: "Release: Cut"
+name: "Create New Release"
 
 on:
   workflow_dispatch:

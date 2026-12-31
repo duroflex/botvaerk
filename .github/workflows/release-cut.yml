@@ -3,7 +3,7 @@
 # The repo calls its own reusable workflow by relative path, so the script comes from the same commit (toolkit_ref).
 # Releases go first (toolkit/docs/release-priority.md): PR check runs are cancelled at the start and run again at the end.
 # The required checks are the jobs that run on main: `repo checks` (pr-checks.yml) and `gitleaks` (security-secret-scan.yml).
-name: "Release: Cut"
+name: "Create New Release"
 
 on:
   workflow_dispatch:
