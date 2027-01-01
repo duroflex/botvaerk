@@ -299,8 +299,11 @@ class FakeForge(Forge):
     def _reads(kind, answer):
         return lambda self, *args: self.reads.append((kind, *args)) or answer(self, *args)
 
+    def create_label(self, name, color, description=""):   # the description is not recorded
+        self.writes.append(("create_label", name, color))
+
     delete_artifact, delete_run, delete_run_logs = map(_records, ("delete_artifact", "delete_run", "delete_run_logs"))
-    create_label, delete_label, reopen_issue = map(_records, ("create_label", "delete_label", "reopen_issue"))
+    delete_label, reopen_issue = map(_records, ("delete_label", "reopen_issue"))
     get_branch = _reads("get_branch", lambda self, name: self._need(self.branch_info, name, "branch"))
     branch_names = _reads("branch_names", lambda self: list(self.branches))
     list_artifacts = _reads("list_artifacts", lambda self: list(self.artifacts))

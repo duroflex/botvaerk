@@ -287,7 +287,7 @@ class Forge:
         """The branch `name` with its tip: `commit` holds `sha`, `parents` and `commit` (message, committer)."""
         raise NotImplementedError
 
-    def create_label(self, name, color):
+    def create_label(self, name, color, description=""):
         """Create a label; one that exists already is no error."""
         raise NotImplementedError
 
