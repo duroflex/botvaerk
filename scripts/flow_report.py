@@ -10,10 +10,14 @@ and the current breaches, or "clear", are written every run.
 The only write to GitHub is in this mode: one comment on each PR or issue that has waited on the owner for too long,
 mentioning the owner(s), once per wait.
 
-Usage: flow_report.py
+`--pr N` prints where merged PR N waited (minutes per phase, toolkit `lib/waits.py`) instead; it only reads. The full report
+has the same phases as a table over the week's merged PRs.
+
+Usage: flow_report.py [--pr N]
 Environment: GITHUB_REPOSITORY, GITHUB_TOKEN; FLOW_REPORT_MODE (full|changes); optional FLOW_REPORT_SINCE (YYYY-MM-DD, only issues
 created on or after), FLOW_REPORT_CLOSE_MIN_STAGE (default deliver), STAGE_BOT_OWNERS (who may waive), GITHUB_STEP_SUMMARY.
 """
+import argparse
 import datetime
 import http.client
 import json
@@ -180,15 +184,15 @@ def net_lines(prs):
 
 def merged_prs(api, now):
     """Pull requests merged in the rolling 7 days (7 x 24 hours) before `now`, a UTC datetime, with their
-    additions and deletions (one call each). Best effort: an HTTP or network error returns None (no net-lines line)."""
+    additions and deletions (one call each). Best effort: an HTTP or network error returns None (no net-lines line, no waits table)."""
     since = (now - datetime.timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         # A PR is never merged after it was last updated, so nothing updated at or before `since` has a later merge,
         # and the list is sorted by update time, so no later page has one either.
         listed = api.paginate("pulls?state=closed&sort=updated&direction=desc", stop=lambda p: (p.get("updated_at") or "") <= since)
         return [api._call("GET", f"pulls/{p['number']}") for p in listed if (p.get("merged_at") or "") > since]
-    except (urllib.error.URLError, TimeoutError) as e:  # HTTPError is a URLError
-        print(f"::warning::net lines left out of the flow report: {getattr(e, 'code', None) or e}")
+    except (OSError, ValueError, http.client.HTTPException) as e:  # OSError covers URLError and a dropped connection
+        print(f"::warning::net lines and change waits left out of the flow report: {getattr(e, 'code', None) or e}")
         return None
 
 
@@ -278,7 +282,39 @@ def run_changes(api, now):
     return 0
 
 
-def render(rows, issues, today, prs=None, flow=None, misses=None):
+def pr_phases(api, waits, pr):
+    n = pr["number"]
+    return waits.phases(pr, api.paginate(f"pulls/{n}/commits"), api.paginate(f"issues/{n}/events"),
+                        api.paginate(f"issues/{n}/comments"))
+
+
+def wait_section(api, prs):
+    """The table of where the merged PRs waited. Best effort: None when it cannot be built."""
+    try:
+        from botvaerk_checks.lib import waits
+        return waits.render_table([pr_phases(api, waits, p) for p in prs or []])
+    except (ImportError, OSError, ValueError, http.client.HTTPException) as e:
+        print(f"::warning::change waits left out of the flow report: {getattr(e, 'code', None) or e}")
+        return None
+
+
+def run_pr(api, number):
+    """The one-PR report. Reads only. Returns the exit code."""
+    from botvaerk_checks.lib import waits
+    try:
+        pr = api._call("GET", f"pulls/{number}")
+        if not pr.get("merged_at"):
+            print(f"::error::PR #{number} is not merged")
+            return 1
+        runs = api._call("GET", f"commits/{pr['head']['sha']}/check-runs?per_page=100")["check_runs"]
+        publish(waits.render_pr(number, pr_phases(api, waits, pr), waits.check_minutes(runs)))
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        print(f"::error::cannot read PR #{number}: {getattr(e, 'code', None) or e}")
+        return 1
+    return 0
+
+
+def render(rows, issues, today, prs=None, flow=None, misses=None, waits=None):
     week = iso_week(today)
     by_stage = {}
     for i in issues:
@@ -301,6 +337,8 @@ def render(rows, issues, today, prs=None, flow=None, misses=None):
                   "Deleting what a change makes obsolete is the default (`clean-code.md`); a week that only adds is worth a look."]
     if flow:
         lines += [""] + flow
+    if waits:
+        lines += [""] + waits
     if misses:
         lines += ["", "Learning (ADR 0165): " + misses]
     worst = max(rows, key=lambda r: (len(r["skipped"]) / r["of"]) if r["of"] else 0)
@@ -318,11 +356,17 @@ def waiver_by_owner(events, owners):
     return bool(last) and last[-1]["event"] == "labeled" and (last[-1].get("actor") or {}).get("login", "").lower() in owners
 
 
-def main():
+def main(argv=()):
+    parser = argparse.ArgumentParser(prog="flow_report.py", description="Flow report; without arguments the weekly or hourly run.",
+                                     allow_abbrev=False)
+    parser.add_argument("--pr", type=int, metavar="N", help="only print where merged PR N waited")
+    args = parser.parse_args(argv)  # an unknown argument exits 2 here, before anything is read or posted
     repo, token = os.environ.get("GITHUB_REPOSITORY"), os.environ.get("GITHUB_TOKEN")
     if not repo or not token:
         print("::error::GITHUB_REPOSITORY and GITHUB_TOKEN are required")
         return 2
+    if args.pr is not None:
+        return run_pr(Api(repo, token), args.pr)
     owners = stage_owners(repo)
     min_stage = os.environ.get("FLOW_REPORT_CLOSE_MIN_STAGE", "deliver")
     if min_stage not in STAGES:
@@ -346,10 +390,12 @@ def main():
     rows = analyse(issues, by, owners, min_stage, waived)
     now = datetime.datetime.now(datetime.timezone.utc)
     today = now.date()
-    publish(render(rows, issues, today, merged_prs(api, now), flow_section(api, now),
-                   learning_ledger.repeat_rate_line(since=(today - datetime.timedelta(days=7)).isoformat())))
+    prs = merged_prs(api, now)
+    publish(render(rows, issues, today, prs, flow_section(api, now),
+                   learning_ledger.repeat_rate_line(since=(today - datetime.timedelta(days=7)).isoformat()),
+                   wait_section(api, prs)))
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

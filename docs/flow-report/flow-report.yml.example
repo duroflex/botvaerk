@@ -2,6 +2,9 @@
 name: flow report
 
 on:
+  pull_request:
+    types: [closed]   # a merged PR gets its own report: where it waited
+    branches: [main]
   workflow_dispatch:
     inputs:
       mode:
@@ -14,7 +17,8 @@ on:
     - cron: "0 7 * * 1"    # Mondays 07:00 UTC, full: the only run that carries the role-skip table
 
 concurrency:
-  group: flow-report
+  # each PR run has its own group, so it never waits for, or drops, the hourly and weekly runs
+  group: ${{ github.event_name == 'pull_request' && format('flow-report-pr-{0}', github.event.pull_request.number) || 'flow-report' }}
   cancel-in-progress: false
 
 permissions: {}
@@ -22,6 +26,7 @@ permissions: {}
 jobs:
   flow-report:
     name: flow report
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -45,3 +50,26 @@ jobs:
           # the Monday cron is the full run; the hourly cron and a dispatch default to changes
           FLOW_REPORT_MODE: ${{ github.event.schedule == '0 7 * * 1' && 'full' || github.event.inputs.mode || 'changes' }}
         run: python3 scripts/flow_report.py
+
+  pr-report:
+    name: pr report
+    if: github.event_name == 'pull_request' && github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      checks: read
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@<full-commit-sha> # pin to a full commit SHA
+        with:
+          repository: duroflex/botvaerk
+          ref: <botvaerk-commit-sha>              # pin to a full commit SHA
+          persist-credentials: false
+      - name: Write the PR report
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 scripts/flow_report.py --pr "$PR_NUMBER"
