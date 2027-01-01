@@ -5,6 +5,7 @@
   client      its client on the `gh` CLI
   app_token   mints the GitHub App token for the next bot's pushes
   fake        `FakeForge`, in-memory, for offline tests
+  ci          what a CI job tells a script (repository, token, event) and its summary, outputs and log commands
 
 Open the forge with `open_forge`. Standard library only. Items (PRs, issues, comments, runs) are plain dicts in the GitHub
 REST shape for now; a second adapter will map its own answers to that shape.
@@ -22,12 +23,19 @@ class UnknownForge(ForgeError):
         return self.message
 
 
-def open_forge(repo=None, token=None, dry_run=False, name=None, **options):
-    """The forge a project uses: `name`, else BOTVAERK_FORGE, else GitHub. An unknown name raises ForgeError."""
-    name = name or os.environ.get("BOTVAERK_FORGE") or "github"
+def forge_name(name=None, env=None):
+    """`name`, else BOTVAERK_FORGE, else "github". An unknown name raises UnknownForge."""
+    env = os.environ if env is None else env
+    name = name or env.get("BOTVAERK_FORGE") or "github"
     if name not in FORGES:
-        raise UnknownForge(0, f"unknown forge '{name}' (from BOTVAERK_FORGE or the caller); known: {', '.join(sorted(FORGES))}")
-    return FORGES[name](repo, token, dry_run, **options)
+        raise UnknownForge(0, f"unknown forge '{name}' (from BOTVAERK_FORGE or the caller); "
+                              f"known: {', '.join(sorted(FORGES))}")
+    return name
+
+
+def open_forge(repo=None, token=None, dry_run=False, name=None, **options):
+    """The forge a project uses, named by `forge_name`. An unknown name raises ForgeError."""
+    return FORGES[forge_name(name)](repo, token, dry_run, **options)
 
 
 def mint_push_token():

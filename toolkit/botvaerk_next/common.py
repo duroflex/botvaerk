@@ -6,6 +6,7 @@ import time
 from datetime import datetime, timezone
 
 import botvaerk_merge_bot as bot
+from botvaerk_forge import ci
 
 from . import plan
 
@@ -42,7 +43,7 @@ def load_cfg(env=None):
         "revert_label": env.get("INPUT_REVERT_LABEL", "next:reverted").strip(),
         "unblock_label": env.get("INPUT_UNBLOCK_LABEL", "next:unblock").strip(),
         "bot_login": env.get("INPUT_BOT_LOGIN", "").strip() or DEFAULT_BOT_LOGIN,   # identity of the bot's own pushes (App: `<slug>[bot]`)
-        "workflow_ref": env.get("GITHUB_WORKFLOW_REF", "").strip(),   # the CALLER's workflow file, also in a reusable workflow
+        "workflow_ref": ci.workflow_ref(env).strip(),   # the CALLER's workflow file, also in a reusable workflow
         "sleep": time.sleep, "clock": time.monotonic, "now": lambda: datetime.now(timezone.utc),
     }
     for key, default in (("group_size", 1), ("timeout_minutes", 45), ("poll_seconds", 30),

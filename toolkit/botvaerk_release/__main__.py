@@ -4,7 +4,7 @@ Read-only. Token: GITHUB_TOKEN or GH_TOKEN (else `gh auth token`)."""
 import argparse
 import sys
 
-from botvaerk_forge import ForgeError, login_token, open_forge
+from botvaerk_forge import ForgeError, ci, login_token, open_forge
 
 from . import gather, load_config, render
 
@@ -24,7 +24,7 @@ def main(argv=None):
         return 2
     tok = login_token()
     if not tok:
-        print("error: set GITHUB_TOKEN (or sign in with gh)", file=sys.stderr)
+        print(f"error: set {ci.var('token')} (or sign in with gh)", file=sys.stderr)
         return 2
     try:
         print(render(gather(open_forge(a.repo, tok, dry_run=True), numbers, cfg), cfg))

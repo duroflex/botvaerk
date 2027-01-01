@@ -12,7 +12,7 @@ import json
 import sys
 
 import botvaerk_merge_bot as bot
-from botvaerk_forge import ForgeError
+from botvaerk_forge import ForgeError, ci
 
 from . import plan, releases
 from . import wake
@@ -164,7 +164,7 @@ def land(forge, cfg, group, tested_base, tip):
         if forge.branch_sha(cfg["base"]) != tested_base:   # "not a fast forward" because base really moved
             return MOVED
         raise LandError(f"updating {cfg['base']} was refused with HTTP 422 although it did not move since it was read "
-                        f"({e}); check that no branch protection or ruleset blocks direct ref updates by GITHUB_TOKEN")
+                        f"({e}); check that no branch protection or ruleset blocks direct ref updates by {ci.var('token')}")
     for pr in group:
         n = pr["number"]
         fresh = wait_merged(forge, cfg, n)

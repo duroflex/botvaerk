@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))
-from botvaerk_forge import ForgeError, open_forge  # noqa: E402
+from botvaerk_forge import ForgeError, ci, open_forge  # noqa: E402
 from monthly_cleanup import safe  # noqa: E402
 
 BOT = "github-actions[bot]"
@@ -234,15 +234,15 @@ def days(env, name, default, minimum):
     except ValueError:
         value = minimum - 1
     if not minimum <= value <= MAX_DAYS:
-        print(f"::error::{name} must be a whole number of days, {minimum} to {MAX_DAYS}")
+        ci.error(f"{name} must be a whole number of days, {minimum} to {MAX_DAYS}")
         return None
     return value
 
 
 def main(env=os.environ, out=sys.stdout, sleep=time.sleep):
-    repo, token = env.get("GITHUB_REPOSITORY"), env.get("GITHUB_TOKEN")
+    repo, token = ci.repo(env), ci.token(env)
     if not repo or not token:
-        print("::error::GITHUB_REPOSITORY and GITHUB_TOKEN are required")
+        ci.error(f"{ci.var('repo', env)} and {ci.var('token', env)} are required")
         return 2
     retention, stale = days(env, "RETENTION_DAYS", 30, MIN_RETENTION_DAYS), days(env, "STALE_DAYS", 7, 1)
     if retention is None or stale is None:
@@ -250,9 +250,7 @@ def main(env=os.environ, out=sys.stdout, sleep=time.sleep):
     dry_run = env.get("DRY_RUN", "true") != "false"
     work = Housekeeping(open_forge(repo, token, dry_run, preview=True), retention, stale, out=out, sleep=sleep)
     errors = work.run()
-    if env.get("GITHUB_STEP_SUMMARY"):
-        with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
-            f.write(f"## Housekeeping ({'dry run' if dry_run else 'live'})\n\n{work.summary}\n\n{work.stale_report()}\n")
+    ci.write_summary(f"## Housekeeping ({'dry run' if dry_run else 'live'})\n\n{work.summary}\n\n{work.stale_report()}\n", env)
     return 1 if errors else 0
 
 

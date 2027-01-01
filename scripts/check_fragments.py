@@ -22,6 +22,9 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))
+from botvaerk_forge import ci  # noqa: E402
+
 NAME = re.compile(r"^(?:\d+|legacy-\d+)-[a-z0-9]+(?:-[a-z0-9]+)*\.md$")
 BRANCH = re.compile(r"^claude/([a-z]+)-(?:(\d+)-)?(.*)$")
 RELEASE = re.compile(r"^claude/[a-z]+-(?:\d+-)?release(?:-|$)")
@@ -79,7 +82,7 @@ def main():
     if head_ref:
         errors += check_pr(head_ref, labels, changed_files(os.environ.get("BASE_REF", "main")), directory)
     for e in errors:
-        print(f"::error title=changelog fragments::{e}")
+        ci.error(e, title="changelog fragments")
     if not errors:
         print("ok: changelog fragments")
     return 1 if errors else 0

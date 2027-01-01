@@ -46,6 +46,18 @@ class Forge:
     def pr_files(self, number):
         raise NotImplementedError
 
+    def pr_url(self, number):
+        """The web address of PR `number`."""
+        raise NotImplementedError
+
+    def repo_comments(self):
+        """The comments of every issue and PR of the repository; `issue_url` ends in the number."""
+        raise NotImplementedError
+
+    def queued_runs(self):
+        """(count or None, first 100 runs) of the CI workflow runs that wait for a runner."""
+        raise NotImplementedError
+
     def get_issue(self, number):
         raise NotImplementedError
 
@@ -85,8 +97,8 @@ class Forge:
         """How `head` relates to `base`: a dict with `status` (identical|ahead|behind|diverged) and `ahead_by`."""
         raise NotImplementedError
 
-    def list_issues(self, state="open", label=None):
-        """Issues and PRs (a PR has a `pull_request` key), optionally only those carrying `label`."""
+    def list_issues(self, state="open", label=None, since=None):
+        """Issues and PRs (a PR has a `pull_request` key), optionally only those carrying `label` or updated since `since`."""
         raise NotImplementedError
 
     def run_jobs(self, run_id):
@@ -147,8 +159,8 @@ class Forge:
     def create_issue(self, title, body, labels=None):
         raise NotImplementedError
 
-    def file_text(self, path, ref):
-        """Text of the file `path` at `ref`, or None if it does not exist there."""
+    def file_text(self, path, ref=None):
+        """Text of the file `path` at `ref` (None: the default branch), or None if it does not exist there."""
         raise NotImplementedError
 
     def get_tree(self, sha):

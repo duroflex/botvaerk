@@ -6,8 +6,12 @@ Usage: python3 scripts/check_versions.py [plugin_json] [changelog]
 Exit 0 = consistent, 1 = mismatch.
 """
 import json
+import os
 import re
 import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))
+from botvaerk_forge import ci  # noqa: E402
 
 
 def newest_version(changelog_text):
@@ -26,7 +30,7 @@ def main(argv):
     with open(changelog, encoding="utf-8") as f:
         newest = newest_version(f.read())
     if version != newest:
-        print(f"::error title=version::plugin.json says {version} but newest CHANGELOG heading is {newest}")
+        ci.error(f"plugin.json says {version} but newest CHANGELOG heading is {newest}", title="version")
         return 1
     print(f"ok: version {version}")
     return 0

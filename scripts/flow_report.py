@@ -28,7 +28,7 @@ import urllib.error
 import learning_ledger
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))  # the forge and the flow policy core
-from botvaerk_forge import ForgeError, open_forge  # noqa: E402
+from botvaerk_forge import ForgeError, ci, open_forge  # noqa: E402
 STAGES = ["new", "ready", "build", "validate", "deliver", "operate"]
 VERDICT = re.compile(r"^[*_ ]*Verdict:?[*_ ]*(PASS|CONCERNS|FAIL|WAIVED)[*_ ]*(?:[(—-].*)?$", re.M)
 TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
@@ -47,31 +47,6 @@ HEADER = re.compile(r"^### Gate:\s*([A-Za-z]+)\s*(?:→|->)\s*([A-Za-z]+)", re.M
 def stage_of(issue):
     known = [l["name"][6:] for l in issue.get("labels", []) if l["name"].startswith("stage:") and l["name"][6:] in STAGES]
     return max(known, key=STAGES.index) if known else None
-
-
-class Api:
-    """This report's repo-relative paths over the forge; read-only except for `comment`."""
-
-    def __init__(self, repo, token):
-        self.repo, self.forge = repo, open_forge(repo, token)
-
-    def comment(self, number, body):
-        return self.forge.add_comment(number, body)
-
-    def _call(self, method, path):
-        if method != "GET":
-            raise ValueError(f"this report only reads, not {method}")
-        return self.forge.raw_get(f"repos/{self.repo}/{path}")
-
-    def paginate(self, path, stop=None):
-        """All pages; with stop(item), no further page once an item of the page satisfies it."""
-        out, page, sep = [], 1, ("&" if "?" in path else "?")
-        while True:
-            chunk = self._call("GET", f"{path}{sep}per_page=100&page={page}") or []
-            out += chunk
-            if len(chunk) < 100 or (stop and any(stop(x) for x in chunk)):
-                return out
-            page += 1
 
 
 def why(e):
@@ -183,17 +158,17 @@ def net_lines(prs):
     return sum(p.get("additions") or 0 for p in prs), sum(p.get("deletions") or 0 for p in prs), len(prs)
 
 
-def merged_prs(api, now):
+def merged_prs(forge, now):
     """Pull requests merged in the rolling 7 days (7 x 24 hours) before `now`, a UTC datetime, with their
     additions and deletions (one call each). Best effort: an HTTP or network error returns None (no net-lines line, no waits table)."""
     since = (now - datetime.timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         # A PR is never merged after it was last updated, so nothing updated at or before `since` has a later merge,
         # and the list is sorted by update time, so no later page has one either.
-        listed = api.paginate("pulls?state=closed&sort=updated&direction=desc", stop=lambda p: (p.get("updated_at") or "") <= since)
-        return [api._call("GET", f"pulls/{p['number']}") for p in listed if (p.get("merged_at") or "") > since]
+        listed = forge.recent_closed_prs(stop=lambda p: (p.get("updated_at") or "") <= since)
+        return [forge.get_pr(p["number"]) for p in listed if (p.get("merged_at") or "") > since]
     except (OSError, ValueError, ForgeError, http.client.HTTPException) as e:  # OSError covers URLError and a dropped connection
-        print(f"::warning::net lines and change waits left out of the flow report: {why(e)}")
+        ci.warning(f"net lines and change waits left out of the flow report: {why(e)}")
         return None
 
 
@@ -202,32 +177,31 @@ def stage_owners(repo):
     return {o.strip().lower() for o in os.environ.get("STAGE_BOT_OWNERS", repo.split("/")[0]).split(",") if o.strip()}
 
 
-def flow_data(api, now):
+def flow_data(forge, now):
     """(metrics, findings, rendered lines) of the flow policies (toolkit `lib/flow.py`, policy in the `flow` skill), or None when
     they cannot be built (toolkit not next to this script, API error). The numbers come from the profile section 'Flow policy'."""
     try:
         from botvaerk_checks.config import Profile
         from botvaerk_checks.lib import flow
         try:
-            import base64
-            text = base64.b64decode(api._call("GET", "contents/.botvaerk/profile.md")["content"]).decode("utf-8", "replace")
+            text = forge.file_text(".botvaerk/profile.md") or ""
         except (urllib.error.HTTPError, ForgeError):
             text = ""
         policy = flow.policy_from_profile(Profile(text))
         env_class = os.environ.get("FLOW_DEFAULT_CLASS", "").strip()
         policy["default_class"] = env_class if env_class in flow.CLASSES else "standard"
-        owners = sorted(stage_owners(os.environ.get("GITHUB_REPOSITORY", "")))
-        data = flow.fetch(api.paginate, lambda p: api._call("GET", p), now, policy["size_cap"], owners)
+        owners = sorted(stage_owners(ci.repo()))
+        data = flow.fetch(forge, now, policy["size_cap"], owners)
         m = flow.metrics(data["items"], now, policy, data["runner_queue"], data["prs"], data["waiting"], data.get("queue_waits"))
         found = flow.findings(data["items"], m)
         return m, found, flow.render(m, data["items"], found)
     except (ImportError, urllib.error.URLError, TimeoutError, ForgeError) as e:
-        print(f"::warning::flow metrics left out of the flow report: {why(e)}")
+        ci.warning(f"flow metrics left out of the flow report: {why(e)}")
         return None
 
 
-def flow_section(api, now):
-    d = flow_data(api, now)
+def flow_section(forge, now):
+    d = flow_data(forge, now)
     return d[2] if d else None
 
 
@@ -247,70 +221,65 @@ def changes_body(keys, m):
 def publish(text):
     """Print (the log is what agents can read through the API) and append to the run's step summary."""
     print(text)
-    path = os.environ.get("GITHUB_STEP_SUMMARY")
-    if not path:
-        return
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(text + "\n")
+    ci.write_summary(text + "\n")
 
 
-def notify_owner_waits(api, waits, owners, hours):
+def notify_owner_waits(forge, waits, owners, hours):
     """One comment per PR or issue and wait (the marker carries the wait's start), mentioning the owners. The body holds
     nothing but checked logins and numbers, so no title or text can add a mention. A failure never stops the other items."""
     mentions = " ".join(f"@{o}" for o in sorted({o.lstrip("@") for o in owners}) if LOGIN.fullmatch(o))
     if waits and not mentions:
-        print("::warning::no valid login in STAGE_BOT_OWNERS: nobody was told about the work that waits on the owner")
+        ci.warning("no valid login in STAGE_BOT_OWNERS: nobody was told about the work that waits on the owner")
         return
     for w in waits:
         n, mark = int(w["number"]), f"{WAIT_MARK}since={w['since']} -->"
         try:
             if any(mark in (c.get("body") or "") and (c.get("user") or {}).get("login") == BOT_LOGIN
-                   for c in api.paginate(f"issues/{n}/comments")):
+                   for c in forge.list_comments(n)):
                 continue
-            api.comment(n, f"{mark}\n{mentions} this has waited on you for over {hours:g} hours.")
+            forge.add_comment(n, f"{mark}\n{mentions} this has waited on you for over {hours:g} hours.")
         except (OSError, ValueError, ForgeError, http.client.HTTPException) as e:  # OSError covers URLError and TimeoutError
-            print(f"::warning::owner-wait notice on #{n} failed: {why(e)}")
+            ci.warning(f"owner-wait notice on #{n} failed: {why(e)}")
 
 
-def run_changes(api, now):
+def run_changes(forge, now):
     """One hourly check. Returns 0."""
-    d = flow_data(api, now)
+    d = flow_data(forge, now)
     if d is None:
         return 0  # warning printed; the next hour tries again
     m, found, _ = d
     publish(changes_body(breach_keys(found, m), m))
-    notify_owner_waits(api, m["waiting_over"], stage_owners(api.repo), m["policy"]["owner_wait_hours"])
+    notify_owner_waits(forge, m["waiting_over"], stage_owners(forge.repo), m["policy"]["owner_wait_hours"])
     return 0
 
 
-def pr_phases(api, waits, pr):
+def pr_phases(forge, waits, pr):
     n = pr["number"]
-    return waits.phases(pr, api.paginate(f"pulls/{n}/commits"), api.paginate(f"issues/{n}/events"),
-                        api.paginate(f"issues/{n}/comments"))
+    return waits.phases(pr, forge.pr_commits(n), forge.issue_events(n), forge.list_comments(n))
 
 
-def wait_section(api, prs):
+def wait_section(forge, prs):
     """The table of where the merged PRs waited. Best effort: None when it cannot be built."""
     try:
         from botvaerk_checks.lib import waits
-        return waits.render_table([pr_phases(api, waits, p) for p in prs or []])
+        return waits.render_table([pr_phases(forge, waits, p) for p in prs or []])
     except (ImportError, OSError, ValueError, ForgeError, http.client.HTTPException) as e:
-        print(f"::warning::change waits left out of the flow report: {why(e)}")
+        ci.warning(f"change waits left out of the flow report: {why(e)}")
         return None
 
 
-def run_pr(api, number):
+def run_pr(forge, number):
     """The one-PR report. Reads only. Returns the exit code."""
     from botvaerk_checks.lib import waits
     try:
-        pr = api._call("GET", f"pulls/{number}")
+        pr = forge.get_pr(number)
         if not pr.get("merged_at"):
-            print(f"::error::PR #{number} is not merged")
+            ci.error(f"PR #{number} is not merged")
             return 1
-        runs = api._call("GET", f"commits/{pr['head']['sha']}/check-runs?per_page=100")["check_runs"]
-        publish(waits.render_pr(number, pr_phases(api, waits, pr), waits.check_minutes(runs)))
+        runs = forge.commit_check_runs(pr["head"]["sha"], first_page_only=True)
+        publish(waits.render_pr(number, pr_phases(forge, waits, pr), waits.check_minutes(runs)))
     except (OSError, ValueError, ForgeError, http.client.HTTPException) as e:
-        print(f"::error::cannot read PR #{number}: {why(e)}")
+        ci.error(f"cannot read PR #{number}: {why(e)}")
         return 1
     return 0
 
@@ -362,39 +331,39 @@ def main(argv=()):
                                      allow_abbrev=False)
     parser.add_argument("--pr", type=int, metavar="N", help="only print where merged PR N waited")
     args = parser.parse_args(argv)  # an unknown argument exits 2 here, before anything is read or posted
-    repo, token = os.environ.get("GITHUB_REPOSITORY"), os.environ.get("GITHUB_TOKEN")
+    repo, token = ci.repo(), ci.token()
     if not repo or not token:
-        print("::error::GITHUB_REPOSITORY and GITHUB_TOKEN are required")
+        ci.error(f"{ci.var('repo')} and {ci.var('token')} are required")
         return 2
     if args.pr is not None:
-        return run_pr(Api(repo, token), args.pr)
+        return run_pr(open_forge(repo, token), args.pr)
     owners = stage_owners(repo)
     min_stage = os.environ.get("FLOW_REPORT_CLOSE_MIN_STAGE", "deliver")
     if min_stage not in STAGES:
-        print(f"::error::FLOW_REPORT_CLOSE_MIN_STAGE must be one of {STAGES}")
+        ci.error(f"FLOW_REPORT_CLOSE_MIN_STAGE must be one of {STAGES}")
         return 2
     since = os.environ.get("FLOW_REPORT_SINCE", "")
     mode = os.environ.get("FLOW_REPORT_MODE", "full") or "full"
     if mode not in ("full", "changes"):
-        print("::error::FLOW_REPORT_MODE must be full or changes")
+        ci.error("FLOW_REPORT_MODE must be full or changes")
         return 2
-    api = Api(repo, token)
+    forge = open_forge(repo, token)
     if mode == "changes":
-        return run_changes(api, datetime.datetime.now(datetime.timezone.utc))
-    issues = [i for i in api.paginate("issues?state=all") if "pull_request" not in i
+        return run_changes(forge, datetime.datetime.now(datetime.timezone.utc))
+    issues = [i for i in forge.list_issues("all") if "pull_request" not in i
               and ISSUE_MARK not in (i.get("body") or "") and i["created_at"][:10] >= since]
     by = {}
-    for c in api.paginate("issues/comments"):
+    for c in forge.repo_comments():
         by.setdefault(int(c["issue_url"].rsplit("/", 1)[1]), []).append(c)
     waived = {i["number"] for i in issues if i["state"] == "closed" and any(l["name"] == "gate:waived" for l in i["labels"])
-              and waiver_by_owner(api.paginate(f"issues/{i['number']}/events"), owners)}
+              and waiver_by_owner(forge.issue_events(i["number"]), owners)}
     rows = analyse(issues, by, owners, min_stage, waived)
     now = datetime.datetime.now(datetime.timezone.utc)
     today = now.date()
-    prs = merged_prs(api, now)
-    publish(render(rows, issues, today, prs, flow_section(api, now),
+    prs = merged_prs(forge, now)
+    publish(render(rows, issues, today, prs, flow_section(forge, now),
                    learning_ledger.repeat_rate_line(since=(today - datetime.timedelta(days=7)).isoformat()),
-                   wait_section(api, prs)))
+                   wait_section(forge, prs)))
     return 0
 
 

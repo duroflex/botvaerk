@@ -18,7 +18,7 @@ import sys
 import time
 
 import botvaerk_merge_bot as bot
-from botvaerk_forge import ForgeError, open_forge
+from botvaerk_forge import ForgeError, ci, open_forge
 
 ACTIVE = ("queued", "in_progress", "waiting", "requested", "pending")
 EVENTS = ("pull_request",)   # a pull_request_target run carries the base branch and sha, so it would never match a PR head
@@ -40,9 +40,9 @@ def load_cfg(env, default_branch):
         raise ValueError(f"events may only hold {', '.join(EVENTS)}, got {', '.join(bad)}")
     if not default_branch:
         raise ValueError("the default branch is unknown")
-    run_id = (env.get("GITHUB_RUN_ID") or "").strip()
+    run_id = (ci.run_id(env) or "").strip()
     if not run_id.isdigit():
-        raise ValueError("GITHUB_RUN_ID is not set")
+        raise ValueError(f"{ci.var('run_id', env)} is not set")
     return {"events": events, "default_branch": default_branch, "run_id": int(run_id),
             "protected": set(bot.split_list(env.get("INPUT_PROTECTED_WORKFLOWS")) or DEFAULT_PROTECTED),
             "repair_label": (env.get("INPUT_REPAIR_LABEL") or "").strip() or "next:unblock",
@@ -91,7 +91,7 @@ def cancel(forge, cfg, dry_run=False, done=None):
         try:
             forge.cancel_run(record["id"])
         except Exception as e:   # also a network error or timeout
-            print(f"::warning::could not cancel run {record['id']}: {bot.code(e, 200)}")
+            ci.warning(f"could not cancel run {record['id']}: {bot.code(e, 200)}")
             status = e.status if isinstance(e, ForgeError) else 0
             if 400 <= status < 500:   # 409 = it ended by itself; after a 5xx or no answer it may have been cancelled
                 continue
@@ -139,7 +139,7 @@ def resume(forge, records, sleep=time.sleep, clock=time.monotonic):
                     sleep(POLL_SECONDS)
                     run = forge.get_run(run_id)
                 if run.get("status") != "completed":
-                    print(f"::warning::run {run_id} is still {run.get('status')}: run it again by hand")
+                    ci.warning(f"run {run_id} is still {run.get('status')}: run it again by hand")
                     failed.append(run_id)
                     break
                 reason = why_not(forge, run, record)
@@ -151,17 +151,11 @@ def resume(forge, records, sleep=time.sleep, clock=time.monotonic):
                 break
             except Exception as e:   # also a network error or timeout: the other runs still get their turn
                 if attempt == TRIES:
-                    print(f"::warning::could not run run {run_id} again: {bot.code(e, 200)}")
+                    ci.warning(f"could not run run {run_id} again: {bot.code(e, 200)}")
                     failed.append(run_id)
                 else:
                     sleep(POLL_SECONDS)
     return failed
-
-
-def write(env_name, text, env):
-    if env.get(env_name):
-        with open(env[env_name], "a", encoding="utf-8") as f:
-            f.write(text + "\n")
 
 
 def main(argv=None, env=None, forge=None):
@@ -170,9 +164,9 @@ def main(argv=None, env=None, forge=None):
     a = ap.parse_args(argv)
     env = os.environ if env is None else env
     if forge is None:
-        token, repo = env.get("GITHUB_TOKEN"), env.get("GITHUB_REPOSITORY")
+        token, repo = ci.token(env), ci.repo(env)
         if not token or not repo:
-            print("GITHUB_TOKEN and GITHUB_REPOSITORY are required", file=sys.stderr)
+            print(f"{ci.var('token', env)} and {ci.var('repo', env)} are required", file=sys.stderr)
             return 2
         try:
             forge = open_forge(repo, token)
@@ -186,8 +180,8 @@ def main(argv=None, env=None, forge=None):
             print(f"error: {e}", file=sys.stderr)
             return 2
         failed = resume(forge, records)
-        write("GITHUB_STEP_SUMMARY", f"Release priority: {len(records)} cancelled run(s) checked, "
-                                     f"{len(failed)} could not be run again {failed or ''}".rstrip(), env)
+        ci.write_summary(f"Release priority: {len(records)} cancelled run(s) checked, "
+                         f"{len(failed)} could not be run again {failed or ''}".rstrip() + "\n", env)
         return 1 if failed else 0
     done = []
     try:
@@ -197,11 +191,11 @@ def main(argv=None, env=None, forge=None):
         print(f"error: {e}", file=sys.stderr)
         return 2
     except Exception as e:   # best effort: the release goes on without the runners
-        print(f"::warning::release priority could not cancel PR checks: {bot.code(e, 200)}")
+        ci.warning(f"release priority could not cancel PR checks: {bot.code(e, 200)}")
     finally:   # the record is what resume runs again: write it however this step ends
         text = json.dumps(done, separators=(",", ":"))
-        write("GITHUB_OUTPUT", f"cancelled={text}", env)
-        write("GITHUB_STEP_SUMMARY", f"Release priority cancelled {len(done)} run(s): `{text}`", env)
+        ci.set_output("cancelled", text, env)
+        ci.write_summary(f"Release priority cancelled {len(done)} run(s): `{text}`\n", env)
     return 0
 
 

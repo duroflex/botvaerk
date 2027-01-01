@@ -16,7 +16,7 @@ cannot wake a held queue again and again during a release.
 import sys
 
 import botvaerk_merge_bot as bot
-from botvaerk_forge import ForgeError
+from botvaerk_forge import ForgeError, ci
 
 from . import releases
 from .common import WORKFLOW_RE
@@ -70,7 +70,7 @@ def wake(forge, cfg, free=None, prefix=MARKER_PREFIX):
             return
         caller = cfg["workflow_ref"].split("@")[0].rsplit("/", 1)[-1]   # owner/repo/.github/workflows/x.yml@ref -> x.yml
         if not WORKFLOW_RE.fullmatch(caller):
-            print("warning: the queue waits but GITHUB_WORKFLOW_REF names no caller workflow; not woken", file=sys.stderr)
+            print(f"warning: the queue waits but {ci.var('workflow_ref')} names no caller workflow; not woken", file=sys.stderr)
             return
         forge.dispatch_workflow(caller, forge.default_branch())
         print(f"woke the queue: dispatched {caller}", file=sys.stderr)

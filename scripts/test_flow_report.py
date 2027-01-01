@@ -13,6 +13,9 @@ import urllib.error
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import flow_report as fr  # noqa: E402
+from botvaerk_forge import reader  # noqa: E402  (toolkit/ is on the path once flow_report is imported)
+from botvaerk_forge.fake import FakeForge  # noqa: E402
+from tests.flow_forge import PathForge  # noqa: E402
 
 OWNERS = {"dad"}
 
@@ -25,6 +28,20 @@ def issue(n, labels=(), state="open", reason=None, type_="Task", assignees=("dad
 
 def c(body, login="x"):
     return {"id": 1, "body": body, "user": {"login": login}, "author_association": "MEMBER"}
+
+
+class Api(PathForge):
+    """The report's forge, from a fake with `paginate(path, stop)`, `_call("GET", path)` and `comment(number, body)`."""
+
+    def __init__(self, repo="o/r"):
+        super().__init__(lambda p: self.paginate(p), lambda p: self._call("GET", p), repo,
+                         on_comment=lambda n, body: self.comment(n, body))
+
+    def paginate(self, path, stop=None):
+        return self._call("GET", path)
+
+    def recent_closed_prs(self, stop=None, max_pages=None):
+        return self.paginate("pulls?state=closed", stop)
 
 
 def skipped(rows, role, what):
@@ -81,10 +98,7 @@ class FlowDefaultClassEnv(unittest.TestCase):
     def _policy(self, env):
         from botvaerk_checks.lib import flow
         seen = {}
-
-        def call(method, path):
-            raise urllib.error.HTTPError(path, 404, "nf", {}, None)
-        api = unittest.mock.Mock(_call=call, paginate=lambda *a, **k: [])
+        forge = unittest.mock.Mock(**{"file_text.return_value": None})
         real = flow.metrics
 
         def spy(items, now, policy, *a):
@@ -92,7 +106,7 @@ class FlowDefaultClassEnv(unittest.TestCase):
             return real(items, now, policy, *a)
         with unittest.mock.patch.dict(os.environ, env), unittest.mock.patch.object(flow, "metrics", spy), \
                 unittest.mock.patch.object(flow, "fetch", return_value={"items": [], "prs": [], "runner_queue": None, "waiting": []}):
-            fr.flow_data(api, datetime.datetime(2026, 12, 14, tzinfo=datetime.timezone.utc))
+            fr.flow_data(forge, datetime.datetime(2026, 12, 14, tzinfo=datetime.timezone.utc))
         return seen["default_class"]
 
     def test_env_validated(self):
@@ -171,7 +185,7 @@ class NetLines(unittest.TestCase):
         self.assertNotIn("Net lines", fr.render(fr.analyse([], {}, OWNERS), [], datetime.date(2026, 12, 10)))
 
     def test_merged_prs_keeps_only_last_week(self):
-        class A:
+        class A(Api):
             def paginate(self, path, stop=None):
                 return [{"number": 1, "merged_at": "2026-12-09T10:00:00Z"}, {"number": 2, "merged_at": None},
                         {"number": 3, "merged_at": "2026-11-01T10:00:00Z"}]
@@ -182,7 +196,7 @@ class NetLines(unittest.TestCase):
         self.assertEqual([p["number"] for p in got], [1])
 
     def test_window_is_rolling_seven_times_24_hours(self):
-        class A:
+        class A(Api):
             def paginate(self, path, stop=None):  # since = 2026-12-03T15:30:00Z, strictly after
                 return [{"number": 1, "merged_at": "2026-12-10T00:00:00Z"}, {"number": 2, "merged_at": "2026-12-03T15:30:01Z"},
                         {"number": 3, "merged_at": "2026-12-03T15:30:00Z"}, {"number": 4, "merged_at": "2026-12-03T10:00:00Z"}]
@@ -193,7 +207,7 @@ class NetLines(unittest.TestCase):
 
     def test_network_errors_omit_the_line(self):
         for exc in (urllib.error.URLError("down"), TimeoutError("slow")):
-            class A:
+            class A(Api):
                 def paginate(self, path, stop=None):
                     raise exc
             self.assertIsNone(fr.merged_prs(A(), NOW))
@@ -202,7 +216,7 @@ class NetLines(unittest.TestCase):
         self.assertEqual(fr.net_lines([{"additions": None, "deletions": 5}, {"number": 2}, {"additions": 3, "deletions": None}]), (3, 5, 3))
 
     def test_http_error_omits_the_line_but_report_renders(self):
-        class A:
+        class A(Api):
             def paginate(self, path, stop=None):
                 raise urllib.error.HTTPError("u", 403, "Forbidden", {}, None)
         self.assertIsNone(fr.merged_prs(A(), NOW))
@@ -224,13 +238,12 @@ class NetLines(unittest.TestCase):
         pages = {1: [recent] * 99 + [old], 2: [recent] * 100}
         fetched = []
 
-        class A(fr.Api):
-            def _call(self, method, path, data=None):
-                if path.startswith("pulls?"):
-                    fetched.append(path)
-                    return pages[int(path.rsplit("=", 1)[1])]
-                return {"number": 1, "additions": 1, "deletions": 1}
-        got = fr.merged_prs(A("o/r", "t"), NOW)
+        def get(path):
+            if "/pulls?" in path:
+                fetched.append(path)
+                return pages[int(path.rsplit("=", 1)[1])]
+            return {"number": 1, "additions": 1, "deletions": 1}
+        got = fr.merged_prs(reader("o/r", get), NOW)
         self.assertEqual(len(fetched), 1)  # page 2 is never asked for
         self.assertEqual(len(got), 99)
 
@@ -242,16 +255,15 @@ class FlowDataOwners(unittest.TestCase):
         from botvaerk_checks.lib import flow
         seen = {}
 
-        def fetch(pages, get, now, size_cap, owners):
+        def fetch(forge, now, size_cap, owners):
             seen["owners"] = owners
             return {"items": [], "prs": [], "runner_queue": None, "waiting": [self.PR_WAIT]}
-        api = unittest.mock.Mock(_call=lambda m, p: (_ for _ in ()).throw(urllib.error.HTTPError(p, 404, "nf", {}, None)),
-                                 paginate=lambda *a, **k: [])
+        forge = unittest.mock.Mock(**{"file_text.return_value": None})
         with unittest.mock.patch.dict(os.environ, env, clear=False), unittest.mock.patch.object(flow, "fetch", fetch):
             for k in ("STAGE_BOT_OWNERS", "GITHUB_REPOSITORY"):
                 if k not in env:
                     os.environ.pop(k, None)
-            m, found, _ = fr.flow_data(api, datetime.datetime(2026, 12, 14, tzinfo=datetime.timezone.utc))
+            m, found, _ = fr.flow_data(forge, datetime.datetime(2026, 12, 14, tzinfo=datetime.timezone.utc))
         return seen["owners"], found
 
     def test_owners_reach_fetch_and_wait_is_a_finding(self):
@@ -265,7 +277,7 @@ class FlowDataOwners(unittest.TestCase):
 
 
 class FlowSection(unittest.TestCase):
-    class A:
+    class A(Api):
         """Fake API: one open Build issue without a class label, no profile file."""
         def paginate(self, path, stop=None):
             if path == "issues?state=open":
@@ -355,7 +367,7 @@ class Changes(unittest.TestCase):
                 unittest.mock.patch.object(fr, "merged_prs", return_value=[]), \
                 unittest.mock.patch.object(fr, "flow_section", return_value=""), \
                 unittest.mock.patch.object(fr, "publish"), \
-                unittest.mock.patch.object(fr.Api, "paginate", return_value=[]), \
+                unittest.mock.patch.object(fr, "open_forge", return_value=FakeForge()), \
                 unittest.mock.patch.object(fr.learning_ledger, "repeat_rate_line", side_effect=lambda since=None: seen.append(since) or "x"):
             self.assertEqual(fr.main(), 0)
         self.assertEqual(seen, [(today - datetime.timedelta(days=7)).isoformat()])
@@ -373,7 +385,7 @@ class Changes(unittest.TestCase):
                     unittest.mock.patch.object(fr, "merged_prs", return_value=[]), \
                     unittest.mock.patch.object(fr, "flow_section", return_value=""), \
                     unittest.mock.patch.object(fr, "publish", side_effect=bodies.append), \
-                    unittest.mock.patch.object(fr.Api, "paginate", return_value=[]):
+                    unittest.mock.patch.object(fr, "open_forge", return_value=FakeForge()):
                 self.assertEqual(fr.main(), 0)
         self.assertIn("Repeat rate: 100% (1 repeats of 1 recorded misses)", bodies[0])
 
@@ -433,9 +445,9 @@ class ChangeWaits(unittest.TestCase):
         self.assertIn("largest median wait is in **review**", text)
         self.assertEqual(waits.render_table([]), [])
 
-    class A(fr.Api):
+    class A(Api):
         def __init__(self, test, error=None):
-            super().__init__("o/r", "t")
+            super().__init__()
             self.test, self.error, self.methods = test, error, set()
 
         def _call(self, method, path, data=None):
@@ -457,7 +469,7 @@ class ChangeWaits(unittest.TestCase):
     def run_main(self, api, argv):
         out = io.StringIO()
         with unittest.mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t"}), \
-                unittest.mock.patch.object(fr, "Api", return_value=api), contextlib.redirect_stdout(out):
+                unittest.mock.patch.object(fr, "open_forge", return_value=api), contextlib.redirect_stdout(out):
             os.environ.pop("GITHUB_STEP_SUMMARY", None)
             return fr.main(argv), out.getvalue()
 
@@ -486,13 +498,13 @@ class ChangeWaits(unittest.TestCase):
             out = io.StringIO()
             with self.subTest(error), contextlib.redirect_stdout(out):
                 self.assertIsNone(fr.wait_section(self.A(self, error), [self.PR]))
-                self.assertIsNone(fr.merged_prs(unittest.mock.Mock(paginate=unittest.mock.Mock(side_effect=error)), NOW))
+                self.assertIsNone(fr.merged_prs(unittest.mock.Mock(recent_closed_prs=unittest.mock.Mock(side_effect=error)), NOW))
             self.assertIn("net lines and change waits left out", out.getvalue())
 
     def test_unknown_argument_exits_2_before_any_call(self):
         for argv in (["--dry-run"], ["--print"], ["--p", "5"], ["--pr", "x"], ["5"]):
             err = io.StringIO()
-            with self.subTest(argv), unittest.mock.patch.object(fr, "Api") as api, contextlib.redirect_stderr(err):
+            with self.subTest(argv), unittest.mock.patch.object(fr, "open_forge") as api, contextlib.redirect_stderr(err):
                 with self.assertRaises(SystemExit) as stop:
                     fr.main(argv)
                 self.assertEqual(stop.exception.code, 2)
@@ -501,10 +513,10 @@ class ChangeWaits(unittest.TestCase):
 
 
 class OwnerWaitNotice(unittest.TestCase):
-    class A(fr.Api):
+    class A(Api):
         """Fake GitHub: posted comments are kept and listed back as the bot's."""
         def __init__(self, fail=(), author="github-actions[bot]"):
-            super().__init__("o/r", "t")
+            super().__init__()
             self.fail, self.author, self.posted, self.comments = fail, author, [], {}
 
         def paginate(self, path, stop=None):

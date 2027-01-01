@@ -193,6 +193,16 @@ class GitHubForge(Forge):
     def pr_files(self, number):
         return self._call(self.api.paged, f"/repos/{self.repo}/pulls/{int(number)}/files")
 
+    def pr_url(self, number):
+        return f"https://github.com/{self.repo}/pull/{int(number)}"
+
+    def repo_comments(self):
+        return self._call(self.api.paged, f"/repos/{self.repo}/issues/comments")
+
+    def queued_runs(self):
+        d = self._call(self.api.get, f"/repos/{self.repo}/actions/runs?status=queued&per_page=100") or {}
+        return d.get("total_count"), d.get("workflow_runs") or []
+
     def get_issue(self, number):
         return self._object(f"/repos/{self.repo}/issues/{int(number)}")
 
@@ -240,8 +250,8 @@ class GitHubForge(Forge):
             raise
         return None if status is None else status in ("behind", "identical")
 
-    def list_issues(self, state="open", label=None):
-        q = f"state={state}" + (f"&labels={urllib.parse.quote(label, safe='')}" if label else "")
+    def list_issues(self, state="open", label=None, since=None):
+        q = f"state={state}" + (f"&labels={urllib.parse.quote(label, safe='')}" if label else "") + (f"&since={since}" if since else "")
         return self._call(self.api.paged, f"/repos/{self.repo}/issues?{q}")
 
     def run_jobs(self, run_id):
@@ -310,10 +320,10 @@ class GitHubForge(Forge):
         return self._call(self.api.request, "POST", f"/repos/{self.repo}/issues",
                           {"title": title, **({"labels": list(labels)} if labels else {}), "body": body})
 
-    def file_text(self, path, ref):
+    def file_text(self, path, ref=None):
+        at = f"?ref={urllib.parse.quote(ref, safe='/')}" if ref else ""
         try:
-            item = self._call(self.api.get,
-                              f"/repos/{self.repo}/contents/{urllib.parse.quote(path)}?ref={urllib.parse.quote(ref, safe='/')}")
+            item = self._call(self.api.get, f"/repos/{self.repo}/contents/{urllib.parse.quote(path)}{at}")
         except ForgeError as e:
             if e.status == 404:
                 return None

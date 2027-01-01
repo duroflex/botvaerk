@@ -8,7 +8,7 @@ import argparse
 import os
 import sys
 
-from botvaerk_forge import ForgeError, mint_push_token, open_forge
+from botvaerk_forge import ForgeError, ci, mint_push_token, open_forge
 
 from . import tested_merge, watch
 from .common import load_cfg
@@ -21,9 +21,9 @@ def main(argv=None):
     ap.add_argument("action", choices=sorted(ACTIONS))
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
-    token, repo = os.environ.get("GITHUB_TOKEN"), os.environ.get("GITHUB_REPOSITORY")
+    token, repo = ci.token(), ci.repo()
     if not token or not repo:
-        print("GITHUB_TOKEN and GITHUB_REPOSITORY are required", file=sys.stderr)
+        print(f"{ci.var('token')} and {ci.var('repo')} are required", file=sys.stderr)
         return 2
     try:
         cfg = load_cfg()
@@ -48,7 +48,7 @@ def main(argv=None):
         if not a.dry_run:
             push_token = mint_push_token()
             if not isinstance(push_token, str):
-                return 2   # fail closed, nothing is pushed with GITHUB_TOKEN instead
+                return 2   # fail closed, nothing is pushed with the job token instead
             cfg["push_forge"] = open_forge(repo, push_token)
     return ACTIONS[a.action](forge, cfg, a.dry_run)
 

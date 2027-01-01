@@ -51,7 +51,7 @@ import time
 import botvaerk_merge_bot as mb
 from botvaerk_checks.checks import build_ready_means_ready as rmr
 from botvaerk_checks.lib import protected
-from botvaerk_forge import ForgeError, open_forge
+from botvaerk_forge import ForgeError, ci, open_forge
 
 LABEL = "needs:base-merge"
 FOOTER = mb.FOOTER
@@ -323,7 +323,7 @@ def run(forge, branch, cfg):
 def main(argv=None):
     env = os.environ.get
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--branch", default=env("INPUT_BRANCH") or env("GITHUB_REF_NAME", ""))
+    ap.add_argument("--branch", default=env("INPUT_BRANCH") or ci.ref_name())
     ap.add_argument("--dispatch-workflows", default=env("INPUT_DISPATCH_WORKFLOWS", ""))
     ap.add_argument("--dispatch-pr-workflows", default=env("INPUT_DISPATCH_PR_WORKFLOWS", ""))
     ap.add_argument("--max-prs", default=env("INPUT_MAX_PRS") or str(DEFAULT_MAX))
@@ -331,13 +331,13 @@ def main(argv=None):
     ap.add_argument("--ignore-workflows", default=env("INPUT_IGNORE_WORKFLOWS", ""))
     ap.add_argument("--protected-paths", default=env("INPUT_PROTECTED_PATHS", ""))
     ap.add_argument("--qa-gates", default=env("INPUT_QA_GATES", ""))
-    ap.add_argument("--event-path", default=env("GITHUB_EVENT_PATH", ""))
+    ap.add_argument("--event-path", default=ci.event_path())
     ap.add_argument("--update-branch", default=env("INPUT_UPDATE_BRANCH", ""))
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
-    token, repo = env("GITHUB_TOKEN"), env("GITHUB_REPOSITORY")
+    token, repo = ci.token(), ci.repo()
     if not token or not repo or not (a.branch or a.mode == "guard"):
-        print("GITHUB_TOKEN, GITHUB_REPOSITORY and a branch are required", file=sys.stderr)
+        print(f"{ci.var('token')}, {ci.var('repo')} and a branch are required", file=sys.stderr)
         return 2
     try:
         max_prs = int(a.max_prs)

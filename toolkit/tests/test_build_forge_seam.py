@@ -103,7 +103,7 @@ class ForgeSeamTest(unittest.TestCase):
             self.assertEqual(run({"scripts/ok.py": f"x = {text}\n"}, allow=[]).status, Status.PASS, text)
 
     def test_a_line_for_a_named_file_is_not_stale(self):
-        for path in ("plugins/botvaerk-guard/hooks/forge_github.py", "scripts/flow_report.py"):
+        for path in ("plugins/botvaerk-guard/hooks/forge_github.py",):
             self.assertEqual(run({path: "x = 1\n"}, allow=[path]).status, Status.PASS, path)
 
     def test_non_python_files_are_ignored(self):
