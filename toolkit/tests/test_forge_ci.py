@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 from botvaerk_checks import runner
@@ -93,6 +94,13 @@ class ProjectForgeTest(unittest.TestCase):
                 Config({"forge": bad})
         with self.assertRaises(UnknownForge):
             self.run_on({}, {"BOTVAERK_FORGE": "nope"})
+
+    def test_a_check_for_an_unknown_host_is_refused(self):
+        for bad in ("githbu", "GitHub", "", ["github"]):
+            check = type("Typo", (OnlyOneHost,), {"forge": bad})()
+            with mock.patch.object(runner, "_modules", return_value=[(SimpleNamespace(CHECKS=[check]), False)]):
+                with self.assertRaisesRegex(runner.RunnerError, "forge must be one of: github", msg=bad):
+                    runner.discover(None)
 
     def test_every_check_on_workflow_files_says_it_is_for_github(self):
         marked = 0

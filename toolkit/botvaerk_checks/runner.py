@@ -10,7 +10,7 @@ import sys
 
 from . import checks as checks_pkg
 from . import areas, report, roles, waivers
-from botvaerk_forge import ForgeError, ci, forge_name
+from botvaerk_forge import FORGES, ForgeError, ci, forge_name
 
 from .config import KEYS, Config, ConfigError, Profile
 from .api import Result, Status
@@ -84,6 +84,9 @@ def discover(project_dir=".botvaerk/checks", root=None):
             owner = getattr(c, "owner", None)
             if owner not in roles.ROLE_IDS:
                 raise RunnerError(f"check '{c.id}' has owner {owner!r}; owner must be one of: {', '.join(sorted(roles.ROLE_IDS))}")
+            host = getattr(c, "forge", None)
+            if host is not None and host not in list(FORGES):   # a misspelled name would skip the check everywhere
+                raise RunnerError(f"check '{c.id}' has forge {host!r}; forge must be one of: {', '.join(sorted(FORGES))}")
             if c.id in found:
                 raise RunnerError(f"duplicate check id '{c.id}'")
             found[c.id] = c

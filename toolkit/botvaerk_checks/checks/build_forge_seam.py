@@ -31,7 +31,7 @@ NEVER_STALE = (GUARD_FILE,)
 # what the host is called; built from pieces so this file does not offend itself
 _HUB = "git" + "hub"
 HOST = f"api.{_HUB}.com"
-WORDS = re.compile(rf"{_HUB.upper()}_|(?i:{_HUB}\.com|api\.{_HUB})|::(error|warning|notice|add-mask)\b")
+WORDS = re.compile(rf"{_HUB.upper()}_|(?i:{_HUB}\.com|api\.{_HUB})|::(error|warning|notice|add-mask|group|debug|set-output)\b")
 OWN_DOCS = re.compile(rf"https://{_HUB}\.com/duroflex/botvaerk/(blob|tree|issues|pull)/[\w./#-]*")
 HELP_ARGS = ("help", "description", "epilog")
 
@@ -131,8 +131,9 @@ def words(source):
             skipped |= {id(n) for n in ast.walk(node.value)}
     found = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in skipped:
-            texts = [OWN_DOCS.sub("", node.value.replace("\\", ""))]   # a pattern writes the dot as "\."
+        if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)) and id(node) not in skipped:
+            value = node.value.decode("utf-8", "replace") if isinstance(node.value, bytes) else node.value
+            texts = [OWN_DOCS.sub("", value.replace("\\", ""))]   # a pattern writes the dot as "\."
         else:
             texts = _names(node)
         found.update(m.group(0) for t in texts for m in WORDS.finditer(t))
