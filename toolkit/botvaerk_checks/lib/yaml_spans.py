@@ -7,7 +7,7 @@ unsure of raises `Unreadable`, and the caller then leaves the file alone. Standa
 import re
 
 _QUOTED = re.compile(r"""'(?:[^'\n]|'')*'|"(?:[^"\\\n]|\\.)*\"""")
-_KEY = re.compile(r"""(%s|[^\s'"\-?{\[&*!#|>%%@`][^\n]*?|-(?=\S)[^\n]*?)[ ]*:(?=\s|$)""" % _QUOTED.pattern)
+_KEY = re.compile(r"""(%s|[^\s'"\-?{\[&*!#|>%%@`](?:(?![ \t]#)[^\n])*?|-(?=\S)(?:(?![ \t]#)[^\n])*?)[ ]*:(?=\s|$)""" % _QUOTED.pattern)
 _FLOW_PLAIN = re.compile(r"""(?:[^,\[\]{}\n#:]|:(?![\s,\[\]{}])|(?<!\s)#)*""")
 
 
@@ -86,7 +86,7 @@ class _Reader:
             start = self.i + (m[1][0] in "'\"")
             if m[1][0] in "'\"" and m[1][0] in key:
                 raise Unreadable(f"a key with a quote in it: {key[:30]}")
-            if key in out or key == "<<" or "\\" in key or m[1][0] not in "'\"" and re.search(r"\s#", key):
+            if key in out or key == "<<" or "\\" in key:
                 raise Unreadable(f"a key that cannot be trusted: {key[:30]}")
             name = Scalar(self.text, start, start + len(key))
             self.i = m.end()
@@ -159,6 +159,9 @@ class _Reader:
             self.skip()
             value, pair = None, self.text[self.i:self.i + 1] == ":"
             if pair:
+                if isinstance(item, Scalar) and self.text[item.end:item.end + 1] not in ("'", '"') \
+                        and self.text[self.i + 1:self.i + 2] not in " \t\r\n,[]{}":
+                    raise Unreadable("a colon that may be part of the value")
                 self.i += 1
                 self.skip()
                 value = None if self.text[self.i:self.i + 1] in (",", closer) else self.flow_value()
