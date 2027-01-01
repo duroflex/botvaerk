@@ -5,8 +5,8 @@
 # visibly). The bot does NOT push to PR branches: a github-actions[bot] commit starts pull_request runs that wait for a
 # person with write access to approve them (GitHub, 2026-05-21). Set update_branch: "true" only where that is acceptable;
 # the bot then merges the base (update-branch) and dispatches dispatch_workflows (which need `on: workflow_dispatch`).
-# A push made with GITHUB_TOKEN (e.g. by the merge bot) starts no workflow, so also add `workflow_dispatch` here and have
-# the merge bot's post_merge_workflow start this caller.
+# A push made with GITHUB_TOKEN (e.g. by a merge bot without a push App) starts no workflow, so also add
+# `workflow_dispatch` here and start this caller by hand, on a schedule or from another workflow.
 name: refresh open prs
 
 on:
