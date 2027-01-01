@@ -3,6 +3,7 @@ import fnmatch
 import re
 
 from ..api import Result, Status
+from ..lib import codeowners as co
 
 USES = re.compile(r"""^\s*(?:-\s*)?(?:\{\s*(?:[^{}]*,\s*)?)?uses:\s*['"]?([^\s'"#,}]+)""")
 SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -14,6 +15,16 @@ def is_workflow(path):
         ".github/actions/*/action.yml", ".github/actions/*/action.yaml"))
 
 
+def present_files(ctx):
+    """The changed paths that are there at the head: neither a deleted file nor the old name of a renamed one."""
+    changes = getattr(ctx, "pr_file_changes", None)
+    paths = co.touched_paths(changes, ctx.changed_files)
+    if changes:
+        return paths
+    tree = set(getattr(ctx, "tree", None) or [])   # a local run has no statuses and lists deletions too
+    return [p for p in paths if not tree or p in tree or ctx.read(p) is not None]
+
+
 class ActionsPinned:
     id = "build.actions-pinned"
     forge = "github"
@@ -23,7 +34,7 @@ class ActionsPinned:
     requires = frozenset({"changed_files"})
 
     def run(self, ctx):
-        files = [p for p in ctx.changed_files if is_workflow(p)]
+        files = [p for p in present_files(ctx) if is_workflow(p)]
         if not files:
             return Result(self.id, Status.SKIP, ("no workflow files changed",))
         errs = []

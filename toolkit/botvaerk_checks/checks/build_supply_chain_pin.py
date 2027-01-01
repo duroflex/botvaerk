@@ -7,6 +7,7 @@ a 'Mirror:' line and a link to the owner's yes (a comment link containing #issue
 import re
 
 from ..api import Result, Status
+from .build_actions_pinned import present_files
 
 PATTERNS = ["huggingface.co", "hf_hub_download", "from_pretrained"]
 REV = re.compile(r"^\W*Revision:\s*`?[0-9a-f]{40}`?\s*$", re.M | re.I)
@@ -26,7 +27,7 @@ class SupplyChainPin:
     def run(self, ctx):
         pats = ctx.config.params(self.id).get("artifact_patterns") or PATTERNS
         hits = []
-        for f in ctx.changed_files:
+        for f in present_files(ctx):
             text = ctx.read(f) or ""
             if any(p in text for p in pats):
                 hits.append(f)
