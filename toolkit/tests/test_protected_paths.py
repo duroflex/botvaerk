@@ -3,7 +3,7 @@ import json
 import unittest
 from unittest import mock
 
-import botvaerk_merge_bot as bot
+from botvaerk_next import pr_rules as bot
 import botvaerk_refresh_prs as refresh
 from botvaerk_checks import doctor
 from botvaerk_checks.api import Status
@@ -134,9 +134,8 @@ class Bot(unittest.TestCase):
         with self.assertRaises(ForgeError):
             decide(f)
         f = forge("src/a", {"main": "{"})
-        with mock.patch.object(bot, "event_prs", lambda forge_, event: [f.pr]):
-            rows = bot.run(f, {}, CFG, False)
-        self.assertEqual([r["decision"] for r in rows], ["error"])
+        with self.assertRaises(ValueError):
+            decide(f)
         self.assertEqual(f.writes, [])
 
     def test_ref_is_quoted(self):

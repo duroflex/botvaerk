@@ -1,0 +1,1 @@
+- **Breaking** for code that runs or imports toolkit internals (#536): the `botvaerk_merge_bot.py` command and its own merge step are gone with the simple merge bot. The rules a pull request meets before it lands are in `botvaerk_next/pr_rules.py`.

@@ -341,8 +341,8 @@ def workflow_key(run):
 
 def latest_runs_per_workflow(workflow_runs):
     """Actions runs, keeping only the latest run (highest id, then run_attempt) of each workflow. A cancelled latest run
-    gives way to its twin from the same second (the merge bot's rule, see botvaerk_merge_bot.same_second_twin)."""
-    from botvaerk_merge_bot import same_second_twin
+    gives way to its twin from the same second (the merge bot's rule, see botvaerk_next.pr_rules.same_second_twin)."""
+    from botvaerk_next.pr_rules import same_second_twin
     best = {}
     for r in workflow_runs:
         k = workflow_key(r)

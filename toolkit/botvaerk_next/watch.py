@@ -9,7 +9,7 @@ as a whole by one commit, and the checks are dispatched on the revert commit.
 import json
 import sys
 
-import botvaerk_merge_bot as bot
+from . import pr_rules as bot
 from botvaerk_forge import ForgeError
 
 from . import plan, releases, report, wake

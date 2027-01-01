@@ -15,7 +15,7 @@ cannot wake a held queue again and again during a release.
 """
 import sys
 
-import botvaerk_merge_bot as bot
+from . import pr_rules as bot
 from botvaerk_forge import ForgeError, ci
 
 from . import releases

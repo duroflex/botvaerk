@@ -7,7 +7,7 @@ write failed for a head (a hidden marker), which lifts the freeze for the repair
 """
 import hashlib
 
-import botvaerk_merge_bot as bot
+from . import pr_rules as bot
 
 LABEL = "next-red"
 
