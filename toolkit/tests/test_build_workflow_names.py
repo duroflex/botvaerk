@@ -176,7 +176,7 @@ DERIVED = (
     ("docs/flow-report/flow-report.yml.example", "Template: copy to", "flow-report"),
     ("docs/flow-report/monthly-cleanup.yml.example", "Template: copy to", "monthly-cleanup"),
     ("toolkit/tests/test_next_workflow.py", "next-bot", "next-bot"),
-    (".github/workflows/merge-bot.yml", "voresborn's next-bot.yml", "next-bot"),
+    (".github/workflows/merge-bot.yml", "a private project's next-bot.yml", "next-bot"),
     # #393: any.rules-alive accepts the old call path for one release (remove these lines with it at 0.16.0)
     ("toolkit/botvaerk_checks/lib/rules.py", "toolkit-pr", "toolkit-pr"),
     ("toolkit/README.md", "the old remote path", "toolkit-pr"),

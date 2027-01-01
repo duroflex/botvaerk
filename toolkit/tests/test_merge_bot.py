@@ -687,7 +687,7 @@ class Scope(unittest.TestCase):
         self.assertEqual(decide(Fake(runs=[anon]), cfg=on)[0], "wait")
 
     def test_rerun_of_bot_dispatch_by_human_counts(self):
-        # voresborn #411: actor = the bot (original starter), triggering_actor = the human who clicked Re-run, attempt 2
+        # seen in a private project: actor = the bot (original starter), triggering_actor = the human who clicked Re-run, attempt 2
         on = dict(CFG, accept_dispatch_runs=True)
         rerun = run_(1, prs=(), event="workflow_dispatch")
         rerun[0]["triggering_actor"] = {"login": "duroflex"}

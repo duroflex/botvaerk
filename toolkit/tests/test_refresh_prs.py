@@ -447,7 +447,7 @@ class Regression93(unittest.TestCase):
         self.assertEqual(go(api, dict(CFG, update_branch=False))[5]["decision"], "notify-owner")
 
     def test_stacked_child_conflicts_after_parent_squash_goes_to_draft(self):
-        """#93 sat in Dad's queue conflicting: it was stacked on #91 and 91's squash merge rewrote the history."""
+        """#93 sat in the owner's queue conflicting: it was stacked on #91 and 91's squash merge rewrote the history."""
         err = ForgeError(422, "merge conflict between base and head")
         api = FakeApi([make_pr(93, ref="claude/feat-93-child")], update_errors={93: err})
         r = go(api)[93]
