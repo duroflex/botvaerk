@@ -8,6 +8,10 @@ class TrustDefaults:
     has_trusted_root = False  # True when trusted_read reads a base checkout
     repo = None  # OWNER/NAME of the repository under check, when known
 
+    def low_risk_problem(self, low, params, entries):
+        """None when the change itself confirms a low-risk tier (see lib.qa_tier), else why not. Offline: never."""
+        return "the change cannot be read from here"
+
     def trusted_read(self, path):
         return None
 

@@ -9,6 +9,9 @@ import json
 import re
 import subprocess
 import urllib.parse
+from types import SimpleNamespace
+
+from botvaerk_gate import merge_gate
 
 from ..config import Config, Profile
 from ..lib.gates import linked_issue_number
@@ -154,6 +157,10 @@ class GitHubContext(TrustDefaults):
             if f.get("previous_filename"):  # a rename touches both paths
                 out.append(f["previous_filename"])
         return out
+
+    def low_risk_problem(self, low, params, entries):
+        api = SimpleNamespace(repo=self.repo, get=lambda path: self._gh(path.lstrip("/")))
+        return merge_gate.low_risk_problem(api, self.number, low, params, entries, self._head_sha)
 
     @functools.cached_property
     def pr_file_changes(self):

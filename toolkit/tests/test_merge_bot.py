@@ -184,6 +184,39 @@ class StaleRedRun(unittest.TestCase):
         self.assertEqual(decide(forge)[0], "refuse")
 
 
+class SkippedDraftGate(unittest.TestCase):
+    """#512: a draft marked ready and labelled at once; only the draft's skipped `gate` run may be listed yet."""
+    CFG = dict(CFG, required_checks=["build", "gate / merge-gate"])
+
+    def judge(self, later=(), age=5, first=2):
+        listed = [run_(1), run_(first, "gate", "skipped", wf=2, run_conclusion="skipped")]
+        forge = Fake(runs=[*listed, *later])
+        head = forge.pr["head"]["sha"]
+        every = list(forge.runs[head])
+        forge.runs[head] = every[:2]
+        forge.events[7] = [labelled_at(10)]
+        self.slept = []
+
+        def sleep(seconds):
+            self.slept.append(seconds)
+            forge.runs[head] = every
+        now = bot.parse_time(at(10)) + timedelta(seconds=age)
+        return decide(forge, dict(self.CFG, sleep=sleep, now=lambda: now))[0]
+
+    def test_inside_the_window_it_waits_for_the_new_run(self):
+        for first in (2, 12):   # the skipped run started before the label, or the label on the draft started it
+            self.assertEqual(self.judge([run_(20, "gate / merge-gate", status="queued", wf=2)], first=first), "wait")
+            self.assertEqual(self.slept, [55])
+
+    def test_after_the_window_it_refuses_at_once(self):
+        self.assertEqual(self.judge(age=bot.SETTLE_SECONDS), "refuse")
+        self.assertEqual(self.slept, [])
+
+    def test_it_is_never_green(self):
+        self.assertEqual(self.judge(), "refuse")   # still only the skipped run after the wait
+        self.assertEqual(self.slept, [55])
+
+
 class Refusals(unittest.TestCase):
     def test_happy_path(self):
         self.assertEqual(decide(), ("merge", []))

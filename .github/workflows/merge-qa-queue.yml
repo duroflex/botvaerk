@@ -1,5 +1,5 @@
 # Labels a PR for the QA queue, by script (no model, no paid API): qa:needed + qa:tier-light|qa:tier-deep while an
-# independent QA report is missing, qa:done once validate.qa-report passes. Trivial diffs and drafts get no qa:* label.
+# independent QA report is missing, qa:done once validate.qa-report passes. Low-risk and trivial diffs and drafts get no qa:* label.
 # Same-repo PRs only. Uses the engine of the base commit (trusted); the PR head is never run.
 # Also callable as a reusable workflow from a child repo's pull_request / issue_comment workflow. Pin it by commit SHA:
 #   uses: duroflex/botvaerk/.github/workflows/merge-qa-queue.yml@<commit sha>
@@ -94,8 +94,8 @@ jobs:
           echo "tier=$tier tier-check=$tier_status qa-report=$report draft=$draft"
 
           want=""
-          case "$tier" in light|deep|trivial) ;; *) echo "no QA tier from the engine (check missing or skipped): no labels set"; exit 0 ;; esac
-          if [ "$draft" = false ] && [ "$tier" != trivial ]; then
+          case "$tier" in light|deep|trivial|low) ;; *) echo "no QA tier from the engine (check missing or skipped): no labels set"; exit 0 ;; esac
+          if [ "$draft" = false ] && [ "$tier" != trivial ] && [ "$tier" != low ]; then
             if [ "$report" = PASS ] && [ "$tier_status" != FAIL ]; then want="qa:done"
             else want="qa:needed qa:tier-$tier"; fi
           fi

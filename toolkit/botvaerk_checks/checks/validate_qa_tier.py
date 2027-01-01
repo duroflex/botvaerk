@@ -1,4 +1,4 @@
-"""The QA depth the diff needs (trivial, light or deep, by script) and whether the QA report's model fits it.
+"""The QA depth the diff needs (low, trivial, light or deep, by script) and whether the QA report's model fits it.
 
 Params: risky_globs (replaces the risky path globs), deep_lines (default 400). A QA report with 'QA by:' on a deep
 diff must come from an Opus-family model (FAIL otherwise); an Opus QA on a light diff is a WARN (waste).
@@ -22,9 +22,8 @@ class ValidateQaTier:
     def run(self, ctx):
         if not ctx.pr:
             return Result(self.id, Status.SKIP, ("no pull request in context",))
-        lines = (ctx.pr.get("additions") or 0) + (ctx.pr.get("deletions") or 0) if ctx.pr.get("additions") is not None else None
-        t = qa_tier.tier(ctx.changed_files, lines, ctx.config.params(self.id), ctx.config.protected_paths)
-        evidence = qa_tier.EVIDENCE.format(t)
+        t = qa_tier.for_context(ctx)
+        evidence = qa_tier.LOW_EVIDENCE if t == "low" else qa_tier.EVIDENCE.format(t)
         rep = gates.latest_qa_report(ctx.comments)
         qa = gates.QA_BY.search((rep or {}).get("body") or "")
         if qa:

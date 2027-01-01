@@ -4,7 +4,8 @@
 # `labeled` re-runs it when merge:ready is added, so QA comments are read again at merge request time; `ready_for_review`
 # does the same when a PR leaves draft, so the refresh guard does not draft it again over an old red run (#192).
 # `workflow_dispatch`: PRs opened by the merge bot get no pull_request run, so the next bot dispatches this on the PR's head
-# branch with input `pr`. The run-name names the PR: the dispatch helper skips a dispatch only if a run already judged THIS PR.
+# branch with input `pr`. A draft PR is not judged on a pull_request event (a skipped `gate` job leaves the required
+# `gate / merge-gate` missing, which blocks); `ready_for_review` judges it. The run-name names the PR: the dispatch helper skips a dispatch only if a run already judged THIS PR.
 name: "Merge: Gate"
 
 run-name: "Merge: Gate #${{ inputs.pr || github.event.pull_request.number }}"
@@ -28,6 +29,7 @@ permissions: {}
 
 jobs:
   gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     permissions:
       contents: read
       pull-requests: read

@@ -1,6 +1,8 @@
-"""The latest '### QA report' says Overall: PASS, has verdict and evidence per AC, and was made by another thread and model than the build."""
+"""The latest '### QA report' says Overall: PASS, has verdict and evidence per AC, and was made by another thread and model than the build.
+
+A change of the low tier (lib.qa_tier) needs no report; one that exists is judged as always."""
 from ..api import Result, Status
-from ..lib import gates
+from ..lib import gates, qa_tier
 
 
 class ValidateQaReport:
@@ -11,6 +13,9 @@ class ValidateQaReport:
     requires = frozenset({"issue", "comments"})
 
     def run(self, ctx):
+        if ctx.pr and ctx.config.low_risk_paths and gates.latest_qa_report(ctx.comments) is None \
+                and qa_tier.for_context(ctx) == "low":
+            return Result(self.id, Status.PASS, (), qa_tier.LOW_EVIDENCE)
         if ctx.issue is None:
             if ctx.pr is None:
                 return Result(self.id, Status.SKIP, ("no pull request, so no linked issue to check",))

@@ -8,7 +8,9 @@
     ".claude-plugin/",
     "scripts/check_"
   ],
+  "low_risk_paths": ["docs/**/*.md", "README.md", "changelog.d/*.md"],
   "params": {
+    "validate.qa-tier": {"deep_lines": 0},
     "build.base-allowed": {
       "allowed_bases": [
         {"head": "claude/*", "bases": ["main"]},

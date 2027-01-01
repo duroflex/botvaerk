@@ -33,6 +33,7 @@ class FixtureContext:
         self.area_claim = d.get("area_claim")  # the area claimed in this worktree
         self.checkout_roots = d.get("checkout_roots", [])
         self.repo = d.get("repo", "o/r")
+        self._low_risk_problem = d.get("low_risk_problem")  # why the change itself is not low risk; None = it is plain
         self.has_trusted_root = True
         self._threads = d.get("threads", {})  # {"owner/repo#N": [body, comment, ...]}; a missing key is a thread that does not exist
         self._runs = d.get("runs")  # {run id (str): Actions run dict}; None = offline, run links are checked by syntax only
@@ -44,6 +45,9 @@ class FixtureContext:
         if not isinstance(data, dict):
             raise ValueError(f"fixture {path} must be a JSON object, got {type(data).__name__}")
         return cls(data)
+
+    def low_risk_problem(self, low, params, entries):
+        return self._low_risk_problem
 
     def refresh_runs(self):
         pass  # nothing to fetch
