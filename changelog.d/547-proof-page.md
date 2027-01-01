@@ -1,0 +1,1 @@
+- `docs/proof.md` is now written by `scripts/proof_page.py` from real runs in this repository: for every check a link to a run where it gave a verdict, why it does not fit, or "not seen yet" (#547).
