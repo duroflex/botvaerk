@@ -22,6 +22,8 @@ import public_surface  # noqa: E402  (says what marks a break)
 
 FIXTURE = os.path.join(TOOLKIT, "tests", "fixtures", "project-0.14.0")
 OLD, NEW = "1" * 40, "3" * 40
+OLD_PIN = "ae51acbdb8dae82d434cdb83c25efb6bc9f0fc65"
+USE = "duroflex/botvaerk/.github/workflows/"
 
 
 def read(*path):
@@ -129,10 +131,6 @@ class Project(unittest.TestCase):
     def test_errors_exit_2(self):
         for args in ((self.root,), (self.root, "--to", "v1.0.0"), (os.path.join(self.tmp, "none"), "--to", NEW)):
             self.assertEqual(run(*args)[0], 2, args)
-
-
-OLD_PIN = "ae51acbdb8dae82d434cdb83c25efb6bc9f0fc65"
-USE = "duroflex/botvaerk/.github/workflows/"
 
 
 def planned(files):

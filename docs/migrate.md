@@ -8,13 +8,10 @@ PYTHONPATH=<botvaerk>/toolkit python3 -P -m botvaerk_migrate <project> --to <rel
 ```
 
 The first line is a dry run: it prints a diff and a list, and changes nothing. The second writes the changes.
-`<project>` defaults to `.`. `--version` is optional and updates a version comment behind a pin. `--write` refuses a
-git tree with uncommitted changes unless you add `--force`. The command reads and writes only files in the project,
-follows no link and uses no network.
-
+`<project>` defaults to `.`. `--version` is optional and updates a version comment behind a pin. The command reads and
+writes only files in the project, follows no link and uses no network. `--write` refuses a git tree with uncommitted
+changes unless you add `--force`, and replaces all files or none, also on Ctrl-C.
 Exit code 0: nothing to do, or written. 1: changes pending (dry run). 2: error.
-
-`--write` checks that every file can be written, replaces each in one step, and on a failure or Ctrl-C puts them back.
 
 ## What it does
 
@@ -26,7 +23,6 @@ and `.botvaerk/labels.json`, and changes values in place, so comments, layout an
 - Renames what is Botværk's: the merge bot's workflow in `uses:`, its inputs and job in calls of it, the wake job,
   its labels, and its package in a `python3 -m` call in a job whose checkout moves.
 - Renames old names in your Markdown files where an inline code span is exactly the name.
-
 The names and steps are a table in [`toolkit/renames.json`](../toolkit/renames.json).
 
 ## What is left for you
