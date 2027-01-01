@@ -1,0 +1,6 @@
+[
+  {"name": "merge:ready", "prefix": false, "reader": "toolkit/botvaerk_merge_bot.py"},
+  {"name": "next:reverted", "prefix": false, "reader": "toolkit/botvaerk_next/common.py"},
+  {"name": "next:unblock", "prefix": false, "reader": "toolkit/botvaerk_next/common.py"},
+  {"name": "next-red", "prefix": false, "reader": "toolkit/botvaerk_next/report.py"}
+]

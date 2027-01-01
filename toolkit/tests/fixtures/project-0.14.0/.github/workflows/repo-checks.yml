@@ -1,0 +1,30 @@
+name: repo checks
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@2222222222222222222222222222222222222222
+        with:
+          repository: duroflex/botvaerk
+          ref: 1111111111111111111111111111111111111111
+          path: .botvaerk-toolkit
+      - run: python3 -m botvaerk_next --help
+  toolkit:
+    uses: duroflex/botvaerk/.github/workflows/reusable-toolkit-pr.yml@1111111111111111111111111111111111111111
+    with:
+      toolkit_ref: 1111111111111111111111111111111111111111
+  wake-next:
+    needs: [checks]
+    permissions:
+      actions: write
+    uses: duroflex/botvaerk/.github/workflows/reusable-wake-merge-bot.yml@1111111111111111111111111111111111111111
+    with:
+      pr: '0'
+      bot_workflow: next-bot.yml

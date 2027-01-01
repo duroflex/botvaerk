@@ -1,0 +1,29 @@
+# The trunk bot, as a 0.14.0 project wired it (toolkit/docs/trunk-flow.md).
+name: next bot
+
+on:
+  workflow_run:
+    workflows: ["repo checks", "merge request"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  queue:
+    if: "!startsWith(github.event.workflow_run.head_branch, 'main-test/')"
+    permissions: {contents: write, pull-requests: write, issues: write, actions: write}
+    uses: "duroflex/botvaerk/.github/workflows/reusable-next-bot.yml@1111111111111111111111111111111111111111"
+    with:
+      action: queue
+      toolkit_ref: '1111111111111111111111111111111111111111'
+      base: main
+      trunk: "true"
+      unblock_label: next:unblock
+      revert_label: next:reverted
+      pr_checks: |
+        repo checks
+      tested_checks: |
+        repo checks
+      check_workflows: |
+        repo-checks.yml

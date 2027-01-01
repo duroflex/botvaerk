@@ -184,13 +184,15 @@ DERIVED = (
     ("toolkit/tests/test_any_rules_alive.py", "toolkit-pr", "toolkit-pr"),
     ("changelog.d/393-required-check-names.md", "old path", "toolkit-pr"),
 )
-EXCEPT_FILES = {"CHANGELOG.md", "changelog.d/386-workflow-namespace.md", "toolkit/tests/test_build_workflow_names.py"}
+EXCEPT_FILES = {"CHANGELOG.md", "changelog.d/386-workflow-namespace.md", "toolkit/tests/test_build_workflow_names.py",
+                "toolkit/tests/test_migrate.py"}
+EXCEPT_FOLDER = "toolkit/tests/fixtures/project-0.14.0/"  # a made-up caller project of before the renames
 
 
 def tracked_texts():
     names = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True, text=True).stdout
     for path in filter(None, names.split("\0")):
-        if path in EXCEPT_FILES:
+        if path in EXCEPT_FILES or path.startswith(EXCEPT_FOLDER):
             continue
         try:
             yield path, read(path)

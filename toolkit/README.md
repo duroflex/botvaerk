@@ -11,6 +11,8 @@ Run from `toolkit/` (or set `PYTHONPATH=toolkit`):
     python3 -m botvaerk_checks explain build.pr-closes
     python3 -m botvaerk_checks areas list|of|fit|claim   # see Areas
 
+To move a project from 0.14.0 to 1.0, use `python3 -m botvaerk_migrate` (see `docs/migrate.md`).
+
 Exit code 1 if any check FAILs (a WARN is shown in the table and never fails). The markdown table is also appended to `$GITHUB_STEP_SUMMARY` when set. `--project-checks DIR` (default `.botvaerk/checks`) adds project checks; their ids must start with `project.`. Contexts: `--context fixture|github|local`.
 
 ## Calling it

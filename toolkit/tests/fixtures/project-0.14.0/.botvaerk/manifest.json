@@ -1,0 +1,4 @@
+{"schema": "botvaerk-manifest/1", "owner": "example-owner",
+ "stages": {"new": {"used": true}, "ready": {"used": true}, "build": {"used": true}, "validate": {"used": true},
+            "deliver": {"used": true}, "operate": {"used": false, "reason": "nothing runs"}},
+ "parts": [{"kind": "file", "path": "docs/merging.md"}]}

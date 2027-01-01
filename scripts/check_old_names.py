@@ -28,7 +28,7 @@ def pattern(entry):
 
 
 def skipped(path, table):
-    return path in table["allowed"] or any(path == h or h.endswith("/") and path.startswith(h) for h in table["history"])
+    return any(path == a or a.endswith("/") and path.startswith(a) for a in table["allowed"]) or any(path == h or h.endswith("/") and path.startswith(h) for h in table["history"])
 
 
 def findings(files, table):

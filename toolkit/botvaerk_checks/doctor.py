@@ -7,6 +7,7 @@ import os
 import re
 import sys
 
+import botvaerk_migrate
 from botvaerk_forge import ci
 from . import inventory as inv
 from . import manifest as mf
@@ -288,6 +289,22 @@ def check_protected_paths(root):
     return dataclasses.replace(result, status=Status.WARN) if warns and not fails else result
 
 
+def check_old_names(root):
+    """WARN when the project still uses a name of before 1.0 (the table in renames.json). Reads the data root as data.
+    None when there is none, and for Botvaerk itself, which keeps the old names it still reads."""
+    directory = getattr(getattr(root, "data", root), "dir", None)
+    if directory is None or os.path.exists(os.path.join(directory, "toolkit", "renames.json")):
+        return None
+    changes, hand = botvaerk_migrate.plan(directory, use_git=False)
+    simple = botvaerk_migrate.load_table()["migration"]["simple"]["what"]
+    where = sorted(changes) + [i["where"] for i in hand if i["what"] == simple]
+    if not where:
+        return None
+    finding = (f"Names from before 1.0 in {', '.join(where[:5])}{' and more' if len(where) > 5 else ''}. Run "
+               "`PYTHONPATH=<botvaerk>/toolkit python3 -P -m botvaerk_migrate . --to <release commit>` (a dry run; --write changes the files).")
+    return dataclasses.replace(_result("doctor.old-names", [finding]), status=Status.WARN)
+
+
 def _unique(results):
     """Report ids must be unique; a repeat gets '#2', '#3', ... appended."""
     seen, out = {}, []
@@ -329,7 +346,7 @@ def diagnose(root, manifest_text, known_ids=(), inventory=None, mode="all", toda
     results.append(check_inventory(m, root, ids, inventory))
     results.append(check_role_liveness(root, ids, today))
     results.append(check_role_coverage(root, ids))
-    results += [r for r in (check_protected_paths(root),) if r]
+    results += [r for r in (check_protected_paths(root), check_old_names(root)) if r]
     results += check_pin_age(root, mode)
     return _unique(results)
 
@@ -388,7 +405,7 @@ def main(argv):
     except SystemExit as e:
         return 2 if e.code else 0
     if a.migrate:
-        print("error: no migration exists; only manifest schema botvaerk-manifest/1 exists, so there is nothing to migrate from or to.", file=sys.stderr)
+        print("error: no migration exists; only manifest schema botvaerk-manifest/1 exists, so there is nothing to migrate from or to. To move a project from 0.14.0 run `python3 -m botvaerk_migrate`.", file=sys.stderr)
         return 2
     pr = a.event == "pr"
     if pr and not (a.trusted_root and a.data_root):
