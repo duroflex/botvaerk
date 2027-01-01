@@ -100,7 +100,7 @@ class YamlSpans(unittest.TestCase):
     def test_what_it_is_unsure_of_is_refused(self):
         for text in ("a: &x 1", "a: *x", "a: !t 1", "a: one\n  two", "a: 'one\n  two'", "a:\n\tb: 1", "a: 1\na: 2",
                      "a: 1\n---\nb: 2", "a: {b: 1", "a: {<<: x}\nb:\n  <<: y", "- a #b: c\n  d", "a: b: c", "a: - b", "a: |x\n  b",
-                     "- a\n b", "a: x\rb: y", '{"u\\x73es": 1}', "[? a: b]", "[a, - b]", "a: , b", "'''-': 1", "-: !: "):
+                     "- a\n b", "a: x\rb: y", '{"u\\x73es": 1}', "[? a: b]", "[a, - b]", "a: , b", "'''-': 1", "-: !: ", "{a\n  :b}"):
             with self.assertRaises(Unreadable, msg=text):
                 load(text)
 
