@@ -584,6 +584,7 @@ def _allowed_jobs(allowed):
 
 class MergeBotEnvOnly:
     id = "build.merge-bot-env-only"
+    forge = "github"
     stage = "build"
     owner = "sre"
     events = frozenset({"pr"})

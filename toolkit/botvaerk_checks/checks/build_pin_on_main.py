@@ -14,6 +14,7 @@ PIN = re.compile(r"^([\w.-]+/[\w.-]+)(?:/[^@\s]*)?@([0-9a-f]{40})$")
 
 class PinOnMain:
     id = "build.pin-on-main"
+    forge = "github"
     stage = "build"
     owner = "sre"
     events = frozenset({"pr", "local"})

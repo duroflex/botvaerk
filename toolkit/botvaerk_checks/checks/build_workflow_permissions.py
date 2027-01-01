@@ -97,6 +97,7 @@ def missing(granted, required):
 
 class WorkflowPermissions:
     id = "build.workflow-permissions"
+    forge = "github"
     stage = "build"
     owner = "sre"
     events = frozenset({"pr", "local"})

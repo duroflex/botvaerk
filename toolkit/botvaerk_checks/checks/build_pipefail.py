@@ -74,6 +74,7 @@ def problems(path, text, unread=None):
 
 class Pipefail:
     id = "build.pipefail"
+    forge = "github"
     stage = "build"
     owner = "sre"
     events = frozenset({"pr", "local"})

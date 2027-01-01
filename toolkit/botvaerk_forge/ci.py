@@ -117,6 +117,15 @@ def _log(level, text, title, file):
     print(_host().command(level, text, title), file=file)
 
 
+def group(title):
+    """The log line that starts a folded block."""
+    return _host().command("group", title)
+
+
+def end_group():
+    return _host().command("endgroup", "")
+
+
 def error(text, title=None, file=None):
     _log("error", text, title, file)
 

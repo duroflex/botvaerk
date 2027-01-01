@@ -24,10 +24,16 @@ GUARD_FILE = "plugins/botvaerk-guard/hooks/forge_github.py"
 # modules of the plug-in that only the plug-in imports; `botvaerk_forge` itself, `base` and `fake` are for everyone
 INTERNALS = ("client", "github", "app_token")
 MIN_REASON = 10
+WORDS_ALLOWLIST = ".botvaerk/forge-words-allowlist.json"   # a list of its own: only the `core_words` rule reads it
 ALLOWLIST = ".botvaerk/forge-seam-allowlist.json"
 # a line for one of these is unnecessary, not wrong: the guard's plug-in file
 NEVER_STALE = (GUARD_FILE,)
-HOST = "api" + ".github.com"  # built in two parts so this file does not offend itself
+# what the host is called; built from pieces so this file does not offend itself
+_HUB = "git" + "hub"
+HOST = f"api.{_HUB}.com"
+WORDS = re.compile(rf"{_HUB.upper()}_|(?i:{_HUB}\.com|api\.{_HUB})|::(error|warning|notice|add-mask|group|debug|set-output)\b")
+OWN_DOCS = re.compile(rf"https://{_HUB}\.com/duroflex/botvaerk/(blob|tree|issues|pull)/[\w./#-]*")
+HELP_ARGS = ("help", "description", "epilog")
 
 
 # a shell string running gh: starts with it, or follows a pipe, && or ;. Built from fragments so this file does not offend itself.
@@ -91,6 +97,49 @@ def _is_gh(node):
     return isinstance(node, ast.Constant) and node.value == "gh"
 
 
+def _on_one_host(tree):
+    """True when the file holds checks and every one says which host it is for (`forge = "github"`)."""
+    marks = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            body = {t.id: a.value for a in node.body if isinstance(a, ast.Assign) for t in a.targets if isinstance(t, ast.Name)}
+            if "id" in body:
+                marks.append(isinstance(body.get("forge"), ast.Constant) and body["forge"].value == "github")
+    return bool(marks) and all(marks)
+
+
+def _names(node):
+    """The identifiers a node introduces or uses."""
+    if isinstance(node, ast.alias):
+        return [node.name, node.asname or ""]
+    found = (getattr(node, f, None) for f in ("id", "attr", "arg", "name", "module"))
+    return [x for x in found if isinstance(x, str)]
+
+
+def words(source):
+    """The host names `source` uses in code (`core_words`): in strings and identifiers. Docstrings, comments, help
+    texts and links to Botvaerk's own pages are not judged. A file of GitHub-only checks is not judged at all."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return []
+    if _on_one_host(tree):
+        return []
+    skipped = _docstrings(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.keyword) and node.arg in HELP_ARGS:
+            skipped |= {id(n) for n in ast.walk(node.value)}
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)) and id(node) not in skipped:
+            value = node.value.decode("utf-8", "replace") if isinstance(node.value, bytes) else node.value
+            texts = [OWN_DOCS.sub("", value.replace("\\", ""))]   # a pattern writes the dot as "\."
+        else:
+            texts = _names(node)
+        found.update(m.group(0) for t in texts for m in WORDS.finditer(t))
+    return sorted(found)
+
+
 def reasons(source):
     """Sorted, short reasons why `source` talks to the forge directly (empty: it does not). Unparseable source: none."""
     try:
@@ -144,16 +193,16 @@ class _Object(list):
     """The (key, value) pairs of a JSON object, so a repeated key stays visible."""
 
 
-def _load_allowlist(text):
+def _load_allowlist(text, name=ALLOWLIST):
     """(pairs of path and reason, error). No file: nothing is allowed."""
     if text is None:
         return [], None
     try:
         data = json.loads(text, object_pairs_hook=_Object)
     except ValueError as e:
-        return [], f"{ALLOWLIST} is not valid JSON ({e})"
+        return [], f"{name} is not valid JSON ({e})"
     if not isinstance(data, _Object):
-        return [], f"{ALLOWLIST} must be a JSON object: repo path -> reason it talks to the forge directly"
+        return [], f"{name} must be a JSON object: repo path -> reason it talks to the forge directly"
     return list(data), None
 
 
@@ -168,27 +217,37 @@ class ForgeSeam:
         tree = list(ctx.tree or [])
         if not tree:
             return Result(self.id, Status.SKIP, ("The repository tree is empty or unavailable, so there is nothing to scan.",))
-        entries, err = _load_allowlist(ctx.read(ALLOWLIST))
-        allowed = [p for p, _ in entries]
-        if err:
-            return Result(self.id, Status.FAIL, (err,))
-        offenders = {}
-        for path in tree:
-            if in_scope(path):
-                why = reasons(ctx.read(path) or "")
-                if why:
-                    offenders[path] = why
-        errs = [f"{p} {', '.join(w)} outside {FORGE_DIR}; go through the Forge interface (ADR 0285), "
-                f"or, for a module that already did this, it is not on {ALLOWLIST}"
-                for p, w in sorted(offenders.items()) if p not in allowed]
-        errs += [f"{p} is on {ALLOWLIST} but no longer talks to the forge directly (or is gone); remove the line, the list only shrinks"
-                 for p in sorted(set(allowed)) if p not in offenders
-                 and p not in NEVER_STALE]
-        errs += [f"{p} on {ALLOWLIST} needs a reason of at least {MIN_REASON} characters"
-                 for p, why in entries if not isinstance(why, str) or len(why.strip()) < MIN_REASON]
-        errs += [f"{p} is listed twice in {ALLOWLIST}" for p in sorted({p for p in allowed if allowed.count(p) > 1})]
-        return Result(self.id, Status.FAIL if errs else Status.PASS, tuple(errs),
-                      f"{len(offenders)} direct forge users, {len(set(allowed))} allowlisted")
+        core_words = ctx.config.params(self.id).get("core_words", False)
+        if not isinstance(core_words, bool):
+            return Result(self.id, Status.FAIL, (f"config error: param 'core_words' of {self.id} must be true or false",))
+        sources = {path: ctx.read(path) or "" for path in tree if in_scope(path)}
+        offenders = {p: w for p, s in sources.items() if (w := reasons(s))}
+        errs = _judge(ctx, ALLOWLIST, offenders, "talks to the forge directly",
+                      f"outside {FORGE_DIR}; go through the Forge interface (ADR 0285)", NEVER_STALE)
+        listed = {p for p, _ in _load_allowlist(ctx.read(ALLOWLIST))[0]}
+        evidence = f"{len(offenders)} direct forge users, {len(listed)} allowlisted"
+        if core_words:
+            named = {p: [f"uses {', '.join(w)}"] for p, s in sources.items() if (w := words(s))}
+            errs += _judge(ctx, WORDS_ALLOWLIST, named, "names the host in code",
+                           f"in core code; ask the plug-in (botvaerk_forge, botvaerk_forge.ci) instead")
+            evidence += f", {len(named)} files naming the host"
+        return Result(self.id, Status.FAIL if errs else Status.PASS, tuple(errs), evidence)
+
+
+def _judge(ctx, allowlist, offenders, does, advice, never_stale=()):
+    """The findings of one rule against its allowlist."""
+    entries, err = _load_allowlist(ctx.read(allowlist), allowlist)
+    if err:
+        return [err]
+    allowed = [p for p, _ in entries]
+    errs = [f"{p} {', '.join(w)} {advice}, or, for a module that already did this, it is not on {allowlist}"
+            for p, w in sorted(offenders.items()) if p not in allowed]
+    errs += [f"{p} is on {allowlist} but no longer {does} (or is gone); remove the line, the list only shrinks"
+             for p in sorted(set(allowed)) if p not in offenders and p not in never_stale]
+    errs += [f"{p} on {allowlist} needs a reason of at least {MIN_REASON} characters"
+             for p, why in entries if not isinstance(why, str) or len(why.strip()) < MIN_REASON]
+    errs += [f"{p} is listed twice in {allowlist}" for p in sorted({p for p in allowed if allowed.count(p) > 1})]
+    return errs
 
 
 CHECKS = [ForgeSeam()]
