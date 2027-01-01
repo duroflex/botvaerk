@@ -2,5 +2,6 @@
   "docs/a11y/check_a11y_report.py": "A script that a project copies and runs by itself, without the toolkit; it prints ::error lines.",
   "docs/design-system/check_raw_values.py": "A script that a project copies and runs by itself, without the toolkit; it prints ::error lines.",
   "plugins/botvaerk-guard/hooks/content_guard.py": "The installed hook runs without the toolkit; it reads GitHub remote addresses.",
-  "toolkit/botvaerk_checks/lib/rules.py": "Reads GitHub run, issue and file links and workflow wiring for any.rules-alive; moving it is a part of its own."
+  "toolkit/botvaerk_checks/lib/rules.py": "Reads GitHub run, issue and file links and workflow wiring for any.rules-alive; moving it is a part of its own.",
+  "scripts/check_thin_workflows.py": "Judges GitHub's own workflow files, so it names the GitHub API host and its variable."
 }
