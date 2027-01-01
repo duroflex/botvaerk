@@ -14,7 +14,7 @@ import urllib.error
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "toolkit"))
-from botvaerk_forge import ForgeError, open_forge  # noqa: E402
+from botvaerk_forge import ForgeError, ci, open_forge  # noqa: E402
 from botvaerk_checks.lib import labels as lib  # noqa: E402
 
 
@@ -31,7 +31,7 @@ def main(argv=None, env=os.environ, out=sys.stdout, forge=None):
     mode.add_argument("--dry-run", action="store_true", help="list only (default)")
     mode.add_argument("--apply", action="store_true", help="delete the labels")
     mode.add_argument("--check", action="store_true", help="exit 1 if any exist")
-    p.add_argument("--repo", default=env.get("GITHUB_REPOSITORY"))
+    p.add_argument("--repo", default=ci.repo(env) or None)
     p.add_argument("--file", default=os.path.join(HERE, "..", lib.PATH))
     a = p.parse_args(argv)
     try:
@@ -40,10 +40,11 @@ def main(argv=None, env=os.environ, out=sys.stdout, forge=None):
     except OSError as e:
         entries, errors = [], [str(e)]
     if errors:
-        print("\n".join(f"::error::{e}" for e in errors), file=out)
+        for e in errors:
+            ci.error(e, file=out)
         return 2
     # no token must stay a refused call, never a fall back to another sign-in
-    forge = forge or open_forge(a.repo, env.get("GITHUB_TOKEN") or env.get("GH_TOKEN") or "none", not a.apply)
+    forge = forge or open_forge(a.repo, ci.token(env) or env.get("GH_TOKEN") or "none", not a.apply)
     try:
         found = unlisted(forge, entries)
         for name, n in found:
@@ -51,10 +52,10 @@ def main(argv=None, env=os.environ, out=sys.stdout, forge=None):
             if a.apply:
                 forge.delete_label(name)
     except ForgeError as e:
-        print(f"::error::GitHub API error {e.status} {e.reason}: {e.url}" if e.reason else f"::error::{e}", file=out)
+        ci.error(f"GitHub API error {e.status} {e.reason}: {e.url}" if e.reason else e, file=out)
         return 3
     except urllib.error.URLError as e:
-        print(f"::error::GitHub API unreachable: {e.reason}", file=out)
+        ci.error(f"GitHub API unreachable: {e.reason}", file=out)
         return 3
     print(f"{len(found)} label(s) not on the list", file=out)
     return 1 if a.check and found else 0

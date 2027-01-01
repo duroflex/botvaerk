@@ -7,6 +7,7 @@ whatever cannot be read does not land.
 """
 import sys
 
+from botvaerk_forge import ci
 from .common import age_minutes, started, workflow_file
 
 # in the order a run passes them, so one that moves on between two requests shows up in a later one
@@ -36,8 +37,8 @@ def running(forge, cfg):
                 continue
             return f"release run {run.get('id')} of {name} is in progress"
     for run_id, name in dict.fromkeys(stale):
-        print(f"::warning::release run {run_id} of {name} is older than {cfg['release_wait_max_minutes']} minutes "
-              "(release_wait_max_minutes) and no longer holds the merge bot: cancel it if it is stuck", file=sys.stderr)
+        ci.warning(f"release run {run_id} of {name} is older than {cfg['release_wait_max_minutes']} minutes "
+                   "(release_wait_max_minutes) and no longer holds the merge bot: cancel it if it is stuck", file=sys.stderr)
     return None
 
 

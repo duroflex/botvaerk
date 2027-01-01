@@ -10,7 +10,7 @@ import sys
 
 from . import checks as checks_pkg
 from . import areas, report, roles, waivers
-from botvaerk_forge import ForgeError
+from botvaerk_forge import ForgeError, ci
 
 from .config import KEYS, Config, ConfigError, Profile
 from .api import Result, Status
@@ -291,8 +291,5 @@ def main(argv=None):
     owners = {c.id: c.owner for c in all_checks}
     md = report.markdown(results, owners)
     print(report.as_json(results, owners) if a.format == "json" else md)
-    summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if summary:
-        with open(summary, "a", encoding="utf-8") as f:
-            f.write(md)
+    ci.write_summary(md)
     return 1 if any(x.status is Status.FAIL for x in results) else 0

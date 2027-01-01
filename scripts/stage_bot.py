@@ -31,7 +31,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))
-from botvaerk_forge import ForgeError, open_forge  # noqa: E402
+from botvaerk_forge import ForgeError, ci, open_forge  # noqa: E402
 
 STAGES = ["new", "ready", "build", "validate", "deliver", "operate"]
 CLOSE = re.compile(r"\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?):?\s+#(\d+)", re.I)
@@ -102,7 +102,7 @@ def body_unedited_since_merge(forge, pr):
         edited = forge.pr_body_edited_at(pr["number"])
         return edited is None or edited <= pr["merged_at"]
     except Exception as e:
-        print(f"::warning::cannot tell when PR #{pr['number']} was last edited, so its body does not count: {e.brief() if isinstance(e, ForgeError) else repr(e)}")
+        ci.warning(f"cannot tell when PR #{pr['number']} was last edited, so its body does not count: {e.brief() if isinstance(e, ForgeError) else repr(e)}")
         return False
 
 
@@ -266,7 +266,7 @@ def handle(forge, event_name, event, owners, min_stage, default_branch=None):
                 guard_close(forge, forge.get_issue(n), owners, min_stage, default_branch)
             except Exception as e:  # keep going with the other issues
                 failed += 1
-                print(f"::error::stage bot failed on #{n}: {e.brief() if isinstance(e, ForgeError) else e}")
+                ci.error(f"stage bot failed on #{n}: {e.brief() if isinstance(e, ForgeError) else e}")
     if event_name == "issues" and (event.get("issue") or {}).get("number"):
         issue = forge.get_issue(event["issue"]["number"])
         if action == "closed":
@@ -281,14 +281,14 @@ def main(argv=None):
     ap.add_argument("--issue", type=int, help="reconcile one issue by hand (metadata + close guard)")
     ap.add_argument("--dry-run", action="store_true", help="print writes instead of sending them")
     a = ap.parse_args(argv)
-    repo, token = os.environ.get("GITHUB_REPOSITORY"), os.environ.get("GITHUB_TOKEN")
+    repo, token = ci.repo(), ci.token()
     if not repo or not token:
-        print("::error::GITHUB_REPOSITORY and GITHUB_TOKEN are required")
+        ci.error(f"{ci.var('repo')} and {ci.var('token')} are required")
         return 2
     owners = {o.strip().lower() for o in os.environ.get("STAGE_BOT_OWNERS", repo.split("/")[0]).split(",") if o.strip()}
     min_stage = os.environ.get("STAGE_BOT_CLOSE_MIN_STAGE", "deliver")
     if min_stage not in STAGES:
-        print(f"::error::STAGE_BOT_CLOSE_MIN_STAGE must be one of {STAGES}")
+        ci.error(f"STAGE_BOT_CLOSE_MIN_STAGE must be one of {STAGES}")
         return 2
     forge = open_forge(repo, token, a.dry_run, preview=True)
     if a.issue:
@@ -296,12 +296,11 @@ def main(argv=None):
         check_metadata(forge, issue)
         guard_close(forge, issue, owners, min_stage)
         return 0
-    name, path = os.environ.get("GITHUB_EVENT_NAME"), os.environ.get("GITHUB_EVENT_PATH")
+    name, path = ci.event_name(), ci.event_path()
     if not name or not path:
-        print("::error::GITHUB_EVENT_NAME and GITHUB_EVENT_PATH are required (or use --issue N)")
+        ci.error(f"{ci.var('event_name')} and {ci.var('event_path')} are required (or use --issue N)")
         return 2
-    with open(path) as f:
-        event = json.load(f)
+    event = ci.event(path)
     failed = handle(forge, name, event, owners, min_stage, (event.get("repository") or {}).get("default_branch"))
     return 1 if failed else 0
 

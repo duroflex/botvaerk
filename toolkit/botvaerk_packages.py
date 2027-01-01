@@ -176,8 +176,8 @@ def _check_npm(data, entry, where):
 
 def _release_assets(repo, tag, wanted, into):
     """Download the assets of the release `tag` whose names `wanted` accepts."""
-    from botvaerk_forge import ForgeError, open_forge
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""   # "": anonymous, never the gh CLI
+    from botvaerk_forge import ForgeError, ci, open_forge
+    token = os.environ.get("GH_TOKEN") or ci.token() or ""   # "": anonymous, never the gh CLI
     try:
         forge = open_forge(repo, token)
         release = forge.release_by_tag(tag)

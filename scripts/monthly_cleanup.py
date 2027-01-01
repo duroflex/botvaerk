@@ -14,7 +14,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))
-from botvaerk_forge import open_forge  # noqa: E402
+from botvaerk_forge import ci, open_forge  # noqa: E402
 
 LABEL = "cleanup"
 PREFIX = "Monthly cleanup"
@@ -73,9 +73,9 @@ def main(argv=None):
     ap.add_argument("--lint", default="")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
-    repo, token = os.environ.get("GITHUB_REPOSITORY"), os.environ.get("GITHUB_TOKEN")
+    repo, token = ci.repo(), ci.token()
     if not repo or not token:
-        print("::error::GITHUB_REPOSITORY and GITHUB_TOKEN are required")
+        ci.error(f"{ci.var('repo')} and {ci.var('token')} are required")
         return 2
     title = f"{PREFIX} {datetime.datetime.now(datetime.timezone.utc):%Y-%m}"
     forge = open_forge(repo, token, a.dry_run, preview=True)

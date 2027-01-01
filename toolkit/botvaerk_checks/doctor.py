@@ -7,6 +7,7 @@ import os
 import re
 import sys
 
+from botvaerk_forge import ci
 from . import inventory as inv
 from . import manifest as mf
 from . import parts as parts_pkg
@@ -420,7 +421,5 @@ def main(argv):
     owners = {r.check_id: DOCTOR_OWNER for r in results}
     md = report.markdown(results, owners)
     print(report.as_json(results, owners) if a.format == "json" else md)
-    if os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
-            f.write("## Botværk doctor\n\n" + md)
+    ci.write_summary("## Botværk doctor\n\n" + md)
     return 1 if any(r.status is Status.FAIL for r in results) else 0

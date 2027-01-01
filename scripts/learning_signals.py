@@ -16,7 +16,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from flow_report import FENCE  # noqa: E402
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))
-from botvaerk_forge import open_forge  # noqa: E402
+from botvaerk_forge import ci, open_forge  # noqa: E402
 
 REWORK_COMMITS = 3
 RED = ("failure", "timed_out")
@@ -81,13 +81,13 @@ def summary(s):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"))
+    ap.add_argument("--repo", default=ci.repo() or None)
     ap.add_argument("--since")
     ap.add_argument("--until")
     ap.add_argument("--out", default="signals")
     a = ap.parse_args(argv)
     if not a.repo:
-        ap.error("--repo or GITHUB_REPOSITORY is required")
+        ap.error(f"--repo or {ci.var('repo')} is required")
     until = datetime.date.fromisoformat(a.until) if a.until else datetime.datetime.now(datetime.timezone.utc).date()
     since = datetime.date.fromisoformat(a.since) if a.since else until - datetime.timedelta(days=1)
     signals = collect(a.repo, since, until)

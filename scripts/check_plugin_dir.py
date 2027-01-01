@@ -9,6 +9,9 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))
+from botvaerk_forge import ci  # noqa: E402
+
 SCRIPT_EXT = {".sh", ".bash", ".zsh", ".py", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".ps1", ".bat", ".cmd"}
 BUILD_NAMES = {
     "makefile", "dockerfile", "package.json", "package-lock.json", "pyproject.toml", "setup.py",
@@ -68,7 +71,7 @@ def main(argv):
                 p = os.path.join(root, name)
                 check_file(p, os.path.relpath(p), out)
     for line in out:
-        print(f"::error title=plugin directory::{line}")
+        ci.error(line, title="plugin directory")
     if not out:
         print("ok: " + ", ".join(dirs) + " is clean")
     return 1 if out else 0

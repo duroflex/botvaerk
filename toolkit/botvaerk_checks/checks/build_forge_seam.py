@@ -25,9 +25,8 @@ GUARD_FILE = "plugins/botvaerk-guard/hooks/forge_github.py"
 INTERNALS = ("client", "github", "app_token")
 MIN_REASON = 10
 ALLOWLIST = ".botvaerk/forge-seam-allowlist.json"
-# a line for one of these is unnecessary, not wrong: the guard's plug-in file, and a file that only the next, stricter
-# engine flags, so that the change bringing it in can list it while this engine judges it (CI runs the base's engine)
-NEVER_STALE = (GUARD_FILE, "scripts/flow_report.py")
+# a line for one of these is unnecessary, not wrong: the guard's plug-in file
+NEVER_STALE = (GUARD_FILE,)
 HOST = "api" + ".github.com"  # built in two parts so this file does not offend itself
 
 

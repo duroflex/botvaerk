@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 from botvaerk_checks.config import Profile
 from botvaerk_checks.lib import flow, rules
+from .flow_forge import PathForge
 
 NOW = datetime.datetime(2026, 12, 14, 12, tzinfo=datetime.timezone.utc)
 
@@ -47,7 +48,7 @@ class OwnerWaitTest(unittest.TestCase):
             if path.endswith("/events"):
                 return list(events)
             return []
-        return flow.fetch(pages, lambda p: {"check_runs": list(runs)}, NOW, owners=["Duroflex"])["waiting"]
+        return flow.fetch(PathForge(pages, lambda p: {"check_runs": list(runs)}), NOW, owners=["Duroflex"])["waiting"]
 
     def over(self, waiting=(), items=()):
         m = flow.metrics(list(items), NOW, flow.DEFAULTS, waiting=waiting)
@@ -138,7 +139,7 @@ class OwnerWaitTest(unittest.TestCase):
             if path == "pulls?state=open":
                 raise OSError("boom")
             return []
-        self.assertEqual(flow.fetch(pages, lambda p: {}, NOW, owners=["duroflex"])["waiting"], [])
+        self.assertEqual(flow.fetch(PathForge(pages, lambda p: {}), NOW, owners=["duroflex"])["waiting"], [])
 
     def test_issue_waiting_on_owner(self):
         def issue(h):
@@ -164,7 +165,7 @@ class OwnerWaitTest(unittest.TestCase):
             if path == "issues/3/comments":
                 return [{"body": flow.WAIT_MARK + "since=x -->\nParked: no"}, {"body": "real"}]
             return []
-        self.assertEqual(flow.fetch(pages, lambda p: {}, NOW)["items"][0]["texts"], ["b", "real"])
+        self.assertEqual(flow.fetch(PathForge(pages, lambda p: {}), NOW)["items"][0]["texts"], ["b", "real"])
 
 
 class PureTest(unittest.TestCase):
@@ -412,17 +413,17 @@ class SizeWeightTest(unittest.TestCase):
             if path == "pulls/100":
                 return {"additions": 30, "deletions": 20, "changed_files": 4}
             return {"total_count": 0}
-        data = flow.fetch(pages, get, NOW)
+        data = flow.fetch(PathForge(pages, get), NOW)
         sizes = {i["number"]: i.get("size") for i in data["items"]}
         self.assertEqual(sizes, {1: 90, 2: None, 3: None})
         self.assertEqual([c for c in calls if c.startswith("pulls/")], ["pulls/100"])
-        self.assertEqual(flow.fetch(pages, get, NOW, size_cap=50)["items"][0]["size"], 50)
+        self.assertEqual(flow.fetch(PathForge(pages, get), NOW, size_cap=50)["items"][0]["size"], 50)
 
         def broken(path):
             if path.startswith("pulls/"):
                 raise OSError("boom")
             return {"total_count": 0}
-        self.assertNotIn("size", flow.fetch(pages, broken, NOW)["items"][0])
+        self.assertNotIn("size", flow.fetch(PathForge(pages, broken), NOW)["items"][0])
 
 
 class SizeLookupCostTest(unittest.TestCase):
@@ -448,7 +449,7 @@ class SizeLookupCostTest(unittest.TestCase):
             if get_error:
                 raise get_error
             return {"additions": additions, "deletions": 0, "changed_files": 0}
-        data = flow.fetch(pages, get, NOW)
+        data = flow.fetch(PathForge(pages, get), NOW)
         return {i["number"]: i.get("size") for i in data["items"]}, calls
 
     def test_only_the_newest_closed_issues_are_looked_up(self):
@@ -487,13 +488,13 @@ class ComplexityBandTest(unittest.TestCase):
                 return [closed, pr_]
             return [{"filename": "a/b/x"}, {"filename": "c/d/y"}] if path == "pulls/100/files" else []
         get = lambda path: {"additions": 5, "deletions": 3, "changed_files": 2, "total_count": 0}
-        self.assertEqual(flow.fetch(pages, get, NOW)["items"][0]["size"], 48)
+        self.assertEqual(flow.fetch(PathForge(pages, get), NOW)["items"][0]["size"], 48)
 
         def no_files(path):
             if path.endswith("/files"):
                 raise OSError("boom")
             return pages(path)
-        self.assertEqual(flow.fetch(no_files, get, NOW)["items"][0]["size"], 28)
+        self.assertEqual(flow.fetch(PathForge(no_files, get), NOW)["items"][0]["size"], 28)
 
     def _done(self, weights):
         return [item(n, labels=("class:standard",), state="closed", closed_ago=2, size=w) for n, w in enumerate(weights)]
@@ -620,7 +621,7 @@ class FetchTest(unittest.TestCase):
             if path == "issues/1/events":
                 return [{"event": "labeled", "label": {"name": "stage:build"}, "created_at": at(2)}, {"event": "closed", "created_at": at(1)}]
             return [{"body": "Parked: x"}]
-        data = flow.fetch(pages, lambda p: {"total_count": 4, "workflow_runs": [{"created_at": at(0)}]}, NOW)
+        data = flow.fetch(PathForge(pages, lambda p: {"total_count": 4, "workflow_runs": [{"created_at": at(0)}]}), NOW)
         self.assertEqual(data["runner_queue"], 4)
         self.assertEqual(len(data["queue_waits"]), 1)
         self.assertEqual([i["number"] for i in data["items"]], [1])
@@ -653,7 +654,7 @@ class FetchTest(unittest.TestCase):
             if path.startswith("issues?state=closed"):
                 return [issue(5, ["stage:deliver"], "closed"), issue(6, ["stage:build"], "closed")]
             return []
-        flow.fetch(pages, lambda p: {"total_count": 0}, NOW)
+        flow.fetch(PathForge(pages, lambda p: {"total_count": 0}), NOW)
         self.assertEqual(sorted(c for c in calls if c.startswith("issues/")),
                          ["issues/1/events", "issues/3/comments", "issues/3/events", "issues/4/comments", "issues/4/events",
                           "issues/6/events"])

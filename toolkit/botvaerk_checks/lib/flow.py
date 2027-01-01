@@ -5,13 +5,15 @@ The policy lives in `plugins/botvaerk/skills/flow/references/flow-policies.md`. 
 chronological list of {label, action ("labeled" | "unlabeled"), at}. Cycle time and throughput come from merged pull
 requests, `prs`: [{created_at, merged_at}] (labels move instantly when bots set them, so label times say nothing about
 elapsed work). Cycle time and throughput count merged PRs, WIP and age count issues: the two are never mixed. `fetch()`
-builds both from the GitHub REST API (the caller passes the HTTP functions, so tests and the report share one code path).
+builds both through the Forge interface, so tests and the report share one code path.
 No forecasting.
 """
 import datetime
 import math
 import re
 import sys
+
+from botvaerk_forge import ForgeError, ci
 
 CLASSES = ("expedite", "defect", "standard", "intangible")
 REASONS = ("waiting-on-owner", "ci-queue", "conflict", "other-thread", "external")
@@ -302,19 +304,19 @@ def render(m, items, found):
 GREEN = ("success", "neutral", "skipped")
 
 
-def _green_runs(p, get):
+def _green_runs(p, forge):
     """The check-runs on the PR head when there is at least one and all are completed green, else []."""
-    runs = (get(f"commits/{p['head']['sha']}/check-runs?per_page=100") or {}).get("check_runs") or []
+    runs = forge.commit_check_runs(p["head"]["sha"], first_page_only=True) or []
     return runs if runs and all(r.get("status") == "completed" and r.get("conclusion") in GREEN for r in runs) else []
 
 
-def owner_waits(pages, get, owners):
+def owner_waits(forge, owners):
     """[{number, kind: pr, since}] of open PRs that wait on an owner, one entry per PR: a non-draft PR from a non-bot author with a review requested
     from one (since the latest request or ready-for-review event); or one that targets main (only the
     owner merges main) with all checks green (since it was both ready and green). A PR labelled `merge:ready` waits on the merge bot and is left out. Best effort: any API error leaves the rest out."""
     owners, out = {o.lower() for o in owners}, []
     try:
-        for p in pages("pulls?state=open"):
+        for p in forge.list_prs("open"):
             n = p["number"]
             if not p.get("draft"):
                 user = p.get("user") or {}
@@ -323,16 +325,16 @@ def owner_waits(pages, get, owners):
                 if any(label.get("name") == "merge:ready" for label in p.get("labels") or []):
                     continue
                 if owners & {(r.get("login") or "").lower() for r in p.get("requested_reviewers") or []}:
-                    at = [e["created_at"] for e in pages(f"issues/{n}/events")
+                    at = [e["created_at"] for e in forge.issue_events(n)
                           if e.get("event") == "ready_for_review"
                           or (e.get("event") == "review_requested" and ((e.get("requested_reviewer") or {}).get("login") or "").lower() in owners)]
                     out.append({"number": n, "kind": "pr", "since": max(at) if at else p["created_at"]})
                     continue
                 if p["base"]["ref"] != "main":
                     continue
-                runs = _green_runs(p, get)
+                runs = _green_runs(p, forge)
                 if runs:
-                    ready = [e["created_at"] for e in pages(f"issues/{n}/events") if e.get("event") == "ready_for_review"]
+                    ready = [e["created_at"] for e in forge.issue_events(n) if e.get("event") == "ready_for_review"]
                     out.append({"number": n, "kind": "pr",
                                 "since": max([max(ready) if ready else p["created_at"]] + [r["completed_at"] for r in runs])})
     except Exception:  # best effort
@@ -340,12 +342,12 @@ def owner_waits(pages, get, owners):
     return out
 
 
-def fetch(pages, get, now, size_cap=DEFAULTS["size_cap"], owners=()):
-    """Items from the REST API. `pages(path)` returns all pages of a repo-relative list path, `get(path)` one JSON value.
+def fetch(forge, now, size_cap=DEFAULTS["size_cap"], owners=()):
+    """Items read through `forge`.
     Reads every open issue and the issues closed in the last FETCH_DAYS days (events only for in-flight or blocked or parked items, comments only for open blocked or parked ones: the labels of the list call decide, to spare the API budget),
-    `waiting`: open PRs waiting on one of `owners` (best effort, see `owner_waits`), the merged PRs among the same list (no extra calls; one `pulls/{n}` call (and `pulls/{n}/files`, unless the lines and files alone reach `size_cap`) for each of the newest SIZE_LOOKUPS completed, classed issues that a merged PR closes, to size it; the rest and failed lookups get no `size`), and the queued Actions runs: their count and their waits in minutes (None when they cannot be read; the waits cover the first 100 runs)."""
+    `waiting`: open PRs waiting on one of `owners` (best effort, see `owner_waits`), the merged PRs among the same list (no extra calls; one `get_pr` call (and `pr_files`, unless the lines and files alone reach `size_cap`) for each of the newest SIZE_LOOKUPS completed, classed issues that a merged PR closes, to size it; the rest and failed lookups get no `size`), and the queued Actions runs: their count and their waits in minutes (None when they cannot be read; the waits cover the first 100 runs)."""
     since = (now - datetime.timedelta(days=FETCH_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    raw = pages("issues?state=open") + pages(f"issues?state=closed&since={since}")
+    raw = forge.list_issues("open") + forge.list_issues("closed", since=since)
     items, prs, closer, sizable = [], [], {}, []
     for r in raw:  # first pass: which merged PR closes which issue
         if r.get("pull_request", {}).get("merged_at"):
@@ -363,9 +365,9 @@ def fetch(pages, get, now, size_cap=DEFAULTS["size_cap"], owners=()):
         held = any(is_blocked_label(lb) or lb == "parked" for lb in labels)
         flying = any(lb in ("stage:build", "stage:validate") for lb in labels)
         events = [{"label": e["label"]["name"], "action": e["event"], "at": e["created_at"]}
-                  for e in (pages(f"issues/{n}/events") if flying or held else [])
+                  for e in (forge.issue_events(n) if flying or held else [])
                   if e.get("event") in ("labeled", "unlabeled") and e.get("label")]
-        texts = [r.get("body") or ""] + ([c.get("body") or "" for c in pages(f"issues/{n}/comments") if WAIT_MARK not in (c.get("body") or "")]
+        texts = [r.get("body") or ""] + ([c.get("body") or "" for c in forge.list_comments(n) if WAIT_MARK not in (c.get("body") or "")]
                                         if held and r["state"] == "open" else [])
         item = {"number": n, "state": r["state"], "state_reason": r.get("state_reason"),
                 "labels": labels, "created_at": r["created_at"],
@@ -379,23 +381,22 @@ def fetch(pages, get, now, size_cap=DEFAULTS["size_cap"], owners=()):
     for item in sorted(sizable, key=lambda i: i["closed_at"], reverse=True)[:SIZE_LOOKUPS]:
         k = closer[item["number"]]
         try:
-            pr = get(f"pulls/{k}")
+            pr = forge.get_pr(k)
             counts = pr["additions"], pr["deletions"], pr["changed_files"]
             paths = []
             if size_weight(*counts, size_cap) < size_cap:  # at the cap the paths cannot change the weight
                 try:
-                    paths = [f["filename"] for f in pages(f"pulls/{k}/files")]
+                    paths = [f["filename"] for f in forge.pr_files(k)]
                 except Exception:  # size without complexity
                     pass
             item["size"] = size_weight(*counts, size_cap, paths)
         except Exception as e:  # best effort: the item stays unsized
             failed.append(f"PR {k}: {getattr(e, 'code', None) or getattr(e, 'status', None) or e}")
     if failed:
-        print(f"::warning::{len(failed)} PR size lookups failed, first {failed[0]}", file=sys.stderr)
+        ci.warning(f"{len(failed)} PR size lookups failed, first {failed[0]}", file=sys.stderr)
     try:
-        runs = get("actions/runs?status=queued&per_page=100") or {}
-        queue = runs.get("total_count")
-        waits = [days(now - ts(r["created_at"])) * 1440 for r in runs.get("workflow_runs") or []] if queue is not None else None
+        queue, runs = forge.queued_runs()
+        waits = [days(now - ts(r["created_at"])) * 1440 for r in runs] if queue is not None else None
     except Exception:  # best effort: needs actions: read
         queue, waits = None, None
-    return {"items": items, "prs": prs, "runner_queue": queue, "queue_waits": waits, "waiting": owner_waits(pages, get, owners)}
+    return {"items": items, "prs": prs, "runner_queue": queue, "queue_waits": waits, "waiting": owner_waits(forge, owners)}

@@ -25,14 +25,14 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))
-from botvaerk_forge import ForgeError, open_forge  # noqa: E402
+from botvaerk_forge import ForgeError, ci, open_forge  # noqa: E402
 
 NEVER_EXACT = ("main", "release", "test", "next")
 NEVER_UNLESS_LISTED = ("rc/", "dependabot/", "batch/")
 BOT_OWNED = ("releases/", "next-bot/", "main-test/")  # may sit at a commit of the default branch and still be in use
 HOTFIX = re.compile(r"hotfix/(\d+)")
 PICKED = re.compile(r"^\(cherry picked from commit ([0-9a-f]{40})\)$", re.M)
-BOT = ("github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com")  # as reusable-hotfix.yml commits
+BOT = ci.commit_bot()  # as reusable-hotfix.yml commits
 FRESH = timedelta(hours=24)
 LEFTOVER = timedelta(days=7)
 SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
@@ -196,9 +196,9 @@ def run(forge, listed, stale, merged, dry_run, out=sys.stdout, only="", min_age=
 
 
 def main(env=os.environ, out=sys.stdout):
-    repo, token = env.get("GITHUB_REPOSITORY"), env.get("GITHUB_TOKEN")
+    repo, token = ci.repo(env), ci.token(env)
     if not repo or not token:
-        print("::error::GITHUB_REPOSITORY and GITHUB_TOKEN are required")
+        ci.error(f"{ci.var('repo', env)} and {ci.var('token', env)} are required")
         return 2
     dry_run = env.get("DRY_RUN", "true") != "false"
     listed, only = list(dict.fromkeys(env.get("BRANCHES", "").split())), env.get("ONLY", "").strip()
@@ -207,26 +207,25 @@ def main(env=os.environ, out=sys.stdout):
     except ValueError:
         hours = math.nan
     if not math.isfinite(hours) or hours < 0:
-        print("::error::MIN_AGE_HOURS must be a number of hours, 0 or more", file=out)
+        ci.error("MIN_AGE_HOURS must be a number of hours, 0 or more", file=out)
         return 2
     if only and listed:
-        print("::error::ONLY and BRANCHES cannot be combined", file=out)
+        ci.error("ONLY and BRANCHES cannot be combined", file=out)
         return 2
     if hours < 24 and not only:
-        print("::error::MIN_AGE_HOURS below 24 is only allowed together with ONLY", file=out)
+        ci.error("MIN_AGE_HOURS below 24 is only allowed together with ONLY", file=out)
         return 2
     kept = {}
     try:
         done, _, errors = run(open_forge(repo, token), listed, env.get("STALE") == "true", env.get("MERGED") == "true", dry_run, out,
                               only, timedelta(hours=hours), kept=kept)
     except ForgeError as e:
-        print(f"::error::{e.brief()}")
+        ci.error(e.brief())
         return 1
-    if env.get("GITHUB_STEP_SUMMARY"):
-        with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
-            f.write(f"## Branch cleanup ({'dry run' if dry_run else 'deleted'})\n\n" + ("".join(f"- `{n}`\n" for n in done) or "Nothing.\n"))
-            if kept:
-                f.write("\nKept, older than 7 days, no open PR:\n\n" + "".join(f"- `{n}`: {w}\n" for n, w in kept.items()))
+    text = f"## Branch cleanup ({'dry run' if dry_run else 'deleted'})\n\n" + ("".join(f"- `{n}`\n" for n in done) or "Nothing.\n")
+    if kept:
+        text += "\nKept, older than 7 days, no open PR:\n\n" + "".join(f"- `{n}`: {w}\n" for n, w in kept.items())
+    ci.write_summary(text, env)
     return 1 if errors else 0
 
 

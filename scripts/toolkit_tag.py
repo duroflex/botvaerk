@@ -26,7 +26,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))
-from botvaerk_forge import ForgeError, open_forge  # noqa: E402
+from botvaerk_forge import ForgeError, ci, open_forge  # noqa: E402
 
 VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -63,8 +63,7 @@ EVIDENCE_HEADERS = ("x-accepted-github-permissions", "x-github-request-id", "x-r
 
 def mask(text):
     """Never print the token: mask its value and any Authorization header."""
-    for name in ("GH_TOKEN", "GITHUB_TOKEN"):
-        value = os.environ.get(name)
+    for value in (os.environ.get("GH_TOKEN"), ci.token()):
         if value:
             text = text.replace(value, "***")
     return re.sub(r"(?im)^(authorization:).*$", r"\1 ***", text)
@@ -80,7 +79,7 @@ def scrub(text):
 
 
 WORKFLOWS_HINT = ("possible cause: GitHub refuses refs that point at a commit carrying .github/workflows changes when the token "
-                  "lacks the `workflows` permission (GITHUB_TOKEN never has it): tag a commit without workflow changes, "
+                  f"lacks the `workflows` permission ({ci.var('token')} never has it): tag a commit without workflow changes, "
                   "or use a GitHub App / fine-grained token with workflows:write")
 
 
@@ -122,10 +121,7 @@ _WROTE = []
 
 def summary(text):
     _WROTE.append(text)
-    path = os.environ.get("GITHUB_STEP_SUMMARY")
-    if path:
-        with open(path, "a") as f:
-            f.write(mask(text) + "\n")
+    ci.write_summary(mask(text) + "\n")
 
 
 def verify(forge, tag, sha):
@@ -229,7 +225,7 @@ def main(argv=None):
     try:
         run(a.repo, a.version_file, a.sha, a.gh)
     except (Failure, OSError) as e:
-        print(f"::error::{scrub(str(e))}")
+        ci.error(scrub(str(e)))
         return 1
     return 0
 

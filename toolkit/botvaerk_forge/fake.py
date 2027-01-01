@@ -111,11 +111,25 @@ class FakeForge(Forge):
         self.reads.append(("compare", base, head))
         return self._need(self.compares, (base, head), "compare")
 
-    def list_issues(self, state="open", label=None):
+    def pr_url(self, number):
+        return f"https://github.com/{self.repo}/pull/{number}"
+
+    def repo_comments(self):
+        self.reads.append(("repo_comments",))
+        return [{"issue_url": f"{self.repo}/issues/{n}", **c} for n, cs in self.comments.items() for c in cs]
+
+    queued = (None, [])   # (count, runs) of queued_runs
+
+    def queued_runs(self):
+        self.reads.append(("queued_runs",))
+        return self.queued
+
+    def list_issues(self, state="open", label=None, since=None):
         self.reads.append(("list_issues", state, label))
         return [i for i in self.issues.values()
                 if (state == "all" or i.get("state", "open") == state)
-                and (not label or label in {l.get("name") for l in i.get("labels", [])})]
+                and (not label or label in {l.get("name") for l in i.get("labels", [])})
+                and (not since or (i.get("updated_at") or since) >= since)]
 
     def run_jobs(self, run_id):
         self.reads.append(("run_jobs", run_id))
@@ -184,7 +198,7 @@ class FakeForge(Forge):
         self.writes.append(("create_issue", title, body, list(labels or ())))
         return self.issues[number]
 
-    def file_text(self, path, ref):
+    def file_text(self, path, ref=None):
         self.reads.append(("file_text", path, ref))
         return self.texts.get((path, ref))
 

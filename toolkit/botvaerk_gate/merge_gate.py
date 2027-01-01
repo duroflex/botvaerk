@@ -34,7 +34,7 @@ import sys
 import tempfile
 
 from botvaerk_checks.config import Config
-from botvaerk_forge import ForgeError, as_forge, open_forge
+from botvaerk_forge import ForgeError, as_forge, ci, open_forge
 from botvaerk_checks.lib.gates import ac_errors, is_qa_report, linked_issue_number
 
 VERDICT = re.compile(r"^[ \t>*\-]*\**(Overall|Verdict):\**[ \t]*(.*?)[ \t]*$", re.I | re.M)
@@ -536,10 +536,7 @@ def main(argv=None, api=None):
         lines.append(s)
         print(s)
     code = run(api, a.pr, out, a.require_qa, qa_bases, a.config)
-    summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if summary:
-        with open(summary, "a", encoding="utf-8") as f:
-            f.write("## Merge gate\n\n```\n" + "\n".join(lines) + "\n```\n")
+    ci.write_summary("## Merge gate\n\n```\n" + "\n".join(lines) + "\n```\n")
     return code
 
 

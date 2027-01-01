@@ -2,11 +2,11 @@
 
 Botværk talks to the code host (GitHub today) through one small interface, so that moving to another host means writing one adapter and new workflow wrappers, not new logic. Decision: [ADR 0285](adr/0285-forge-seam.md).
 
-There are two plug-in places. Everything but the installed pre-push hook is in `toolkit/botvaerk_forge/`: `base.py` (the `Forge` interface and `ForgeError`), `github.py` (`GitHubForge`, the only adapter, and `HttpApi`, its token client), `client.py` (its client on the `gh` CLI), `app_token.py` (the GitHub App token) and `fake.py` (`FakeForge`). The hook is installed without the toolkit, so the guard has one host file of its own, `plugins/botvaerk-guard/hooks/forge_github.py` (`visibility`, `titles_page`; read only). `install.py` and `cloud-setup.sh` copy it beside `content_guard.py`, which treats a missing or broken copy like an unreachable host. The scripts need `toolkit/` beside `scripts/`.
+There are two plug-in places. Everything but the installed pre-push hook is in `toolkit/botvaerk_forge/`: `base.py` (the `Forge` interface and `ForgeError`), `github.py` (`GitHubForge`, the only adapter, and `HttpApi`, its token client), `ci.py` (what a CI job tells a script), `client.py` (its client on the `gh` CLI), `app_token.py` (the GitHub App token) and `fake.py` (`FakeForge`). The hook is installed without the toolkit, so the guard has one host file of its own, `plugins/botvaerk-guard/hooks/forge_github.py` (`visibility`, `titles_page`; read only). `install.py` and `cloud-setup.sh` copy it beside `content_guard.py`, which treats a missing or broken copy like an unreachable host. The scripts need `toolkit/` beside `scripts/`.
 
 ## Open a forge
 
-`botvaerk_forge.open_forge(repo=None, token=None, dry_run=False, name=None)` picks the plug-in: the `name` argument, else the environment variable `BOTVAERK_FORGE`, else `github`. An unknown name raises `ForgeError`. Without `token` the GitHub plug-in uses the `gh` CLI and its sign-in. `--context forge` of the check engine reads through it; `--context github` is the same, fixed to GitHub.
+`botvaerk_forge.forge_name(name)` picks the plug-in: the `name` argument, else the environment variable `BOTVAERK_FORGE`, else `github`. `open_forge(repo=None, token=None, dry_run=False, name=None)` uses that name. An unknown name raises `ForgeError`. Without `token` the GitHub plug-in uses the `gh` CLI and its sign-in. `--context forge` of the check engine reads through it; `--context github` is the same, fixed to GitHub.
 
 ## The calls
 
@@ -20,9 +20,13 @@ There are two plug-in places. Everything but the installed pre-push hook is in `
 | CI | `check_runs` `commit_check_runs` `list_runs` `get_run` `run_jobs` `cancel_run` `rerun_run` `rerun_failed_jobs` `dispatch_workflow` |
 | Releases | `release_by_tag` `release_assets` `asset_bytes` |
 | Scripts and reports | `get_branch` `branch_names` `list_artifacts` `delete_artifact` `delete_run` `delete_run_logs` `list_labels` `create_label` `delete_label` `reopen_issue` `commit_prs` `pr_body_edited_at` `recent_closed_prs` `branch_commits` `commit_statuses` `tag_ref` `tag_object` `create_tag` `create_annotated_tag` `create_prerelease` |
-| Reading for the gate, the checks and reports | `for_repo` `issue_timeline` `parent_issue` `pr_commits` `pr_commit_shas` `merge_base` `compare_full` `compare_files` `branch_commit` `blob` `file_content` `required_status_checks` `raw_get` |
+| Reading for the gate, the checks and reports | `for_repo` `issue_timeline` `parent_issue` `pr_commits` `pr_commit_shas` `merge_base` `compare_full` `compare_files` `branch_commit` `blob` `file_content` `required_status_checks` `pr_url` `repo_comments` `queued_runs` `raw_get` |
 
-`raw_get` takes a path in the host's own API. It is behind `root.api(path)` of project checks, which is therefore **GitHub only**: a check that uses it is tied to GitHub. Botvaerk's check engine uses named calls (`root.forge()`). `scripts/flow_report.py` (with `lib/flow.py`) still passes paths to `raw_get`, so it is tied to GitHub too. The tag calls need the `gh` CLI (a forge without a token). The scripts open the forge with `preview=True`, so a dry run prints each write and sends nothing.
+`raw_get` takes a path in the host's own API. It is behind `root.api(path)` of project checks, which is therefore **GitHub only**: a check that uses it is tied to GitHub. Botvaerk's check engine and scripts use named calls. The tag calls need the `gh` CLI (a forge without a token). The scripts open the forge with `preview=True`, so a dry run prints each write and sends nothing.
+
+## The CI job
+
+`botvaerk_forge.ci` is the one place that knows how a CI job talks to a script: `repo()`, `token()`, `event_name()`, `event_path()`, `event()`, `ref_name()`, `run_id()`, `workflow_ref()`, `commit_bot()`, `write_summary(text)`, `set_output(name, value)`, `error(text)` and `warning(text)`. `var(what)` gives a variable's name, for messages that ask for it. A log command stays on one line: `%` and line breaks are escaped. An output of several lines goes between two random marks.
 
 ## Add a call
 
@@ -53,13 +57,13 @@ A project, or Botvaerk, may excuse a file in `.botvaerk/forge-seam-allowlist.jso
 {"scripts/example.py": "Not migrated yet; moves when next touched."}
 ```
 
-Every entry needs a reason. The list only shrinks: when a file no longer needs its line, the check fails until the line is removed. Botvaerk's own list holds only `scripts/flow_report.py`.
+Every entry needs a reason. The list only shrinks: when a file no longer needs its line, the check fails until the line is removed. Botvaerk's own list is empty.
 
-## What a second adapter needs
+## What a second plug-in needs
 
-- Every `Forge` method, returning the same dict shapes and raising `ForgeError`.
-- A factory in `FORGES` (`botvaerk_forge/__init__.py`).
-- Its own sign-in: the token variables and the App token are still GitHub's.
+- Every `Forge` method, returning the same dict shapes and raising `ForgeError`, and a factory in `FORGES` (`botvaerk_forge/__init__.py`).
+- A class in `HOSTS` (`botvaerk_forge/ci.py`): its variable names, its log commands and the CI bot's commit identity. Summary and outputs are files today; override them if the host differs.
+- Its own sign-in: the App token is still GitHub's.
 - New workflow files that call the same commands.
 - Its own guard file, like `forge_github.py`.
-- Project checks that use `root.api`, and the flow report, moved to calls of their own.
+- Project checks that use `root.api`, and the `lib/rules.py` wiring, moved to calls of their own.
