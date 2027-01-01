@@ -1,23 +1,16 @@
 name: refresh open prs
 
 on:
-  push:
-    branches: [main]
-  workflow_run:  # a check finished on a PR head: judge that PR (red, conflict or no QA PASS -> draft)
-    workflows: ["repo checks"]   # the PR-check workflows
-    types: [completed]
-  pull_request:  # a PR marked ready again (or pushed) is judged at once (the target variant ends in startup_failure here, #144)
-    types: [ready_for_review, synchronize]
+  push: {branches: [main]}
+  workflow_run: {workflows: ["repo checks"], types: [completed]}
+  pull_request: {types: [ready_for_review, synchronize]}
   workflow_dispatch:
 
 permissions: {}
 
 jobs:
   refresh:
-    permissions:
-      contents: write
-      pull-requests: write
-      actions: write
+    permissions: {contents: write, pull-requests: write, actions: write}
     uses: duroflex/botvaerk/.github/workflows/reusable-refresh-open-prs.yml@1111111111111111111111111111111111111111  # v0.14.0
     with:
       toolkit_ref: 1111111111111111111111111111111111111111
