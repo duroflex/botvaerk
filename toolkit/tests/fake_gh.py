@@ -21,6 +21,7 @@ class FakeApi:
 
     def request(self, method, path, body=None):
         path = path.replace("{repo}", self.repo)
+        assert not path.startswith(("//", "@", ".", "http")), f"not a path of the API: {path}"
         self.calls.append((method, path, body))
         for m, prefix, value in self.routes:
             if m == method and path.lstrip("/").startswith(prefix.replace("{repo}", self.repo).lstrip("/")):

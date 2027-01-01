@@ -79,6 +79,17 @@ class ForgeSeamTest(unittest.TestCase):
         for path in (guard + "content_guard.py", "scripts/forge_github.py"):
             self.assertEqual(run({path: GH_CLI}, allow=[]).status, Status.FAIL, path)
 
+    def test_plug_in_internals_are_not_imported_from_outside(self):
+        for src in ("import botvaerk_forge.client\n", "from botvaerk_forge.github import HttpApi\n",
+                    "from botvaerk_forge import app_token\n", "from botvaerk_forge.path_api import Api\n",
+                    "import importlib\nimportlib.import_module('botvaerk_forge.client')\n"):
+            self.assertEqual(run({"toolkit/x.py": src}, allow=[]).status, Status.FAIL, src)
+        fine = "from botvaerk_forge import open_forge\nfrom botvaerk_forge.fake import FakeForge\nimport x.github\n"
+        self.assertEqual(run({"toolkit/x.py": fine}, allow=[]).status, Status.PASS)
+        bot = "from botvaerk_forge.path_api import Api\n"
+        self.assertEqual(run({"scripts/stage_bot.py": bot}, allow=[]).status, Status.PASS)
+        self.assertEqual(run({"scripts/stage_bot.py": bot + GH_CLI}, allow=[]).status, Status.FAIL)
+
     def test_non_python_files_are_ignored(self):
         self.assertEqual(run({".github/workflows/x.yml": "gh api repos/o/r"}, allow=[]).status, Status.PASS)
 

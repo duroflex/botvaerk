@@ -6,8 +6,7 @@ Every facet is a lazy property, so a check that only reads `pr` costs one API ca
 import functools
 import re
 
-from botvaerk_forge import ForgeError, open_forge, reader
-from botvaerk_forge.client import GhApi
+from botvaerk_forge import ForgeError, connect, open_forge, reader
 from botvaerk_gate import merge_gate
 
 from ..config import Config, Profile
@@ -23,8 +22,13 @@ class GhNotFound(ForgeError):
 
 
 def gh_json(path):
-    """GET one path with the `gh` CLI; what GitHubContext reads with."""
-    return GhApi().get(path)
+    """GET one path with the `gh` CLI; what GitHubContext reads with. Raises GhError, GhNotFound on 404."""
+    try:
+        return connect().raw_get(path)
+    except GhError as e:
+        if e.status == 404:
+            raise GhNotFound(e.message) from None
+        raise
 
 
 def _found(read, *args):

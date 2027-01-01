@@ -31,11 +31,15 @@ class HttpApi:
     def __init__(self, token, repo, dry_run=False, base="https://api.github.com"):
         self.token, self.repo, self.dry_run, self.base = token, repo, dry_run, base
 
+    def _url(self, path):
+        """`path` is always read as a path under `base`, never as a URL or a host."""
+        return f"{self.base}/{path.lstrip('/')}"
+
     def request(self, method, path, body=None):
         if self.dry_run and method != "GET":
             raise RuntimeError(f"dry-run: refusing to send {method} {path}")
         data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(f"{self.base}/{path.lstrip('/')}", data=data, method=method,
+        req = urllib.request.Request(self._url(path), data=data, method=method,
                                      headers=self._headers("application/vnd.github+json"))
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
@@ -54,7 +58,7 @@ class HttpApi:
 
     def download(self, path):
         """The bytes of a binary GET, such as a release asset. The token does not follow a redirect to another host."""
-        req = urllib.request.Request(self.base + path, headers=self._headers("application/octet-stream"))
+        req = urllib.request.Request(self._url(path), headers=self._headers("application/octet-stream"))
         try:
             with urllib.request.build_opener(_SameHostAuth).open(req, timeout=120) as r:
                 return r.read()
@@ -138,7 +142,9 @@ class GitHubForge(Forge):
         try:
             return fn(*args)
         except ApiError as e:
-            raise ForgeError(e.status, e.message, e.where) from None
+            error = ForgeError(e.status, e.message, e.where)
+            error.unreadable = e.unreadable
+            raise error from None
 
     def for_repo(self, repo):
         other = GitHubForge(api=self.api)

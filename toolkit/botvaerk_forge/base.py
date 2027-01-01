@@ -5,6 +5,8 @@ from typing import NamedTuple, Optional
 class ForgeError(RuntimeError):
     """A forge call failed. `status` is the HTTP status (0 = no answer), `where` names the call."""
 
+    unreadable = False   # True: the host answered, but not with anything that can be read
+
     def __init__(self, status, message="", where=""):
         super().__init__(f"{where}: HTTP {status}: {message}" if where else f"HTTP {status}: {message}")
         self.status = status

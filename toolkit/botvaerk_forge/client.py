@@ -11,10 +11,11 @@ import subprocess
 
 
 class ApiError(Exception):
-    def __init__(self, status, message="", where=""):
+    def __init__(self, status, message="", where="", unreadable=False):
         super().__init__(f"{where}: HTTP {status}: {message}" if where else f"HTTP {status}: {message}")
         self.status = status
         self.message = message
+        self.unreadable = unreadable
         self.where = where   # "GET repos/o/r/...": which call failed
 
 
@@ -47,7 +48,7 @@ class GhApi:
         try:
             return json.loads(out.stdout) if out.stdout.strip() else {}
         except ValueError as e:
-            raise ApiError(0, f"bad JSON: {e}", where) from None
+            raise ApiError(0, f"bad JSON: {e}", where, unreadable=True) from None
 
     def send(self, path, fields=None, payload=None, include=False):
         """`gh api [-i] path` with string `fields` or a JSON `payload` (a POST), else a GET. Returns the finished process."""
@@ -73,7 +74,7 @@ class GhApi:
             data = self.request("GET", f"{path}{sep}per_page=100&page={page}")
             items = data.get(key, []) if key else data
             if not isinstance(items, list):
-                raise ApiError(0, f"{path}: expected a list")
+                raise ApiError(0, f"{path}: expected a list", unreadable=True)
             out.extend(items)
             if len(items) < 100:
                 return out

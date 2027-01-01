@@ -1,6 +1,6 @@
 """Only `toolkit/botvaerk_forge/` and the guard's one host file may talk to the code host directly (ADR 0285).
 
-A Python module outside that package FAILS when it imports `gh_rest` (also `botvaerk_gate.gh_rest`), runs the `gh` CLI
+A Python module outside that package FAILS when it imports `gh_rest` (also `botvaerk_gate.gh_rest`), imports a module that is the plug-in's own (INTERNALS), runs the `gh` CLI
 (a list or tuple starting with "gh", "gh" as a keyword or default value, or a shell string such as "gh pr list" or
 "x | gh api"), imports it by string (import_module, __import__, spec_from_file_location) or has a string containing the GitHub API host.
 Docstrings, tests (`tests/` folders, `test_*.py`) and workflows are not looked at.
@@ -20,6 +20,11 @@ from ..api import Result, Status
 FORGE_DIR = "toolkit/botvaerk_forge/"
 # the one plug-in file outside it: the installed pre-push hook cannot import the package (docs/forge-seam.md)
 GUARD_FILE = "plugins/botvaerk-guard/hooks/forge_github.py"
+# modules of the plug-in that only the plug-in imports; `botvaerk_forge` itself, `base` and `fake` are for everyone
+INTERNALS = ("client", "github", "app_token", "path_api")
+# the bots that still use the path client; they move to Forge calls in the next part
+PATH_API_USERS = tuple(f"scripts/{n}.py" for n in ("branch_cleanup", "housekeeping", "labels_prune", "monthly_cleanup", "stage_bot"))
+PATH_API = "imports botvaerk_forge.path_api"
 MIN_REASON = 10
 ALLOWLIST = ".botvaerk/forge-seam-allowlist.json"
 HOST = "api" + ".github.com"  # built in two parts so this file does not offend itself
@@ -57,6 +62,17 @@ def _docstrings(tree):
     return ids
 
 
+def _imported(node):
+    """The names of the modules an import statement or an import by string may load."""
+    if isinstance(node, ast.Import):
+        return [a.name for a in node.names]
+    if isinstance(node, ast.ImportFrom):
+        return [node.module or ""] + [f"{node.module}.{a.name}" for a in node.names]
+    if isinstance(node, ast.Call) and _callee(node) in _IMPORT_FUNCS:
+        return _str_args(node, 1)
+    return []
+
+
 def _is_gh(node):
     return isinstance(node, ast.Constant) and node.value == "gh"
 
@@ -69,6 +85,9 @@ def reasons(source):
         return []
     docs, found = _docstrings(tree), set()
     for node in ast.walk(tree):
+        for parts in (name.split(".") for name in _imported(node)):
+            if parts[0] == "botvaerk_forge" and len(parts) > 1 and parts[1] in INTERNALS:
+                found.add(f"imports botvaerk_forge.{parts[1]}")
         if isinstance(node, ast.Import) and any(a.name.split(".")[-1] == "gh_rest" for a in node.names):
             found.add("imports gh_rest")
         elif isinstance(node, ast.ImportFrom) and (
@@ -128,6 +147,8 @@ class ForgeSeam:
         for path in tree:
             if in_scope(path):
                 why = reasons(ctx.read(path) or "")
+                if path in PATH_API_USERS:
+                    why = [w for w in why if w != PATH_API]
                 if why:
                     offenders[path] = why
         errs = [f"{p} {', '.join(w)} outside {FORGE_DIR}; go through the Forge interface (ADR 0285), "

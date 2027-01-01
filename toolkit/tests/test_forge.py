@@ -1,5 +1,6 @@
 import json
 import unittest
+import urllib.parse
 from unittest import mock
 
 from botvaerk_forge import Forge, ForgeError, GitHubForge, HttpApi, open_forge
@@ -385,6 +386,28 @@ class FakeForgeTest(unittest.TestCase):
     def test_dry_run_is_a_plain_flag(self):
         self.assertFalse(FakeForge().dry_run)
         self.assertTrue(FakeForge(dry_run=True).dry_run)
+
+
+class HttpApiHostTest(unittest.TestCase):
+    PATHS = ("repos/o/r", "/repos/o/r", "//other.example/x", "@other.example/x", ".other.example/x",
+             "https://other.example/x", "\\\\other.example/x", "?a=//other.example")
+
+    def test_every_request_goes_to_the_api_host(self):
+        seen = []
+
+        def opened(req, timeout=None):
+            seen.append(urllib.parse.urlsplit(req.full_url))
+            answer = mock.MagicMock()
+            answer.__enter__.return_value.read.return_value = b"{}"
+            return answer
+        api = HttpApi("t", "o/r")
+        with mock.patch("urllib.request.urlopen", opened), \
+                mock.patch("urllib.request.build_opener", lambda *a: mock.Mock(open=opened)):
+            for path in self.PATHS:
+                api.get(path)
+                api.download(path)
+        self.assertEqual({(u.scheme, u.netloc) for u in seen}, {("https", "api.github.com")})
+        self.assertEqual(len(seen), 2 * len(self.PATHS))
 
 
 class GitHubForgeScriptCallsTest(unittest.TestCase):
