@@ -1,8 +1,6 @@
 name: repo checks
 
-on:
-  pull_request:
-  workflow_dispatch:
+on: [pull_request, workflow_dispatch]
 
 permissions: {}
 
@@ -22,8 +20,7 @@ jobs:
       toolkit_ref: 1111111111111111111111111111111111111111
   wake-next:
     needs: [checks]
-    permissions:
-      actions: write
+    permissions: {actions: write}
     uses: duroflex/botvaerk/.github/workflows/reusable-wake-merge-bot.yml@1111111111111111111111111111111111111111
     with:
       pr: '0'
