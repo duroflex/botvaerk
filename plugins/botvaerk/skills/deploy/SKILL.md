@@ -1,6 +1,6 @@
 ---
 name: deploy
-description: "Deployment playbook (GitOps release pattern). Use when shipping, checking, pausing or rolling back a release: PR checks, release batch to a `release` branch, GitOps controller sync."
+description: "Deployment playbook (GitOps release pattern). Use when shipping, checking, pausing or rolling back a release: PR checks, release to a `release` branch, GitOps controller sync."
 ---
 
 # Deploy playbook
@@ -14,19 +14,19 @@ One role: **release manager**. Deploys always move through Git: you move Git and
 ```
 PR ──merge──▶ main ──(scheduled, or "Run workflow")──▶ release ──GitOps controller──▶ cluster
 ```
-1. **Every PR is checked** in CI: tests, chart renders, image builds, security scans. If the platform can't enforce them as required, the release batch re-runs them on the batch commit.
-2. **Release batch** (scheduled, or by hand) takes everything new on `main` as one batch:
+1. **Every PR is checked** in CI: tests, chart renders, image builds, security scans. If the platform can't enforce them as required, the release run re-runs them on the commit being released.
+2. **Release run** (scheduled, or by hand) releases everything new on `main` together:
    - nothing new: stop, nothing deploys;
-   - re-run the checks on the batch commit (all green or stop);
+   - run or confirm the checks on that commit (all green or stop);
    - build and push each changed image once, scan it, pin tag and digest in the release values;
-   - merge `main` into `release`.
+   - move `release` to that commit.
    Each job has only the rights it needs.
 3. **The GitOps controller** watches the chart on `release` and syncs. The cluster runs the image CI built, never a laptop build.
 
-If checks fail, `release` does not move: the cluster keeps the last good batch.
+If checks fail, `release` does not move: the cluster keeps the last good release.
 
 ## Deliver ends with a hand-over
-Deliver is not done when the batch is green. Before the issue leaves Deliver, post on the issue:
+Deliver is not done when the release run is green. Before the issue leaves Deliver, post on the issue:
 - **Release note:** what changed, for whom, and the one-step rollback.
 - **Ops hand-over:** what to watch, the SLO, the runbook link, and which data and compliance records were updated (`compliance` skill).
 Templates: `factory/references/artifacts.md`.
@@ -37,16 +37,16 @@ Templates: `factory/references/artifacts.md`.
 
 ## Tasks
 
-### Ship a batch now
-Run the release batch workflow by hand on `main`. Read the run summary: it lists the merged PRs.
+### Release now
+Run the release workflow by hand on `main`. Read the run summary: it lists the merged PRs.
 
 ### Check what is live
-- Next batch: compare `release...main` on GitHub.
+- Next release: compare `release...main` on GitHub.
 - Deployed: the GitOps UI shows Healthy and Synced when done.
 - Cluster state: read-only `kubectl` commands, run by you or the owner.
 
 ### Pause deploys
-Disable the release batch workflow. PRs keep merging to `main`; nothing ships until it is enabled again.
+Disable the release workflow. PRs keep merging to `main`; nothing ships until it is enabled again.
 
 ### Ship less or more often
 Edit the `cron` line of the release workflow via a PR.
@@ -54,7 +54,7 @@ Edit the `cron` line of the release workflow via a PR.
 ### Roll back
 Fix forward through Git, always:
 1. Revert the bad PR on GitHub and merge the revert into `main`.
-2. Run the release batch by hand.
+2. Run the release workflow by hand.
 
 If the profile defines a rehearsed faster path, it is: move `release` back to the last good commit via the release workflow. Never push `release` by hand, and never use the controller's own rollback button (auto-sync undoes it).
 
@@ -67,8 +67,8 @@ The owner does credential setup and the one-time bootstrap; the agent writes the
 ## Troubleshooting (typical)
 | Symptom | Likely cause | Do |
 |---|---|---|
-| Batch red at tests | a merged PR broke them | fix or revert on `main`, run again |
-| Batch red at push | `release` protection, or CI lacks write | fix workflow permissions |
+| Release run red at tests | a merged PR broke them | fix or revert on `main`, run again |
+| Release run red at push | `release` protection, or CI lacks write | fix workflow permissions |
 | Controller OutOfSync for long | it can't read the repo | check the repo connection |
 | Pod ImagePullBackOff | pull secret missing or expired | rotate it (owner) |
 | Resource not permitted in project | chart got a new object kind | allow the kind in the controller project via PR |

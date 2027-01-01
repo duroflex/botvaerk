@@ -177,11 +177,10 @@ DERIVED = (
     ("docs/flow-report/flow-report.yml.example", "Template: copy to", "flow-report"),
     ("docs/flow-report/monthly-cleanup.yml.example", "Template: copy to", "monthly-cleanup"),
     ("toolkit/tests/test_merge_workflow.py", "next-bot", "next-bot"),
-    # #393: any.rules-alive accepts the old call path for one release (remove these lines with it at 0.16.0)
-    ("toolkit/botvaerk_checks/lib/rules.py", "toolkit-pr", "toolkit-pr"),
-    ("toolkit/README.md", "the old remote path", "toolkit-pr"),
     ("toolkit/tests/test_any_rules_alive.py", "toolkit-pr", "toolkit-pr"),
-    ("changelog.d/393-required-check-names.md", "old path", "toolkit-pr"),
+    # #547: the migration table and its note name the old file that no longer counts
+    ("toolkit/renames.json", "toolkit-pr", "toolkit-pr"),
+    ("changelog.d/547-docs.md", "old file name", "toolkit-pr"),
 )
 EXCEPT_FILES = {"CHANGELOG.md", "changelog.d/386-workflow-namespace.md", "toolkit/tests/test_build_workflow_names.py",
                 "toolkit/tests/test_migrate.py"}

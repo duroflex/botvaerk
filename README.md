@@ -72,10 +72,12 @@ More in [how it works](docs/how-it-works.md). What has really run in this reposi
 In Claude Code:
 
 ```
-/plugin marketplace add duroflex/botvaerk
+/plugin marketplace add duroflex/botvaerk#release
 /plugin install botvaerk@botvaerk
 /botvaerk:setup
 ```
+
+`#release` gives you the released version; without it you get `main`, which holds changes that are not released yet.
 
 Then ask: *"Take issue #1 through the factory."* The [quick start](docs/quick-start.md) goes from an empty repository to a first merged pull request.
 

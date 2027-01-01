@@ -20,7 +20,7 @@ DOCS = ("README.md", "docs", "toolkit/README.md", "toolkit/docs")
 ADR_AREAS = DOCS + (".github", "plugins", "learning", "scripts", "toolkit", "examples")
 COUNT = re.compile(r"\b\d[\d,]*\s+(?:(?:engine|deterministic|read-only|unit|script)\s+)?(?:checks|tests)\b", re.I)
 ADR = re.compile(r"\bADR[ -]?(\d{4})\b")
-RETIRED = re.compile(r"release candidate|\brc\b|\bbatch(?:es)?\b|\bnext[ -](?:bot|flow|branch)\b|`next`|reusable-next-bot", re.I)
+RETIRED = re.compile(r"release candidate|\brc\b|\bbatch(?:es)?\b|\bnext[ -](?:bot|flow|branch)\b|`next`", re.I)
 REQUIRED = ("software factory", "GitHub is the only plug-in", "Apache 2.0", "by invitation only", "no promise of an answer")
 
 

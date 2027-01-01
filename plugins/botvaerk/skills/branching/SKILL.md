@@ -7,10 +7,10 @@ description: "Branch strategy for agents and humans. Use when creating a branch,
 
 Read `.botvaerk/profile.md` first; it overrides defaults here (who merges, protected branches, prefix).
 
-Trunk-based with short-lived branches. `main` is always releasable; `release` is moved only by the release batch workflow (`deploy` skill).
+Trunk-based with short-lived branches. `main` is always releasable; `release` is moved only by the release workflow (`deploy` skill).
 
 ```
-fresh main ──▶ claude/<type>-<issue>-<topic> ──PR (checks green)──▶ main ──batch──▶ release
+fresh main ──▶ claude/<type>-<issue>-<topic> ──PR (checks green)──▶ main ──release──▶ release
 ```
 
 ## Who lands a PR on main

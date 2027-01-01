@@ -109,7 +109,7 @@ New → Ready → Build → Validate → Deliver → Operate
 ### 5. Deliver: to prod, safely
 - **Role:** Release manager (`deploy` skill), with `devsecops` and `compliance` records.
 - **In:** validated work on `main`.
-- **Does:** the release batch moves `release`; the GitOps controller syncs. The agent prepares the release; it ships only through Git, and any prod access is short-lived and narrow, with no credentials stored in the repo. Rollback is one rehearsed step.
+- **Does:** the release run moves `release`; the GitOps controller syncs. The agent prepares the release; it ships only through Git, and any prod access is short-lived and narrow, with no credentials stored in the repo. Rollback is one rehearsed step.
 - **Hand-over:** Release note, rollback step, and Ops hand-over (what to watch, SLO, runbook link, data and compliance records updated).
 - **Exit checklist (Definition of Done):** release note written; rollback step named; ops hand-over complete; records updated; the owner authorised the release; live and healthy; every rule decided in this release is alive (see Definition of done for a decision below).
 - **Gate:** the owner authorises each prod release and does the operator steps only they can do; agents may use `kubectl` beyond read-only checks only where the profile grants it (see `devsecops`). The issue closes when the Deliver to Operate gate passes.
@@ -175,7 +175,7 @@ Start on the cheapest that fits. When decide-work (design, ADR, diagnosis) turns
 | Self-check (any handoff) | Small | Mid for spec/ACs |
 | Reviewer | Top for the review before merge | Mid is enough for a tiny docs-only PR |
 | QA (Validate) | By tier, see the `qa` skill | Top to judge pass/fail when borderline |
-| Deliver (deploy) | Small to watch the batch and the controller; Mid for release steps | Top for rollback decisions |
+| Deliver (deploy) | Small to watch the release run and the controller; Mid for release steps | Top for rollback decisions |
 | Operate (SRE) | Small to watch; Mid for routine fixes | Top for incidents and postmortems |
 
 A deep-tier change (see the `qa` skill) is still built on a model other than Opus, even after the step up, so the Opus QA stays independent.

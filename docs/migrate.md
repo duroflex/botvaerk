@@ -44,3 +44,12 @@ cannot see everything, such as a pin kept outside the files it reads. The main i
 - Updating the plugins, reinstalling the guard, your own check for personal data, and the removed label `flow-report`.
 
 Your own workflow names stay as they are. `doctor` warns while a project still uses an old name or a 0.14.0 pin.
+
+## Plugins
+
+Add the marketplace at the `release` branch, so that you get released versions only. If you added it without `#release`, remove it and add it again, then install the plugins:
+
+```
+/plugin marketplace remove botvaerk
+/plugin marketplace add duroflex/botvaerk#release
+```

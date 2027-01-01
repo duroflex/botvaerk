@@ -1,1 +1,3 @@
 - The README, quick start and other docs are rewritten for the 1.0 release. `docs/proof.md` is now written by `scripts/proof_page.py` from real runs, and `scripts/check_docs.py` fails on hand-written counts, missing decision records, retired flows and a README without the licence and contribution statements. New example files in `examples/quick-start/`; the merge bot example now uses their check names (#547).
+- **Breaking**: `any.rules-alive` no longer counts a caller of the old file name `toolkit-pr.yml` as wired; call `reusable-toolkit-pr.yml` (the name since 0.14.0) (#547).
+- README and quick start add the plugin marketplace at the `release` branch, so that plugin users get released versions only; `docs/migrate.md` says how to switch (#547).

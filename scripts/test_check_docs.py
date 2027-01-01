@@ -35,7 +35,7 @@ class CheckDocsTest(unittest.TestCase):
     def test_retired_flow(self):
         found = findings(README_md=GOOD + "Merge into `next`, then a release candidate.\n")
         self.assertEqual(len(found), 2)
-        self.assertEqual(len(check_docs.hits(check_docs.RETIRED, "the next bot, the next step, rc/2026")), 2)
+        self.assertEqual(len(check_docs.hits(check_docs.RETIRED, "the next flow, the next step, rc/2026")), 2)
 
     def test_readme_statements(self):
         self.assertEqual(len(findings(README_md="Hello.\n")), len(check_docs.REQUIRED))

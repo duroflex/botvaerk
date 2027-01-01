@@ -14,17 +14,24 @@ python3 -m botvaerk_checks list
 python3 -m botvaerk_checks explain build.pr-evidence
 ```
 
-The first command fails a made-up pull request. `list` shows every check. `explain` says what one check wants.
+The first command fails a made-up pull request; the others list the checks and explain one.
 
 ## 1. Make the repository and set up the project
 
 Create a repository on GitHub with "Add a README file" ticked, so that `main` exists. Clone it. Then in Claude Code, inside it:
 
 ```
-/plugin marketplace add duroflex/botvaerk
+/plugin marketplace add duroflex/botvaerk#release
 /plugin install botvaerk@botvaerk
 /plugin install botvaerk-guard@botvaerk
 /botvaerk:setup
+```
+
+`#release` gives you the released version; without it you get `main`, which holds changes that are not released yet. To give everyone in the repository the same, put this in `.claude/settings.json`:
+
+```json
+{"extraKnownMarketplaces": {"botvaerk": {"source": {"source": "github", "repo": "duroflex/botvaerk", "ref": "release"}}},
+ "enabledPlugins": {"botvaerk@botvaerk": true, "botvaerk-guard@botvaerk": true}}
 ```
 
 Setup asks a few questions and writes `.botvaerk/profile.md`, the file every playbook reads first. Say yes when it offers to create the labels. The second plugin, the guard, blocks the agent from committing or pushing to `main`.
@@ -106,5 +113,3 @@ Pull requests that change workflows or `.botvaerk/` stay yours to merge.
 | Secret scan | [secret-hygiene.md](secret-hygiene.md) |
 | `doctor`, which checks that the setup matches what you declared | "Doctor and the manifest" in [the toolkit README](../toolkit/README.md) |
 | Your own checks | `.botvaerk/checks/`, see "Add a check" in the same file |
-
-Next: [how it works](how-it-works.md).

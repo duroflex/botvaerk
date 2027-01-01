@@ -10,7 +10,7 @@ Read `.botvaerk/profile.md` first. It lists the tiers the project has, and it ov
 | local | owner's dev machine or cluster | best effort | anything, by owner or agent | synthetic, or the owner's own |
 | sandbox | throw-away experiments | none, lives as long as its PR | agent, within caps | synthetic only |
 | test | shared slot(s) to validate a PR | may break and be reset; usable when needed | test workflow | synthetic only |
-| staging | prod-like rehearsal of release candidates | 99% monthly; fixed within 1 working day | release candidates only, same pipeline as prod | synthetic or anonymised, never real personal data |
+| staging | prod-like rehearsal of the next release | 99% monthly; fixed within 1 working day | release builds only, same pipeline as prod | synthetic or anonymised, never real personal data |
 | prod | real users | SLO, e.g. 99.5% monthly, with an error budget | owner-authorised release only | real; full compliance rules |
 
 When the error budget of prod is spent, freeze changes except fixes until it recovers.

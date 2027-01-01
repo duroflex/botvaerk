@@ -28,7 +28,7 @@ Project-specific threat model, environments and ops tasks live in the project's 
 - **No security theatre.** Every control names the threat it stops. Remove ones that don't.
 - **Every dimension gets a decision, including "no".** Walk the architect's dimensions checklist; a missing decision is a finding.
 - **Never leave manual steps implicit.** After a merge, list the operator steps the owner must run (see "Operator steps after a merge").
-- **Don't break the release flow.** Fixes go PR, `main`, release batch. Only an actively exploited issue justifies a manual batch.
+- **Don't break the release flow.** Fixes go PR, `main`, release. Only an actively exploited issue justifies a manual release.
 
 ## Risk rating
 1. **Start from severity:** CVSS base score for a CVE; for a misconfiguration, the scanner's level.
@@ -48,9 +48,9 @@ an expiry (max 90 days), approved by the owner. No expiry, not allowed.
 
 ## Automation
 - Scans run in CI on every PR: secrets, dependency audit, workflow lint, chart or IaC scan, and an image scan when images change. Run all in full on a schedule.
-- The release batch scans every image it builds before pushing; a fixable critical or high CVE stops the deploy.
+- The release run scans every image it builds before pushing; a fixable critical or high CVE stops the deploy.
 - Every scan blocks. A warn-only scan is a gap to list, not a control.
-- Where required checks can't be enforced by the platform, the release batch re-runs them and won't ship on red.
+- Where required checks can't be enforced by the platform, the release run re-runs them and won't ship on red.
 - **Events over polling.** Prefer an alert, webhook or hook to a scheduled check. A schedule needs a stated reason for its interval (what is the worst delay we accept, and why); if the delay is too long to accept, make it event-driven.
 - Periodically: read the scheduled run, write an audit note (findings rated as above, compared with the last one), open fix PRs.
 
