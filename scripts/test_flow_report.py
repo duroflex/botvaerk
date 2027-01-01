@@ -377,6 +377,117 @@ class Changes(unittest.TestCase):
         self.assertIn("Repeat rate: 100% (1 repeats of 1 recorded misses)", bodies[0])
 
 
+class ChangeWaits(unittest.TestCase):
+    PR = {"number": 5, "created_at": "2026-12-09T10:00:00Z", "merged_at": "2026-12-09T11:00:00Z", "head": {"sha": "abc"}}
+    COMMITS = [{"commit": {"author": {"date": d}}} for d in ("2026-12-09T09:50:00Z", "2026-12-09T09:30:00Z")]
+
+    @staticmethod
+    def report(at, verdict="PASS", association="OWNER"):
+        return {"body": f"### QA report\nOverall: {verdict}\n", "created_at": at, "author_association": association}
+
+    @staticmethod
+    def ready(at, event="labeled"):
+        return {"event": event, "label": {"name": "merge:ready"}, "created_at": at}
+
+    def measure(self, comments, events, pr=None, commits=None):
+        from botvaerk_checks.lib import waits
+        return waits.phases(pr or self.PR, self.COMMITS if commits is None else commits, events, comments)
+
+    def test_phases_in_order_without_overlap(self):
+        got = self.measure([self.report("2026-12-09T10:10:00Z", "FAIL"), self.report("2026-12-09T10:30:00Z"),
+                            self.report("2026-12-09T10:59:00Z", association="NONE")],
+                           [self.ready("2026-12-09T10:20:00Z"), self.ready("2026-12-09T10:25:00Z", "unlabeled"),
+                            self.ready("2026-12-09T10:45:00Z")])
+        self.assertEqual(got, {"build": 30, "review": 30, "hand-over": 15, "merge": 15, "qa_rounds": 2})
+
+    def test_missing_or_negative_is_none(self):
+        got = self.measure([self.report("2026-12-09T10:30:00Z", "FAIL")], [], commits=[])
+        self.assertEqual(got, {"build": None, "review": None, "hand-over": None, "merge": None, "qa_rounds": 1})
+        early = self.measure([self.report("2026-12-09T10:30:00Z")], [self.ready("2026-12-09T10:20:00Z")])
+        self.assertEqual((early["hand-over"], early["merge"]), (None, 40))
+        before = self.measure([self.report("2026-12-09T09:55:00Z")], [self.ready("2026-12-09T10:20:00Z")])
+        self.assertEqual((before["review"], before["hand-over"]), (None, None))
+
+    def test_check_minutes_count_only_the_required_checks(self):
+        from botvaerk_checks.lib import waits
+        run = lambda name, a, b: {"name": name, "started_at": a and f"2026-12-09T10:{a}:00Z", "completed_at": b and f"2026-12-09T10:{b}:00Z"}
+        runs = [run("repo checks", "01", "04"), run("gitleaks", "00", "01"), run("gate / merge-gate", "00", "50")]
+        self.assertEqual(waits.check_minutes(runs), 4)
+        self.assertIsNone(waits.check_minutes(runs + [run("repo checks", "05", None)]))
+        self.assertIsNone(waits.check_minutes([run("other", "00", "01")]))
+
+    def test_table_has_median_p85_and_the_largest_phase(self):
+        from botvaerk_checks.lib import waits
+        rows = [{"build": b, "review": r, "hand-over": None, "merge": 1} for b, r in ((1, 10), (2, 20), (9, 60))]
+        text = "\n".join(waits.render_table(rows))
+        self.assertIn("3 PRs merged", text)
+        self.assertIn("| build | 2.0 | 9.0 | 3 |", text)
+        self.assertIn("| review | 20.0 | 60.0 | 3 |", text)
+        self.assertIn("| hand-over | n/a | n/a | 0 |", text)
+        self.assertIn("largest median wait is in **review**", text)
+        self.assertEqual(waits.render_table([]), [])
+
+    class A(fr.Api):
+        def __init__(self, test, error=None):
+            super().__init__("o/r", "t")
+            self.test, self.error, self.methods = test, error, set()
+
+        def _call(self, method, path, data=None):
+            self.methods.add(method)
+            if self.error:
+                raise self.error
+            t = self.test
+            if path == "pulls/5":
+                return t.PR
+            if path.startswith("commits/abc/check-runs"):
+                return {"check_runs": []}
+            if path.startswith("pulls/5/commits"):
+                return t.COMMITS
+            if path.startswith("issues/5/events"):
+                return [t.ready("2026-12-09T10:45:00Z")]
+            assert path.startswith("issues/5/comments"), path
+            return [t.report("2026-12-09T10:30:00Z")]
+
+    def run_main(self, api, argv):
+        out = io.StringIO()
+        with unittest.mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t"}), \
+                unittest.mock.patch.object(fr, "Api", return_value=api), contextlib.redirect_stdout(out):
+            os.environ.pop("GITHUB_STEP_SUMMARY", None)
+            return fr.main(argv), out.getvalue()
+
+    def test_one_pr_report_reads_only(self):
+        api = self.A(self)
+        code, out = self.run_main(api, ["--pr", "5"])
+        self.assertEqual((code, api.methods), (0, {"GET"}))
+        for line in ("| build | 30.0 |", "| review | 30.0 |", "| hand-over | 15.0 |", "| merge | 15.0 |",
+                     "QA rounds: 1. Automated checks on the final head: n/a minutes."):
+            self.assertIn(line, out)
+
+    def test_one_pr_report_read_error_is_plain(self):
+        code, out = self.run_main(self.A(self, urllib.error.URLError("down")), ["--pr", "5"])
+        self.assertEqual(code, 1)
+        self.assertIn("::error::cannot read PR #5", out)
+
+    def test_section_of_the_full_report_and_its_api_error(self):
+        lines = fr.wait_section(self.A(self), [self.PR])
+        self.assertIn("| merge | 15.0 | 15.0 | 1 |", lines)
+        self.assertIn("| merge | 15.0", fr.render(fr.analyse([], {}, OWNERS), [], datetime.date(2026, 12, 10), waits=lines))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertIsNone(fr.wait_section(self.A(self, urllib.error.URLError("down")), [self.PR]))
+        self.assertIn("::warning::change waits left out", out.getvalue())
+
+    def test_unknown_argument_exits_2_before_any_call(self):
+        for argv in (["--dry-run"], ["--print"], ["--p", "5"], ["--pr", "x"], ["5"]):
+            err = io.StringIO()
+            with self.subTest(argv), unittest.mock.patch.object(fr, "Api") as api, contextlib.redirect_stderr(err):
+                with self.assertRaises(SystemExit) as stop:
+                    fr.main(argv)
+                self.assertEqual(stop.exception.code, 2)
+                self.assertIn("error:", err.getvalue())
+                api.assert_not_called()
+
+
 class OwnerWaitNotice(unittest.TestCase):
     class A(fr.Api):
         """Fake GitHub: posted comments are kept and listed back as the bot's."""
