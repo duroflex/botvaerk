@@ -1,0 +1,1 @@
+- Two building blocks for moving a project to 1.0: a reader that says where each value of a workflow or JSON file stands, and a writer that replaces several files or none (#541).

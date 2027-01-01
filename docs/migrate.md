@@ -14,24 +14,34 @@ follows no link and uses no network.
 
 Exit code 0: nothing to do, or written. 1: changes pending (dry run). 2: error.
 
+`--write` first checks that every file to change can be written, then replaces each file in one step. If a write
+fails, it puts the written files back and names any it could not.
+
 ## What it does
 
-- Moves the pins of Botværk in `.github/workflows` to the release commit: `uses:`, `toolkit_ref` and the `ref` of a
-  toolkit checkout. It edits line by line, so comments, indentation and quotes stay.
-- Renames the merge bot's workflow, job, labels, markers, branches and package in workflows, `.botvaerk/config.json`
-  and `.botvaerk/labels.json`.
-- Renames the same names in your Markdown files, inside inline code spans only.
+It reads the workflows in `.github/workflows`, the composite actions in `.github/actions`, `.botvaerk/config.json`
+and `.botvaerk/labels.json`, and changes values in place, so comments, layout and quotes stay.
+
+- Moves the pins of Botværk to the release commit: `uses:`, `toolkit_ref` and the `ref` of a toolkit checkout. A
+  workflow name changes only together with its pin.
+- Renames what is Botværk's: the merge bot's workflow in `uses:`, its inputs and job in calls of it, the wake job,
+  its labels, and its package in a `python3 -m` call in a job whose checkout moves.
+- Renames old names in your Markdown files where an inline code span is exactly the name.
 
 The names and steps are a table in [`toolkit/renames.json`](../toolkit/renames.json).
 
 ## What is left for you
 
-It prints each item with the file, the line and the reason. The main ones:
+It changes nothing it is not sure of, and lists it with the file, the line and the reason: a file it cannot read
+safely (anchors, values over several lines), a name that may be your own, a pin in a script. Check the list; it
+cannot see everything, such as a pin kept outside the files it reads. The main items:
 
 - A caller of the removed simple merge bot keeps its old pin, and keeps working, until you replace it with
   `examples/merge-bot/merge-bot-caller.yml`.
-- Labels on the code host, and required check names in branch rules (the merge bot job is now `merge bot`).
+- Labels on the code host, required check names in branch rules (the merge bot job is now `merge bot`) and rules for
+  the bot's branches.
 - Your own code that imports moved toolkit modules, and the forge seam allowlist, which now needs reasons.
+- Run steps that the new check `build.pipefail` fails, and gates ignored by `build.ci-green`.
 - Updating the plugins, reinstalling the guard, and your own check for personal data.
 
-`doctor` warns while a project still uses an old name.
+Your own workflow names stay as they are. `doctor` warns while a project still uses an old name or a 0.14.0 pin.

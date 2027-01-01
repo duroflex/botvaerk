@@ -1,6 +1,6 @@
 """Move a project from Botværk 0.14.0 to 1.0 (docs/migrate.md): `python3 -m botvaerk_migrate [root] --to <release commit>`.
 
-The names and the steps are data in renames.json; this file applies them line by line (no YAML or JSON rewrite). A dry
+The names and the steps are data in renames.json; this file changes values in place (no YAML or JSON rewrite). A dry
 run prints a diff; `--write` changes the files. It reads and writes only files under the project root, follows no symlink
 and never calls the network. Standard library only. Exit 0 = nothing to do or written, 1 = changes pending, 2 = error."""
 import argparse
@@ -11,14 +11,17 @@ import re
 import subprocess
 import sys
 
-from botvaerk_checks.lib import protected
+from botvaerk_checks.checks import build_pipefail as pipefail
+from botvaerk_checks.lib import protected, replace_files, rules, yaml_spans
+from botvaerk_checks.lib.yaml_spans import Scalar, child, word
 
 TABLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "renames.json")
-READ = re.compile(r"\.(md|py|sh|ya?ml|json)$|(^|/)CODEOWNERS$")
+READ = re.compile(r"\.(md|py|sh|ya?ml|json)$|(^|/)(CODEOWNERS|Makefile)$")
 HISTORY = re.compile(r"(^|/)(CHANGELOG\.md$|changelog\.d/|docs/adr/|node_modules/)")
 WORKFLOW = re.compile(r"^\.github/workflows/[^/]+\.ya?ml$")
+ACTION = re.compile(r"^\.github/actions/.+/action\.ya?ml$")
 CONFIGS = (".botvaerk/config.json", ".botvaerk/labels.json")
-SIMPLE_KEYS = re.compile(r"\b(required_checks|target_branches|merge_methods|post_merge_workflow|accept_dispatch_runs):")
+SIMPLE_KEYS = re.compile("required_checks|target_branches|merge_methods|post_merge_workflow|accept_dispatch_runs")
 
 
 class MigrateError(Exception):
@@ -28,23 +31,6 @@ class MigrateError(Exception):
 def load_table():
     with open(TABLE, encoding="utf-8") as f:
         return json.load(f)
-
-
-def _word(old):
-    """`old` where no letter, digit, `_` or `-` continues it."""
-    head = r"(?<![\w-])" if old[0].isalnum() else ""
-    return re.compile(head + re.escape(old) + (r"(?![\w-])" if old[-1].isalnum() else ""))
-
-
-def _rules(table, scope):
-    """[(pattern, new)] for one kind of file: "workflows", "config" or "docs"."""
-    return [(_word(old), new) for old, new, scopes in table["migration"]["replace"] if scope in scopes.split()]
-
-
-def _sub(line, rules):
-    for pattern, new in rules:
-        line = pattern.sub(lambda _: new, line)
-    return line
 
 
 def _git(root, *args):
@@ -90,104 +76,229 @@ def read_project(root, use_git=True):
     return texts, left
 
 
-def _indent(line):
-    return len(line) - len(line.lstrip(" "))
+def _line(text, offset):
+    return text.count("\n", 0, offset) + 1
 
 
-def _blank(line):
-    return not line.strip() or line.lstrip().startswith("#")
+class _File:
+    """One workflow, action or config file: the edits it gets, by place in the text."""
+
+    def __init__(self, rel, text, mig, to, version):
+        self.rel, self.text, self.mig, self.to, self.version = rel, text, mig, to, version
+        self.edits, self.unmoved, self.old, self.simple = {}, [], [], []
+        self.blocked = set()  # (workflow, ref) of calls that stay as they are
+
+    def set(self, scalar, new, start=None, end=None):
+        if scalar.value != new:
+            self.edits[(scalar.start if start is None else start, scalar.end if end is None else end)] = new
+
+    def sub(self, scalar, pattern, new):
+        """Replaces inside one value, keeping the rest of its text."""
+        for m in re.finditer(pattern, scalar.value):
+            self.edits[(scalar.start + m.start(), scalar.start + m.end())] = new
+
+    def result(self):
+        out = self.text
+        for (start, end), new in sorted(self.edits.items(), reverse=True):
+            out = out[:start] + new + out[end:]
+        return out
+
+    def leave(self, scalar, why):
+        self.unmoved.append((why, f"{self.rel}:{_line(self.text, scalar.start)}"))
+
+    def ref(self, scalar, ref):
+        if ref in self.mig["old_refs"]:
+            self.old.append(f"{self.rel}:{_line(self.text, scalar.start)}")
+
+    def ours(self, uses):
+        """(path, ref) of a `uses:` value of this repository, else None."""
+        m = re.fullmatch(re.escape(self.mig["repo"]) + r"(/[^@\s]+)?@(\S+)", word(uses), re.I)
+        return (m[1] or "", m[2]) if m else None
+
+    def pin(self, uses, ref):
+        """Moves one `uses:` to the release, its workflow name with it."""
+        start = uses.start + uses.value.index("@") + 1
+        self.ref(uses, ref)
+        if self.to:
+            self.set(uses, self.to, start, uses.start + len(uses.value))
+            comment = re.compile(r"""["']?[,}\]]*[ \t]*#[^\n]*""").match(self.text, uses.end)
+            if self.version and comment:
+                for m in re.finditer(r"\bv?\d+\.\d+\.\d+\b", comment[0]):
+                    self.edits[(uses.end + m.start(), uses.end + m.end())] = "v" + self.version.lstrip("v")
+        for old, new in self.mig["workflows"].items():
+            if "/" + old + "@" in uses.value:
+                self.sub(uses, re.escape(old), new)
+
+    def steps(self, steps):
+        """Steps of one job or action. Returns True when a toolkit checkout moves to the release."""
+        moved = False
+        for step in steps if isinstance(steps, list) else ():
+            uses = child(step, "uses")
+            if self.ours(uses):
+                self.pin(uses, self.ours(uses)[1])
+            with_ = child(step, "with")
+            if word(child(with_, "repository")).lower() != self.mig["repo"]:
+                if isinstance(child(step, "with"), Scalar) and self.mig["repo"] in word(with_):
+                    self.leave(with_, "this checkout cannot be read")
+                continue
+            ref = child(with_, "ref")
+            if ref is None:
+                continue
+            if not re.fullmatch(r"[\w./-]+", word(ref)):
+                self.leave(with_["repository"][0], "the ref of this toolkit checkout is not a plain value")
+                continue
+            self.ref(ref, ref.value)
+            if self.to:
+                self.set(ref, self.to)
+                moved = True
+        return moved
+
+    def call(self, job, uses, path, ref):
+        """A job that calls a reusable workflow of this repository: everything moves together, or nothing does."""
+        name = path.rsplit("/", 1)[-1]
+        with_ = child(job, "with")
+        inputs = with_ if isinstance(with_, dict) else {}
+        toolkit_ref = child(with_, "toolkit_ref")
+        why = None
+        if name == "reusable-merge-bot.yml" and ref != self.to:
+            simple = [k for k in inputs if SIMPLE_KEYS.fullmatch(k)]
+            if simple and "action" not in inputs:
+                self.simple.append(f"{self.rel}:{_line(self.text, uses.start)}")
+                self.blocked.add((name, ref))
+                return False
+            if simple or "action" not in inputs:
+                why = "it is not clear which of the two merge bots this calls"
+        if with_ is not None and not isinstance(with_, dict):
+            why = "the inputs of this call cannot be read"
+        elif toolkit_ref is not None and not re.fullmatch(r"[\w./-]+", word(toolkit_ref)):
+            why = "toolkit_ref is not a plain value, and it must equal the pin"
+        if why:
+            self.leave(uses, why)
+            self.blocked.add((name, ref))
+            self.ref(uses, ref)
+            return False
+        self.pin(uses, ref)
+        if toolkit_ref is not None and self.to:
+            self.set(toolkit_ref, self.to)
+        for key, (_, value) in inputs.items():
+            if key in ("unblock_label", "revert_label") and word(value) in self.mig["labels"]:
+                self.set(value, self.mig["labels"][value.value])
+            elif key in ("pr_checks", "tested_checks", "protected_required_checks") and isinstance(value, Scalar):
+                self.sub(value, r"(?<=/ )next bot(?![\w -])", "merge bot")
+        label = child(job, "name")
+        if word(label) == "next bot":
+            self.set(label, "merge bot")
+        return True
+
+    def workflow(self, doc):
+        jobs = child(doc, "jobs")
+        renamed = {}
+        for job_id, (key, job) in jobs.items() if isinstance(jobs, dict) else ():
+            uses = child(job, "uses")
+            found = self.ours(uses)
+            if found:
+                rule = self.mig["jobs"].get(job_id)
+                if self.call(job, uses, *found) and rule and found[0].endswith("/" + rule["calls"]) and rule["new"] not in jobs:
+                    self.set(key, rule["new"])
+                    renamed[job_id] = rule["new"]
+            elif isinstance(job, Scalar) and self.mig["repo"] in job.value:
+                self.leave(job, "this job cannot be read")
+            self.modules(job, self.steps(child(job, "steps")))
+        for job_id, (_, job) in jobs.items() if renamed else ():
+            needs = child(job, "needs")
+            for need in needs if isinstance(needs, list) else [needs]:
+                if word(need) in renamed:
+                    self.set(need, renamed[need.value])
+        for old, new in renamed.items():
+            for m in re.finditer(r"\bneeds\." + re.escape(old) + r"(?![\w-])", self.text):
+                self.edits[(m.start() + 6, m.end())] = new
+        return renamed
+
+    def modules(self, job, moved):
+        """A moved package is renamed only in a job whose checkout moves with it."""
+        steps = child(job, "steps")
+        for step in steps if moved and isinstance(steps, list) else ():
+            run = child(step, "run")
+            for old, new in self.mig["modules"].items():
+                if isinstance(run, Scalar):
+                    self.sub(run, r"(?<=-m )" + re.escape(old) + r"(?![\w.])", new)
+
+    def config(self, doc, blocked, jobs_renamed):
+        if self.rel.endswith("labels.json"):
+            names = [word(child(x, "name")) for x in doc] if isinstance(doc, list) else []
+            for entry in doc if isinstance(doc, list) else ():
+                name, reader = child(entry, "name"), child(entry, "reader")
+                new = self.mig["labels"].get(word(name))
+                if new and new not in names and word(reader).startswith("toolkit/"):
+                    self.set(name, new)
+                if word(reader) in self.mig["readers"] and (not new or new not in names):
+                    self.set(reader, self.mig["readers"][reader.value])
+            return
+        params = child(doc, "params", "build.merge-bot-env-only")
+        allowed = child(params, "allowed_reusables")
+        for value in allowed if isinstance(allowed, list) else ():
+            path, _, ref = word(value).partition("@")
+            if not path.lower().startswith(self.mig["repo"] + "/"):
+                continue
+            name = path.rsplit("/", 1)[-1]
+            if any(n == name and (not ref or r == ref) for n, r in blocked):
+                self.leave(value, "a call with this value stays as it is")
+            elif ref:
+                self.pin(value, ref)
+            else:
+                for old, new in self.mig["workflows"].items():
+                    self.sub(value, "(?<=/)" + re.escape(old) + "$", new)
+        files = child(params, "allowed_files")
+        for entry in files if isinstance(files, list) else ():
+            listed = child(entry, "jobs")
+            for job in listed if isinstance(listed, list) else ():
+                new = jobs_renamed.get((word(child(entry, "file")), word(job)))
+                if new:
+                    self.set(job, new)
 
 
-def _jobs(lines):
-    """[(start, end)] of every job of a workflow written in block style."""
-    at = next((i for i, x in enumerate(lines) if re.match(r"jobs:\s*(#.*)?$", x)), None)
-    if at is None:
-        return []
-    starts, child, end = [], None, len(lines)
-    for i in range(at + 1, len(lines)):
-        if _blank(lines[i]):
+def edit_files(texts, mig, to, version):
+    """Runs every workflow, action and config file through `_File`. Returns ({path: _File}, [(path, why not read)])."""
+    files, unread, jobs_renamed, blocked = {}, [], {}, set()
+    for rel in sorted(texts, key=lambda r: (r in CONFIGS, r)):  # workflows first: config.json depends on them
+        if not (WORKFLOW.match(rel) or ACTION.match(rel) or rel in CONFIGS):
             continue
-        child = _indent(lines[i]) if child is None else child
-        if _indent(lines[i]) == 0:
-            end = i
-            break
-        if _indent(lines[i]) == child:
-            starts.append(i)
-    return list(zip(starts, starts[1:] + [end]))
-
-
-def _mapping(lines, i):
-    """The line numbers of the step (or block) mapping that holds the key on line `i`."""
-    depth = _indent(lines[i].replace("- ", "  ", 1))
-    out = [i]
-    for step in (-1, 1):
-        j = i + step
-        while 0 <= j < len(lines) and (_blank(lines[j]) or _indent(lines[j]) >= depth):
-            out.append(j)
-            j += step
-        if step < 0 and j >= 0 and lines[j].lstrip().startswith("- "):
-            out.append(j)  # the step's first key, on the line of its dash
-    return out
-
-
-def pin_workflow(lines, repo, to, version):
-    """Moves the pins of this repository in one workflow to `to`. Returns (lines, [line numbers of simple merge bot jobs])."""
-    lines, simple, skip = list(lines), [], set()
-    uses = re.compile(r"""^(\s*(?:-\s+)?uses:\s*["']?""" + re.escape(repo) + r"""/[^@"'\s]+@)([^"'\s#$]+)(.*)$""", re.I | re.S)
-    ref = re.compile(r"""^(\s*(?:-\s+)?ref:\s*["']?)([^"'\s#$]+)(.*)$""", re.S)
-    toolkit_ref = re.compile(r"""(\btoolkit_ref:[ \t]*["']?)([^"'\s#,}$]+)""")
-    for start, end in _jobs(lines):
-        body = "".join(x for x in lines[start:end] if not _blank(x))
-        if re.search(re.escape(repo) + r"/\S*reusable-merge-bot\.yml@", body) and SIMPLE_KEYS.search(body) and "action:" not in body:
-            simple.append(next(i for i in range(start, end) if "reusable-merge-bot.yml@" in lines[i]) + 1)
-            skip.update(range(start, end))
-        elif to and any(uses.match(x) for x in lines[start:end]):
-            for i in range(start, end):
-                if not _blank(lines[i]):
-                    lines[i] = toolkit_ref.sub(lambda m: m[1] + to, lines[i])
-    if not to:
-        return lines, simple
-    for i, line in enumerate(lines):
-        if i in skip or _blank(line):
+        f = _File(rel, texts[rel], mig, to, version)
+        try:
+            doc = yaml_spans.load(texts[rel])
+        except yaml_spans.Unreadable as e:
+            if re.search("botvaerk|next", texts[rel], re.I):
+                unread.append((rel, f"it cannot be read safely ({e}); nothing in it was changed"))
             continue
-        m = uses.match(line)
-        if m:
-            tail = m[3]
-            if version and "#" in tail:
-                tail = re.sub(r"\bv?\d+\.\d+\.\d+\b", "v" + version.lstrip("v"), tail)
-            lines[i] = m[1] + to + tail
-        elif re.search(r"""\brepository:\s*["']?""" + re.escape(repo) + r"""["']?\s*(#.*)?$""", line.rstrip(), re.I):
-            for j in _mapping(lines, i):
-                lines[j] = ref.sub(lambda m: m[1] + to + m[3], lines[j])
-    return lines, simple
+        files[rel] = f
+        if rel in CONFIGS:
+            f.config(doc, blocked, jobs_renamed)
+            continue
+        if ACTION.match(rel):
+            f.modules(doc["runs"][1] if isinstance(doc, dict) and "runs" in doc else None,
+                      f.steps(child(doc, "runs", "steps")))
+        else:
+            jobs_renamed.update({(rel, old): new for old, new in f.workflow(doc).items()})
+        blocked |= f.blocked
+    return files, unread
 
 
-def edit_config(text, table, to, has_simple):
-    """config.json and labels.json as text: exact `uses:` values move to `to`, names are renamed."""
-    if to:
-        keep = "(?![^\"@]*reusable-merge-bot)" if has_simple else ""
-        text = re.sub(r'("' + re.escape(table["migration"]["repo"]) + "/" + keep + r'[^"@]+@)[0-9a-fA-F]{40}(")',
-                      lambda m: m[1] + to + m[2], text)
-    text = re.sub(r'("file":\s*"[^"]*reusable-next-bot\.yml",\s*"jobs":\s*\[[^\]]*?)"next"', r'\1"merge"', text)
-    rules = _rules(table, "config")
-    # a label that is listed under both names stays: the old one is still on open pull requests
-    rules = [(p, new) for p, new in rules if not re.search(r'"name":\s*"' + re.escape(new) + '"', text)]
-    return "".join(_sub(x, rules) for x in text.splitlines(True))
-
-
-def edit_doc(lines, rules):
-    """Old names inside inline code spans only; fenced blocks are left and reported."""
+def edit_doc(text, mig, own):
+    """A code span that is exactly an old name; fenced blocks and other spans are left and reported.
+    `own`: file names of the project, so a span that means its own file stays."""
+    spans = {old: new for old, new in mig["spans"].items() if old.rsplit("/", 1)[-1] not in own}
     out, fenced, left = [], False, []
-    for number, line in enumerate(lines, 1):
+    for number, line in enumerate(text.splitlines(True), 1):
         if re.match(r"\s*(```|~~~)", line):
             fenced = not fenced
-        elif fenced:
-            if _sub(line, rules) != line:
-                left.append(number)
         else:
-            line = re.sub(r"(`+)(.+?)\1", lambda m: m[1] + _sub(m[2], rules) + m[1], line)
+            if not fenced:
+                line = re.sub(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", lambda m: m[1] + spans.get(m[2], m[2]) + m[1], line)
+            code = line if fenced else " ".join(re.findall(r"`+([^`]+)`+", line))
+            if re.search(mig["old_name"], code):
+                left.append(number)
         out.append(line)
-    return out, left
+    return "".join(out), left
 
 
 def _item(what, why, where="outside the files"):
@@ -195,26 +306,46 @@ def _item(what, why, where="outside the files"):
 
 
 def plan(root, to=None, version=None, use_git=True):
-    """(changes {path: (old text, new text)}, by hand [items]). Without `to` only names are judged, not pins."""
+    """(changes {path: (old text, new text)}, by hand [items], places with an old name or a 0.14.0 pin).
+    Without `to` no pin is moved; the changes then only say where old names are."""
     table = load_table()
     mig = table["migration"]
     root = os.path.realpath(root)
     texts, left = read_project(root, use_git)
-    changes, hand, simple = {}, [_item("check this file yourself", why, rel) for rel, why in left], []
-    for rel, text in texts.items():  # workflows first: config.json needs to know about the simple merge bot
-        if WORKFLOW.match(rel):
-            lines, found = pin_workflow(text.splitlines(True), mig["repo"], to, version)
-            simple += [f"{rel}:{n}" for n in found]
-            changes[rel] = "".join(_sub(x, _rules(table, "workflows")) for x in lines)
+    hand = [_item("check this file yourself", why, rel) for rel, why in left]
+    files, unread = edit_files(texts, mig, to, version)
+    hand += [_item("check this file yourself", why, rel) for rel, why in unread]
+    changes = {rel: f.result() for rel, f in files.items()}
+    own = {rel.rsplit("/", 1)[-1] for rel in texts}
     for rel, text in texts.items():
-        if rel in CONFIGS:
-            changes[rel] = edit_config(text, table, to, bool(simple))
-        elif rel.endswith(".md"):
-            lines, fenced = edit_doc(text.splitlines(True), _rules(table, "docs"))
-            changes[rel] = "".join(lines)
-            hand += [_item("rename the old name in this code block", "only inline code spans are changed", f"{rel}:{n}") for n in fenced]
+        if rel.endswith(".md"):
+            changes[rel], lines = edit_doc(text, mig, own)
+            hand += [_item("an old name is in this code; change it if it means Botværk's", "only a code span that is exactly the name is changed", f"{rel}:{n}") for n in lines]
     changes = {rel: (texts[rel], new) for rel, new in changes.items() if new != texts[rel]}
+    simple, old = [], []
+    for rel, f in files.items():
+        simple += f.simple
+        old += f.old
+        hand += [_item("move this pin yourself, and its names and toolkit_ref with it", why, where) for why, where in f.unmoved]
     hand += [_item(mig["simple"]["what"], mig["simple"]["why"], where) for where in simple]
+    for rel, text in texts.items():
+        if WORKFLOW.match(rel) or ACTION.match(rel) or rel in CONFIGS:
+            new = changes.get(rel, (None, text))[1]
+            for number, line in enumerate(new.splitlines(), 1):
+                if line.lstrip().startswith("#"):
+                    continue
+                labelled = rel.endswith("labels.json") and any(f'"{x}"' in new for x in mig["labels"].values())
+                if re.search(mig["old_name"], line) and not labelled:
+                    hand.append(_item("an old name is left here; change it if it means Botværk's", "the command changes only what it is sure of", f"{rel}:{number}"))
+                if any(ref in line for ref in mig["old_refs"]) and not any(i["where"] == f"{rel}:{number}" for i in hand) \
+                        and f"{rel}:{number}" not in simple and rel not in CONFIGS and "toolkit_ref" not in line:
+                    hand.append(_item("a 0.14.0 commit or tag is left here; move it if it pins Botværk", "the command did not move it", f"{rel}:{number}"))
+        if rel.startswith(".github/"):
+            try:
+                found = pipefail.problems(rel, changes.get(rel, (None, text))[1]) if WORKFLOW.match(rel) or ACTION.match(rel) else []
+            except (rules.WorkflowError, RecursionError):
+                found = []
+            hand += [_item("add `set -o pipefail` or `shell: bash` to the step", problem, rel) for problem in found]
     config = texts.get(CONFIGS[0], "")
     try:
         protected.from_config_text(config or None)
@@ -228,11 +359,11 @@ def plan(root, to=None, version=None, use_git=True):
                 continue
             m = re.search(d["pattern"], new)
             if m:
-                hand.append(_item(d["what"], d["why"], f"{rel}:{new.count(chr(10), 0, m.start()) + 1}"))
+                hand.append(_item(d["what"], d["why"], f"{rel}:{_line(new, m.start())}"))
     if to and changes:  # once, by the run that moves the project
         joined = "\n".join(texts.values())
         hand += [_item(a["what"], a["why"]) for a in mig["after"] if re.search(a.get("if", ""), joined)]
-    return changes, hand
+    return changes, hand, sorted(set(old + simple))
 
 
 def diff(changes):
@@ -241,15 +372,6 @@ def diff(changes):
         for line in difflib.unified_diff(old.splitlines(True), new.splitlines(True), "a/" + rel, "b/" + rel):
             out.append(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n")
     return "".join(out)
-
-
-def write(root, changes):
-    for rel, (_, new) in sorted(changes.items()):
-        full = os.path.join(root, rel)
-        if os.path.realpath(full) != full:
-            raise MigrateError(f"{rel} became a link; not written")
-        with open(full, "w", encoding="utf-8", newline="") as f:
-            f.write(new)
 
 
 def main(argv=None):
@@ -272,12 +394,12 @@ def main(argv=None):
         root = os.path.realpath(a.root)
         if a.write and not a.force and _git(root, "status", "--porcelain"):
             raise MigrateError("the git tree has uncommitted changes; commit or stash them, or pass --force")
-        changes, hand = plan(root, a.to, a.version)
+        changes, hand, _ = plan(root, a.to, a.version)
         if changes and not a.write:
             print(diff(changes), end="")
         if a.write:
-            write(root, changes)
-    except (MigrateError, OSError) as e:
+            replace_files.write(root, changes)
+    except (MigrateError, replace_files.WriteError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     if not changes:

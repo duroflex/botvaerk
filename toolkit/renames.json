@@ -39,33 +39,29 @@
   },
   "migration": {
     "repo": "duroflex/botvaerk",
-    "replace": [
-      ["reusable-next-bot.yml", "reusable-merge-bot.yml", "workflows config docs"],
-      ["botvaerk_next", "botvaerk_merge", "workflows config docs"],
-      ["examples/next-bot/next-bot-caller.yml", "examples/merge-bot/merge-bot-caller.yml", "docs"],
-      ["next-bot-caller.yml", "merge-bot-caller.yml", "docs"],
-      ["next bot", "merge bot", "workflows config docs"],
-      ["Next bot", "Merge bot", "docs"],
-      ["wake-next", "wake-merge-bot", "workflows config docs"],
-      ["next:reverted", "merge:reverted", "workflows config docs"],
-      ["next:unblock", "merge:unblock", "workflows config docs"],
-      ["next-red", "merge-red", "workflows config docs"],
-      ["next-revert-failed", "merge-revert-failed", "workflows config docs"],
-      ["next-report", "merge-report", "workflows config docs"],
-      ["next is red", "base is red", "workflows config docs"],
-      ["next-bot/", "merge-bot/", "workflows config docs"],
-      ["Next-group", "Merge-group", "workflows config docs"],
-      ["toolkit/botvaerk_merge_bot.py", "toolkit/botvaerk_merge/pr_rules.py", "config"]
-    ],
+    "workflows": {"reusable-next-bot.yml": "reusable-merge-bot.yml"},
+    "jobs": {"wake-next": {"new": "wake-merge-bot", "calls": "reusable-wake-merge-bot.yml"}},
+    "labels": {"next:reverted": "merge:reverted", "next:unblock": "merge:unblock", "next-red": "merge-red"},
+    "modules": {"botvaerk_next": "botvaerk_merge"},
+    "readers": {"toolkit/botvaerk_merge_bot.py": "toolkit/botvaerk_merge/pr_rules.py", "toolkit/botvaerk_next/common.py": "toolkit/botvaerk_merge/common.py", "toolkit/botvaerk_next/report.py": "toolkit/botvaerk_merge/report.py"},
+    "spans": {
+      "reusable-next-bot.yml": "reusable-merge-bot.yml", "botvaerk_next": "botvaerk_merge",
+      "examples/next-bot/next-bot-caller.yml": "examples/merge-bot/merge-bot-caller.yml", "next-bot-caller.yml": "merge-bot-caller.yml",
+      "next bot": "merge bot", "wake-next": "wake-merge-bot", "next:reverted": "merge:reverted", "next:unblock": "merge:unblock",
+      "next-red": "merge-red", "next-revert-failed": "merge-revert-failed", "next-report:": "merge-report:", "next is red": "base is red",
+      "Next-group:": "Merge-group:"
+    },
+    "old_name": "(?<![\\w-])(reusable-next-bot|botvaerk_next|[Nn]ext bot|wake-next|next:reverted|next:unblock|next-red|next-revert-failed|next-report|next is red|Next-group)(?![\\w-])|next-bot/",
+    "old_refs": ["v0.14.0", "ae51acbdb8dae82d434cdb83c25efb6bc9f0fc65"],
     "breaking": {
       "267": ["hand", "flow report copy needs pull-requests: write; --dry-run and --print are gone"],
       "285": ["hand", "the forge seam allowlist needs a reason for each entry"],
       "403": ["hand", "protected_paths that protects nothing is refused"],
-      "404": ["nothing", "the new check build.pipefail names the step to fix"],
+      "404": ["hand", "a run step whose pipe loses a failure now fails build.pipefail"],
       "408": ["hand", "allowed_files is needed with land_protected, and secrets are passed by name"],
       "441": ["hand", "same rules as #408"],
       "463": ["hand", "the input python_version is gone"],
-      "476": ["nothing", "build.ci-green judges more run states; no file changes"],
+      "476": ["hand", "build.ci-green judges unfinished and failed workflow runs, also of ignored gates"],
       "479": ["hand", "criteria with a letter suffix now count"],
       "481": ["hand", "a proven commit is not tested again on the base branch"],
       "483": ["hand", "same as #267"],
@@ -79,12 +75,15 @@
       "526": ["hand", "import only from botvaerk_forge"],
       "528": ["hand", "path_api is gone"],
       "535": ["auto", "names of the merge bot, its workflow, labels and package"],
-      "536": ["hand", "the simple merge bot is gone"]
+      "536": ["hand", "the simple merge bot is gone"],
+      "538": ["hand", "same as #536"],
+      "539": ["auto", "the merge bot package is renamed"],
+      "540": ["auto", "the merge bot workflow and its job are renamed"]
     },
     "simple": {"issue": "536", "what": "copy examples/merge-bot/merge-bot-caller.yml over this job: base, pr_checks (was required_checks), tested_checks, check_workflows; keep merge-request.yml, allow merge commits; App secrets go in the environment", "why": "the simple merge bot is gone; this job keeps its old pin until you replace it"},
     "by_hand": [
       {"issue": "267", "files": "^\\.github/workflows/", "pattern": "flow_report\\.py", "what": "give the flow report job `pull-requests: write`", "why": "with `read` each owner-wait comment fails with 403", "unless": "pull-requests:\\s*write"},
-      {"issue": "510", "files": "^\\.github/workflows/", "pattern": "flow_report\\.py.*--(dry-run|print)\\b", "what": "drop --dry-run and --print", "why": "either flag now ends the run with exit code 2"},
+      {"issue": "510", "files": "(\\.(sh|py|md|ya?ml|json)|Makefile)$", "pattern": "flow_report\\.py[^\\n]*--(dry-run|print)\\b", "what": "drop --dry-run and --print", "why": "either flag now ends the run with exit code 2"},
       {"issue": "285", "files": "^\\.botvaerk/forge-seam-allowlist\\.json$", "pattern": "\\A\\s*\\[", "what": "write the allowlist as {\"path\": \"reason\"}", "why": "the plain list fails; only you know the reasons"},
       {"issue": "408", "files": "^\\.github/workflows/", "pattern": "secrets:\\s*inherit", "what": "pass the secrets by name", "why": "build.merge-bot-env-only now refuses `secrets: inherit`", "if": "duroflex/botvaerk"},
       {"issue": "408", "files": "^\\.github/workflows/", "pattern": "land_protected:\\s*[\\\"']?true", "what": "add params.\"build.merge-bot-env-only\".allowed_files to .botvaerk/config.json", "why": "without it the bot refuses every protected-path pull request", "unless_config": "allowed_files"},
@@ -96,11 +95,13 @@
       {"issue": "536", "files": "\\.(py|sh|ya?ml)$", "pattern": "botvaerk_merge_bot|\\bbotvaerk_next\\.\\w", "what": "stop using this toolkit internal", "why": "the simple merge bot command and the old package are gone; see toolkit/botvaerk_merge/"}
     ],
     "after": [
-      {"issue": "535", "what": "rename the labels next:reverted, next:unblock and next-red to merge:reverted, merge:unblock and merge-red", "why": "labels live on the code host; the bot reads the old ones until 2.0", "if": "reusable-(next|merge)-bot|next[:-]"},
+      {"issue": "535", "what": "rename the labels next:reverted, next:unblock and next-red to merge:reverted, merge:unblock and merge-red", "why": "labels live on the code host; the bot reads the old ones until 2.0", "if": "reusable-next-bot|next:(reverted|unblock)|next-red"},
       {"issue": "535", "what": "in branch rules, change required checks that end in `/ next bot` to `/ merge bot`", "why": "the reusable job is renamed", "if": "reusable-next-bot"},
       {"issue": "487", "what": "if the base branch lists exact `uses:` values in allowed_reusables, merge this change by hand", "why": "the base commit does not list the new values yet", "if": "allowed_reusables"},
       {"issue": "479", "what": "give criteria such as AC1b a level in the issue's test plan", "why": "the gates now require them"},
       {"issue": "481", "what": "a check workflow that must also run on the base branch (publish, deploy) needs its own trigger", "why": "a commit the group test proved is not dispatched again", "if": "tested_checks"},
+      {"issue": "476", "what": "if params.\"build.ci-green\".ignore names a gate, keep that gate alone in its workflow", "why": "a run that is unfinished or failed now counts, also without a check run", "if": "reusable-toolkit-pr|build\\.ci-green"},
+      {"issue": "535", "what": "change branch rules and rulesets on `next-bot/*` to `merge-bot/*`", "why": "the bot's branches are renamed", "if": "reusable-next-bot|next-bot/"},
       {"issue": "497", "what": "update both plugins, and set up your own check for personal data", "why": "the push check no longer looks for it"},
       {"issue": "525", "what": "reinstall the guard: start a session in the project, or run cloud-setup.sh again with the new pin", "why": "the hook now needs forge_github.py"}
     ]

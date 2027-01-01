@@ -290,17 +290,16 @@ def check_protected_paths(root):
 
 
 def check_old_names(root):
-    """WARN when the project still uses a name of before 1.0 (the table in renames.json). Reads the data root as data.
-    None when there is none, and for Botvaerk itself, which keeps the old names it still reads."""
+    """WARN when the project still uses a name of before 1.0 or a 0.14.0 pin (the table in renames.json). Reads the data
+    root as data. None when there is none, and for Botvaerk itself, which keeps the old names it still reads."""
     directory = getattr(getattr(root, "data", root), "dir", None)
     if directory is None or os.path.exists(os.path.join(directory, "toolkit", "renames.json")):
         return None
-    changes, hand = botvaerk_migrate.plan(directory, use_git=False)
-    simple = botvaerk_migrate.load_table()["migration"]["simple"]["what"]
-    where = sorted(changes) + [i["where"] for i in hand if i["what"] == simple]
+    changes, _, old = botvaerk_migrate.plan(directory, use_git=False)
+    where = sorted(changes) + old
     if not where:
         return None
-    finding = (f"Names from before 1.0 in {', '.join(where[:5])}{' and more' if len(where) > 5 else ''}. Run "
+    finding = (f"Names or pins from before 1.0 in {', '.join(where[:5])}{' and more' if len(where) > 5 else ''}. Run "
                "`PYTHONPATH=<botvaerk>/toolkit python3 -P -m botvaerk_migrate . --to <release commit>` (a dry run; --write changes the files).")
     return dataclasses.replace(_result("doctor.old-names", [finding]), status=Status.WARN)
 

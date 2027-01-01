@@ -64,7 +64,7 @@ class Project(unittest.TestCase):
         self.assertEqual(read(self.root, ".github/workflows/next-bot.yml"), before)
         code, out = run(self.root, "--to", NEW, "--version", "1.0.0", "--write")
         self.assertEqual(code, 0, out)
-        for hand in ("batch-merge.yml", "forge-seam-allowlist.json:1", "tools/check_api.py:2", "docs/merging.md:9",
+        for hand in ("batch-merge.yml", "forge-seam-allowlist.json:1", "tools/check_api.py:2", "docs/merging.md:9", "docs/merging.md:5",
                      "rename the labels", "`/ next bot`", "reinstall the guard"):
             self.assertIn(hand, out)
         wf = os.path.join(self.root, ".github", "workflows")
@@ -75,7 +75,7 @@ class Project(unittest.TestCase):
         self.assertIn(OLD, read(wf, "batch-merge.yml"))  # the simple bot keeps working until replaced
         self.assertNotIn(NEW, read(wf, "batch-merge.yml"))
         config = json.loads(read(self.root, ".botvaerk/config.json"))["params"]["build.merge-bot-env-only"]
-        self.assertEqual(config["allowed_files"][1], {"file": ".github/workflows/reusable-merge-bot.yml", "jobs": ["merge"]})
+        self.assertEqual(config["allowed_files"][1], {"file": ".github/workflows/repo-checks.yml", "jobs": ["wake-merge-bot"]})
         self.assertEqual(config["allowed_reusables"], [f"duroflex/botvaerk/.github/workflows/reusable-merge-bot.yml@{NEW}"])
         doc = read(self.root, "docs/merging.md")
         self.assertIn("The next bot lands", doc)  # prose is the project's own
@@ -114,16 +114,104 @@ class Project(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("docs/linked.md", out)
         self.assertEqual(read(target), "`next-red`\n")
-        changes, _ = migrate.plan(self.root, use_git=False)
-        self.assertFalse([p for p in changes if "link" in p])
+        changes = migrate.plan(self.root, use_git=False)
+        self.assertFalse([p for p in changes[0] if "link" in p])
 
     def test_a_label_listed_under_both_names_keeps_the_old_one(self):
-        text = '[{"name": "merge-red"},\n {"name": "next-red"}]\n'
-        self.assertEqual(migrate.edit_config(text, migrate.load_table(), None, False), text)
+        text = '[{"name": "merge-red", "reader": "toolkit/a"},\n {"name": "next-red", "reader": "toolkit/b"}]\n'
+        self.assertFalse(migrate.edit_files({".botvaerk/labels.json": text}, migrate.load_table()["migration"], NEW, None)[0]
+                         [".botvaerk/labels.json"].edits)
 
     def test_errors_exit_2(self):
         for args in ((self.root,), (self.root, "--to", "v1.0.0"), (os.path.join(self.tmp, "none"), "--to", NEW)):
             self.assertEqual(run(*args)[0], 2, args)
+
+
+OLD_PIN = "ae51acbdb8dae82d434cdb83c25efb6bc9f0fc65"
+USE = "duroflex/botvaerk/.github/workflows/"
+
+
+def planned(files):
+    """(files after the move, places by hand, old places) of a project made of `files`."""
+    with tempfile.TemporaryDirectory() as tmp:
+        for rel, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(tmp, rel)), exist_ok=True)
+            with open(os.path.join(tmp, rel), "w", encoding="utf-8") as f:
+                f.write(text)
+        changes, hand, old = migrate.plan(tmp, NEW, use_git=False)
+    return {rel: changes.get(rel, (text, text))[1] for rel, text in files.items()}, [f"{i['where']} {i['what']}" for i in hand], old
+
+
+class UnusualFiles(unittest.TestCase):
+    def test_names_that_are_not_botvaerks_stay_and_are_listed(self):
+        files = {".github/workflows/a.yml": f"""on: {{push: {{paths: ['services/next-bot/**']}}}}
+jobs:
+  x:
+    uses: ./.github/workflows/reusable-next-bot.yml
+  y:
+    uses: acme/tools/.github/workflows/reusable-next-bot.yml@{OLD_PIN}
+    with: {{revert_label: "next:reverted"}}
+  next-report:
+    runs-on: x
+    steps:
+      - run: npm run next-report && python3 -m botvaerk_next
+""", ".github/workflows/reusable-next-bot.yml": "on: workflow_call\n",
+                 "docs/a.md": "`services/next-bot/` `reusable-next-bot.yml` `npm run next-report`\n"}
+        after, hand, old = planned(files)
+        self.assertEqual(after, files)
+        self.assertFalse(old)
+        for place in (".github/workflows/a.yml:4", ".github/workflows/a.yml:11", "docs/a.md:1"):
+            self.assertTrue([x for x in hand if x.startswith(place + " ")], place)
+
+    def test_every_form_moves_the_name_and_the_pin_together(self):
+        checkout = f"{{repository: duroflex/botvaerk, ref: {OLD_PIN}}}"
+        files = {".github/workflows/a.yml": f"""jobs:
+  a: {{uses: {USE}reusable-next-bot.yml@{OLD_PIN}, with: {{action: watch, toolkit_ref: {OLD_PIN}}}}}
+  b:
+    "uses": "{USE}reusable-next-bot.yml@v0.14.0"
+    with:
+      "toolkit_ref": "v0.14.0"
+      action: queue
+  c:
+    steps:
+      - uses: actions/checkout@v4
+        with: {checkout}
+""", ".github/actions/x/action.yml": f"runs:\n  using: composite\n  steps:\n    - uses: actions/checkout@v4\n      with: {checkout}\n"}
+        after, _, old = planned(files)
+        for rel, text in after.items():
+            self.assertNotIn(OLD_PIN, text, rel)
+            self.assertNotIn("v0.14.0", text, rel)
+        self.assertNotIn("next-bot", after[".github/workflows/a.yml"])
+        self.assertEqual(after[".github/workflows/a.yml"].count(NEW), 5)
+        self.assertEqual(len(old), 4)  # a, b, c and the action
+
+    def test_what_cannot_move_as_a_whole_is_left_and_listed(self):
+        call = f"    uses: {USE}reusable-next-bot.yml@{OLD_PIN}\n"
+        for text in (f"jobs:\n  a:\n{call}    with:\n      toolkit_ref: ${{{{ vars.REF }}}}\n      action: queue\n",
+                     f"x: &x 1\njobs:\n  a:\n{call}"):
+            after, hand, _ = planned({".github/workflows/a.yml": text})
+            self.assertEqual(after[".github/workflows/a.yml"], text)
+            self.assertTrue(hand, text)
+
+    def test_a_simple_merge_bot_call_is_never_moved_whatever_its_form(self):
+        use = f"{USE}reusable-merge-bot.yml@{OLD_PIN}"
+        for job in (f'\n    uses: {use}\n    with:\n      "target_branches": main\n      "required_checks": x\n',
+                    f'\n    uses: {use}\n    with:\n      target_branches: main   # no action: needed\n',
+                    f' {{uses: {use}, with: {{toolkit_ref: {OLD_PIN}, target_branches: main}}}}\n',
+                    f'\n    uses: {use}\n'):
+            config = json.dumps({"params": {"build.merge-bot-env-only": {"allowed_reusables": [use]}}})
+            files = {".github/workflows/a.yml": "jobs:\n  a:" + job, ".botvaerk/config.json": config}
+            after, hand, old = planned(files)
+            self.assertEqual(after, files, job)
+            self.assertTrue(hand, job)
+            self.assertTrue(old, job)
+
+    def test_the_other_things_that_need_a_hand(self):
+        _, hand, _ = planned({".github/workflows/a.yml": "on: {push: {branches-ignore: ['next-bot/**']}}\njobs:\n  a:\n"
+                              "    runs-on: x\n    steps:\n      - run: make | tee log\n",
+                              "run.sh": "python3 scripts/flow_report.py --dry-run\n"})
+        self.assertTrue([x for x in hand if "pipefail" in x])
+        self.assertTrue([x for x in hand if x.startswith("run.sh:1 drop --dry-run")])
 
 
 def breaking_issues():
@@ -158,9 +246,9 @@ class EveryBreakingChange(unittest.TestCase):
         for number, (how, reason) in table["breaking"].items():
             self.assertIn(how, ("auto", "hand", "nothing"), number)
             self.assertTrue(reason.strip(), number)
-        # these are covered by code (protected_paths) or share the entry of the issue named in their reason
+        # these are covered by code (protected_paths, build.pipefail) or share the entry of the issue named in their reason
         shared = {n for n, (_, reason) in table["breaking"].items() if re.search(r"same .*#\d+", reason)}
-        self.assertFalse({n for n, (how, _) in table["breaking"].items() if how == "hand"} - told - shared - {"403", "523"})
+        self.assertFalse({n for n, (how, _) in table["breaking"].items() if how == "hand"} - told - shared - {"403", "404", "523"})
 
 
 if __name__ == "__main__":

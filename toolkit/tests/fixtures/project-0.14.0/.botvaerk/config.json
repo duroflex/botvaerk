@@ -3,7 +3,7 @@
   "params": {
     "build.merge-bot-env-only": {
       "allowed_files": [{"file": ".github/workflows/next-bot.yml", "jobs": ["queue"]},
-        {"file": ".github/workflows/reusable-next-bot.yml", "jobs": ["next"]}],
+        {"file": ".github/workflows/repo-checks.yml", "jobs": ["wake-next"]}],
       "allowed_reusables": ["duroflex/botvaerk/.github/workflows/reusable-next-bot.yml@1111111111111111111111111111111111111111"]
     }
   }
