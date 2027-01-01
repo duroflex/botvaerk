@@ -1,6 +1,7 @@
 """Tests for flow_report.py. Run: python3 -m unittest discover -s scripts"""
 import contextlib
 import datetime
+import http.client
 import io
 import json
 import os
@@ -416,6 +417,11 @@ class ChangeWaits(unittest.TestCase):
         self.assertIsNone(waits.check_minutes(runs + [run("repo checks", "05", None)]))
         self.assertIsNone(waits.check_minutes([run("other", "00", "01")]))
 
+    def test_idle_time_before_a_rerun_does_not_count(self):
+        from botvaerk_checks.lib import waits
+        run = lambda a, b: {"name": "repo checks", "started_at": f"2026-12-09T{a}:00Z", "completed_at": f"2026-12-09T{b}:00Z"}
+        self.assertEqual(waits.check_minutes([run("12:00", "12:02"), run("10:00", "10:03"), run("10:01", "10:02")]), 5)
+
     def test_table_has_median_p85_and_the_largest_phase(self):
         from botvaerk_checks.lib import waits
         rows = [{"build": b, "review": r, "hand-over": None, "merge": 1} for b, r in ((1, 10), (2, 20), (9, 60))]
@@ -476,6 +482,12 @@ class ChangeWaits(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             self.assertIsNone(fr.wait_section(self.A(self, urllib.error.URLError("down")), [self.PR]))
         self.assertIn("::warning::change waits left out", out.getvalue())
+        for error in (ConnectionResetError("reset"), http.client.RemoteDisconnected("gone")):
+            out = io.StringIO()
+            with self.subTest(error), contextlib.redirect_stdout(out):
+                self.assertIsNone(fr.wait_section(self.A(self, error), [self.PR]))
+                self.assertIsNone(fr.merged_prs(unittest.mock.Mock(paginate=unittest.mock.Mock(side_effect=error)), NOW))
+            self.assertIn("net lines and change waits left out", out.getvalue())
 
     def test_unknown_argument_exits_2_before_any_call(self):
         for argv in (["--dry-run"], ["--print"], ["--p", "5"], ["--pr", "x"], ["5"]):

@@ -29,12 +29,19 @@ def _passes(body):
 
 
 def check_minutes(check_runs):
-    """Minutes from the first start to the last completion of the runs named in CHECK_NAMES on the final head.
+    """Minutes during which a run named in CHECK_NAMES was running on the final head: the union of the run intervals, so
+    parallel runs count once and the idle time before a re-run does not count.
     None without such a run, or while one is not completed."""
     runs = [r for r in check_runs if r.get("name") in CHECK_NAMES]
     if not runs or not all(r.get("started_at") and r.get("completed_at") for r in runs):
         return None
-    return _minutes(min((r["started_at"] for r in runs), key=ts), max((r["completed_at"] for r in runs), key=ts))
+    total, until = 0.0, None
+    for start, end in sorted((ts(r["started_at"]), ts(r["completed_at"])) for r in runs):
+        start = max(start, until) if until else start
+        if end > start:
+            total += (end - start).total_seconds() / 60
+            until = end
+    return total
 
 
 def phases(pr, commits, events, comments):

@@ -184,15 +184,15 @@ def net_lines(prs):
 
 def merged_prs(api, now):
     """Pull requests merged in the rolling 7 days (7 x 24 hours) before `now`, a UTC datetime, with their
-    additions and deletions (one call each). Best effort: an HTTP or network error returns None (no net-lines line)."""
+    additions and deletions (one call each). Best effort: an HTTP or network error returns None (no net-lines line, no waits table)."""
     since = (now - datetime.timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         # A PR is never merged after it was last updated, so nothing updated at or before `since` has a later merge,
         # and the list is sorted by update time, so no later page has one either.
         listed = api.paginate("pulls?state=closed&sort=updated&direction=desc", stop=lambda p: (p.get("updated_at") or "") <= since)
         return [api._call("GET", f"pulls/{p['number']}") for p in listed if (p.get("merged_at") or "") > since]
-    except (urllib.error.URLError, TimeoutError) as e:  # HTTPError is a URLError
-        print(f"::warning::net lines left out of the flow report: {getattr(e, 'code', None) or e}")
+    except (OSError, ValueError, http.client.HTTPException) as e:  # OSError covers URLError and a dropped connection
+        print(f"::warning::net lines and change waits left out of the flow report: {getattr(e, 'code', None) or e}")
         return None
 
 
@@ -293,7 +293,7 @@ def wait_section(api, prs):
     try:
         from botvaerk_checks.lib import waits
         return waits.render_table([pr_phases(api, waits, p) for p in prs or []])
-    except (ImportError, urllib.error.URLError, TimeoutError) as e:
+    except (ImportError, OSError, ValueError, http.client.HTTPException) as e:
         print(f"::warning::change waits left out of the flow report: {getattr(e, 'code', None) or e}")
         return None
 
@@ -308,7 +308,7 @@ def run_pr(api, number):
             return 1
         runs = api._call("GET", f"commits/{pr['head']['sha']}/check-runs?per_page=100")["check_runs"]
         publish(waits.render_pr(number, pr_phases(api, waits, pr), waits.check_minutes(runs)))
-    except (urllib.error.URLError, TimeoutError) as e:
+    except (OSError, ValueError, http.client.HTTPException) as e:
         print(f"::error::cannot read PR #{number}: {getattr(e, 'code', None) or e}")
         return 1
     return 0
