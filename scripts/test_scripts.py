@@ -187,7 +187,7 @@ class SilentEmptyRule(unittest.TestCase):
 
 
 class KubectlRule(unittest.TestCase):
-    """The agents' kubectl rule (Dad, 2026-12-22): diagnose and heal on any cluster, lasting change through GitOps."""
+    """The agents' kubectl rule (the owner, 2026-12-22): diagnose and heal on any cluster, lasting change through GitOps."""
     ROOT = os.path.dirname(HERE)
 
     def read(self, rel):

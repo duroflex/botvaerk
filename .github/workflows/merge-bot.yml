@@ -1,4 +1,4 @@
-# Botvaerk's own next bot caller in TRUNK mode (ADR 0889 as in voresborn's next-bot.yml; toolkit/docs/trunk-flow.md, #370).
+# Botvaerk's own next bot caller in TRUNK mode (ADR 0889 as in a private project's next-bot.yml; toolkit/docs/trunk-flow.md, #370).
 # `claude/*` PRs target `main`; the queue test-merges each on `main-test/<n>` and fast-forwards `main`.
 # Off switch: disable this workflow under Actions.
 # The repo calls its own reusable workflow by relative path and takes the script from `main` (toolkit_ref), so there is no pin

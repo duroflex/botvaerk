@@ -2,11 +2,11 @@
 
 - Status: accepted
 - Date: 2026-12-13
-- Decided by: Dad (decision card in the project thread "Make Botværk forge-independent", option 1, 2026-12-13)
+- Decided by: the owner (decision card in the project thread "Make Botværk forge-independent", option 1, 2026-12-13)
 - Issue: #285
 
 ## Context
-Botværk's check engine is plain Python, but about 25 modules and scripts call GitHub directly (`gh_rest.py`, `scripts/botvaerk_gh.py`, `gh`, `api.github.com`) and the workflows hold logic. Moving to GitLab or Forgejo would mean touching all of them. Dad wants Botværk not married to GitHub, without a big rewrite.
+Botværk's check engine is plain Python, but about 25 modules and scripts call GitHub directly (`gh_rest.py`, `scripts/botvaerk_gh.py`, `gh`, `api.github.com`) and the workflows hold logic. Moving to GitLab or Forgejo would mean touching all of them. The owner wants Botværk not married to GitHub, without a big rewrite.
 
 ## Dimensions
 | Dimension | Decision |
@@ -26,7 +26,7 @@ Botværk's check engine is plain Python, but about 25 modules and scripts call G
 2. **Big-bang rewrite with GitHub and GitLab adapters now.** Most complete, but a large PR, a second adapter nobody needs yet, and untested against a real GitLab.
 3. **Do nothing.** Free today; the cost grows with every new GitHub call.
 
-## Decision (Dad chose option 1)
+## Decision (the owner chose option 1)
 - Add `toolkit/botvaerk_forge/` with the `Forge` interface and a `GitHubForge` adapter built from the existing `gh_rest.py` and `botvaerk_gh.py`.
 - Migrate modules only when touched for another reason, oldest offenders first (merge bot, refresh-prs, next watch).
 - Add `build.forge-seam` to the one check engine with a shrinking allowlist.
@@ -44,7 +44,7 @@ Botværk's check engine is plain Python, but about 25 modules and scripts call G
 - The seam only covers what we migrate; until the allowlist is empty, Botværk is still partly married to GitHub.
 
 ## Amendment 2026-12-22: one read-only exception (#415)
-Decided by: Dad (decision card in the project thread, "Allow this one exception", 2026-12-22). It changes the rule he set on 2026-12-13 for this one file.
+Decided by: the owner (decision card in the project thread, "Allow this one exception", 2026-12-22). It changes the rule they set on 2026-12-13 for this one file.
 - **Exception:** `plugins/botvaerk-guard/hooks/content_guard.py` is added to `.botvaerk/forge-seam-allowlist.json`, the one addition to a list that otherwise only shrinks.
 - **Scope:** this file only, read calls only (GET through its one `gh()` helper). `test_content_guard.py` (`ReadOnlyForge`) fails on a write call or another way to GitHub.
 - **Reason:** the installed pre-push hook must run standalone and cannot import the Forge package.

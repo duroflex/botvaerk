@@ -1,4 +1,4 @@
-# Botvaerk's own branch cleanup caller (#241), modelled on voresborn's caller.
+# Botvaerk's own branch cleanup caller (#241), modelled on a private project's caller.
 # Agents cannot delete branches, so a merged PR's branch is deleted right after the merge, and a daily sweep deletes branches of
 # merged PRs plus the known leftovers below. Merges made with GITHUB_TOKEN (the merge bot) fire no pull_request event, so the
 # sweep is the backstop. By hand (Actions -> Chore: Branch cleanup -> Run workflow) it is a dry run by default; "stale" also

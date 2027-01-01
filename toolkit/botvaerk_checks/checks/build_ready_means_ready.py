@@ -1,6 +1,6 @@
 """A PR that is ready for review (not a draft) must not conflict and must carry a QA PASS gate.
 
-Rule (Dad, 2026-12-10): ready for review only when green, conflict-free and independently QA-passed; every other PR
+Rule (the owner, 2026-12-10): ready for review only when green, conflict-free and independently QA-passed; every other PR
 stays a draft. Draft PRs are skipped. Param qa_gates (default none = QA gate not required; set e.g. ["validate→deliver"] to require it): gate
 destinations that count as the QA gate; the latest (by created_at) such gate comment on the PR or its issue must have Verdict PASS or WAIVED.
 A diff the check measures as trivial (at most 10 changed lines, 1 file, no protected path; params trivial_max_lines,

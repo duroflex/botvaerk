@@ -307,7 +307,7 @@ class ClosedByMergedPr(unittest.TestCase):
 
     def test_reopens_without_a_qualifying_pr(self):
         cases = {"unmerged": {"merged": None}, "other branch": {"base": "release"},
-                 "other repository": {"repo": "duroflex/voresborn"}, "no keyword": {"body": "See #1"},
+                 "other repository": {"repo": "other-owner/other-repo"}, "no keyword": {"body": "See #1"},
                  "other issue": {"body": "Closes #12"}}
         for name, kw in cases.items():
             f = self.fake(**kw)
