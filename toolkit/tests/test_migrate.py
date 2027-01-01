@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -16,8 +17,13 @@ from botvaerk_checks.root import FsRoot
 
 TOOLKIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(TOOLKIT)
+sys.path.insert(0, os.path.join(REPO, "scripts"))
+import public_surface  # noqa: E402  (says what marks a break)
+
 FIXTURE = os.path.join(TOOLKIT, "tests", "fixtures", "project-0.14.0")
 OLD, NEW = "1" * 40, "3" * 40
+OLD_PIN = "ae51acbdb8dae82d434cdb83c25efb6bc9f0fc65"
+USE = "duroflex/botvaerk/.github/workflows/"
 
 
 def read(*path):
@@ -125,10 +131,6 @@ class Project(unittest.TestCase):
     def test_errors_exit_2(self):
         for args in ((self.root,), (self.root, "--to", "v1.0.0"), (os.path.join(self.tmp, "none"), "--to", NEW)):
             self.assertEqual(run(*args)[0], 2, args)
-
-
-OLD_PIN = "ae51acbdb8dae82d434cdb83c25efb6bc9f0fc65"
-USE = "duroflex/botvaerk/.github/workflows/"
 
 
 def planned(files):
@@ -242,12 +244,12 @@ def breaking_issues():
     folder = os.path.join(REPO, "changelog.d")
     for name in sorted(os.listdir(folder)):
         if name != "README.md":
-            lines += [x for x in read(folder, name).splitlines() if "**Breaking" in x]
+            lines += public_surface.breaking_lines(read(folder, name))
     after = read(REPO, "CHANGELOG.md").split("\n## 0.14.0")[0]
     for section in re.split(r"\n(?=##+ )", after):
         if section.startswith("### Breaking"):
             lines += [x for x in section.splitlines() if x.startswith("- ")]
-    lines += [x for x in after.splitlines() if "**Breaking**" in x]
+    lines += public_surface.breaking_lines(after)
     out = {}
     for line in lines:
         found = re.search(r"\((#\d+(?:, #\d+)*)\)", line)

@@ -7,7 +7,7 @@ Reads every changelog.d/*.md except README.md in filename order, writes '## <ver
 newest existing version heading of CHANGELOG.md, then deletes the fragments.
 Both plugins, toolkit/VERSION and marketplace.json next to the changelog get the same number.
 
-The number, from the newest CHANGELOG version: a first new number when a fragment says **Breaking** or the public surface
+The number, from the newest CHANGELOG version: a first new number when a fragment's bullet starts with **Breaking** or the public surface
 (scripts/public_surface.py) lost something since the last release; else a second one when the surface gained something;
 else a third one. Before 1.0.0 breaking gives a new second number and anything else a new third one; 1.0.0 is only ever
 asked for by name. The last release is the commit that added its CHANGELOG heading (--since: another ref); when its
@@ -78,7 +78,7 @@ def pick_version(args, root, text, contents):
     level = surface_level(root, last, args.since)
     if level is None and not (args.version or args.bump):
         raise ValueError("give a version or --bump: the public surface of the last release is unknown")
-    if any(re.search(r"\*\*Breaking\b", c) for c in contents):
+    if any(public_surface.breaking_lines(c) for c in contents):
         level = "major"
     computed = next_version(last, level or "patch")
     asked = args.version or (args.bump and next_version(last, args.bump))
