@@ -6,7 +6,7 @@
 - Issue: #285
 
 ## Context
-Botværk's check engine is plain Python, but about 25 modules and scripts call GitHub directly (`gh_rest.py`, `scripts/botvaerk_gh.py`, `gh`, `api.github.com`) and the workflows hold logic. Moving to GitLab or Forgejo would mean touching all of them. The owner wants Botværk not married to GitHub, without a big rewrite.
+Botværk's check engine is plain Python, but about 25 modules and scripts call GitHub directly (`gh_rest.py`, the client `botvaerk_gh.py`, `gh`, `api.github.com`) and the workflows hold logic. Moving to GitLab or Forgejo would mean touching all of them. The owner wants Botværk not married to GitHub, without a big rewrite.
 
 ## Dimensions
 | Dimension | Decision |

@@ -109,6 +109,10 @@ class ForgeSeamTest(unittest.TestCase):
                      '"a/repos/b"', '"(^|/)(repos/[^/]+)/merges$"', 'f"{repo_dir}/src/x"', '"issues/comments"', '"docs/orgs.md"'):
             self.assertEqual(run({"scripts/ok.py": f"x = {text}\n"}, allow=[]).status, Status.PASS, text)
 
+    def test_a_line_for_a_named_file_is_not_stale(self):
+        for path in ("plugins/botvaerk-guard/hooks/forge_github.py", "scripts/flow_report.py"):
+            self.assertEqual(run({path: "x = 1\n"}, allow=[path]).status, Status.PASS, path)
+
     def test_non_python_files_are_ignored(self):
         self.assertEqual(run({".github/workflows/x.yml": "gh api repos/o/r"}, allow=[]).status, Status.PASS)
 
