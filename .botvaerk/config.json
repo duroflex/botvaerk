@@ -38,7 +38,7 @@
     "build.forge-seam": {"core_words": true},
     "validate.qa-report": {"skip_on_draft": true},
     "validate.bugs-linked": {"skip_on_draft": true},
-    "build.pr-size": {"max_lines": 1000, "max_files": 40},
+    "build.pr-size": {"max_lines": 1000, "max_files": 40, "generated_globs": ["toolkit/surface.json"]},
     "any.rules-alive": {"report_only": true, "report_only_reason": "the declared rule has no run of PR: Own checks posted at its decision yet (#522); owner duroflex; remove by 2027-02-01"},
     "build.base-allowed": {
       "allowed_bases": [
