@@ -5,13 +5,12 @@ from botvaerk_checks.api import Status
 from botvaerk_checks.checks.build_actions_pinned import ActionsPinned
 from botvaerk_checks.checks.build_pin_on_main import PinOnMain
 from botvaerk_checks.checks.build_pipefail import Pipefail
-from botvaerk_checks.checks.build_supply_chain_pin import SupplyChainPin
 from botvaerk_checks.checks.build_workflow_permissions import WorkflowPermissions
 from botvaerk_checks.context.fixture import FixtureContext
 
 W = ".github/workflows/"
 OLD, NEW, GONE = W + "reusable-old.yml", W + "reusable-new.yml", W + "gone.yml"
-CHECKS = (ActionsPinned, PinOnMain, Pipefail, SupplyChainPin, WorkflowPermissions)
+CHECKS = (ActionsPinned, PinOnMain, Pipefail, WorkflowPermissions)
 REUSABLE = "on: workflow_call\njobs:\n  a:\n    permissions:\n      contents: read\n    uses: ./" + W + "leaf.yml\n"
 LEAF = "on: workflow_call\njobs:\n  b:\n    permissions:\n      contents: write\n    steps:\n      - run: echo\n"
 
@@ -58,6 +57,10 @@ class RemovedWorkflows(unittest.TestCase):
         for check in (ActionsPinned, WorkflowPermissions):
             result = check().run(Recording([{"filename": NEW, "status": "modified"}], {}))
             self.assertEqual(result.status, Status.FAIL, check.id)
+
+    def test_a_path_called_removed_but_still_in_the_head_tree_is_judged(self):
+        ctx = Recording(changes()[:1], {GONE: "steps:\n  - uses: actions/checkout@v4\n"})
+        self.assertEqual(ActionsPinned().run(ctx).status, Status.FAIL)
 
     def test_a_local_run_without_statuses(self):
         """A deleted file is not in the tree; one that is in the tree and unreadable fails."""

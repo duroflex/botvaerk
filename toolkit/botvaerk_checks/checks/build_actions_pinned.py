@@ -18,10 +18,11 @@ def is_workflow(path):
 def present_files(ctx):
     """The changed paths that are there at the head: neither a deleted file nor the old name of a renamed one."""
     changes = getattr(ctx, "pr_file_changes", None)
-    paths = co.touched_paths(changes, ctx.changed_files)
-    if changes:
-        return paths
-    tree = set(getattr(ctx, "tree", None) or [])   # a local run has no statuses and lists deletions too
+    tree = set(getattr(ctx, "tree", None) or [])
+    if changes:   # a path the host calls removed but the head still holds is judged as always
+        held = {c["filename"] for c in changes if c.get("status") == "removed"} & tree
+        return sorted(held.union(co.touched_paths(changes, ctx.changed_files)))
+    paths = co.touched_paths(changes, ctx.changed_files)   # a local run has no statuses and lists deletions too
     return [p for p in paths if not tree or p in tree or ctx.read(p) is not None]
 
 
