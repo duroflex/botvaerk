@@ -30,7 +30,8 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from botvaerk_gh import Api  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))
+from botvaerk_forge.path_api import Api  # noqa: E402
 
 STAGES = ["new", "ready", "build", "validate", "deliver", "operate"]
 CLOSE = re.compile(r"\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?):?\s+#(\d+)", re.I)

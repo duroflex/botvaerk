@@ -73,6 +73,16 @@ class ForgeSeamTest(unittest.TestCase):
                  "scripts/cmd.py": "args = ['gh']\nprint(['git', 'gh'])\n"}
         self.assertEqual(run(files, allow=[]).status, Status.PASS)
 
+    def test_the_guards_host_file_and_only_that_one_may_call_the_host(self):
+        guard = "plugins/botvaerk-guard/hooks/"
+        self.assertEqual(run({guard + "forge_github.py": GH_CLI}, allow=[]).status, Status.PASS)
+        for path in (guard + "content_guard.py", "scripts/forge_github.py"):
+            self.assertEqual(run({path: GH_CLI}, allow=[]).status, Status.FAIL, path)
+
+    def test_a_line_for_the_guards_plug_in_file_is_not_stale(self):
+        path = "plugins/botvaerk-guard/hooks/forge_github.py"
+        self.assertEqual(run({path: GH_CLI}, allow=[path]).status, Status.PASS)
+
     def test_non_python_files_are_ignored(self):
         self.assertEqual(run({".github/workflows/x.yml": "gh api repos/o/r"}, allow=[]).status, Status.PASS)
 

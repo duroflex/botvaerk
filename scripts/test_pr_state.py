@@ -4,14 +4,13 @@ import io
 import unittest
 
 import pr_state
+from botvaerk_forge.fake import FakeForge
 
 NOW = datetime.datetime(2026, 12, 12, 9, 0, 0, tzinfo=datetime.timezone.utc)
 
 
-def fake_gh(pr, runs):
-    def gh(path):
-        return {"check_runs": runs} if "check-runs" in path else pr
-    return gh
+def fake(pr, runs):
+    return FakeForge(prs={7: pr}, commit_checks={"abc": runs})
 
 
 def pr(**kw):
@@ -24,7 +23,7 @@ def done(conclusion="success", name="build", started="2026-12-12T08:00:00Z", id=
 
 class StateLine(unittest.TestCase):
     def line(self, p, runs):
-        return pr_state.state_line("o/r", 7, gh=fake_gh(p, runs), now=NOW)
+        return pr_state.state_line("o/r", 7, forge=fake(p, runs), now=NOW)
 
     def test_open_green(self):
         self.assertEqual(self.line(pr(), [done()]),

@@ -4,7 +4,7 @@ from unittest import mock
 
 from botvaerk_forge import Forge, ForgeError, GitHubForge, HttpApi, open_forge
 from botvaerk_forge.fake import FakeForge
-from botvaerk_forge.client import ApiError
+from botvaerk_forge.client import ApiError, GhApi
 
 from .fake_gh import FakeApi
 
@@ -385,6 +385,42 @@ class FakeForgeTest(unittest.TestCase):
     def test_dry_run_is_a_plain_flag(self):
         self.assertFalse(FakeForge().dry_run)
         self.assertTrue(FakeForge(dry_run=True).dry_run)
+
+
+class GitHubForgeScriptCallsTest(unittest.TestCase):
+    def test_a_token_client_takes_a_path_with_or_without_the_slash(self):
+        with mock.patch("urllib.request.urlopen") as urlopen:
+            urlopen.return_value.__enter__.return_value.read.return_value = b"{}"
+            forge = GitHubForge(api=HttpApi("t", "o/r"))
+            forge.raw_get("repos/o/r")
+            forge.get_pr(1)
+        self.assertEqual([c.args[0].full_url for c in urlopen.call_args_list],
+                         ["https://api.github.com/repos/o/r", "https://api.github.com/repos/o/r/pulls/1"])
+
+    def test_paging_stops_at_the_item_or_the_page_limit(self):
+        f, api = gh(FakeApi().on("GET", "repos/o/r/", [{"u": 1}] * 100))
+        self.assertEqual(len(f.recent_closed_prs(stop=lambda i: True)), 100)
+        self.assertEqual(len(f.recent_closed_prs(max_pages=2)), 200)
+        url = "repos/o/r/pulls?state=closed&sort=updated&direction=desc&per_page=100&page="
+        self.assertEqual([c[1] for c in api.calls], [url + "1", url + "1", url + "2"])
+
+    def test_tag_calls_run_gh(self):
+        answers = iter([(1, "", "gh: Not Found (HTTP 404)"), (1, "", "boom (HTTP 500)"),
+                        (1, 'HTTP/2 403 no\r\nX-A: b\r\n\r\n{"m":1}', "gh: no")])
+        cmds = []
+
+        def run(cmd, **kw):
+            cmds.append(cmd)
+            code, out, err = next(answers)
+            return mock.Mock(returncode=code, stdout=out, stderr=err)
+        f = GitHubForge(api=GhApi("o/r", run=run, gh="/x/gh"))
+        self.assertIsNone(f.tag_ref("v1"))
+        with self.assertRaises(ForgeError) as c:
+            f.tag_ref("v1")
+        self.assertIn("gh api repos/o/r/git/ref/tags/v1 failed (exit 1)", c.exception.message)
+        r = f.create_tag("v1", "abc", with_headers=True)
+        self.assertEqual((r.ok, r.status, r.head, r.body), (False, 403, ("HTTP/2 403 no", "X-A: b"), '{"m":1}'))
+        self.assertEqual(cmds[-1], ["/x/gh", "api", "-i", "repos/o/r/git/refs", "-f", "ref=refs/tags/v1", "-f", "sha=abc"])
 
 
 if __name__ == "__main__":

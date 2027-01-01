@@ -2,12 +2,13 @@
 import base64
 import json
 import os
+import re
 import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
 
-from botvaerk_forge.base import Forge, ForgeError
+from botvaerk_forge.base import Forge, ForgeError, Reply
 from botvaerk_forge.client import ApiError, GhApi
 
 # GitHub lists at most 250 commits and 300 files per compare; at the limit the list may be cut
@@ -34,7 +35,7 @@ class HttpApi:
         if self.dry_run and method != "GET":
             raise RuntimeError(f"dry-run: refusing to send {method} {path}")
         data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(self.base + path, data=data, method=method,
+        req = urllib.request.Request(f"{self.base}/{path.lstrip('/')}", data=data, method=method,
                                      headers=self._headers("application/vnd.github+json"))
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
@@ -107,10 +108,10 @@ def reader(repo, get):
     return GitHubForge(api=ReadApi(repo, get))
 
 
-def connect(repo=None, token=None, dry_run=False, timeout=120):
+def connect(repo=None, token=None, dry_run=False, timeout=120, gh="gh"):
     """The GitHub factory of `open_forge`. No token at all: the `gh` CLI and its sign-in. A token, also "" (anonymous): HTTP."""
     if token is None:
-        return GitHubForge(api=GhApi(repo, dry_run=dry_run, timeout=timeout))
+        return GitHubForge(api=GhApi(repo, dry_run=dry_run, timeout=timeout, gh=gh))
     return GitHubForge(api=HttpApi(token, repo, dry_run))
 
 
@@ -177,8 +178,11 @@ class GitHubForge(Forge):
     def check_runs(self, sha):
         return self._call(self.api.paged, f"/repos/{self.repo}/actions/runs?head_sha={sha}", "workflow_runs")
 
-    def commit_check_runs(self, sha):
-        return self._call(self.api.paged, f"/repos/{self.repo}/commits/{sha}/check-runs", "check_runs")
+    def commit_check_runs(self, sha, first_page_only=False):
+        path = f"/repos/{self.repo}/commits/{sha}/check-runs"
+        if first_page_only:
+            return self._call(self.api.get, path + "?per_page=100").get("check_runs", [])
+        return self._call(self.api.paged, path, "check_runs")
 
     def default_branch(self):
         if self._default_branch is None:
@@ -406,3 +410,74 @@ class GitHubForge(Forge):
         if not isinstance(item, dict) or item.get("encoding") != "base64":
             return None
         return base64.b64decode(item.get("content", "")).decode("utf-8", errors="replace")
+
+    def _pages(self, path, stop=None, max_pages=None):
+        out, page, sep = [], 1, ("&" if "?" in path else "?")
+        while True:
+            chunk = self.raw_get(f"{path}{sep}per_page=100&page={page}") or []
+            out += chunk
+            if len(chunk) < 100 or page == max_pages or (stop and any(stop(x) for x in chunk)):
+                return out
+            page += 1
+
+    def recent_closed_prs(self, stop=None, max_pages=None):
+        return self._pages(f"repos/{self.repo}/pulls?state=closed&sort=updated&direction=desc", stop, max_pages)
+
+    def branch_commits(self, branch, since, until):
+        return self._pages(f"repos/{self.repo}/commits?sha={branch}&since={since}&until={until}")
+
+    def commit_statuses(self, ref):
+        return self.raw_get(f"repos/{self.repo}/commits/{ref}/status").get("statuses", [])
+
+    # Tags go through the `gh` CLI (GhApi.send): the answers to a refused write are part of what the caller shows.
+    def _target(self, path):
+        r = self._call(self.api.send, path)
+        if r.returncode == 0:
+            try:
+                return json.loads(r.stdout).get("object") or {}
+            except ValueError:
+                raise ForgeError(0, f"unreadable answer for {path}: {r.stdout[:200]!r}") from None
+        if "HTTP 404" in r.stderr:
+            return None
+        raise ForgeError(0, f"gh api {path} failed (exit {r.returncode}): {(r.stderr or r.stdout).strip()[:300]}")
+
+    def tag_ref(self, tag):
+        return self._target(f"repos/{self.repo}/git/ref/tags/{tag}")
+
+    def tag_object(self, sha):
+        return self._target(f"repos/{self.repo}/git/tags/{sha}")
+
+    def _reply(self, r, with_headers=False):
+        status, head, body = None, (), r.stdout or ""
+        if with_headers:
+            m = re.match(r"HTTP/\S+\s+(\d{3})", body.lstrip())
+            status = int(m.group(1)) if m else None
+            top, _, body = body.replace("\r\n", "\n").partition("\n\n")
+            head = tuple(top.split("\n"))
+        return Reply(r.returncode == 0, status, head, body, r.stderr or "")
+
+    def _create_ref(self, tag, sha, include=False):
+        return self._call(self.api.send, f"repos/{self.repo}/git/refs", {"ref": f"refs/tags/{tag}", "sha": sha}, None, include)
+
+    def create_tag(self, tag, sha, with_headers=False):
+        return self._reply(self._create_ref(tag, sha, with_headers), with_headers)
+
+    def create_annotated_tag(self, tag, sha):
+        r = self._call(self.api.send, f"repos/{self.repo}/git/tags", None,
+                       {"tag": tag, "message": tag, "object": sha, "type": "commit"})
+        if r.returncode != 0:
+            return Reply(False, error=f"creating the tag object failed: {(r.stderr or r.stdout).strip()}")
+        try:
+            obj = json.loads(r.stdout)["sha"]
+        except (ValueError, KeyError, TypeError):
+            return Reply(False, error="unreadable tag object answer")
+        r = self._create_ref(tag, obj)
+        if r.returncode != 0:
+            return Reply(False, error=f"creating the ref failed: {(r.stderr or r.stdout).strip()}")
+        return Reply(True)
+
+    def create_prerelease(self, tag, sha, title, notes):
+        r = self._call(self.api.send, f"repos/{self.repo}/releases", None, {
+            "tag_name": tag, "target_commitish": sha, "name": title, "draft": False, "prerelease": True,
+            "generate_release_notes": False, "body": notes})
+        return Reply(r.returncode == 0, body=r.stdout or "", error=r.stderr or "")

@@ -1,4 +1,4 @@
-"""Tiny GitHub REST client (standard library only) shared by the Botvaerk bots.
+"""Tiny GitHub REST client (standard library only) of the bots in `scripts/`; it takes GitHub paths, not Forge calls.
 
 Api(repo, token, dry_run) offers get / paginate(path, key=None) / post / patch / delete / graphql (queries only).
 In dry-run mode

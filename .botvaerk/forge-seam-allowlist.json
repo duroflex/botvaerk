@@ -1,9 +1,3 @@
 {
-  "plugins/botvaerk-guard/hooks/content_guard.py": "The installed pre-push hook runs standalone and cannot import the Forge package; read calls only (ADR 0285 amendment). Goes when the hook can import it.",
-  "scripts/botvaerk_gh.py": "REST client the repository scripts still use (stage bot, cleanup, housekeeping); not migrated yet, goes when they use GitHubForge.",
-  "scripts/flow_report.py": "Has its own REST client; not migrated yet, moves when next touched (ADR 0285).",
-  "scripts/learning_signals.py": "Reads GitHub with `gh api` under the caller's sign-in; not migrated yet, moves when next touched (ADR 0285).",
-  "scripts/pr_state.py": "Small command that reads one PR's state with `gh api`; not migrated yet, moves when next touched (ADR 0285).",
-  "scripts/toolkit_tag.py": "Creates the toolkit release tag with `gh api`; the Forge interface has no call to create a tag, moves when next touched.",
-  "scripts/wait_for_checks.py": "Standalone `gh api` script that also reads commit statuses, which the Forge interface has no call for; moves when next touched."
+  "plugins/botvaerk-guard/hooks/forge_github.py": "The guard's own plug-in file; the engine on main does not know it yet. Goes with the next change (#526)."
 }

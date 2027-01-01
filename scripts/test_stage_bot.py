@@ -7,7 +7,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stage_bot as sb  # noqa: E402
-from botvaerk_gh import Api  # noqa: E402
+from botvaerk_forge.path_api import Api  # noqa: E402
 
 OWNERS = {"dad"}
 

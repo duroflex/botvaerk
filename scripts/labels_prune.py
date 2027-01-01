@@ -15,7 +15,7 @@ import urllib.parse
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "toolkit"))
-from botvaerk_gh import Api  # noqa: E402
+from botvaerk_forge.path_api import Api  # noqa: E402
 from botvaerk_checks.lib import labels as lib  # noqa: E402
 
 

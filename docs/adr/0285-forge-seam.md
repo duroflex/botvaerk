@@ -6,7 +6,7 @@
 - Issue: #285
 
 ## Context
-Botværk's check engine is plain Python, but about 25 modules and scripts call GitHub directly (`gh_rest.py`, `scripts/botvaerk_gh.py`, `gh`, `api.github.com`) and the workflows hold logic. Moving to GitLab or Forgejo would mean touching all of them. The owner wants Botværk not married to GitHub, without a big rewrite.
+Botværk's check engine is plain Python, but about 25 modules and scripts call GitHub directly (`gh_rest.py`, the client `botvaerk_gh.py`, `gh`, `api.github.com`) and the workflows hold logic. Moving to GitLab or Forgejo would mean touching all of them. The owner wants Botværk not married to GitHub, without a big rewrite.
 
 ## Dimensions
 | Dimension | Decision |
@@ -49,3 +49,7 @@ Decided by: the owner (decision card in the project thread, "Allow this one exce
 - **Scope:** this file only, read calls only (GET through its one `gh()` helper). `test_content_guard.py` (`ReadOnlyForge`) fails on a write call or another way to GitHub.
 - **Reason:** the installed pre-push hook must run standalone and cannot import the Forge package.
 - **Removed when:** the hook is installed with, or can import, the Forge package.
+
+## Amendment 2026-12-23: the guard has its own host file (#525)
+- The hook's calls moved to `plugins/botvaerk-guard/hooks/forge_github.py`, a second plug-in place that `build.forge-seam` names itself. Still read only, and `test_content_guard.py` (`ReadOnlyForge`) still guards that.
+- The allowlist is empty; the exception above is gone.

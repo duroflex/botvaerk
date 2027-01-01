@@ -13,7 +13,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from botvaerk_gh import Api  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))
+from botvaerk_forge.path_api import Api  # noqa: E402
 from stage_bot import ensure_label  # noqa: E402
 
 LABEL = "cleanup"
