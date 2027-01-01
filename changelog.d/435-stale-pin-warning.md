@@ -1,1 +1,0 @@
-- Doctor shows how far each pinned Botværk SHA is behind Botværk `main` (`doctor.pin-age`, #435). It warns and never blocks; an API error is shown as an error. Keep a pin back on purpose with `params."doctor.pin-age".keep`. See `toolkit/docs/pin-age.md`.

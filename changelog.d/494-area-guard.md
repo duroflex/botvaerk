@@ -1,1 +1,0 @@
-- Areas in use (#494): `botvaerk-guard` refuses a Write or Edit outside the area claimed in the worktree; every CODEOWNERS location is a built-in protected path; the `branching` skill says who works where; Botværk has its own `.github/CODEOWNERS` and runs `build.codeowners-complete` and `build.pr-area` on every PR.

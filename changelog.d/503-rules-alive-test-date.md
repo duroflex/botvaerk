@@ -1,1 +1,0 @@
-- Fix: two CLI tests of `any.rules-alive` failed from 2027-01-01 because their rule had a fixed `last_run` date; they now use today's. Only Botværk's own tests change (#503).
