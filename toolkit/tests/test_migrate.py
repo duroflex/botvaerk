@@ -206,6 +206,30 @@ jobs:
             self.assertTrue(hand, job)
             self.assertTrue(old, job)
 
+    def test_doctor_counts_an_old_call_the_command_can_only_list(self):
+        call = f"{USE}reusable-next-bot.yml@{OLD_PIN}"
+        for text in (f"x: &x 1\njobs:\n  a:\n    uses: {call}\n", f"jobs:\n  a:\n    uses: >-\n      {call}\n",
+                     f"jobs:\n  a:\n    uses: >-\n      {USE}reusable-toolkit-pr.yml@{OLD_PIN}\n",
+                     f"x: &x 1\njobs:\n  a:\n    steps:\n      - with: {{repository: duroflex/botvaerk, ref: {OLD_PIN}}}\n"):
+            after, hand, old = planned({".github/workflows/a.yml": text})
+            self.assertEqual(after[".github/workflows/a.yml"], text)
+            self.assertTrue(old and hand, text)
+        self.assertFalse(planned({".github/workflows/a.yml": f"x: &x 1\njobs:\n  a:\n    uses: {USE}reusable-merge-bot.yml@{NEW}\n"})[2])
+
+    def test_each_place_is_listed_once_and_only_the_first_version_in_a_comment_moves(self):
+        _, hand, _ = planned({".github/workflows/a.yml": f"jobs:\n  a:\n    uses: {USE}reusable-next-bot.yml@{OLD_PIN}\n"
+                              "    with: {toolkit_ref: '${{ vars.REF }}'}\n",
+                              "tools/x.py": "from botvaerk_next import mint_app_token\nfrom botvaerk_next.plan import x\n"})
+        places = [x.split(" ")[0] for x in hand if ":" in x.split(" ")[0]]
+        self.assertEqual(len(places), len(set(places)), hand)
+        f = migrate.edit_files({".github/workflows/a.yml": f"jobs:\n  a:\n    uses: {USE}reusable-toolkit-pr.yml@{OLD_PIN} # 0.14.0, was 0.13.2\n"},
+                               migrate.load_table()["migration"], NEW, "1.0.0")[0][".github/workflows/a.yml"]
+        self.assertIn("# v1.0.0, was 0.13.2", f.result())
+
+    def test_the_removed_flow_report_label_is_listed(self):
+        _, hand, _ = planned({".botvaerk/labels.json": '[{"name": "flow-report", "reader": "x"}]\n'})
+        self.assertTrue([x for x in hand if x.startswith(".botvaerk/labels.json:1 remove the label flow-report")], hand)
+
     def test_the_other_things_that_need_a_hand(self):
         _, hand, _ = planned({".github/workflows/a.yml": "on: {push: {branches-ignore: ['next-bot/**']}}\njobs:\n  a:\n"
                               "    runs-on: x\n    steps:\n      - run: make | tee log\n",
