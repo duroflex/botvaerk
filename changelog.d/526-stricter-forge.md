@@ -1,0 +1,1 @@
+- **Breaking** for project checks under `build.forge-seam` (#526): import from `botvaerk_forge`, not from its `client`, `github`, `app_token` or `path_api` modules. `any.rules-alive` is stricter and now fails on an unreadable lookup answer, and the token client is more robust about the paths it takes.
