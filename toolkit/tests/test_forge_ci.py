@@ -1,12 +1,18 @@
 import contextlib
+import inspect
 import io
 import json
 import os
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
-from botvaerk_forge import UnknownForge, ci
-
+from botvaerk_checks import runner
+from botvaerk_checks.api import Result, Status
+from botvaerk_checks.config import Config, ConfigError
+from botvaerk_checks.context.fixture import FixtureContext
+from botvaerk_forge import FORGES, UnknownForge, ci, forge_name
 
 def printed(fn, *args, **kw):
     out = io.StringIO()
@@ -50,6 +56,52 @@ class CiTest(unittest.TestCase):
     def test_log_commands_stay_on_one_line(self):
         self.assertEqual(printed(ci.error, "no\n::add-mask::x 5%\r"), "::error::no%0A::add-mask::x 5%25%0D\n")
         self.assertEqual(printed(ci.warning, "w", title="a: b, c"), "::warning title=a%3A b%2C c::w\n")
+
+
+class OnlyOneHost:
+    id, stage, owner, events, requires = "build.x", "build", "developer", frozenset({"pr"}), frozenset()
+    forge = "github"
+
+    def run(self, ctx):
+        return Result(self.id, Status.PASS)
+
+
+class ProjectForgeTest(unittest.TestCase):
+    def run_on(self, data, env=None):
+        ctx = FixtureContext()
+        ctx.config = Config(data)
+        with mock.patch.dict(os.environ, env or {}), mock.patch.dict(FORGES, {"other": None}):
+            return runner.run_check(OnlyOneHost(), ctx)
+
+    def test_name_order(self):
+        with mock.patch.dict(FORGES, {"a": None, "b": None, "c": None}):
+            self.assertEqual(forge_name("a", "b", {"BOTVAERK_FORGE": "c"}), "a")
+            self.assertEqual(forge_name(None, "b", {"BOTVAERK_FORGE": "c"}), "c")
+            self.assertEqual(forge_name(None, "b", {}), "b")
+            self.assertEqual(forge_name(env={}), "github")
+
+    def test_a_github_check_is_skipped_on_another_host(self):
+        self.assertEqual(self.run_on({}).status, Status.PASS)
+        with mock.patch.dict(FORGES, {"other": None}):
+            r = self.run_on({"forge": "other"})
+        self.assertEqual((r.status, r.findings), (Status.SKIP, ("only for projects on github",)))
+        self.assertEqual(self.run_on({}, {"BOTVAERK_FORGE": "other"}).status, Status.SKIP)
+
+    def test_a_wrong_name_is_an_error_never_a_skip(self):
+        for bad in ("gitlab", "", None, 1, ["github"]):
+            with self.assertRaises(ConfigError, msg=bad):
+                Config({"forge": bad})
+        with self.assertRaises(UnknownForge):
+            self.run_on({}, {"BOTVAERK_FORGE": "nope"})
+
+    def test_every_check_on_workflow_files_says_it_is_for_github(self):
+        marked = 0
+        for check in runner.discover(None):
+            source = inspect.getsource(sys.modules[type(check).__module__]).replace("\\", "")
+            if "is_workflow" in source or ".github/workflows" in source:
+                self.assertEqual(getattr(check, "forge", None), "github", check.id)
+                marked += 1
+        self.assertGreaterEqual(marked, 8)
 
 
 if __name__ == "__main__":

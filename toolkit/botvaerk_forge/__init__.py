@@ -23,19 +23,20 @@ class UnknownForge(ForgeError):
         return self.message
 
 
-def forge_name(name=None, env=None):
-    """`name`, else BOTVAERK_FORGE, else "github". An unknown name raises UnknownForge."""
+def forge_name(name=None, configured=None, env=None):
+    """`name`, else BOTVAERK_FORGE, else `configured` (the key `forge` of the trusted config), else "github".
+    An unknown name raises UnknownForge."""
     env = os.environ if env is None else env
-    name = name or env.get("BOTVAERK_FORGE") or "github"
+    name = name or env.get("BOTVAERK_FORGE") or configured or "github"
     if name not in FORGES:
-        raise UnknownForge(0, f"unknown forge '{name}' (from BOTVAERK_FORGE or the caller); "
+        raise UnknownForge(0, f"unknown forge '{name}' (from the caller, BOTVAERK_FORGE or the config key `forge`); "
                               f"known: {', '.join(sorted(FORGES))}")
     return name
 
 
-def open_forge(repo=None, token=None, dry_run=False, name=None, **options):
+def open_forge(repo=None, token=None, dry_run=False, name=None, configured=None, **options):
     """The forge a project uses, named by `forge_name`. An unknown name raises ForgeError."""
-    return FORGES[forge_name(name)](repo, token, dry_run, **options)
+    return FORGES[forge_name(name, configured)](repo, token, dry_run, **options)
 
 
 def mint_push_token():

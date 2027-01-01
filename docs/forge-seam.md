@@ -6,7 +6,7 @@ There are two plug-in places. Everything but the installed pre-push hook is in `
 
 ## Open a forge
 
-`botvaerk_forge.forge_name(name)` picks the plug-in: the `name` argument, else the environment variable `BOTVAERK_FORGE`, else `github`. `open_forge(repo=None, token=None, dry_run=False, name=None)` uses that name. An unknown name raises `ForgeError`. Without `token` the GitHub plug-in uses the `gh` CLI and its sign-in. `--context forge` of the check engine reads through it; `--context github` is the same, fixed to GitHub.
+`botvaerk_forge.forge_name(name, configured)` picks the plug-in: the `name` argument, else the environment variable `BOTVAERK_FORGE`, else `configured` (the key `forge` of the trusted `.botvaerk/config.json`), else `github`. `open_forge(repo=None, token=None, dry_run=False, name=None, configured=None)` uses that name. An unknown name raises `ForgeError`. Only the check engine reads the config key; scripts and bots go by `BOTVAERK_FORGE`. Without `token` the GitHub plug-in uses the `gh` CLI and its sign-in. `--context forge` of the check engine reads through it; `--context github` is the same, fixed to GitHub.
 
 ## The calls
 
@@ -27,6 +27,10 @@ There are two plug-in places. Everything but the installed pre-push hook is in `
 ## The CI job
 
 `botvaerk_forge.ci` is the one place that knows how a CI job talks to a script: `repo()`, `token()`, `event_name()`, `event_path()`, `event()`, `ref_name()`, `run_id()`, `workflow_ref()`, `commit_bot()`, `write_summary(text)`, `set_output(name, value)`, `error(text)` and `warning(text)`. `var(what)` gives a variable's name, for messages that ask for it. A log command stays on one line: `%` and line breaks are escaped. An output of several lines goes between two random marks.
+
+## Checks for one host
+
+A check that judges GitHub's own files or features has the class attribute `forge = "github"`. On a project with another forge the engine skips it: "only for projects on github". The name comes from `forge_name`, with the config read from the trusted base only, so a PR cannot change it for itself. A wrong name stops the run.
 
 ## Add a call
 
@@ -59,6 +63,14 @@ A project, or Botvaerk, may excuse a file in `.botvaerk/forge-seam-allowlist.jso
 
 Every entry needs a reason. The list only shrinks: when a file no longer needs its line, the check fails until the line is removed. Botvaerk's own list is empty.
 
+## Names of the host in core code
+
+With `params: {"build.forge-seam": {"core_words": true}}` (off unless a project asks; Botvaerk's config asks) the check also fails a core file that names GitHub in code: a string or an identifier that holds `GITHUB_`, `github.com` (also written `github\.com` in a pattern), `api.github`, or a log command `::error`, `::warning`, `::notice` or `::add-mask`.
+
+Core files are the Python files the rule above reads, except a file whose classes with an `id` all say `forge = "github"`. Not judged: comments, docstrings, the arguments `help=`, `description=` and `epilog=`, and links to Botvaerk's own pages (`https://github.com/duroflex/botvaerk/` followed by `blob`, `tree`, `issues` or `pull`).
+
+Excused files are listed, like the others, in `.botvaerk/forge-words-allowlist.json`. It is a separate file, so a line in it never excuses a direct call to the host. Botvaerk's own list holds two scripts that projects copy and run without the toolkit (`docs/a11y/`, `docs/design-system/`), the guard's installed hook and `lib/rules.py` (GitHub links and workflow wiring for `any.rules-alive`).
+
 ## What a second plug-in needs
 
 - Every `Forge` method, returning the same dict shapes and raising `ForgeError`, and a factory in `FORGES` (`botvaerk_forge/__init__.py`).
@@ -66,4 +78,5 @@ Every entry needs a reason. The list only shrinks: when a file no longer needs i
 - Its own sign-in: the App token is still GitHub's.
 - New workflow files that call the same commands.
 - Its own guard file, like `forge_github.py`.
+- Its own checks for its workflow files, in place of the skipped GitHub ones.
 - Project checks that use `root.api`, and the `lib/rules.py` wiring, moved to calls of their own.

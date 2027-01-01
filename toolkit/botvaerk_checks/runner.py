@@ -10,7 +10,7 @@ import sys
 
 from . import checks as checks_pkg
 from . import areas, report, roles, waivers
-from botvaerk_forge import ForgeError, ci
+from botvaerk_forge import ForgeError, ci, forge_name
 
 from .config import KEYS, Config, ConfigError, Profile
 from .api import Result, Status
@@ -140,6 +140,9 @@ def run_check(check, ctx):
     unfit = ctx.config.does_not_fit(check.id)
     if unfit:
         return Result(check.id, Status.SKIP, (f"does not fit this project: {unfit}",))
+    only_on = getattr(check, "forge", None)   # a check that judges one host's own files or features
+    if only_on and only_on != forge_name(configured=ctx.config.forge):
+        return Result(check.id, Status.SKIP, (f"only for projects on {only_on}",))
     reason, notes = waivers.find(check.id, ctx.config, ctx.label_events, ctx.labels)
     if reason:
         return Result(check.id, Status.WAIVED, (), "; ".join([f"waived: {reason}", *notes]))
@@ -266,16 +269,20 @@ def main(argv=None):
                 print(f"error: unknown check '{a.id}'", file=sys.stderr)
                 return 2
             print(f"id: {c.id}\nstage: {c.stage}\nowner: {c.owner}\nevents: {', '.join(sorted(c.events))}\n"
-                  f"requires: {', '.join(sorted(c.requires))}\n\n{_doc_para(c)}")
+                  f"requires: {', '.join(sorted(c.requires))}\n"
+                  + (f"forge: {c.forge}\n" if getattr(c, "forge", None) else "") + f"\n{_doc_para(c)}")
             return 0
-        ctx = load_context(a.context, fixture=a.fixture, repo=a.repo, pr=a.pr, base=a.base,
-                           body_file=a.body_file, data_root=a.data_root)
-        if trusted:
+        config = None
+        if trusted:   # before the context: the trusted config names the code host
             base = os.path.join(trusted, ".botvaerk")
             config = Config.load(os.path.join(base, "config.json"))
             if config.unknown_keys:
                 print(f"note: ignoring unknown config key(s): {', '.join(config.unknown_keys)} "
                       f"(known: {', '.join(sorted(KEYS))})", file=sys.stderr)
+        forge = forge_name(configured=config.forge if config else None)   # an unknown name stops the run here
+        ctx = load_context(a.context, fixture=a.fixture, repo=a.repo, pr=a.pr, base=a.base,
+                           body_file=a.body_file, data_root=a.data_root, forge=forge)
+        if trusted:
             ctx = TrustedView(ctx, config, Profile.load(os.path.join(base, "profile.md")),
                               trusted_dir=trusted, checks=all_checks, data_root=a.data_root)
         selected = select(all_checks, a.event, a.stage, a.only)

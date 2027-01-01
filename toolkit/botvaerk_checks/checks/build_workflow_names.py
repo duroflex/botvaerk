@@ -106,6 +106,7 @@ def problems(path, text, groups, own=None):
 
 class WorkflowNames:
     id = "build.workflow-names"
+    forge = "github"
     stage = "build"
     owner = "sre"
     events = frozenset({"pr", "local"})

@@ -132,6 +132,10 @@ A check's own `protected_paths` or a `base_paths` list still replaces the defaul
 
 Globs from the repo root: `*` stops at `/`, `**` is any number of folders. A change is low only when every changed file (both names of a rename) is a plain file on the list, and none is protected or risky (`docs/adr/` is risky). Files that instruct agents are never low, whatever the list says: anything in a folder that starts with a dot (`.claude`, `.github`, `.cursor`, ...) and `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, `GEMINI.md`, `SKILL.md` in any case. The list is read from the base commit. Then the merge gate asks for no report (a trusted report that does not say PASS still fails), `validate.qa-report` is skipped without one (`validate.bugs-linked` is skipped whenever there is no report) and the QA queue sets no `qa:` label. All other checks run as before. Anything unreadable means not low. Size does not count for a listed change; with the list set, `validate.qa-tier` `deep_lines: 0` makes every other change deep. No key: nothing changes.
 
+## Code host
+
+The key `forge` in `.botvaerk/config.json` names the code host of the project; the default and today the only one is `github`: `{"forge": "github"}`. The environment variable `BOTVAERK_FORGE` wins over it. An unknown name is a config error. Checks that judge GitHub's own files or features are skipped on another host. See [`docs/forge-seam.md`](../docs/forge-seam.md).
+
 ## Checks that do not fit
 
 A project lists a check that has no meaning for it under `does_not_fit` in `.botvaerk/config.json`, each with a reason:

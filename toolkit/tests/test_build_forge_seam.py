@@ -2,7 +2,8 @@ import json
 import unittest
 
 from botvaerk_checks.api import Status
-from botvaerk_checks.checks.build_forge_seam import ALLOWLIST, ForgeSeam, reasons
+from botvaerk_checks.checks.build_forge_seam import ALLOWLIST, WORDS_ALLOWLIST, ForgeSeam, reasons, words
+from botvaerk_checks.config import Config
 from botvaerk_checks.context.fixture import FixtureContext
 
 CLEAN = "import json\nprint('hi')\n"
@@ -135,6 +136,54 @@ class ForgeSeamTest(unittest.TestCase):
         self.assertEqual(reasons("def ("), [])
 
 
+def run_words(files, allow=None, param=True):
+    files = dict(files)
+    if allow is not None:
+        files[WORDS_ALLOWLIST] = json.dumps({p: "Judged as it is today." for p in allow})
+    ctx = FixtureContext({"tree": list(files), "files": files})
+    ctx.config = Config({"params": {"build.forge-seam": {"core_words": param}}})
+    return ForgeSeam().run(ctx)
+
+
+class CoreWordsTest(unittest.TestCase):
+    HUB = "git" + "hub"
+
+    def test_names_of_the_host_in_code_fail(self):
+        up, web = self.HUB.upper(), self.HUB + ".com"
+        for src in (f"x = '{up}_TOKEN'\n", f"x = f'set {up}_{{n}}'\n", f"{up}_X = 1\n", f"x = env.{up}_Y\n", f"f({up}_Z=1)\n",
+                    f"u = 'https://{web}/o/r'\n", f"r = r'{self.HUB}\\.com/x'\n", f"u = 'https://api.{self.HUB}.example'\n",
+                    "print('::error::no')\n", "print(f'::warning title=t::{x}')\n", "m = '::add-mask::x'\n"):
+            self.assertTrue(words(src), src)
+            self.assertEqual(run_words({"scripts/a.py": src}).status, Status.FAIL, src)
+
+    def test_comments_docstrings_help_texts_and_own_links_pass(self):
+        up, web = self.HUB.upper(), self.HUB + ".com"
+        src = (f'"""Reads {up}_TOKEN from {web}."""\n# {up}_TOKEN ::error::\n'
+               f'ap.add_argument("--x", help="default ${up}_X")\nArgumentParser(description="{web}", epilog="::error::")\n'
+               f'x = "see https://{web}/duroflex/botvaerk/blob/main/docs/forge-seam.md#x"\n'
+               f'y = "{self.HUB}-actions[bot] and .{self.HUB}/workflows on GitHub"\n')
+        self.assertEqual(words(src), [])
+        self.assertTrue(words(f'x = "https://{web}/other/repo/blob/main/a.md"\n'))
+
+    def test_a_file_of_checks_for_one_host_is_not_judged(self):
+        up = self.HUB.upper()
+        one = f"class A:\n    id = 'a'\n    forge = '{self.HUB}'\n    x = '{up}_X'\n"
+        self.assertEqual(words(one), [])
+        self.assertTrue(words(one + "class B:\n    id = 'b'\n"))
+        self.assertTrue(words(f"class A:\n    forge = '{self.HUB}'\n    x = '{up}_X'\n"))
+
+    def test_off_unless_the_project_asks(self):
+        files = {"scripts/a.py": "print('::error::no')\n"}
+        self.assertEqual(run(files).status, Status.PASS)
+        self.assertEqual(run_words(files, param=False).status, Status.PASS)
+        self.assertEqual(run_words(files, param="yes").status, Status.FAIL)
+
+    def test_its_own_list_excuses_and_only_shrinks(self):
+        files = {"scripts/a.py": "print('::error::no')\n"}
+        self.assertEqual(run_words(files, allow=["scripts/a.py"]).status, Status.PASS)
+        self.assertEqual(run_words({"scripts/a.py": CLEAN}, allow=["scripts/a.py"]).status, Status.FAIL)
+
+
 class RepoAllowlistTest(unittest.TestCase):
     def test_repo_passes_its_own_check(self):
         import os
@@ -152,6 +201,7 @@ class RepoAllowlistTest(unittest.TestCase):
                 return None
         ctx = FixtureContext({"tree": tree})
         ctx.read = read
+        ctx.config = Config.load(os.path.join(root, ".botvaerk", "config.json"))
         r = ForgeSeam().run(ctx)
         self.assertEqual(r.status, Status.PASS, r.findings)
 

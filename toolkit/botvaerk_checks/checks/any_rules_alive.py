@@ -60,6 +60,7 @@ def rules_in_use(ctx, params):
 
 class RulesAlive:
     id = "any.rules-alive"
+    forge = "github"
     stage = "any"
     owner = "flow"
     events = frozenset({"pr", "weekly", "local"})

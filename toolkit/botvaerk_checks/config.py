@@ -3,12 +3,14 @@ import fnmatch
 import os
 import re
 
+from botvaerk_forge import FORGES
+
 from . import strict_json
 from .lib import low_risk, protected
 
 # allowed_types/branch_prefix/protected_branches belong to the git guard hook; the engine ignores them.
 DOES_NOT_FIT = "does_not_fit"
-KEYS = {"owner", "params", "waivers", DOES_NOT_FIT, "allowed_types", "branch_prefix", "protected_branches",
+KEYS = {"owner", "forge", "params", "waivers", DOES_NOT_FIT, "allowed_types", "branch_prefix", "protected_branches",
         protected.KEY, low_risk.KEY}
 
 
@@ -32,6 +34,9 @@ class Config:
         data = self._obj(data, "config")
         self.unknown_keys = sorted(set(data) - KEYS)  # ignored; the runner notes them
         self.owner = data.get("owner", "")
+        self.forge = data.get("forge")   # the code host; None: BOTVAERK_FORGE, else GitHub (botvaerk_forge.forge_name)
+        if "forge" in data and self.forge not in list(FORGES):
+            raise ConfigError(f"forge must be one of: {', '.join(sorted(FORGES))}; got {self.forge!r}")
         self._params = self._obj(data.get("params"), "params")
         self._waivers = self._obj(data.get("waivers"), "waivers")
         self._does_not_fit = self._reasons(data.get(DOES_NOT_FIT, {}))

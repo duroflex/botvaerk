@@ -22,6 +22,7 @@ def uncommented(text):
 
 class NoPullRequestTarget:
     id = "build.no-pull-request-target"
+    forge = "github"
     stage = "build"
     owner = "sre"
     events = frozenset({"pr", "local"})

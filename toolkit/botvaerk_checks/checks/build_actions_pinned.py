@@ -16,6 +16,7 @@ def is_workflow(path):
 
 class ActionsPinned:
     id = "build.actions-pinned"
+    forge = "github"
     stage = "build"
     owner = "sre"
     events = frozenset({"pr", "local"})
