@@ -8,7 +8,7 @@ description: "QA playbook for the Validate stage. Use to check that a change wor
 Read `.botvaerk/profile.md` first; it overrides defaults here (test environment, simulated users).
 Messages to the owner open with the tag 🔍 QA (see `factory/references/role-tags.md`).
 
-Stage: **Validate**. Hat: QA. A different hat than the developer, and **a separate agent or thread** from the one that wrote the code, on **a different model where the project has more than one** (`testing` skill).
+Stage: **Validate**. Hat: QA. A different hat than the developer, and **a separate agent or thread** from the one that wrote the code, on **a different model where the project has more than one** (`testing` skill). Start a QA sub-agent with the [reviewer brief](../flow/references/briefs.md).
 QA runs for **real changes**, sized by tier (next section). The author's word that a change is trivial does not count; the check measures it.
 
 In: an open PR running in the test environment, or the merged PR on `main`, and its Spec.
@@ -95,6 +95,5 @@ A FAIL goes back to Build with the reason, and QA runs `scripts/learning_ledger.
 A project adds its own `qa` skill (test slot, end-to-end scripts, personas, baselines) and lists it in the profile under "Project skills".
 
 ## Considered and not done
-- **QA fixing the bugs:** it files them; Build fixes them.
 - **Testing against real data:** never; synthetic only.
 - **Manual-only checks:** automate what repeats; manual is for exploring.

@@ -40,7 +40,7 @@ Everything else (writing the spec, planning, coding, proving, checks, review, QA
 
 ## Ground rules
 - **Architecture and tech choices need the owner;** only the merger in the profile (squash) or the project's merge bot merges; one task = one PR (`branching` skill). Branch policy: the Flow manager owns it, DevSecOps owns its enforcement, the Reviewer checks every PR.
-- **Code** runs in sub-agents. Set the model on each one ([Models](#models)).
+- **Code** runs in sub-agents. Set the model on each one ([Models](#models)) and send a filled-in [brief](../flow/references/briefs.md).
 - **Steps for the Owner: warnings first.** Every "do NOT do X" goes FIRST, in bold, before the action it guards (e.g. "**DO NOT squash.** Pick Create a merge commit. Then merge."), never after or in the middle. Better: make the wrong action impossible (a setting, a ruleset merge method, a check, or a branch shape where every button gives the same result).
 - **Look before you ask.** Every hat reads the repo, the profile and the ADRs before asking the owner, and never asks what they already answer. Questions to the owner go one at a time, each with a recommended answer.
 - **"Considered and not done"** is a decision too: record it with the reason (ADR or PR).
@@ -89,21 +89,21 @@ New → Ready → Build → Validate → Deliver → Operate
 - **In:** a `stage:ready` issue.
 - **Does:**
   1. *Plan:* a short plan on the issue (files, tests, risks). Architect checks it; any new component or tech gets an ADR and the owner's decision first.
-  2. *Code:* a sub-agent on `claude/<type>-<issue>-<topic>`. Tests first: a bug fix starts with a failing test.
+  2. *Code:* a sub-agent ([brief](../flow/references/briefs.md)) on `claude/<type>-<issue>-<topic>`. Tests first: a bug fix starts with a failing test.
   3. *Prove it:* run build, tests and lint, and paste the output in the PR. A green build alone is not proof; run the real thing where possible.
   4. *Check:* `devsecops` security check, `compliance` check against the spec, UX check for user-facing work.
   5. *Self-check:* before pushing, run the `self-check` skill on the PR (and on any other hand-over, such as a gate comment or owner question).
-  6. *Review:* `reviewer` skill, a fresh agent.
+  6. *Review:* `reviewer` skill, a fresh agent ([brief](../flow/references/briefs.md)).
 - **Hand-over:** the PR, with plan, proof (pasted output) and review answers.
 - **Exit checklist (Definition of Done):** CI green (the named test jobs for each level in the plan pass); proof pasted per criterion as real run output (never assertion or code reading); every acceptance criterion has a test or a run; security and compliance checks done; review findings answered; pre-PR self-check passed; for user-facing work the `a11y` automated check is green (0 serious or critical violations); docs and ADR updated; operator steps listed; every decision made in the PR meets the definition of done for a decision (enforcing check exists, wired into a workflow or CronJob, ran for real, run link posted where it was decided).
 - **Gate:** the merger squash-merges, or not; where a merge bot lands the PR, it lands on green checks and an independent QA PASS.
 
 ### 4. Validate: works end to end in test
-- **Roles:** QA, simulated users (if the profile has them). QA runs in a **separate agent or thread** from the developer, on a **different model where the project has more than one**.
+- **Roles:** QA, simulated users (if the profile has them). Brief: [briefs.md](../flow/references/briefs.md).
 - **In:** an open PR (a test environment runs its head) or the merged PR on `main`.
-- **Does:** `qa` skill. Runs the acceptance criteria end to end in the test environment (profile) and records evidence. Every bug found becomes a failing test and a new issue.
+- **Does:** `qa` skill.
 - **Hand-over:** QA report (`Built by:` and `QA by:` lines; the `validate.qa-report` check verifies it and independence).
-- **Exit checklist:** run independently of the developer (separate agent or thread, other model if there is one); a verdict per acceptance criterion with observed run output pasted as evidence; bugs filed; regression checks pass; for user-facing work the `a11y` running-app scan and manual checks pass; no open FAIL.
+- **Exit checklist:** the one in the `qa` skill.
 - **Gate:** passes on PASS. A FAIL goes back to Build.
 
 ### 5. Deliver: to prod, safely
@@ -153,7 +153,6 @@ Reflexion loop (ADR 0165; ledger format in `learning/ledger/README.md`). Every t
 Every wake re-reads the whole thread, so cost grows with thread length and wake count.
 - **Done = resolve the thread.** Its owner resolves it in the turn the work ends. Follow-ups, rework after merge and new topics start a fresh, small thread with a short brief (issue and PR links, what to do); never reopen a long one. Never wake an idle thread just for status.
 - **Never poll, never re-check on a timer inside a turn.** To wait for CI or reviews, in order of preference: (a) subscribe to the PR's activity (events wake you when checks finish or a review arrives) and end the turn; (b) where there is no subscription, start ONE background run of Botværk's `scripts/wait_for_checks.py --repo OWNER/REPO --ref <sha or branch>`, which sleeps between REST calls itself (no model tokens) and prints one line (`checks: all green`, `checks: failed: <names>` or `checks: timeout`, exit 0, 1 or 2); (c) a long queue changes nothing: do not look again until woken. Use REST (`gh api`); GraphQL and `gh pr` are refused in some environments.
-- **Right-size QA:** the QA model follows the change's tier ([qa skill](../qa/SKILL.md#qa-tier-and-model)).
 
 ## Models
 One rule: pick by the kind of task, not by role.
@@ -192,14 +191,3 @@ For an owner-given outcome the agent loops through the stages alone and asks the
 - **Committing hand-over documents:** they go stale in the repo; the issue is the record. Only ADRs are files.
 
 - **An engine check that the tag is present on gate comments:** gate comments are written via agents and the tag is an advisory voice convention enforced by `self-check`. Revisit if tags are missed.
-
-## Sources
-- Anthropic, [The AI-native SDLC playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook): each stage commits an artifact the next reads; human gates; tiered prod autonomy; rehearsed rollback.
-- [BMAD method](https://docs.bmad-method.org/): role chain, and the QA gate verdicts PASS, CONCERNS, FAIL, WAIVED.
-- [GitHub Spec Kit](https://github.github.com/spec-kit/): spec, then plan, then tasks, then code.
-- [Kanban Guide](https://kanban.university/kanban-guide/): pull, WIP limits, explicit policies, flow metrics.
-- Google [SRE book](https://sre.google/sre-book/table-of-contents/): SLOs, error budgets, blameless postmortems.
-- Shift-left (DevSecOps): find security and quality problems at the earliest stage.
-- gstack ([office hours](https://github.com/garrytan/gstack)): forcing questions about demand and the status quo, premise challenge, one question at a time, alternatives before a plan.
-- pstack ([deep dive](https://flaviocopes.com/pstack), [playbooks as factories](https://alexop.dev/posts/pstack-playbooks-as-factories/)): one playbook per job, attack the premise before building, proof over green builds, separate verifier.
-- Outcome loops: [Yuval Yeret](https://yuvalyeret.com/blog/ai-agent-completion-goals-aim-at-outcomes/), [loop-driven development](https://ai-checker.webcoda.com.au/articles/loop-driven-development-claude-code-loops-goals-2026), [Ralph loop](https://leanware.co/insights/ralph-wiggum-ai-coding): state in git and issues, separate checker, turn caps, escalate on judgment calls.
