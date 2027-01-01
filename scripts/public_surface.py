@@ -5,7 +5,7 @@ Usage: python3 scripts/public_surface.py [--write | --against <ref or surface.js
   (none)    fail when toolkit/surface.json is out of date
   --write   write it
   --against list what is broken and what is new; also fails when the file is out of date, and when something is broken
-            and no changelog fragment added since the ref says **Breaking**. A ref without surface.json passes.
+            and no changelog fragment added since the ref has a bullet that starts with **Breaking**. A ref without surface.json passes.
 Everything is read from files and no code of the tree is run, so an old tree (a git commit) can be read too.
 Exit 0 = pass, 1 = fail."""
 import argparse
@@ -28,6 +28,7 @@ OTHER_CONFIG = {"merge_gate": "toolkit/botvaerk_gate/merge_gate.py", "qa_bases":
                 "skip_on_draft": "toolkit/botvaerk_checks/config.py"}
 UNDER = {"qa_bases": "merge_gate.", "skip_on_draft": "params.<check id>."}
 LEVELS = {"none": 0, "read": 1, "write": 2}   # of a workflow permission
+MAINTAINERS = r"docs/(adr/|contributing\.md|scripts-audit\.md|proof\.md|forge-seam\.md)"
 # modules that read the params of a check they do not define
 PARAMS_OF = {"toolkit/botvaerk_checks/lib/qa_tier.py": "validate.qa-tier"}
 
@@ -60,6 +61,12 @@ class Tree:
             text = self.read(path)
             self._trees[path] = ast.parse(text) if text is not None else None
         return self._trees[path]
+
+
+def breaking_lines(text):
+    """The lines that mark a break: a bullet (or the text itself) that starts with **Breaking**, outside comments."""
+    text = re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.S).strip()
+    return [m[0] for m in re.finditer(r"(?:\A|^[ \t]*[-*][ \t]+)\*\*Breaking\b.*", text, re.M)]
 
 
 def git(root, *args):
@@ -155,7 +162,7 @@ class _Parsers:
         f = node.func
         if getattr(f, "attr", getattr(f, "id", "")) == "ArgumentParser":
             name = keywords.get("prog") or self.path[len("toolkit/"):-len(".py")].replace("/", ".").replace(".__main__", "")
-            name = name.removesuffix(".py")
+            name = self.path if self.path.startswith("scripts/") else name.removesuffix(".py")
             self.found[f"command {name}"] = {}
             return "parser", name
         target = self.value(f.value, env) if isinstance(f, ast.Attribute) else None
@@ -190,6 +197,18 @@ class _Parsers:
         required = keywords.get("nargs") not in ("?", "*") if positional else bool(keywords.get("required"))
         entry = {"required": required, **{k: keywords[k] for k in ("action", "choices", "default", "nargs") if k in keywords}}
         self.found[f"command {command} option {'/'.join(map(str, flags))}"] = entry
+
+
+def scripts(tree, found):
+    """The scripts/*.py that docs, examples, skills and reusable workflows tell a project to run or copy, with their
+    options. Records of decisions and the notes for who works on Botværk itself do not count."""
+    told = tree.under(r"(docs|examples|plugins/[^/]+/skills)/.+|\.github/workflows/reusable-[^/]+")
+    named = {name for path in told if not re.match(MAINTAINERS, path)
+             for name in re.findall(r"\bscripts/[\w-]+\.py\b", tree.read(path))}
+    for path in sorted(named & tree.paths):
+        if not re.search(r"^import unittest", tree.read(path), re.M):
+            found[f"command {path}"] = {}
+            _Parsers(tree, path, found).module()
 
 
 def commands(tree, found):
@@ -291,6 +310,7 @@ def collect(tree):
     workflows(tree, found)
     checks(tree, found)
     commands(tree, found)
+    scripts(tree, found)
     for path in tree.under(r"examples/.+"):
         calls = re.findall(r"^\s*uses:\s*[\w.-]+/botvaerk/\.github/workflows/([\w.-]+)@", tree.read(path), re.M) \
             if path.endswith((".yml", ".yaml")) else []
@@ -399,11 +419,11 @@ def against(root, ref, new):
     for line in added:
         print(line)
     tree = Tree(root)
-    says_so = any(re.search(r"\*\*Breaking\b", tree.read(p) or "") for p in added_files if not p.endswith("README.md"))
+    says_so = any(breaking_lines(tree.read(p) or "") for p in added_files if not p.endswith("README.md"))
     if broken and not says_so:
         for line in broken:
-            _fail(f"{line}. Keep it as it was, or add a changelog fragment changelog.d/<issue>-<topic>.md that says "
-                  "**Breaking** and what a project has to change.")
+            _fail(f"{line}. Keep it as it was, or add a changelog fragment changelog.d/<issue>-<topic>.md whose "
+                  "bullet starts with **Breaking** and says what a project has to change.")
         return 1
     return 0
 

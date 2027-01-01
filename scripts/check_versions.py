@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Botværk has one version: both plugins, toolkit/VERSION and marketplace.json (where it names one) equal the newest
-versioned CHANGELOG.md heading ('## Unreleased' is skipped).
+"""Botværk has one version: from 1.0.0 both plugins, toolkit/VERSION and marketplace.json (where it names one) equal the
+newest versioned CHANGELOG.md heading ('## Unreleased' is skipped). Below 1.0.0 only the botvaerk plugin has to: plugin
+users follow `main`, so the others get their number with a release.
 
 Usage: python3 scripts/check_versions.py [--write] [repo root]
 --write sets them all to the CHANGELOG version (scripts/assemble_changelog.py does the same at a release).
@@ -66,7 +67,8 @@ def main(argv):
         return 1
     if "--write" in argv:
         write_versions(root, newest)
-    wrong = [(rel, v) for rel, v in versions(root) if v != newest]
+    checked = versions(root) if int(newest.split(".")[0]) else versions(root)[:1]   # [0] is the botvaerk plugin
+    wrong = [(rel, v) for rel, v in checked if v != newest]
     for rel, v in wrong:
         ci.error(f"{rel} says {v} but newest CHANGELOG heading is {newest}; run python3 scripts/check_versions.py --write",
                  title="version")
