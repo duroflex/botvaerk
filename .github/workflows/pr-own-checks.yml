@@ -1,0 +1,35 @@
+# Botvaerk runs its own engine checks through the reusable workflow that projects call. No toolkit_ref: the engine, rules and
+# config come from the PR's BASE commit. Required check of the merge bot: `own checks / toolkit pr`.
+# Some checks are skipped while a PR is a draft (param skip_on_draft), so `ready_for_review` runs this again: a green run of
+# a draft must not stand for the ready PR. `workflow_dispatch`: bot-opened PRs get no pull_request run, and a refresh runs it
+# again; it is started on the PR's head branch with input `pr`.
+name: "PR: Own checks"
+
+# run-name names the PR: the next bot's dispatch helper matches runs by `#<N>`.
+run-name: "PR: Own checks #${{ inputs.pr || github.event.pull_request.number }}"
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Number of the PR to judge (digits only)"
+        type: string
+        required: true
+
+# An older run of the same PR is cancelled; the merge bot waits on a run that a newer one replaced.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  own-checks:
+    name: own checks
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    uses: ./.github/workflows/reusable-toolkit-pr.yml

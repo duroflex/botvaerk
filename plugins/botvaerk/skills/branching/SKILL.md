@@ -59,10 +59,10 @@ The PR is one instance of the `self-check` skill. Before pushing or opening or u
 |---|---|---|
 | Platform rulesets on the default branch (if the plan allows) | PR required, check "branch policy" green, no force push or deletion, squash only | everyone, any tool |
 | Reusable CI check `pr-branch-policy.yml` | branch name, issue number for `feat`/`fix`, `Closes #N` in the PR body matching the branch | every PR |
-| Botværk repo CI `pr-checks.yml` (this repo only) | script tests, plugin folder free of scripts and command blocks, plugin version equals CHANGELOG, PR body evidence block | every PR to Botværk |
+| Botværk repo CI `pr-checks.yml` (this repo only) | script tests, plugin folder free of scripts and command blocks, plugin version equals CHANGELOG, every engine check runs or is listed as not fitting, no dead paths in docs | every PR to Botværk |
 | Botværk repo CI `pr-changelog-fragments.yml` (this repo only) | fragment names and content, a fragment for the branch issue, no `CHANGELOG.md` edit outside a release branch | every PR to Botværk |
 | Optional plugin `botvaerk-guard` (hook) | refuses commits on protected branches, pushes to them, file edits outside the area claimed in the worktree, plain `--force`, wrong branch names (same rule as the CI check), `gh pr merge`, the API and `curl`/`wget` merge forms the hook can see, and pushes to branches matching a `protected_branches` glob; reads the branch of the worktree the command runs in | every Claude Code session with that plugin |
-| Botværk toolkit check `build.base-allowed` (CI, `pr-checks.yml`) | PR base allowed for its head (`allowed_bases`, config from the trusted root); `claude/*` never onto `claude/*` | every PR |
+| Botværk toolkit check `build.base-allowed` (CI, `pr-own-checks.yml`) | PR base allowed for its head (`allowed_bases`, config from the trusted root); `claude/*` never onto `claude/*` | every PR |
 | Toolkit check `build.area-claim` (local run, also before a push through the hook) | the change stays in the claimed area plus shared areas | worktrees with a claim |
 | Toolkit checks `build.codeowners-complete` and `build.pr-area` (CI, where the project wires them) | every changed file has an owner; the PR stays in one area or says `Area override:` | every PR |
 | Pre-PR self-check | throw-away Small-model subagent checks name, `Closes #N`, attribution, title, size, the changelog fragment, shared-file overlap, secret file names before the push | every PR by an agent; advisory, not enforcement |

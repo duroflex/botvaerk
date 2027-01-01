@@ -578,21 +578,26 @@ def _has_shell(node):
 
 def _reusable_event(job, check_id, check, repo):
     """The event when the job `uses:` the toolkit-pr workflow of this repo's owner pinned by 40-hex sha (or the local copy when the repo
-    is botvaerk itself), `with.toolkit_ref` is the same sha (any 40-hex sha for the local copy), and `with` holds only toolkit_ref and
+    is botvaerk itself), `with.toolkit_ref` is the same sha (any 40-hex sha for the local copy; duroflex/botvaerk may also leave it out
+    on the local copy), and `with` holds only toolkit_ref and
     event (reusable-toolkit-pr.yml has no `only` input, so the workflow runs every check of the event). Else None."""
-    uses, with_ = job.get("uses"), job.get("with")
+    uses = job.get("uses")
+    local_bare = uses == _LOCAL_REUSABLE and (repo or "").lower() == "duroflex/botvaerk"
+    with_ = job.get("with", {} if local_bare else None)
     if not isinstance(uses, str) or not isinstance(with_, dict) or set(with_) - _REUSABLE_INPUTS:
         return None
     owner, _, name = (repo or "").partition("/")
     m = _REUSABLE.match(uses)
     ref = with_.get("toolkit_ref")
-    if m and owner and m.group(1).lower() == owner.lower():
-        pinned = m.group(2)
+    if local_bare and "toolkit_ref" not in with_:
+        pass  # botvaerk calling its own copy: the workflow takes the engine of the base commit
+    elif m and owner and m.group(1).lower() == owner.lower():
+        if ref != m.group(2):
+            return None
     elif uses == _LOCAL_REUSABLE and name.lower() == "botvaerk":
-        pinned = ref if isinstance(ref, str) and _SHA.match(ref) else None
+        if not (isinstance(ref, str) and _SHA.match(ref)):
+            return None
     else:
-        return None
-    if not pinned or ref != pinned:
         return None
     event = with_.get("event", "pr")
     if not isinstance(event, str) or "$" in event or "{" in event or (check is not None and event not in getattr(check, "events", ())):
@@ -623,7 +628,7 @@ def wired_workflows(check_id, check, workflows, repo=None):
     reusable-workflow form counts). A workflow is wired for a check only through one of two structured forms:
     1. a job that `uses:` exactly `<owner of repo>/botvaerk/.github/workflows/reusable-toolkit-pr.yml@<40-hex sha>` (or the local file when the
        repo is botvaerk itself; a toolkit-v* tag is mutable and not accepted), `with.toolkit_ref` the same sha, `with.event` an event the
-       check handles (default pr); `with` may hold nothing else (the workflow has no `only` input), so it runs every check of the event;
+       check handles (default pr); duroflex/botvaerk may leave toolkit_ref out on the local file; `with` may hold nothing else (the workflow has no `only` input), so it runs every check of the event;
     2. a step whose `run:` is the one line `python3 -P -m botvaerk_checks run --event E --only <id> --context github --trusted-root R`
        (see `command_event`).
     Either way the job and step have no `if` (or exactly `true`), no `continue-on-error`, no `shell`/`defaults.run.shell`, no `env:`

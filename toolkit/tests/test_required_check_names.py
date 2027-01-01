@@ -60,6 +60,8 @@ class RequiredCheckNames(unittest.TestCase):
             ("pr-checks.yml", "\n    name: repo checks\n"): "repo checks",
             ("pr-checks.yml", "\n    name: merge-bot-env-only\n"): "merge-bot-env-only",
             ("pr-changelog-fragments.yml", "\n    name: changelog fragments\n"): "changelog fragments",
+            ("pr-own-checks.yml", "\n    name: own checks\n"): "own checks / toolkit pr",
+            ("reusable-toolkit-pr.yml", "\n    name: toolkit pr\n"): "own checks / toolkit pr",
             ("security-secret-scan.yml", "\n    name: gitleaks\n"): "gitleaks",
             ("pr-branch-policy.yml", "\n    name: branch policy\n"): "branch policy",
             ("merge-gate.yml", "\n  gate:\n"): "gate / merge-gate",

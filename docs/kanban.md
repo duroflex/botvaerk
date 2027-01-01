@@ -46,7 +46,7 @@ Thresholds are in hours and only describe how long is too long to stay silent. T
 
 ## Examples to copy
 
-Copy what you need into your project (Botværk runs the mover on itself in `.github/workflows/kanban-mover.yml`; it does nothing until the variable `KANBAN_PROJECT_ID` is set):
+Copy what you need into your project (the mover does nothing until the variable `KANBAN_PROJECT_ID` is set):
 
 - [`kanban/project-mover.yml.example`](kanban/project-mover.yml.example): keeps the Project card of every `outcome` issue in the right Status column. It needs a secret `PROJECT_TOKEN`, a variable `KANBAN_PROJECT_ID`, and a token that can edit the Project. Projects is an account permission, not a repository one, so a fine-grained token "Projects, repo-only" is not certain to work. A user-owned Project may need a classic token with only the `project` scope. A private repository may also need Issues read. Try it once with a real token before you rely on it. The job has `permissions: {}`.
 - [`kanban/flow-alerts.yml.example`](kanban/flow-alerts.yml.example): on a label or comment event, keeps one alert comment up to date (`issues: write`, nothing else).

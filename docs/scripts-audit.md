@@ -26,5 +26,6 @@ Rule (owner): a step with a deterministic expected result is a script or a block
 - `scripts/check_versions.py`: `plugin.json` against `CHANGELOG.md`.
 - `scripts/check_fragments.py` and `scripts/assemble_changelog.py` (#49): changelog fragments in `changelog.d/`, see `changelog.d/README.md`.
 - `scripts/test_scripts.py`: tests for all of them. Run `python3 -m unittest discover -s scripts`.
-- `.github/workflows/pr-checks.yml`: runs the tests and the three checks on every PR.
+- `.github/workflows/pr-checks.yml`: runs the tests and these script checks on every PR.
+- `.github/workflows/pr-own-checks.yml`: runs the engine's pull request checks through the reusable workflow.
 - `.github/workflows/pr-changelog-fragments.yml`: runs `check_fragments.py` on every PR; a separate file on purpose, so parallel PRs do not edit the same workflow.

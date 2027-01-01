@@ -10,6 +10,7 @@
 # No pull_request or pull_request_target. The merge:ready label arrives through merge-request.yml.
 # Required checks are the real job names of this repo's workflows:
 #   pr_checks (green on the PR head)        repo checks, changelog fragments  pr-checks.yml, pr-changelog-fragments.yml
+#                                           own checks / toolkit pr           pr-own-checks.yml (job `own checks`) calling reusable-toolkit-pr.yml
 #                                           gitleaks                          security-secret-scan.yml
 #                                           gate / merge-gate                 merge-gate.yml (job `gate`) calling reusable-merge-gate.yml
 #                                           branch policy                     pr-branch-policy.yml (the App's bypass skips the ruleset check, so the bot requires it)
@@ -20,7 +21,7 @@ name: "Merge: Bot"
 
 on:
   workflow_run:   # zizmor: ignore[dangerous-triggers] runs the default-branch copy, never checks out PR code
-    workflows: ["Merge: Gate", "Merge: Request", "PR: Checks", "PR: Changelog fragments", "Security: Secret scan", "PR: Branch policy", "Create New Release"]
+    workflows: ["Merge: Gate", "Merge: Request", "PR: Checks", "PR: Changelog fragments", "PR: Own checks", "Security: Secret scan", "PR: Branch policy", "Create New Release"]
     types: [completed]
   workflow_dispatch:   # the wake: runs the queue and the watch
     inputs:
@@ -57,6 +58,7 @@ jobs:
       pr_checks: |
         repo checks
         changelog fragments
+        own checks / toolkit pr
         gitleaks
         gate / merge-gate
         branch policy
