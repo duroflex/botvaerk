@@ -206,6 +206,10 @@ class RepoTest(unittest.TestCase):
                      ".github/workflows/merge-gate.yml", ".botvaerk/config.json", "CHANGELOG.md", "NOTICE", "LICENSE",
                      "scripts/flow_report.py"):
             self.assertEqual(level(path), "deep", path)
+        for path in ("docs/CLAUDE.md", "docs/claude.local.md", "docs/x/Agents.md", "docs/GEMINI.md", "docs/Skill.md",
+                     "changelog.d/CLAUDE.md", "docs/.claude/agents/x.md", "docs/.cursor/rules.md", ".github/x.md"):
+            self.assertEqual(level(path), "deep", path)
+            self.assertIn("instructs agents", qa_tier.path_problem([path], ["**"]), path)
 
 
 class QueueTest(unittest.TestCase):

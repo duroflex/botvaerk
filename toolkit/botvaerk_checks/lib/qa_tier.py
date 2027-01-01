@@ -10,6 +10,8 @@ from .protected import is_protected, matches
 RISKY = [".github/workflows/*", ".github/actions/*", "*token*", "*secret*", "*credential*", "*permission*",
          "plugins/*/hooks/*", "toolkit/*gate*", "toolkit/*check*", "scripts/*gate*", "scripts/*check*", "docs/adr/*", "*/security/*", "security/*", *PROTECTED]
 DEEP_LINES = 400
+# files that instruct agents (lowercase): never low, like anything in a dot folder (.claude, .github, .cursor, ...)
+AGENT_FILES = ("claude.md", "claude.local.md", "agents.md", "gemini.md", "skill.md")
 EVIDENCE = "tier={}; QA model should be: trivial=self-check, light=Haiku or Sonnet, deep=Opus (Sonnet if the builder was Opus)"
 
 
@@ -25,6 +27,9 @@ def path_problem(paths, low, params=None, entries=()):
     if not paths:
         return "no changed file"
     for f in paths:
+        *folders, name = f.split("/")
+        if name.lower() in AGENT_FILES or any(d.startswith(".") for d in folders):
+            return f"{f!r} instructs agents (a dot folder or an agent file)"
         if any(fnmatchcase(f.lower(), g.lower()) for g in globs):
             return f"{f!r} is a risky path"
         if is_protected(f, entries):
