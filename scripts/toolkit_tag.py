@@ -86,7 +86,7 @@ WORKFLOWS_HINT = ("possible cause: GitHub refuses refs that point at a commit ca
 def print_evidence(r, out):
     """Print status line, the interesting headers and the body of the host's answer (masked)."""
     lines = [scrub(line) for line in r.head]
-    out("::group::HTTP evidence for the failed create")
+    out(ci.group("HTTP evidence for the failed create"))
     out(f"status line: {lines[0] if lines and lines[0] else '(none)'}")
     seen = {l.split(":", 1)[0].strip().lower(): l.split(":", 1)[1].strip() for l in lines[1:] if ":" in l}
     for h in EVIDENCE_HEADERS:
@@ -96,7 +96,7 @@ def print_evidence(r, out):
         out(f"stderr: {scrub(r.error).strip()[:500]}")
     if r.status == 403:
         out(WORKFLOWS_HINT)
-    out("::endgroup::")
+    out(ci.end_group())
 
 
 def fallback_annotated(forge, tag, sha, out):
