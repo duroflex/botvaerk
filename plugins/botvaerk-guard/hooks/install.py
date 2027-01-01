@@ -1,4 +1,4 @@
-"""Install the botvaerk-guard pre-push hook (prepush.py and its content_guard.py) in a repo with `.botvaerk/root-files.json`.
+"""Install the botvaerk-guard pre-push hook (prepush.py, its content_guard.py and forge_github.py) in a repo with `.botvaerk/root-files.json`.
 
 Runs at SessionStart, and git_guard.py calls it before every command, so a removed or outdated hook comes back. Both
 cover the session folder, CLAUDE_PROJECT_DIR and the repos one level below them (a session may start above its repos).
@@ -12,6 +12,7 @@ import os
 import sys
 
 import content_guard
+import forge_github
 import prepush
 import optin
 
@@ -82,8 +83,9 @@ def ensure(where):
             return f"the machine-wide hook {hook} is missing or not executable; run cloud-setup.sh again"
         source, content = read(prepush.__file__), read(content_guard.__file__)
         module = os.path.join(hooks, "content_guard.py")
+        host, calls = os.path.join(hooks, "forge_github.py"), read(forge_github.__file__)
         current = read(hook)
-        if current == WRAPPER and read(script) == source and read(module) == content and os.access(hook, os.X_OK):
+        if current == WRAPPER and read(script) == source and read(module) == content and read(host) == calls and os.access(hook, os.X_OK):
             return None
         os.makedirs(hooks, exist_ok=True)
         if os.path.lexists(hook) and MARKER not in (current or ""):
@@ -91,6 +93,7 @@ def ensure(where):
             if os.path.lexists(kept):
                 return f"both {hook} and {kept} exist and neither may be overwritten; merge them into pre-push.local"
             os.rename(hook, kept)
+        write(host, calls)
         write(module, content)
         write(script, source)
         write(hook, WRAPPER)

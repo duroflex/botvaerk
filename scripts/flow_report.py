@@ -20,16 +20,15 @@ created on or after), FLOW_REPORT_CLOSE_MIN_STAGE (default deliver), STAGE_BOT_O
 import argparse
 import datetime
 import http.client
-import json
 import os
 import re
 import sys
 import urllib.error
-import urllib.request
 
 import learning_ledger
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))  # the flow policy core lives in the toolkit
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))  # the forge and the flow policy core
+from botvaerk_forge import ForgeError, open_forge  # noqa: E402
 STAGES = ["new", "ready", "build", "validate", "deliver", "operate"]
 VERDICT = re.compile(r"^[*_ ]*Verdict:?[*_ ]*(PASS|CONCERNS|FAIL|WAIVED)[*_ ]*(?:[(—-].*)?$", re.M)
 TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
@@ -51,22 +50,18 @@ def stage_of(issue):
 
 
 class Api:
-    """Tiny GitHub REST client, read-only except for `comment`. Self-contained on purpose: this script ships alone."""
+    """This report's repo-relative paths over the forge; read-only except for `comment`."""
 
-    def __init__(self, repo, token, base="https://api.github.com"):
-        self.repo, self.token, self.base = repo, token, base
+    def __init__(self, repo, token):
+        self.repo, self.forge = repo, open_forge(repo, token)
 
     def comment(self, number, body):
-        return self._call("POST", f"issues/{number}/comments", {"body": body})
+        return self.forge.add_comment(number, body)
 
-    def _call(self, method, path, data=None):
-        req = urllib.request.Request(f"{self.base}/repos/{self.repo}/{path.lstrip('/')}", method=method,
-                                     data=None if data is None else json.dumps(data).encode(), headers={
-            "Authorization": f"Bearer {self.token}", "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "botvaerk-bot"})
-        with urllib.request.urlopen(req, timeout=30) as r:
-            raw = r.read()
-            return json.loads(raw) if raw else None
+    def _call(self, method, path):
+        if method != "GET":
+            raise ValueError(f"this report only reads, not {method}")
+        return self.forge.raw_get(f"repos/{self.repo}/{path}")
 
     def paginate(self, path, stop=None):
         """All pages; with stop(item), no further page once an item of the page satisfies it."""
@@ -77,6 +72,12 @@ class Api:
             if len(chunk) < 100 or (stop and any(stop(x) for x in chunk)):
                 return out
             page += 1
+
+
+def why(e):
+    """The HTTP status of a failed call, else the error itself."""
+    return getattr(e, "code", None) or getattr(e, "status", None) or e
+
 
 ISSUE_MARK = "<!-- botvaerk:flow-report-issue -->"  # the report issues written before #267; still left out of the statistics
 LIST_CAP = 10
@@ -191,8 +192,8 @@ def merged_prs(api, now):
         # and the list is sorted by update time, so no later page has one either.
         listed = api.paginate("pulls?state=closed&sort=updated&direction=desc", stop=lambda p: (p.get("updated_at") or "") <= since)
         return [api._call("GET", f"pulls/{p['number']}") for p in listed if (p.get("merged_at") or "") > since]
-    except (OSError, ValueError, http.client.HTTPException) as e:  # OSError covers URLError and a dropped connection
-        print(f"::warning::net lines and change waits left out of the flow report: {getattr(e, 'code', None) or e}")
+    except (OSError, ValueError, ForgeError, http.client.HTTPException) as e:  # OSError covers URLError and a dropped connection
+        print(f"::warning::net lines and change waits left out of the flow report: {why(e)}")
         return None
 
 
@@ -210,7 +211,7 @@ def flow_data(api, now):
         try:
             import base64
             text = base64.b64decode(api._call("GET", "contents/.botvaerk/profile.md")["content"]).decode("utf-8", "replace")
-        except urllib.error.HTTPError:
+        except (urllib.error.HTTPError, ForgeError):
             text = ""
         policy = flow.policy_from_profile(Profile(text))
         env_class = os.environ.get("FLOW_DEFAULT_CLASS", "").strip()
@@ -220,8 +221,8 @@ def flow_data(api, now):
         m = flow.metrics(data["items"], now, policy, data["runner_queue"], data["prs"], data["waiting"], data.get("queue_waits"))
         found = flow.findings(data["items"], m)
         return m, found, flow.render(m, data["items"], found)
-    except (ImportError, urllib.error.URLError, TimeoutError) as e:
-        print(f"::warning::flow metrics left out of the flow report: {getattr(e, 'code', None) or e}")
+    except (ImportError, urllib.error.URLError, TimeoutError, ForgeError) as e:
+        print(f"::warning::flow metrics left out of the flow report: {why(e)}")
         return None
 
 
@@ -267,8 +268,8 @@ def notify_owner_waits(api, waits, owners, hours):
                    for c in api.paginate(f"issues/{n}/comments")):
                 continue
             api.comment(n, f"{mark}\n{mentions} this has waited on you for over {hours:g} hours.")
-        except (OSError, ValueError, http.client.HTTPException) as e:  # OSError covers URLError and TimeoutError
-            print(f"::warning::owner-wait notice on #{n} failed: {getattr(e, 'code', None) or e}")
+        except (OSError, ValueError, ForgeError, http.client.HTTPException) as e:  # OSError covers URLError and TimeoutError
+            print(f"::warning::owner-wait notice on #{n} failed: {why(e)}")
 
 
 def run_changes(api, now):
@@ -293,8 +294,8 @@ def wait_section(api, prs):
     try:
         from botvaerk_checks.lib import waits
         return waits.render_table([pr_phases(api, waits, p) for p in prs or []])
-    except (ImportError, OSError, ValueError, http.client.HTTPException) as e:
-        print(f"::warning::change waits left out of the flow report: {getattr(e, 'code', None) or e}")
+    except (ImportError, OSError, ValueError, ForgeError, http.client.HTTPException) as e:
+        print(f"::warning::change waits left out of the flow report: {why(e)}")
         return None
 
 
@@ -308,8 +309,8 @@ def run_pr(api, number):
             return 1
         runs = api._call("GET", f"commits/{pr['head']['sha']}/check-runs?per_page=100")["check_runs"]
         publish(waits.render_pr(number, pr_phases(api, waits, pr), waits.check_minutes(runs)))
-    except (OSError, ValueError, http.client.HTTPException) as e:
-        print(f"::error::cannot read PR #{number}: {getattr(e, 'code', None) or e}")
+    except (OSError, ValueError, ForgeError, http.client.HTTPException) as e:
+        print(f"::error::cannot read PR #{number}: {why(e)}")
         return 1
     return 0
 

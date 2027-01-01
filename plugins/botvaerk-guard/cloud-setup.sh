@@ -38,7 +38,7 @@ command -v git >/dev/null 2>&1 || unprotected "git is not installed"
 mkdir -p "$hooks" "$guard" || unprotected "cannot create $root"
 
 # Without the guard files the pre-push hook refuses, so anything that stops this script from here on fails closed.
-rm -f "$guard/prepush.py" "$guard/content_guard.py" "$guard/stale"
+rm -f "$guard/prepush.py" "$guard/content_guard.py" "$guard/forge_github.py" "$guard/stale"
 
 put "$hooks/pre-push" 755 <<'HOOK' || unprotected "cannot write $hooks/pre-push"
 #!/bin/sh
@@ -123,7 +123,7 @@ exit 0
 HOOK
 done
 # what an older plugin install.py may have put here
-rm -f "$hooks/pre-push.local" "$hooks/pre-push.botvaerk.py" "$hooks/content_guard.py"
+rm -f "$hooks/pre-push.local" "$hooks/pre-push.botvaerk.py" "$hooks/content_guard.py" "$hooks/forge_github.py"
 
 previous=$(git config --system --get core.hooksPath)
 [ -z "$previous" ] || [ "$previous" = "$hooks" ] ||
@@ -133,13 +133,13 @@ effective=$(cd / && git config --path --get core.hooksPath)
 [ "$effective" = "$hooks" ] || unprotected "another git setting overrides core.hooksPath with '$effective'"
 
 [ -z "$broken" ] || blocked "these hooks could not be written:$broken"
-for file in content_guard.py prepush.py; do # prepush.py last: the hook needs both
+for file in forge_github.py content_guard.py prepush.py; do # prepush.py last: the hook needs them
   put "$guard/$file" 644 <"$src/$file" || blocked "cannot copy $src/$file"
 done
 
 # the installed hook must import the guard and refuse a deletion of main in an opted-in repo
 command -v python3 >/dev/null 2>&1 || blocked "python3 not found"
-(cd "$guard" && python3 -E -s -B -c 'import prepush, content_guard') || blocked "the guard does not load"
+(cd "$guard" && python3 -E -s -B -c 'import prepush, content_guard, forge_github') || blocked "the guard does not load"
 probe=$(mktemp -d) || blocked "no temporary folder"
 trap 'rm -rf "$probe"' EXIT
 git init -q "$probe" && mkdir "$probe/.botvaerk" && echo '{"allow": [".botvaerk"]}' >"$probe/.botvaerk/root-files.json" ||

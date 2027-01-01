@@ -3,7 +3,7 @@
 
 Writes signals/<until>.json and prints a short markdown summary.
 Usage: learning_signals.py [--repo OWNER/REPO] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--out signals]
-Defaults: GITHUB_REPOSITORY, the day before --until, today (UTC). Needs the `gh` CLI, signed in.
+Defaults: GITHUB_REPOSITORY, the day before --until, today (UTC). Needs the `gh` CLI, signed in (the forge without a token).
 """
 import argparse
 import datetime
@@ -11,11 +11,12 @@ import json
 import os
 import re
 import statistics
-import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from flow_report import FENCE  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))
+from botvaerk_forge import open_forge  # noqa: E402
 
 REWORK_COMMITS = 3
 RED = ("failure", "timed_out")
@@ -23,22 +24,6 @@ MAX_PAGES = 10
 # "Verdict: FAIL" (stage gates) or "Overall: FAIL" (QA report template), optionally bold, optionally followed by a note
 FAIL_VERDICT = re.compile(r"^[*_ ]*(?:Verdict|Overall):?[*_ ]*FAIL[*_ ]*(?:[(—-].*)?$", re.M)
 CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)[: ]+#(\d+)", re.I)
-
-
-def gh_api(path):
-    return json.loads(subprocess.run(["gh", "api", path], check=True, capture_output=True, text=True).stdout)
-
-
-def pages(gh, path, key=None, stop=None):
-    """Items of a list endpoint, 100 per page; `stop(item)` true on an item ends the walk after its page."""
-    out = []
-    for page in range(1, MAX_PAGES + 1):
-        chunk = gh(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")
-        chunk = chunk[key] if key else chunk
-        out += chunk
-        if len(chunk) < 100 or (stop and stop(chunk[-1])):
-            break
-    return out
 
 
 def parse_time(s):
@@ -55,25 +40,23 @@ def has_fail_verdict(comments):
     return any(FAIL_VERDICT.search(FENCE.sub("", c.get("body") or "")) for c in comments)
 
 
-def collect(repo, since, until, gh=gh_api):
+def collect(repo, since, until, forge=None):
     """since and until are dates; the window is [since 00:00, until 00:00) UTC."""
+    forge = forge or open_forge(repo)
     start = datetime.datetime.combine(since, datetime.time(), datetime.timezone.utc)
     end = datetime.datetime.combine(until, datetime.time(), datetime.timezone.utc)
-    prs = pages(gh, f"repos/{repo}/pulls?state=closed&sort=updated&direction=desc",
-                stop=lambda p: parse_time(p["updated_at"]) < start)
+    prs = forge.recent_closed_prs(stop=lambda p: parse_time(p["updated_at"]) < start, max_pages=MAX_PAGES)
     merged = [p for p in prs if p.get("merged_at") and start <= parse_time(p["merged_at"]) < end]
     rework, qa_fail = [], []
     for p in merged:
         n, opened = p["number"], parse_time(p["created_at"])
-        commits = pages(gh, f"repos/{repo}/pulls/{n}/commits")
-        if sum(is_rework_commit(c, opened) for c in commits) >= REWORK_COMMITS:
+        if sum(is_rework_commit(c, opened) for c in forge.pr_commits(n)) >= REWORK_COMMITS:
             rework.append(n)
         linked = {int(i) for i in CLOSES.findall(p.get("body") or "")}
-        if any(has_fail_verdict(pages(gh, f"repos/{repo}/issues/{i}/comments")) for i in [n, *sorted(linked - {n})]):
+        if any(has_fail_verdict(forge.list_comments(i)) for i in [n, *sorted(linked - {n})]):
             qa_fail.append(n)
-    main_commits = pages(gh, f"repos/{repo}/commits?sha=main&since={start:%Y-%m-%dT%H:%M:%SZ}&until={end:%Y-%m-%dT%H:%M:%SZ}")
-    red = sum(r.get("conclusion") in RED
-              for c in main_commits for r in gh(f"repos/{repo}/commits/{c['sha']}/check-runs?per_page=100")["check_runs"])
+    main_commits = forge.branch_commits("main", f"{start:%Y-%m-%dT%H:%M:%SZ}", f"{end:%Y-%m-%dT%H:%M:%SZ}")
+    red = sum(r.get("conclusion") in RED for c in main_commits for r in forge.commit_check_runs(c["sha"], first_page_only=True))
     hours = [(parse_time(p["merged_at"]) - parse_time(p["created_at"])).total_seconds() / 3600 for p in merged]
     return {
         "since": since.isoformat(), "until": until.isoformat(),

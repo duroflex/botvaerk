@@ -1,4 +1,4 @@
-"""Only `toolkit/botvaerk_forge/` may talk to the code host directly (ADR 0285).
+"""Only `toolkit/botvaerk_forge/` and the guard's one host file may talk to the code host directly (ADR 0285).
 
 A Python module outside that package FAILS when it imports `gh_rest` (also `botvaerk_gate.gh_rest`), runs the `gh` CLI
 (a list or tuple starting with "gh", "gh" as a keyword or default value, or a shell string such as "gh pr list" or
@@ -18,6 +18,8 @@ import re
 from ..api import Result, Status
 
 FORGE_DIR = "toolkit/botvaerk_forge/"
+# the one plug-in file outside it: the installed pre-push hook cannot import the package (docs/forge-seam.md)
+GUARD_FILE = "plugins/botvaerk-guard/hooks/forge_github.py"
 MIN_REASON = 10
 ALLOWLIST = ".botvaerk/forge-seam-allowlist.json"
 HOST = "api" + ".github.com"  # built in two parts so this file does not offend itself
@@ -41,7 +43,7 @@ def _str_args(call, n):
 
 def in_scope(path):
     name = posixpath.basename(path)
-    return (path.endswith(".py") and not path.startswith(FORGE_DIR)
+    return (path.endswith(".py") and not path.startswith(FORGE_DIR) and path != GUARD_FILE
             and "tests" not in path.split("/")[:-1] and not name.startswith("test_"))
 
 

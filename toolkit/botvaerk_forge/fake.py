@@ -6,12 +6,15 @@ class FakeForge(Forge):
     def __init__(self, prs=None, issues=None, comments=None, files=None, commits=None, runs=None,
                  jobs=None, compares=None, default="main", repo="o/r", branches=None, texts=None, trees=None,
                  dry_run=False, reach=None, events=None, commit_checks=None, timelines=None, parents=None,
-                 pr_commits=None, blobs=None, required=None, raw=None):
+                 pr_commits=None, blobs=None, required=None, raw=None,
+                 statuses=None, main_commits=None):
         self.timelines = dict(timelines or {})  # number -> [timeline item]
         self.parents = dict(parents or {})      # number -> parent issue dict
         self.commit_lists = dict(pr_commits or {})  # number -> [commit]
         self.blobs = dict(blobs or {})          # sha -> bytes
         self.required = dict(required or {})    # branch -> [check name]
+        self.statuses = dict(statuses or {})    # ref -> [commit status]
+        self.main_commits = dict(main_commits or {})  # branch -> [commit]
         self.raw = dict(raw or {})              # path -> answer of raw_get
         self.repo = repo
         self.dry_run = dry_run
@@ -89,7 +92,7 @@ class FakeForge(Forge):
         self.reads.append(("check_runs", sha))
         return self.runs.get(sha, [])
 
-    def commit_check_runs(self, sha):
+    def commit_check_runs(self, sha, first_page_only=False):
         self.reads.append(("commit_check_runs", sha))
         return self.commit_checks.get(sha, [])
 
@@ -258,3 +261,16 @@ class FakeForge(Forge):
 
     def file_content(self, path, ref):
         return self.file_text(path, ref)
+
+    def recent_closed_prs(self, stop=None, max_pages=None):
+        self.reads.append(("recent_closed_prs",))
+        return sorted((p for p in self.prs.values() if p.get("state", "closed") == "closed"),
+                      key=lambda p: p.get("updated_at") or "", reverse=True)
+
+    def branch_commits(self, branch, since, until):
+        self.reads.append(("branch_commits", branch, since, until))
+        return list(self.main_commits.get(branch, []))
+
+    def commit_statuses(self, ref):
+        self.reads.append(("commit_statuses", ref))
+        return list(self.statuses.get(ref, []))

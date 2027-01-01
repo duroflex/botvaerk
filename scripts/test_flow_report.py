@@ -510,13 +510,11 @@ class OwnerWaitNotice(unittest.TestCase):
         def paginate(self, path, stop=None):
             return self.comments.get(int(path.split("/")[1]), [])
 
-        def _call(self, method, path, data=None):
-            n = int(path.split("/")[1])
-            assert (method, path) == ("POST", f"issues/{n}/comments")
+        def comment(self, n, body):
             if n in self.fail:
-                raise urllib.error.HTTPError(path, 403, "Forbidden", {}, None)
-            self.posted.append((n, data["body"]))
-            self.comments.setdefault(n, []).append({"body": data["body"], "user": {"login": self.author}})
+                raise fr.ForgeError(403, "Forbidden")
+            self.posted.append((n, body))
+            self.comments.setdefault(n, []).append({"body": body, "user": {"login": self.author}})
 
     @staticmethod
     def wait(n, since="2026-12-10T01:00:00Z"):

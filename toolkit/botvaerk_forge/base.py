@@ -1,4 +1,5 @@
 """The Forge interface: the calls Botvaerk makes on a code host. Add a method only when a module needs it."""
+from typing import NamedTuple, Optional
 
 
 class ForgeError(RuntimeError):
@@ -9,6 +10,15 @@ class ForgeError(RuntimeError):
         self.status = status
         self.message = message
         self.where = where
+
+
+class Reply(NamedTuple):
+    """The host's answer to a write whose refusal the caller wants to show or act on."""
+    ok: bool
+    status: Optional[int] = None   # HTTP status, when the answer was asked for with its headers
+    head: tuple = ()               # the status line, then the header lines
+    body: str = ""
+    error: str = ""                # what the client said
 
 
 class Forge:
@@ -50,8 +60,9 @@ class Forge:
         """CI workflow runs for a commit."""
         raise NotImplementedError
 
-    def commit_check_runs(self, sha):
-        """Check runs (one per job or app check) of a commit; unlike check_runs this needs `checks: read`."""
+    def commit_check_runs(self, sha, first_page_only=False):
+        """Check runs (one per job or app check) of a commit; unlike check_runs this needs `checks: read`.
+        `first_page_only` reads no more than the first 100."""
         raise NotImplementedError
 
     def default_branch(self):
@@ -218,4 +229,36 @@ class Forge:
 
     def file_content(self, path, ref):
         """Text of the regular file `path` at `ref`, or None when there is none or its content is not given."""
+        raise NotImplementedError
+
+    def recent_closed_prs(self, stop=None, max_pages=None):
+        """Closed PRs, the most recently updated first, no further page once `stop(pr)` is true on one."""
+        raise NotImplementedError
+
+    def branch_commits(self, branch, since, until):
+        """Commits of `branch` made between two UTC times, as "YYYY-MM-DDTHH:MM:SSZ"."""
+        raise NotImplementedError
+
+    def commit_statuses(self, ref):
+        """Commit statuses (not check runs) of a commit or branch: dicts with `context` and `state`."""
+        raise NotImplementedError
+
+    def tag_ref(self, tag):
+        """What the tag `tag` points at, as {"type": "commit"|"tag"|..., "sha"}, or None when there is no such tag."""
+        raise NotImplementedError
+
+    def tag_object(self, sha):
+        """What the annotated tag object `sha` points at, like tag_ref, or None."""
+        raise NotImplementedError
+
+    def create_tag(self, tag, sha, with_headers=False):
+        """Create a lightweight tag; a Reply, with status, header lines and body when `with_headers`."""
+        raise NotImplementedError
+
+    def create_annotated_tag(self, tag, sha):
+        """Create a tag object and the tag that points at it; a Reply whose `error` names the step that failed."""
+        raise NotImplementedError
+
+    def create_prerelease(self, tag, sha, title, notes):
+        """Publish a pre-release at `sha`, which creates the tag; a Reply."""
         raise NotImplementedError

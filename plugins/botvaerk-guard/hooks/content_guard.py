@@ -1,7 +1,7 @@
 """Content check of botvaerk-guard: refuse a push that would publish secrets or private content. stdlib only.
 
 prepush.py calls check() after its own rules, in the same repos (those with `.botvaerk/root-files.json`); install.py
-copies both files to the hooks directory. It reads what the push adds to the target: the lines every new commit adds
+copies them, and forge_github.py with the calls to the code host, to the hooks directory. It reads what the push adds to the target: the lines every new commit adds
 (not only the net diff), merge resolutions, file paths, commit and tag messages, author lines and new ref names.
 
   everywhere          private keys, common token prefixes, assigned secrets, passwords in URLs, files too large to read
@@ -49,6 +49,18 @@ update updated updates version with wip""".split())
 ALLOWABLE = frozenset({"private-key", "token", "assigned-secret", "url-password", "binary", "too-large"})
 # rules that are gone: allow entries written for them stay valid and do nothing
 RETIRED = frozenset({"cpr", "email", "phone"})
+
+
+def _load_host():
+    """visibility() and titles_page() of forge_github.py. Missing or broken, they answer like an unreachable host."""
+    try:
+        import forge_github
+        return forge_github.visibility, forge_github.titles_page
+    except (Exception, SystemExit):
+        return (lambda repo: None), (lambda repo, page: None)
+
+
+visibility, titles_page = _load_host()
 
 
 class Error(Exception):
@@ -295,7 +307,7 @@ class Terms:
                         yield hit, term
 
 
-# ---------------------------------------------------------------- git and gh
+# ---------------------------------------------------------------- git and the code host
 
 class Git:
     def __init__(self):
@@ -347,15 +359,6 @@ class Git:
                 process.wait(timeout=30)
 
 
-def gh(path):
-    """Parsed answer of `gh api <path>` from github.com; None when it fails in any way."""
-    try:
-        r = subprocess.run(["gh", "api", "--hostname", "github.com", path], capture_output=True, timeout=30)
-        return json.loads(r.stdout) if r.returncode == 0 else None
-    except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
-        return None
-
-
 NAME = r"([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?"
 GITHUB = re.compile(r"(?:(?:https?|ssh|git)://(?:[^/@]*@)?(?:ssh\.|www\.)?github\.com(?::\d+)?/|"
                     r"(?:[^/@:]+@)?github\.com:/?)" + NAME, re.I)
@@ -368,24 +371,16 @@ def slug(url, proxied=False):
     return f"{m.group(1)}/{m.group(2)}".lower() if m and ".." not in m.groups() else None
 
 
-def visibility(repo):
-    """'private', 'public' or None (the lookup failed). 'internal' counts as public."""
-    data = gh(f"repos/{repo}")
-    if not isinstance(data, dict) or not isinstance(data.get("private"), bool):
-        return None
-    return "private" if data["private"] and data.get("visibility", "private") == "private" else "public"
-
-
 def titles(repo, what):
     """Titles of all issues and PRs of `repo`, as word tuples."""
     found = []
     for page in range(1, MAX_PAGES + 1):
-        data = gh(f"repos/{repo}/issues?state=all&per_page=100&page={page}")
-        if not isinstance(data, list) or not all(isinstance(i, dict) and isinstance(i.get("title"), str) for i in data):
+        data = titles_page(repo, page)
+        if data is None:
             raise Error(f"the issue and PR titles of {what} could not be fetched")
         if not data:
             return found
-        found += [tuple(words(normalise(i["title"]))) for i in data]
+        found += [tuple(words(normalise(t))) for t in data]
     raise Error(f"{what} has more issues and PRs than can be fetched, so the list would be cut short")
 
 

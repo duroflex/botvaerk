@@ -389,7 +389,7 @@ def fetch(pages, get, now, size_cap=DEFAULTS["size_cap"], owners=()):
                     pass
             item["size"] = size_weight(*counts, size_cap, paths)
         except Exception as e:  # best effort: the item stays unsized
-            failed.append(f"PR {k}: {getattr(e, 'code', None) or e}")
+            failed.append(f"PR {k}: {getattr(e, 'code', None) or getattr(e, 'status', None) or e}")
     if failed:
         print(f"::warning::{len(failed)} PR size lookups failed, first {failed[0]}", file=sys.stderr)
     try:

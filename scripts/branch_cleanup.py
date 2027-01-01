@@ -26,7 +26,8 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from botvaerk_gh import Api  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))
+from botvaerk_forge.path_api import Api  # noqa: E402
 
 NEVER_EXACT = ("main", "release", "test", "next")
 NEVER_UNLESS_LISTED = ("rc/", "dependabot/", "batch/")

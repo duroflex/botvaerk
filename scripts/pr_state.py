@@ -7,17 +7,15 @@ Relays forward a state line only when this check passes. Needs the `gh` CLI, sig
 """
 import argparse
 import datetime
-import json
+import os
 import re
-import subprocess
 import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))
+from botvaerk_forge import open_forge  # noqa: E402
 
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 RED = ("failure", "timed_out", "cancelled", "action_required")
-
-
-def gh_api(path):
-    return json.loads(subprocess.run(["gh", "api", path], check=True, capture_output=True, text=True).stdout)
 
 
 def latest_per_name(runs):
@@ -39,9 +37,10 @@ def checks_state(runs):
     return "green"
 
 
-def state_line(repo, number, gh=gh_api, now=None):
-    pr = gh(f"repos/{repo}/pulls/{number}")
-    runs = gh(f"repos/{repo}/commits/{pr['head']['sha']}/check-runs?per_page=100")["check_runs"]
+def state_line(repo, number, forge=None, now=None):
+    forge = forge or open_forge(repo)
+    pr = forge.get_pr(number)
+    runs = forge.commit_check_runs(pr["head"]["sha"])
     state = "merged" if pr.get("merged_at") else pr["state"]
     stamp = (now or datetime.datetime.now(datetime.timezone.utc)).strftime(STAMP)
     return (f"PR {number} state={state} draft={str(bool(pr.get('draft'))).lower()} "

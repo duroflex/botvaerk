@@ -19,11 +19,12 @@ class ApiError(Exception):
 
 
 class GhApi:
-    def __init__(self, repo=None, run=subprocess.run, timeout=120, dry_run=False):
+    def __init__(self, repo=None, run=subprocess.run, timeout=120, dry_run=False, gh="gh"):
         self.repo = repo or os.environ.get("GH_REPO") or os.environ.get("GITHUB_REPOSITORY", "")
         self._run = run
         self.timeout = timeout   # seconds per call
         self.dry_run = dry_run
+        self.gh = gh
 
     def request(self, method, path, body=None):
         """Return the parsed JSON answer ({} for an empty one). `{repo}` in path is filled in."""
@@ -31,7 +32,7 @@ class GhApi:
         where = f"{method} {path}"
         if self.dry_run and method != "GET":
             raise RuntimeError(f"dry-run: refusing to send {where}")
-        cmd = ["gh", "api", "-X", method, path]
+        cmd = [self.gh, "api", "-X", method, path]
         if body is not None:
             cmd += ["--input", "-"]
         try:
@@ -47,6 +48,19 @@ class GhApi:
             return json.loads(out.stdout) if out.stdout.strip() else {}
         except ValueError as e:
             raise ApiError(0, f"bad JSON: {e}", where) from None
+
+    def send(self, path, fields=None, payload=None, include=False):
+        """`gh api [-i] path` with string `fields` or a JSON `payload` (a POST), else a GET. Returns the finished process."""
+        if self.dry_run and (fields or payload is not None):
+            raise RuntimeError(f"dry-run: refusing to send POST {path}")
+        cmd = [self.gh, "api"] + (["-i"] if include else []) + [path]
+        stdin = None
+        if payload is not None:
+            cmd += ["--input", "-"]
+            stdin = json.dumps(payload)
+        for k, v in (fields or {}).items():
+            cmd += ["-f", f"{k}={v}"]
+        return self._run(cmd, capture_output=True, text=True, input=stdin)
 
     def get(self, path):
         return self.request("GET", path)

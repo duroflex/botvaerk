@@ -301,6 +301,13 @@ class FailClosed(Base):
         self.commit(repo, "src/a")
         self.refused(repo, "not installed completely")
 
+    def test_a_host_file_that_does_not_load_is_reported(self):
+        plugin = os.path.join(self.tmp, "plugin")
+        shutil.copytree(PLUGIN, plugin)
+        with open(os.path.join(plugin, "hooks", "forge_github.py"), "w") as f:
+            f.write("(\n")
+        self.setup_guard(3, plugin)
+
     def test_guard_that_does_not_load_is_reported(self):
         plugin = os.path.join(self.tmp, "plugin")
         shutil.copytree(PLUGIN, plugin)

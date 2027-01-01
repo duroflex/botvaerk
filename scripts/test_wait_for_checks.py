@@ -7,6 +7,8 @@ from contextlib import redirect_stdout
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import wait_for_checks as w  # noqa: E402
+from botvaerk_forge import ForgeError  # noqa: E402
+from botvaerk_forge.fake import FakeForge  # noqa: E402
 
 
 def run(name, status="completed", conclusion="success"):
@@ -38,24 +40,31 @@ class Wait(unittest.TestCase):
         calls, naps = [], []
         seq = iter(answers)
 
-        def runner(path):
-            calls.append(path)
-            if "check-runs" in path:
-                self.cur = next(seq)
-                return {"check_runs": self.cur}
-            return {"statuses": []}
+        test = self
+
+        class Forge(FakeForge):
+            def commit_check_runs(self, ref):
+                calls.append(ref)
+                test.cur = next(seq)
+                if isinstance(test.cur, Exception):
+                    raise test.cur
+                return test.cur
 
         t = [0]
         sleeps = lambda s: (naps.append(s), t.__setitem__(0, t[0] + s))
         buf = io.StringIO()
         with redirect_stdout(buf):
-            code = w.wait("o/r", "abc", 60, 150, runner, sleeps, lambda: t[0])
+            code = w.wait("o/r", "abc", 60, 150, Forge(), sleeps, lambda: t[0])
         return code, buf.getvalue(), calls, naps
 
     def test_waits_then_green(self):
         code, out, calls, naps = self.go([[run("a", "queued", None)], [run("a")]])
         self.assertEqual((code, out, naps), (0, "checks: all green\n", [60]))
-        self.assertIn("repos/o/r/commits/abc/check-runs?per_page=100", calls)
+        self.assertEqual(calls, ["abc", "abc"])
+
+    def test_unreachable_host_is_not_a_verdict(self):
+        code, out, _, _ = self.go([ForgeError(0, "down"), [run("a")]])
+        self.assertEqual((code, out), (0, "checks: all green\n"))
 
     def test_failed(self):
         code, out, _, _ = self.go([[run("a", conclusion="failure")]])
