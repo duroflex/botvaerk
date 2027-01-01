@@ -103,7 +103,7 @@ When several agents open small PRs, merging each one becomes your bottleneck. In
 
 Setup is in `toolkit/docs/trunk-flow.md` (the reusable workflow's name says `next` for historical reasons). Botværk's own caller, `.github/workflows/merge-bot.yml`, is a working example. Set `merge_gate.qa_bases` to `["main"]` in `.botvaerk/config.json`.
 
-Caller workflows to copy are in `examples/merge-bot/` (for trunk mode, set `base: main` and `trunk: true`). Templates for per-PR sandboxes on Kubernetes (PR generator, project fence, guard-rails chart, alerts) are in `examples/sandbox/`.
+Caller workflows to copy are `examples/next-bot/next-bot-caller.yml` (set `base: main` and `trunk: true`) and `examples/merge-bot/merge-request.yml`. Templates for per-PR sandboxes on Kubernetes (PR generator, project fence, guard-rails chart, alerts) are in `examples/sandbox/`.
 
 ## Where next
 

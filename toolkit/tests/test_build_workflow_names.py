@@ -168,7 +168,7 @@ TAKEN_OVER = {new for new, _ in RENAMED.values()} & set(RENAMED)
 DERIVED = (
     # any.context-lint's ignore_targets: file names in a caller project that docs mention
     *(('.botvaerk/config.json', '"any.context-lint"', old) for old in ("branch-policy", "flow-report", "stage-bot", "toolkit-pr")),
-    ("examples/merge-bot/merge-bot-caller.yml", "saved in a project as", "merge-bot"),
+    ("examples/next-bot/next-bot-caller.yml", "saved in a project as", "merge-bot"),
     ("examples/refresh-open-prs/refresh-open-prs-caller.yml", "saved in a project as", "refresh-open-prs"),
     ("examples/refresh-open-prs/refresh-open-prs-caller.yml", "        repo-checks.yml", "repo-checks"),
     ("docs/branch-policy-setup.md", "to your project", "branch-policy"),

@@ -3,7 +3,6 @@
 The Botværk flow for a repo where many agents open small PRs (Release Flow, #370). Standard library Python plus GitHub Actions.
 `claude/<type>-<issue>-<topic>` PRs target `main`; the merge bot test-merges each and fast-forwards `main`. The file, job and label names
 keep "next" (`reusable-next-bot.yml`, `next:reverted`, `next-red`, the `Next-group:` trailer) because consumers depend on them.
-`reusable-merge-bot.yml` (a plain label-driven merge bot for fixed target branches) is a separate reusable.
 
 ## Config
 
@@ -27,7 +26,7 @@ and `tested_checks` point at the checks that run on `main`.
 ## Queue (`action: queue`)
 
 1. Open PRs on `base` with the label `merge:ready`, oldest first (creation time, then number).
-2. Each one goes through the same `evaluate` as `reusable-merge-bot.yml`, with the label treated as a request only: same repository,
+2. Each one goes through the same `evaluate` rules, with the label treated as a request only: same repository,
    open, not a draft, mergeable, no protected path (`.github/workflows/**`, `.botvaerk/**`, `toolkit/`, `protected_paths` of `.botvaerk/config.json`),
    `pr_checks` green on the head by runs of this repository. A failure is a comment plus the label removed. In a run cancelled
    less than 180 minutes ago, unfinished, cancelled and skipped jobs are a wait, and completed failed jobs stay failures
