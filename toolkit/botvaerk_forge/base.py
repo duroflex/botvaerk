@@ -91,6 +91,22 @@ class Forge:
         """Issues and PRs (a PR has a `pull_request` key), optionally only those carrying `label` or updated since `since`."""
         raise NotImplementedError
 
+    def workflow_runs(self, workflow, limit):
+        """The newest `limit` (at most 100) finished runs of the workflow file `workflow`, newest first."""
+        raise NotImplementedError
+
+    def job_log(self, job_id):
+        """The log of one CI job, as text."""
+        raise NotImplementedError
+
+    def count_runs(self):
+        """How many CI workflow runs the repository has had."""
+        raise NotImplementedError
+
+    def count_merged_prs(self):
+        """How many PRs of the repository were merged."""
+        raise NotImplementedError
+
     def run_jobs(self, run_id):
         """Jobs of one CI workflow run."""
         raise NotImplementedError

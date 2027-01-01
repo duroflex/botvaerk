@@ -115,6 +115,21 @@ class GitHubForgeMergeBotCallsTest(unittest.TestCase):
         self.assertEqual(c.exception.status, 409)
 
 
+class GitHubForgeHistoryCallsTest(unittest.TestCase):
+    def test_history_and_figures(self):
+        api = (FakeApi().on("GET", "/repos/o/r/actions/workflows/ci.yml/runs", {"workflow_runs": [{"id": 1}]})
+               .on("GET", "/repos/o/r/actions/runs?per_page=1", {"total_count": 12})
+               .on("GET", "/search/issues", {"total_count": 3}))
+        api.download = lambda path, accept: f"log of {path}".encode()
+        f, api = gh(api)
+        self.assertEqual(f.workflow_runs("ci.yml", 5), [{"id": 1}])
+        self.assertEqual((f.count_runs(), f.count_merged_prs()), (12, 3))
+        self.assertEqual(f.job_log(9), "log of /repos/o/r/actions/jobs/9/logs")
+        self.assertEqual([c[1] for c in api.calls], [
+            "/repos/o/r/actions/workflows/ci.yml/runs?status=completed&per_page=5", "/repos/o/r/actions/runs?per_page=1",
+            "/search/issues?q=repo:o/r+is:pr+is:merged&per_page=1"])
+
+
 class GitHubForgeFlowCallsTest(unittest.TestCase):
     def test_reads_hit_the_right_paths(self):
         import base64

@@ -82,9 +82,9 @@ class HttpApi:
             headers["Authorization"] = f"Bearer {self.token}"
         return headers
 
-    def download(self, path):
+    def download(self, path, accept="application/octet-stream"):
         """The bytes of a binary GET, such as a release asset. The token does not follow a redirect to another host."""
-        req = urllib.request.Request(self._url(path), headers=self._headers("application/octet-stream"))
+        req = urllib.request.Request(self._url(path), headers=self._headers(accept))
         try:
             with urllib.request.build_opener(_SameHostAuth).open(req, timeout=120) as r:
                 return r.read()
@@ -253,6 +253,20 @@ class GitHubForge(Forge):
     def list_issues(self, state="open", label=None, since=None):
         q = f"state={state}" + (f"&labels={urllib.parse.quote(label, safe='')}" if label else "") + (f"&since={since}" if since else "")
         return self._call(self.api.paged, f"/repos/{self.repo}/issues?{q}")
+
+    def workflow_runs(self, workflow, limit):
+        path = f"/repos/{self.repo}/actions/workflows/{urllib.parse.quote(workflow, safe='')}/runs"
+        return self._object(f"{path}?status=completed&per_page={int(limit)}", "workflow_runs", list)["workflow_runs"]
+
+    def job_log(self, job_id):
+        path = f"/repos/{self.repo}/actions/jobs/{int(job_id)}/logs"
+        return self._call(self.api.download, path, "application/vnd.github+json").decode("utf-8", "replace")
+
+    def count_runs(self):
+        return self._object(f"/repos/{self.repo}/actions/runs?per_page=1", "total_count", int)["total_count"]
+
+    def count_merged_prs(self):
+        return self._object(f"/search/issues?q=repo:{self.repo}+is:pr+is:merged&per_page=1", "total_count", int)["total_count"]
 
     def run_jobs(self, run_id):
         return self._call(self.api.paged, f"/repos/{self.repo}/actions/runs/{run_id}/jobs", "jobs")

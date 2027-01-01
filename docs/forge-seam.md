@@ -17,7 +17,7 @@ There are two plug-in places. Everything but the installed pre-push hook is in `
 | Pull requests | `get_pr` `list_prs` `pr_files` `merge_pr` `update_pr_branch` `convert_to_draft` `close_pr` |
 | Issues, comments, labels | `get_issue` `list_issues` `create_issue` `close_issue` `issue_events` `list_comments` `add_comment` `update_comment` `add_labels` `remove_label` |
 | Branches, commits, files | `default_branch` `branch_sha` `list_branches` `create_branch` `move_branch` `delete_branch` `merge_branch` `get_commit` `compare` `reachable_from` `file_text` `get_tree` `create_tree` `create_commit` |
-| CI | `check_runs` `commit_check_runs` `list_runs` `get_run` `run_jobs` `cancel_run` `rerun_run` `rerun_failed_jobs` `dispatch_workflow` |
+| CI | `workflow_runs` `job_log` `count_runs` `count_merged_prs` `check_runs` `commit_check_runs` `list_runs` `get_run` `run_jobs` `cancel_run` `rerun_run` `rerun_failed_jobs` `dispatch_workflow` |
 | Releases | `release_by_tag` `release_assets` `asset_bytes` |
 | Scripts and reports | `get_branch` `branch_names` `list_artifacts` `delete_artifact` `delete_run` `delete_run_logs` `list_labels` `create_label` `delete_label` `reopen_issue` `commit_prs` `pr_body_edited_at` `recent_closed_prs` `branch_commits` `commit_statuses` |
 | Reading for the gate, the checks and reports | `for_repo` `issue_timeline` `parent_issue` `pr_commits` `pr_commit_shas` `merge_base` `compare_full` `compare_files` `branch_commit` `blob` `file_content` `required_status_checks` `pr_url` `repo_comments` `queued_runs` `raw_get` |

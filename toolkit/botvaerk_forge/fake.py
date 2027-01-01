@@ -124,6 +124,24 @@ class FakeForge(Forge):
         self.reads.append(("queued_runs",))
         return self.queued
 
+    history = {}      # workflow file -> [run], newest first
+    logs = {}         # job id -> log text
+    run_total = merged_total = 0
+
+    def workflow_runs(self, workflow, limit):
+        self.reads.append(("workflow_runs", workflow, limit))
+        return self.history.get(workflow, [])[:limit]
+
+    def job_log(self, job_id):
+        self.reads.append(("job_log", job_id))
+        return self._need(self.logs, job_id, "job log")
+
+    def count_runs(self):
+        return self.run_total
+
+    def count_merged_prs(self):
+        return self.merged_total
+
     def list_issues(self, state="open", label=None, since=None):
         self.reads.append(("list_issues", state, label))
         return [i for i in self.issues.values()
