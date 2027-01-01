@@ -62,7 +62,7 @@ Environment and version:
 |---|---|---|
 | AC1 | PASS | <pasted output> |
 | AC2 | FAIL | <pasted output> |
-Bugs filed: #...
+Bugs found: <#N for each bug filed, or none>
 Regression checks:
 Overall: <PASS or FAIL, one word>
 QA by: <thread> | <model>

@@ -62,7 +62,7 @@ Environment and version:
 | Acceptance criterion | Verdict (PASS / FAIL) | Evidence (pasted real output, metric, log) |
 |---|---|---|
 | AC1 | PASS | <pasted output> |   <- one row per criterion, result exactly PASS or FAIL, no other criteria
-Bugs filed: #...
+Bugs found: <#N for each bug filed, or none>
 Regression checks:
 Overall: PASS | FAIL   <- keep exactly one word: PASS or FAIL (the gate rejects the placeholder)
 QA by: <thread> | <model>   <- differs from 'Built by:' in thread and model

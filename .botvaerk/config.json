@@ -9,8 +9,35 @@
     "scripts/check_"
   ],
   "low_risk_paths": ["docs/**/*.md", "README.md", "changelog.d/*.md"],
+  "does_not_fit": {
+    "any.gate-comment": "What lands here is decided by the required checks and the QA report, not by stage gate comments.",
+    "any.owner-approval": "Botværk asks for no owner's yes on a stage gate before a change lands.",
+    "any.issue-metadata": "Issues here do not need a type, one stage label and an assignee all at once.",
+    "any.outcome-link": "Issues here are not tied to outcome issues.",
+    "operate.slo-review": "Botværk runs no service, so it has no service level objectives to review.",
+    "ready.guardrails": "Botværk is rules and scripts and runs no AI feature of its own, so there is no guardrail record to keep.",
+    "ready.tenant": "Botværk runs no service and stores no customer data, so it has no tenants.",
+    "deliver.owner-yes": "The owner starts the release workflow by hand, and that is the yes.",
+    "deliver.ops-handover": "Botværk runs no service in production, so there is nothing to hand over to operations.",
+    "deliver.release-note": "Release notes come from the changelog fragments, not from a note on each pull request.",
+    "build.pr-attribution": "Botværk asks for no attribution comment or requester name at the top of a pull request.",
+    "build.review": "The QA report is the independent review here, so no separate review comment is asked for.",
+    "build.review-stamps": "The QA report is the independent review here, so no security or compliance comments are asked for.",
+    "build.toolkit-change-reason": "The toolkit is the product here, so a change to it needs no extra reason.",
+    "build.a11y": "Botværk has no user interface.",
+    "build.ci-green": "The merge bot itself requires the named checks on the head commit before it lands a change.",
+    "build.mutation": "No CI job here writes a mutation report.",
+    "build.operator-steps": "Botværk deploys nothing by hand, so it lists no paths that need operator steps.",
+    "build.test-jobs-map": "Tests here run in the one job repo checks, so there are no test levels to map to jobs.",
+    "build.architecture-document": "The design is kept in decision records and toolkit docs, not in one architecture document.",
+    "build.area-claim": "Claiming an area is an optional local helper that Botværk does not require."
+  },
   "params": {
     "validate.qa-tier": {"deep_lines": 0},
+    "validate.qa-report": {"skip_on_draft": true},
+    "validate.bugs-linked": {"skip_on_draft": true},
+    "build.pr-size": {"max_lines": 1000, "max_files": 40},
+    "any.rules-alive": {"report_only": true, "report_only_reason": "the workflow wiring comes in #518; owner duroflex; remove by 2027-02-01"},
     "build.base-allowed": {
       "allowed_bases": [
         {"head": "claude/*", "bases": ["main"]},
