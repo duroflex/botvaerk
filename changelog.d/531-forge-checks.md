@@ -1,0 +1,2 @@
+- New config key `forge` (default `github`). Checks on GitHub workflow files and GitHub features are skipped for a project on another host (#531).
+- `build.forge-seam` has a new rule, off unless `core_words` is set: core code may not name GitHub.
