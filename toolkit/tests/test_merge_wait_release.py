@@ -473,7 +473,7 @@ class HoldUnchangedTest(unittest.TestCase):
 
     def test_the_workflow_passes_the_input_with_hold_as_default(self):
         from .test_merge_workflow import read
-        text = read(".github", "workflows", "reusable-next-bot.yml")
+        text = read(".github", "workflows", "reusable-merge-bot.yml")
         self.assertRegex(text, r'(?s)\n      wait:\n.*?default: "hold"')
         self.assertIn("INPUT_WAIT: ${{ inputs.wait }}", text)
 

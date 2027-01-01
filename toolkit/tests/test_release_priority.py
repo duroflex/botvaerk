@@ -63,7 +63,7 @@ class Select(unittest.TestCase):
     def test_never_the_merge_bot_workflows(self):
         for name in priority.DEFAULT_PROTECTED:
             self.assertEqual(chosen([run(path=f".github/workflows/{name}")]), [], name)
-        called = [{"path": "duroflex/botvaerk/.github/workflows/reusable-next-bot.yml@abc"}]
+        called = [{"path": "duroflex/botvaerk/.github/workflows/reusable-merge-bot.yml@abc"}]
         self.assertEqual(chosen([run(path=".github/workflows/own-name.yml", referenced_workflows=called)]), [])
 
     def test_the_protected_list_is_an_input(self):

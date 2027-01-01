@@ -1,4 +1,4 @@
-"""Push App token of the next bot (#341): JWT and token minting (no network), only base writes use it, made_by_bot, loop guard."""
+"""Push App token of the merge bot (#341): JWT and token minting (no network), only base writes use it, made_by_bot, loop guard."""
 import base64
 import json
 import os
@@ -225,7 +225,7 @@ class MadeByBotTest(unittest.TestCase):
 
 class WorkflowWiringTest(unittest.TestCase):
     def setUp(self):
-        with open(os.path.join(ROOT, ".github", "workflows", "reusable-next-bot.yml"), encoding="utf-8") as f:
+        with open(os.path.join(ROOT, ".github", "workflows", "reusable-merge-bot.yml"), encoding="utf-8") as f:
             self.text = f.read()
 
     def test_inputs_secrets_and_environment_are_declared(self):

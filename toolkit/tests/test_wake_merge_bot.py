@@ -6,7 +6,7 @@ import unittest
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".github", "workflows")
 REUSABLE = "reusable-wake-merge-bot.yml"
-CALLERS = {  # file -> the job the wake-next waits for
+CALLERS = {  # file -> the job the wake-merge-bot waits for
     "pr-changelog-fragments.yml": "fragments",
     "security-secret-scan.yml": "gitleaks",
     "pr-checks.yml": "checks",
@@ -114,13 +114,13 @@ class ReusableWake(unittest.TestCase):
 
 
 class CallerWakeJobs(unittest.TestCase):
-    """The `wake-next` job of each check workflow (#219): the bot dispatches the checks with no inputs."""
+    """The `wake-merge-bot` job of each check workflow (#219): the bot dispatches the checks with no inputs."""
 
     def test_every_dispatched_check_has_a_wake_next_job(self):
         for name, needs in CALLERS.items():
             text = read(name)
             self.assertIn("workflow_dispatch:", text, name)
-            job = job_block(text, "wake-next")
+            job = job_block(text, "wake-merge-bot")
             self.assertIn(f"needs: [{needs}]", job, name)
             self.assertIn(f"uses: ./.github/workflows/{REUSABLE}", job, name)
             self.assertIn("pr: '0'", job, name)
@@ -131,7 +131,7 @@ class CallerWakeJobs(unittest.TestCase):
         self.assertEqual(declared, {"pr", "bot_workflow", "runs_on"})
         required = declared - {"runs_on"}   # runs_on is optional (default ubuntu-latest)
         for name in CALLERS:
-            job = job_block(read(name), "wake-next")
+            job = job_block(read(name), "wake-merge-bot")
             self.assertRegex(job, r"(?m)^    uses: \./\.github/workflows/%s$" % re.escape(REUSABLE), name)
             m = re.search(r"^    with:\n((?:      .*\n)+)", job, re.M)
             self.assertIsNotNone(m, name)
@@ -139,7 +139,7 @@ class CallerWakeJobs(unittest.TestCase):
 
     def test_wake_next_job_has_exactly_actions_write(self):
         for name in CALLERS:
-            job = job_block(read(name), "wake-next")
+            job = job_block(read(name), "wake-merge-bot")
             m = re.search(r"^    permissions:\n((?:      .*\n)+)", job, re.M)
             self.assertIsNotNone(m, name)
             self.assertEqual(dict(re.findall(r"^      ([a-z-]+):\s*(\w+)", m.group(1), re.M)), {"actions": "write"}, name)
@@ -148,8 +148,8 @@ class CallerWakeJobs(unittest.TestCase):
         for name in CALLERS:
             text = read(name)
             jobs = re.findall(r"(?m)^  ([a-z-]+):$", text.split("\njobs:\n", 1)[1])
-            self.assertEqual(jobs[-1], "wake-next", name)
-            self.assertNotRegex(job_block(text, "wake-next"), r"(?m)^    name:")
+            self.assertEqual(jobs[-1], "wake-merge-bot", name)
+            self.assertNotRegex(job_block(text, "wake-merge-bot"), r"(?m)^    name:")
 
     def test_top_level_permissions_stay_empty(self):
         for name in CALLERS:

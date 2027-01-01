@@ -5,7 +5,7 @@
 # again; it is started on the PR's head branch with input `pr`.
 name: "PR: Own checks"
 
-# run-name names the PR: the next bot's dispatch helper matches runs by `#<N>`.
+# run-name names the PR: the merge bot's dispatch helper matches runs by `#<N>`.
 run-name: "PR: Own checks #${{ inputs.pr || github.event.pull_request.number }}"
 
 on:

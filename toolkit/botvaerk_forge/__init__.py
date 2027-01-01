@@ -3,7 +3,7 @@
   base        the `Forge` interface and `ForgeError`
   github      `GitHubForge`, the only adapter, and `HttpApi`, its token client
   client      its client on the `gh` CLI
-  app_token   mints the GitHub App token for the next bot's pushes
+  app_token   mints the GitHub App token for the merge bot's pushes
   fake        `FakeForge`, in-memory, for offline tests
   ci          what a CI job tells a script (repository, token, event) and its summary, outputs and log commands
 
@@ -40,7 +40,7 @@ def open_forge(repo=None, token=None, dry_run=False, name=None, configured=None,
 
 
 def mint_push_token():
-    """The token for the next bot's pushes (a GitHub App token today), or an exit code; see app_token.main."""
+    """The token for the merge bot's pushes (a GitHub App token today), or an exit code; see app_token.main."""
     from botvaerk_forge import app_token
     return app_token.main()
 

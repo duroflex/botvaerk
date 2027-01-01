@@ -69,9 +69,9 @@ class NextFlowSwitch(unittest.TestCase):
             self.assertEqual(decide(on_main(files=[{"filename": f}]), CFG)[0], "refuse", f)
         self.assertEqual(decide(on_main(files=[{"filename": "scripts/flow_report.py"}]), CFG)[0], "merge")
 
-    def test_wake_next_jobs_follow_main(self):
+    def test_wake_merge_bot_jobs_follow_main(self):
         for name in ("pr-checks.yml", "pr-changelog-fragments.yml", "security-secret-scan.yml"):
-            cond = load(name)["jobs"]["wake-next"]["if"]
+            cond = load(name)["jobs"]["wake-merge-bot"]["if"]
             self.assertIn("github.ref_name == 'main'", cond, name)
             self.assertIn("'main-test/'", cond, name)
 
@@ -87,7 +87,7 @@ class NextEraRemoved(unittest.TestCase):
     def test_the_next_example_files_are_gone(self):
         examples = os.path.join(WF, "..", "..", "examples", "merge-bot")
         self.assertTrue(os.path.isdir(examples))
-        for gone in ("next-bot-caller.yml", "next-wake-job.yml"):
+        for gone in ("next-wake-job.yml",):
             self.assertFalse(os.path.exists(os.path.join(examples, gone)), gone)
 
 

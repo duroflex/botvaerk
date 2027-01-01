@@ -17,7 +17,7 @@ def read(*path):
 
 class NextBotWorkflowTest(unittest.TestCase):
     def setUp(self):
-        self.text = read(".github", "workflows", "reusable-next-bot.yml")
+        self.text = read(".github", "workflows", "reusable-merge-bot.yml")
 
     def test_only_workflow_call_and_no_permissions_at_the_top(self):
         on = self.text.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
@@ -118,7 +118,7 @@ class NextCallerWakeTest(unittest.TestCase):
         self.assertRegex(re.search(r"(?m)^      pr: '([^']*)'", docs)[1], r"^[0-9]{1,9}$")
 
     def test_the_freeze_limit_is_an_input_of_the_workflow(self):
-        text = read(".github", "workflows", "reusable-next-bot.yml")
+        text = read(".github", "workflows", "reusable-merge-bot.yml")
         self.assertIn("freeze_timeout_minutes:", text)
         self.assertIn("INPUT_FREEZE_TIMEOUT_MINUTES: ${{ inputs.freeze_timeout_minutes }}", text)
         self.assertEqual(common.load_cfg({"INPUT_BASE": "main", "INPUT_TRUNK": "true"})["freeze_timeout_minutes"], 90)
