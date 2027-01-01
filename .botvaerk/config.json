@@ -33,7 +33,7 @@
     "build.area-claim": "Claiming an area is an optional local helper that Botværk does not require."
   },
   "params": {
-    "validate.qa-tier": {"deep_lines": 0, "skip_on_draft": true},
+    "validate.qa-tier": {"deep_lines": 0},
     "validate.qa-report": {"skip_on_draft": true},
     "validate.bugs-linked": {"skip_on_draft": true},
     "build.pr-size": {"max_lines": 1000, "max_files": 40},
