@@ -14,8 +14,10 @@ the PR head, so a PR cannot change the rules that judge it. The workflow first r
      COLLABORATOR count, for reports and for `Built by:` comments alike (the PR body is the PR author's). The template
      placeholder `PASS | FAIL` does not pass. The report must also carry `Reviewed head: <sha>` (7+ hex characters) that is a prefix of the PR's current head, else it is stale: re-run QA. Limit: when every agent posts as the same GitHub login this proves a
      report exists and names another model, not who wrote it.
+     With --config and `low_risk_paths` there (the BASE commit's file): a change of the low tier (`lib/qa_tier.py`) needs no
+     report, but the latest trusted report, if one exists, must say PASS. Anything unreadable means a report is required.
 
-Usage: python3 -m botvaerk_gate.merge_gate --pr N [--repo OWNER/NAME] [--require-qa | --no-require-qa] [--qa-base BASE ...]
+Usage: python3 -m botvaerk_gate.merge_gate --pr N [--repo OWNER/NAME] [--require-qa | --no-require-qa] [--qa-base BASE ...] [--config PATH]
        python3 -m botvaerk_gate.merge_gate --export-trusted-root DIR [--config PATH] [--drop-key KEY ...]
          (writes DIR/.botvaerk/config.json for the check engine, without the keys the engine's loader does not know)
 Env: GH_TOKEN, GH_REPO (used by gh).
@@ -33,6 +35,7 @@ import sys
 import tempfile
 import urllib.parse
 
+from botvaerk_checks.config import Config
 from botvaerk_checks.lib.gates import ac_errors, is_qa_report, linked_issue_number
 
 from .gh_rest import ApiError, GhApi
@@ -379,6 +382,57 @@ def unreadable_issue(e):
             "check that the branch number or 'Closes #N' names a real issue, and re-run; failing closed")
 
 
+def verdict_problems(body):
+    """[problem] unless the report's verdict lines are there and all exactly PASS."""
+    found = [(k.capitalize(), v.strip()) for k, v in VERDICT.findall(body)]
+    values = {re.sub(r"[*`_\s]+", " ", v).strip().upper() for _, v in found}
+    if not found:
+        return ["the latest QA report has no 'Overall: PASS' (template) or 'Verdict: PASS' line"]
+    if values != {"PASS"}:
+        shown = "; ".join(f"'{k}: {v}'" for k, v in found)
+        return [f"the latest QA report says {shown}: every 'Overall:'/'Verdict:' line must be exactly PASS "
+                "(the template line 'PASS | FAIL' does not count, and two lines must not disagree)"]
+    return []
+
+
+def low_risk_problem(api, pr_number, low, params, entries, head_sha):
+    """None when PR `pr_number` at `head_sha` is a low-risk change, else why not. The changed paths are the difference of
+    the git trees of the merge base and the head, so there is no file-list cap, a rename shows both names, and a symlink,
+    submodule, executable file or mode change is seen. Any API problem or cut tree is a reason (closed)."""
+    from botvaerk_checks.lib import qa_tier   # lazy: qa_tier's imports are not needed by the other gates
+    try:
+        repo = getattr(api, "repo", "") or "{repo}"
+        pr = api.get(f"/repos/{repo}/pulls/{pr_number}")
+        if not FULL_SHA.fullmatch(head_sha or "") or pr["head"]["sha"] != head_sha:
+            return "the PR head is not the commit being judged"
+        d = api.get(f"/repos/{repo}/compare/{pr['base']['sha']}...{head_sha}?per_page=1")
+        old, new = ({p: e for p, e in _tree(api, sha).items() if e[2] != "tree"}
+                    for sha in (d["merge_base_commit"]["sha"], head_sha))
+        changed = sorted(p for p in old.keys() | new.keys() if old.get(p) != new.get(p))
+        for path in changed:
+            if any(e[1:] != ("100644", "blob") for e in (old.get(path), new.get(path)) if e):
+                return f"{path!r} is not a plain file (symlink, submodule, executable or mode change)"
+        return qa_tier.path_problem(changed, low, params, entries)
+    except Exception as e:   # closed on anything
+        return f"the change cannot be read ({e})"
+
+
+def low_level(api, pr_number, config_path, head_sha):
+    """(is low, line to print) by the rules of `config_path` (the BASE commit's config); (False, None) without
+    low_risk_paths, so nothing changes for such a project."""
+    try:
+        config = Config.load(config_path)
+        if not config.low_risk_paths:
+            return False, None
+        why = low_risk_problem(api, pr_number, config.low_risk_paths, config.params("validate.qa-tier"),
+                               config.protected_paths, head_sha)
+    except Exception as e:   # closed on anything
+        why = f"cannot read {config_path}: {e}"
+    if why is None:
+        return True, "QA level: low (every changed file is on low_risk_paths, none risky or protected): no QA report required"
+    return False, f"QA level: not low ({why}): QA report required"
+
+
 def check_qa(pr_body, comments, head_sha=None, api=None, base=None, pr_number=None, issue=None, issue_comments=()):
     """[problem] for the independent QA stopgap; [] = pass.
 
@@ -394,15 +448,7 @@ def check_qa(pr_body, comments, head_sha=None, api=None, base=None, pr_number=No
     if rep is None:
         return ["no PR comment starting '### QA report' (one short role-tag line like '🔍 QA' may come first; post the QA report from the separate QA thread)"]
     body = rep.get("body") or ""
-    errs = []
-    found = [(k.capitalize(), v.strip()) for k, v in VERDICT.findall(body)]
-    values = {re.sub(r"[*`_\s]+", " ", v).strip().upper() for _, v in found}
-    if not found:
-        errs.append("the latest QA report has no 'Overall: PASS' (template) or 'Verdict: PASS' line")
-    elif values != {"PASS"}:
-        shown = "; ".join(f"'{k}: {v}'" for k, v in found)
-        errs.append(f"the latest QA report says {shown}: every 'Overall:'/'Verdict:' line must be exactly PASS "
-                    "(the template line 'PASS | FAIL' does not count, and two lines must not disagree)")
+    errs = verdict_problems(body)
     plan_comments = [c for c in list(comments) + list(issue_comments) if trusted(c)]
     errs += [f"the latest {e}" for e in ac_errors(issue, plan_comments, body)]
     qa = QA_BY.search(body)
@@ -436,12 +482,19 @@ def reviewed_format_problem(body):
     return stale_problem(body, None)
 
 
-def evaluate(head, base, pr_body, comments, require_qa=True, qa_bases=DEFAULT_QA_BASES, head_sha=None, api=None, pr_number=None):
-    """[(gate, [problems])]. Only gates that apply to this head/base pair are listed."""
-    gates = []
+def needs_qa(head, base, require_qa=True, qa_bases=DEFAULT_QA_BASES):
     if isinstance(qa_bases, str):
         qa_bases = (qa_bases,)
-    if require_qa and fnmatch.fnmatchcase(head, "claude/*") and base in qa_bases:
+    return require_qa and fnmatch.fnmatchcase(head, "claude/*") and base in qa_bases
+
+
+def evaluate(head, base, pr_body, comments, require_qa=True, qa_bases=DEFAULT_QA_BASES, head_sha=None, api=None, pr_number=None, low=False):
+    """[(gate, [problems])]. Only gates that apply to this head/base pair are listed. `low`: see low_level."""
+    gates = []
+    if low and needs_qa(head, base, require_qa, qa_bases):
+        rep = latest_qa_report(comments)
+        gates.append(("independent-qa", [] if rep is None else verdict_problems(rep.get("body") or "")))
+    elif needs_qa(head, base, require_qa, qa_bases):
         issue, issue_comments, unread = None, [], []
         if api is not None:
             try:
@@ -464,7 +517,7 @@ def render(gates):
     return out
 
 
-def run(api, pr_number, out=print, require_qa=True, qa_bases=DEFAULT_QA_BASES):
+def run(api, pr_number, out=print, require_qa=True, qa_bases=DEFAULT_QA_BASES, config_path=None):
     """Returns the exit code. Any read problem is a FAIL (closed)."""
     try:
         pr = api.get(f"repos/{{repo}}/pulls/{pr_number}")
@@ -474,8 +527,10 @@ def run(api, pr_number, out=print, require_qa=True, qa_bases=DEFAULT_QA_BASES):
     except (ApiError, KeyError, TypeError) as e:
         out(f"FAILED: could not read PR #{pr_number} ({e}); failing closed")
         return 1
-    gates = evaluate(head, base, body, comments, require_qa, qa_bases, head_sha, api, pr_number)
-    lines = [f"PR #{pr_number}: {head} -> {base}"] + render(gates)
+    low, level = (low_level(api, pr_number, config_path, head_sha)
+                  if config_path and needs_qa(head, base, require_qa, qa_bases) else (False, None))
+    gates = evaluate(head, base, body, comments, require_qa, qa_bases, head_sha, api, pr_number, low)
+    lines = [f"PR #{pr_number}: {head} -> {base}"] + ([level] if level else []) + render(gates)
     out("\n".join(lines))
     return 1 if any(errs for _, errs in gates) else 0
 
@@ -489,7 +544,8 @@ def main(argv=None, api=None):
     p.add_argument("--qa-base", action="append", default=None, metavar="BASE",
                    help="base branch that needs the QA report; repeatable (default: main)")
     p.add_argument("--export-trusted-root", metavar="DIR")
-    p.add_argument("--config", default=".botvaerk/config.json", help="with --export-trusted-root")
+    p.add_argument("--config", help="the BASE commit's config.json: for low_risk_paths, and the source of --export-trusted-root "
+                                    "(default there: .botvaerk/config.json)")
     p.add_argument("--drop-key", action="append", default=[], help="with --export-trusted-root; repeatable")
     a = p.parse_args(argv)
     if a.export_trusted_root:
@@ -498,7 +554,7 @@ def main(argv=None, api=None):
             print(f"bad --drop-key {bad}", file=sys.stderr)
             return 2
         try:
-            export_trusted_root(a.config, a.export_trusted_root, a.drop_key)
+            export_trusted_root(a.config or ".botvaerk/config.json", a.export_trusted_root, a.drop_key)
         except (OSError, ValueError) as e:
             print(f"FAILED: cannot export the trusted config ({e}); failing closed. The rules are read from the "
                   "BASE commit: .botvaerk/config.json must exist there",
@@ -519,7 +575,7 @@ def main(argv=None, api=None):
     def out(s):
         lines.append(s)
         print(s)
-    code = run(api, a.pr, out, a.require_qa, qa_bases)
+    code = run(api, a.pr, out, a.require_qa, qa_bases, a.config)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as f:

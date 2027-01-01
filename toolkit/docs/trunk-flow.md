@@ -18,6 +18,9 @@ Keep `main` in `protected_branches` so the guard hook stops pushes to it. The me
 `claude/*` PRs into the bases in `merge_gate.qa_bases` (default `["main"]`, read from the BASE branch so a PR cannot change its own
 rules; a bad value fails the gate). CLI: `--qa-base main`, repeatable.
 
+A change on `low_risk_paths` only needs no report ([README](../README.md#low-risk-paths)). A caller may also skip its gate
+job on draft PRs: see the header of `reusable-merge-gate.yml`.
+
 A trunk caller needs a queue job and a watch job; Botværk's own `.github/workflows/merge-bot.yml` is a working example. `check_workflows`
 and `tested_checks` point at the checks that run on `main`.
 
