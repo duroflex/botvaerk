@@ -14,8 +14,7 @@ follows no link and uses no network.
 
 Exit code 0: nothing to do, or written. 1: changes pending (dry run). 2: error.
 
-`--write` first checks that every file to change can be written, then replaces each file in one step. If a write
-fails, it puts the written files back and names any it could not.
+`--write` checks that every file can be written, replaces each in one step, and on a failure or Ctrl-C puts them back.
 
 ## What it does
 
@@ -42,6 +41,6 @@ cannot see everything, such as a pin kept outside the files it reads. The main i
   the bot's branches.
 - Your own code that imports moved toolkit modules, and the forge seam allowlist, which now needs reasons.
 - Run steps that the new check `build.pipefail` fails, and gates ignored by `build.ci-green`.
-- Updating the plugins, reinstalling the guard, and your own check for personal data.
+- Updating the plugins, reinstalling the guard, your own check for personal data, and the removed label `flow-report`.
 
 Your own workflow names stay as they are. `doctor` warns while a project still uses an old name or a 0.14.0 pin.

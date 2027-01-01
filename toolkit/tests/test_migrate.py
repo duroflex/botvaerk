@@ -226,15 +226,13 @@ jobs:
                                migrate.load_table()["migration"], NEW, "1.0.0")[0][".github/workflows/a.yml"]
         self.assertIn("# v1.0.0, was 0.13.2", f.result())
 
-    def test_the_removed_flow_report_label_is_listed(self):
-        _, hand, _ = planned({".botvaerk/labels.json": '[{"name": "flow-report", "reader": "x"}]\n'})
-        self.assertTrue([x for x in hand if x.startswith(".botvaerk/labels.json:1 remove the label flow-report")], hand)
-
     def test_the_other_things_that_need_a_hand(self):
-        _, hand, _ = planned({".github/workflows/a.yml": "on: {push: {branches-ignore: ['next-bot/**']}}\njobs:\n  a:\n"
+        _, hand, _ = planned({".botvaerk/labels.json": '[{"name": "flow-report"}]\n',
+                              ".github/workflows/a.yml": "on: {push: {branches-ignore: ['next-bot/**']}}\njobs:\n  a:\n"
                               "    runs-on: x\n    steps:\n      - run: make | tee log\n",
                               "run.sh": "python3 scripts/flow_report.py --dry-run\n"})
         self.assertTrue([x for x in hand if "pipefail" in x])
+        self.assertTrue([x for x in hand if x.startswith(".botvaerk/labels.json:1 remove the label flow-report")])
         self.assertTrue([x for x in hand if x.startswith("run.sh:1 drop --dry-run")])
 
 
