@@ -16,6 +16,8 @@ import time
 import urllib.error
 import urllib.request
 
+from botvaerk_forge.github import _SameHostAuth
+
 API = "https://api.github.com"
 PERMISSIONS = {"contents": "write", "workflows": "write"}
 
@@ -65,7 +67,7 @@ def http(method, path, jwt, body=None):
         "Authorization": f"Bearer {jwt}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "botvaerk-next-bot", "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with urllib.request.build_opener(_SameHostAuth).open(req, timeout=30) as r:  # redirects as in HttpApi
             return json.loads(r.read() or b"{}")
     except urllib.error.HTTPError as e:
         raise MintError(f"{method} {path} answered HTTP {e.code}: {e.read().decode(errors='replace')[:200]}") from None

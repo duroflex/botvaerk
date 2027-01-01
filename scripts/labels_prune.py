@@ -51,7 +51,7 @@ def main(argv=None, env=os.environ, out=sys.stdout, forge=None):
             if a.apply:
                 forge.delete_label(name)
     except ForgeError as e:
-        print(f"::error::GitHub API error {e.status} {e.reason}: {e.url}", file=out)
+        print(f"::error::GitHub API error {e.status} {e.reason}: {e.url}" if e.reason else f"::error::{e}", file=out)
         return 3
     except urllib.error.URLError as e:
         print(f"::error::GitHub API unreachable: {e.reason}", file=out)

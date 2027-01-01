@@ -1,5 +1,4 @@
-"""A GitHubForge over a fake that takes repository-relative paths (get, paginate, post, patch, delete, graphql), so such a
-fake also checks the method, path and body the adapter sends."""
+"""A GitHubForge over a fake of repository-relative paths, which so also checks what the adapter sends."""
 import urllib.error
 
 from botvaerk_forge.github import GitHubForge, api_error

@@ -42,7 +42,6 @@ def _found(read, *args):
 
 
 def _object(answer):
-    """`answer` when it is a JSON object, else ForgeError: the answer cannot be read."""
     if isinstance(answer, dict):
         return answer
     error = ForgeError(0, f"expected an object, got {type(answer).__name__}")

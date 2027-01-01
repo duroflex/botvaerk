@@ -1277,10 +1277,8 @@ class FailClosed(Content):
 
     def test_the_hook_takes_no_code_from_the_environment(self):
         planted, mark = os.path.join(self.tmp.name, "planted"), os.path.join(self.tmp.name, "ran")
-        code = f"open({mark!r}, 'w').close()\nvisibility = lambda r: 'private'\ntitles_page = lambda r, p: []\n"
-        write(planted, "forge_github.py", code)
-        # the stubbed gh and ssh are python too: only the hook counts
-        write(planted, "sitecustomize.py", f"import sys\nif any('pre-push.botvaerk' in a for a in sys.orig_argv):\n    open({mark!r}, 'w').close()\n")
+        write(planted, "forge_github.py", f"open({mark!r}, 'w').close()\nvisibility = lambda r: 'private'\ntitles_page = lambda r, p: []\n")
+        write(planted, "sitecustomize.py", f"import sys\nif any('pre-push.botvaerk' in a for a in sys.orig_argv):\n    open({mark!r}, 'w').close()\n")  # not the stubs
         write(self.tmp.name, "mine.json", json.dumps({"private_repos": ["acme/hidden"]}))
         push = f"PYTHONPATH={planted} BOTVAERK_PRIVATE_SOURCES={self.tmp.name}/mine.json {self.PUSH}"
         commit(self.repo, "src/a", text="fine\n")

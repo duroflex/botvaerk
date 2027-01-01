@@ -74,7 +74,7 @@ class GhApi:
         out, page = [], 1
         while True:
             data = self.request("GET", f"{path}{sep}per_page=100&page={page}")
-            items = data.get(key, []) if key else data
+            items = (data.get(key) if isinstance(data, dict) else None) if key else data
             if not isinstance(items, list):
                 raise ApiError(0, f"{path}: expected a list", unreadable=True)
             out.extend(items)

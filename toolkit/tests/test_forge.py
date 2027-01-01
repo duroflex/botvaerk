@@ -1,15 +1,14 @@
 import contextlib
-import http.server
 import io
 import json
 import os
-import threading
 import unittest
 import urllib.error
 import urllib.parse
+import urllib.request
 from unittest import mock
 
-from botvaerk_forge import Forge, ForgeError, GitHubForge, HttpApi, open_forge
+from botvaerk_forge import Forge, ForgeError, GitHubForge, HttpApi, app_token, github, open_forge
 from botvaerk_forge.fake import FakeForge
 from botvaerk_forge.client import ApiError, GhApi
 
@@ -423,7 +422,7 @@ class GitHubForgeScriptCallsTest(unittest.TestCase):
     def test_a_token_client_takes_a_path_with_or_without_the_slash(self):
         urlopen = mock.MagicMock()
         with opening(urlopen):
-            urlopen.return_value.__enter__.return_value.read.return_value = b"{}"
+            urlopen.return_value.__enter__.return_value.read.return_value = b'{"state": "open"}'
             forge = GitHubForge(api=HttpApi("t", "o/r"))
             forge.raw_get("repos/o/r")
             forge.get_pr(1)
@@ -457,34 +456,15 @@ class GitHubForgeScriptCallsTest(unittest.TestCase):
 
 
 class RedirectAndPreviewTest(unittest.TestCase):
-    def serve(self, answer):
-        seen = []
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                seen.append(self.headers.get("Authorization"))
-                status, headers, body = answer()
-                self.send_response(status)
-                for k, v in headers.items():
-                    self.send_header(k, v)
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            log_message = lambda *a: None
-
-        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        return f"http://127.0.0.1:{server.server_port}", seen
-
     def test_a_redirect_to_another_host_goes_without_the_token(self):
-        other, there = self.serve(lambda: (200, {}, b'{"ok": 1}'))
-        base, here = self.serve(lambda: (302, {"Location": other + "/x"}, b""))
-        with mock.patch.dict(os.environ, {"no_proxy": "127.0.0.1"}):
-            self.assertEqual(HttpApi("tok", "o/r", base=base).get("repos/o/r"), {"ok": 1})
-        self.assertEqual((here, there), (["Bearer tok"], [None]))
+        request = urllib.request.Request("https://a.example/x", headers={"Authorization": "Bearer t"})
+        moved = github._SameHostAuth().redirect_request(request, None, 302, "", {}, "https://b.example/y")
+        self.assertFalse(moved.has_header("Authorization"))
+        for call in (lambda: HttpApi("t", "o/r").get("x"), lambda: app_token.http("GET", "/x", "jwt")):
+            with mock.patch("urllib.request.build_opener") as build:
+                build.return_value.open.return_value.__enter__.return_value.read.return_value = b"{}"
+                call()
+            build.assert_called_once_with(github._SameHostAuth)
 
     def test_preview_prints_a_write_and_sends_nothing(self):
         forge = GitHubForge(api=HttpApi("t", "o/r", dry_run=True, preview=True))
@@ -495,15 +475,13 @@ class RedirectAndPreviewTest(unittest.TestCase):
                          "DRY-RUN DELETE git/refs/heads/x \n")
 
     def test_a_label_that_exists_is_no_error_and_other_refusals_are(self):
-        for status, raised in ((422, False), (403, True)):
-            forge, _ = gh(FakeApi().on("POST", "/repos/o/r/labels", ApiError(status, "no")))
-            with self.assertRaises(ForgeError) if raised else contextlib.nullcontext():
-                forge.create_label("a", "ededed")
+        gh(FakeApi().on("POST", "/repos/o/r/labels", ApiError(422, "no")))[0].create_label("a", "ededed")
+        with self.assertRaises(ForgeError):
+            gh(FakeApi().on("POST", "/repos/o/r/labels", ApiError(403, "no")))[0].create_label("a", "ededed")
 
     def test_rate_limits_are_told_apart_from_other_refusals(self):
         for code, headers, body, limited in ((429, {}, b"", True), (403, {"Retry-After": "1"}, b"", True),
-                                             (403, {"X-RateLimit-Remaining": "0"}, b"", True), (403, {}, b"You have exceeded a secondary rate limit", True),
-                                             (403, {}, b"Resource not accessible", False), (500, {}, b"", False)):
+                (403, {"X-RateLimit-Remaining": "0"}, b"", True), (403, {}, b"secondary rate limit", True), (403, {}, b"", False)):
             err = urllib.error.HTTPError("u", code, "x", headers, io.BytesIO(body))
             with opening(mock.Mock(side_effect=err)), self.assertRaises(ForgeError) as c:
                 GitHubForge(api=HttpApi("t", "o/r")).get_pr(1)

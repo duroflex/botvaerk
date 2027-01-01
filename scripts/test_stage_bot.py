@@ -386,13 +386,10 @@ class ClosedByMergedPr(unittest.TestCase):
 
     def test_graphql_is_sent_even_in_dry_run(self):
         calls = []
-        def opened(req, timeout=None):
-            calls.append((req.get_method(), req.full_url))
-            answer = mock.MagicMock()
-            answer.__enter__.return_value.read.return_value = b'{"data": 1}'
-            return answer
+        answer = mock.MagicMock()
+        answer.__enter__.return_value.read.return_value = b'{"data": 1}'
         api = HttpApi("t", "o/r", dry_run=True, preview=True)
-        with mock.patch("urllib.request.build_opener", lambda *a: mock.Mock(open=opened)):
+        with mock.patch("urllib.request.build_opener", lambda *a: mock.Mock(open=lambda req, timeout: calls.append((req.get_method(), req.full_url)) or answer)):
             self.assertEqual(api.request("POST", "/graphql", {"query": "query q"}), {"data": 1})
             with contextlib.redirect_stderr(io.StringIO()) as err:
                 self.assertIsNone(api.request("POST", "/graphql", {"query": "mutation m"}))

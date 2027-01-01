@@ -31,12 +31,10 @@ class Root:
         raise NotImplementedError
 
     def api(self, path):
-        """Parsed JSON of a read-only GET of a GitHub REST path, for project checks; GitHub only. Raises when it
-        cannot be read. Botvaerk's own checks use `forge()`."""
+        """Parsed JSON of a read-only GET of a GitHub REST path (GitHub only, for project checks); raises if unreadable."""
         raise RuntimeError("this root has no API access")
 
     def forge(self):
-        """The read-only forge of this root's sign-in."""
         return reader(getattr(self, "repo", None), self.api)
 
     def required_status_checks(self):

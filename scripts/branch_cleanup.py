@@ -54,6 +54,8 @@ class Cleanup:
         self.now = now or datetime.now(timezone.utc)
         self.owner = forge.repo.split("/")[0]
         self.default = forge.default_branch()
+        if not self.default:   # without its name the default branch is not protected
+            raise ForgeError(0, "the default branch has no name")
         self.bot_owned = BOT_OWNED + (f"{self.default}-test/",)  # the next bot's test branches
         self.leftovers = {}  # name -> why, for old branches without an open PR that the merged sweep keeps
 

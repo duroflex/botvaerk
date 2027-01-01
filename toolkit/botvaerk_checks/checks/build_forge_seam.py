@@ -2,8 +2,7 @@
 
 A Python module outside that package FAILS when it imports `gh_rest` (also `botvaerk_gate.gh_rest`), imports or names as an attribute
 a module that is the plug-in's own (INTERNALS) or loads one by its file path, has a string that looks like a GitHub REST path
-(`repos/...`, `orgs/...`, `{repo}/issues`), runs the `gh` CLI
-(a list or tuple starting with "gh", "gh" as a keyword or default value, or a shell string such as "gh pr list" or
+(`repos/...`, `orgs/...`, `{repo}/issues`), runs the `gh` CLI (a list or tuple starting with "gh", "gh" as a keyword or default value, or a shell string such as "gh pr list" or
 "x | gh api"), imports it by string (import_module, __import__, spec_from_file_location) or has a string containing the GitHub API host.
 Docstrings, tests (`tests/` folders, `test_*.py`) and workflows are not looked at.
 Today's offenders are listed in `.botvaerk/forge-seam-allowlist.json`: a JSON object, path -> reason (why it still talks to the
@@ -89,14 +88,6 @@ def _text(node):
     return None
 
 
-def _dotted(node):
-    parts = []
-    while isinstance(node, ast.Attribute):
-        parts.append(node.attr)
-        node = node.value
-    return [node.id, *reversed(parts)] if isinstance(node, ast.Name) else []
-
-
 def _is_gh(node):
     return isinstance(node, ast.Constant) and node.value == "gh"
 
@@ -113,7 +104,7 @@ def reasons(source):
     # the pieces of an f-string are judged as one string; `package` holds the names that stand for botvaerk_forge
     pieces = {id(v) for n in ast.walk(tree) if isinstance(n, ast.JoinedStr) for v in n.values}
     for node in ast.walk(tree):
-        parts = _dotted(node) if isinstance(node, ast.Attribute) else []
+        parts = ast.unparse(node).split(".") if isinstance(node, ast.Attribute) else []
         if len(parts) > 1 and parts[0] in package and parts[1] in INTERNALS:
             found.add(f"uses botvaerk_forge.{parts[1]}")
         if isinstance(node, ast.Call) and _callee(node) in _LOAD_BY_PATH:

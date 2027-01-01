@@ -78,12 +78,7 @@ class LookupErrorTest(unittest.TestCase):
         return RulesAlive(today=TODAY, known_checks=lambda: ["build.pr-size"]).run(ctx)
 
     def test_bad_json_fails(self):
-        r = self.check(0, "<html>")
-        self.assertEqual(r.status, Status.FAIL, r)
-        self.assertIn("unreadable answer", " ".join(r.findings))
-
-    def test_answer_that_is_not_an_object_fails(self):
-        for out in ("[]", '["x"]', '"ok"', "7", "true"):
+        for out in ("<html>", "[]", '["x"]', '"ok"', "7", "true"):   # not JSON, or not an object
             r = self.check(0, out)
             self.assertEqual(r.status, Status.FAIL, out)
             self.assertIn("unreadable answer", " ".join(r.findings), out)

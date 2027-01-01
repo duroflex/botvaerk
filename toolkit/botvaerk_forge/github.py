@@ -30,11 +30,19 @@ def api_error(e):
     text = e.read().decode(errors="replace") if e.fp else ""
     error = ApiError(e.code, text[:300])
     error.reason, error.url = str(e.reason), e.url or ""
-    headers = e.headers or {}
+    headers, said = e.headers or {}, text.lower()
     error.rate_limited = e.code == 429 or (e.code == 403 and bool(
         headers.get("Retry-After") or str(headers.get("X-RateLimit-Remaining", "")).strip() == "0"
-        or "secondary rate limit" in text.lower() or "rate limit exceeded" in text.lower()))
+        or "secondary rate limit" in said or "rate limit exceeded" in said))
     return error
+
+
+def _list(data, path, key=None):
+    """The list of one page (`key`: inside an object), else ApiError: the answer cannot be read."""
+    items = (data.get(key) if isinstance(data, dict) else None) if key else data
+    if not isinstance(items, list):
+        raise ApiError(0, f"{path}: expected a list", unreadable=True)
+    return items
 
 
 class HttpApi:
@@ -91,8 +99,7 @@ class HttpApi:
         out, page = [], 1
         sep = "&" if "?" in path else "?"
         while True:
-            data = self.get(f"{path}{sep}per_page=100&page={page}")
-            items = data.get(key, []) if key else data
+            items = _list(self.get(f"{path}{sep}per_page=100&page={page}"), path, key)
             out.extend(items)
             if len(items) < 100:
                 return out
@@ -117,8 +124,7 @@ class ReadApi:
         out, page = [], 1
         sep = "&" if "?" in path else "?"
         while True:
-            data = self.get(f"{path}{sep}per_page=100&page={page}")
-            items = (data or {}).get(key, []) if key else (data or [])
+            items = _list(self.get(f"{path}{sep}per_page=100&page={page}"), path, key)
             out.extend(items)
             if len(items) < 100:
                 return out
@@ -156,6 +162,13 @@ class GitHubForge(Forge):
         self.dry_run = getattr(self.api, "dry_run", False)
         self._default_branch = None
 
+    def _object(self, path, key=None, kind=None):
+        """GET `path`; ForgeError unless the answer is a filled object (holding a `kind` under `key`)."""
+        answer = self._call(self.api.get, path)
+        if not isinstance(answer, dict) or not answer or key and (not isinstance(answer.get(key), kind) or answer[key] == ""):
+            raise ForgeError(0, f"unexpected answer{f', no {key}' if key else ''}", f"GET {path}")
+        return answer
+
     def _call(self, fn, *args):
         try:
             return fn(*args)
@@ -171,7 +184,7 @@ class GitHubForge(Forge):
         return other
 
     def get_pr(self, number):
-        return self._call(self.api.get, f"/repos/{self.repo}/pulls/{int(number)}")
+        return self._object(f"/repos/{self.repo}/pulls/{int(number)}")
 
     def list_prs(self, state="open", base=None, head=None):
         q = f"state={state}" + "".join(f"&{k}={urllib.parse.quote(v, safe='/:')}" for k, v in (("base", base), ("head", head)) if v)
@@ -181,7 +194,7 @@ class GitHubForge(Forge):
         return self._call(self.api.paged, f"/repos/{self.repo}/pulls/{int(number)}/files")
 
     def get_issue(self, number):
-        return self._call(self.api.get, f"/repos/{self.repo}/issues/{int(number)}")
+        return self._object(f"/repos/{self.repo}/issues/{int(number)}")
 
     def list_comments(self, number):
         return self._call(self.api.paged, f"/repos/{self.repo}/issues/{int(number)}/comments")
@@ -198,7 +211,7 @@ class GitHubForge(Forge):
                           {"labels": list(labels)})
 
     def get_commit(self, sha):
-        return self._call(self.api.get, f"/repos/{self.repo}/commits/{sha}")
+        return self._object(f"/repos/{self.repo}/commits/{sha}")
 
     def check_runs(self, sha):
         return self._call(self.api.paged, f"/repos/{self.repo}/actions/runs?head_sha={sha}", "workflow_runs")
@@ -211,12 +224,12 @@ class GitHubForge(Forge):
 
     def default_branch(self):
         if self._default_branch is None:
-            self._default_branch = self._call(self.api.get, f"/repos/{self.repo}").get("default_branch")
+            self._default_branch = self._object(f"/repos/{self.repo}", "default_branch", str)["default_branch"]
         return self._default_branch
 
     def compare(self, base, head, counts_only=False):
-        return self._call(self.api.get, f"/repos/{self.repo}/compare/{urllib.parse.quote(base, safe='/')}...{head}"
-                          + ("?per_page=1" if counts_only else ""))
+        path = f"/repos/{self.repo}/compare/{urllib.parse.quote(base, safe='/')}...{head}"
+        return self._object(path + "?per_page=1", "ahead_by", int) if counts_only else self._call(self.api.get, path)
 
     def reachable_from(self, repo, branch, sha):
         try:
@@ -412,8 +425,9 @@ class GitHubForge(Forge):
         return commits, files, d.get("status"), base_sha, merge_base
 
     def compare_files(self, base, head):
-        # compare returns `files` (max 300) on page 1 only; later pages come back empty, so paging stops there
-        return self._call(self.api.paged, f"/repos/{self.repo}/compare/{base}...{head}", "files")
+        # compare returns `files` (max 300) on page 1 only
+        path = f"/repos/{self.repo}/compare/{base}...{head}?per_page=100&page=1"
+        return self._call(_list, self._call(self.api.get, path), path, "files")
 
     def branch_commit(self, branch):
         ref = self._call(self.api.get, f"/repos/{self.repo}/git/ref/heads/{urllib.parse.quote(branch, safe='/')}")
@@ -440,7 +454,7 @@ class GitHubForge(Forge):
     def _pages(self, path, stop=None, max_pages=None):
         out, page, sep = [], 1, ("&" if "?" in path else "?")
         while True:
-            chunk = self.raw_get(f"{path}{sep}per_page=100&page={page}") or []
+            chunk = self._call(_list, self.raw_get(f"{path}{sep}per_page=100&page={page}"), path)
             out += chunk
             if len(chunk) < 100 or page == max_pages or (stop and any(stop(x) for x in chunk)):
                 return out
@@ -509,7 +523,7 @@ class GitHubForge(Forge):
         return Reply(r.returncode == 0, body=r.stdout or "", error=r.stderr or "")
 
     def get_branch(self, name):
-        return self._call(self.api.get, f"/repos/{self.repo}/branches/{urllib.parse.quote(name, safe='/')}")
+        return self._object(f"/repos/{self.repo}/branches/{urllib.parse.quote(name, safe='/')}", "commit", dict)
 
     def branch_names(self):
         return [b["name"] for b in self._call(self.api.paged, f"/repos/{self.repo}/branches")]
@@ -525,7 +539,6 @@ class GitHubForge(Forge):
 
     def delete_run_logs(self, run_id):
         return self._call(self.api.request, "DELETE", f"/repos/{self.repo}/actions/runs/{int(run_id)}/logs")
-
 
     def list_labels(self):
         return self._call(self.api.paged, f"/repos/{self.repo}/labels")
@@ -543,15 +556,14 @@ class GitHubForge(Forge):
     def reopen_issue(self, number):
         return self._call(self.api.request, "PATCH", f"/repos/{self.repo}/issues/{int(number)}", {"state": "open"})
 
-
     def commit_prs(self, sha):
-        return self._call(self.api.get, f"/repos/{self.repo}/commits/{sha}/pulls") or []
+        path = f"/repos/{self.repo}/commits/{sha}/pulls"
+        return self._call(_list, self._call(self.api.get, path), path)
 
     def pr_body_edited_at(self, number):
         owner, name = self.repo.split("/")
         answer = self._call(self.api.request, "POST", "/graphql", {
-            "query": "query($owner: String!, $name: String!, $number: Int!) "
-                     "{ repository(owner: $owner, name: $name) { pullRequest(number: $number) { lastEditedAt } } }",
+            "query": "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { lastEditedAt } } }",
             "variables": {"owner": owner, "name": name, "number": number}})
         if answer.get("errors"):
             raise ValueError(answer["errors"])
