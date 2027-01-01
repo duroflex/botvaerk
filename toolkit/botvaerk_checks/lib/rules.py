@@ -627,7 +627,7 @@ def wired_workflows(check_id, check, workflows, repo=None):
     """Workflow paths that really run the check. workflows: {path: text}; repo: "owner/name" of the project (None: unknown, so no
     reusable-workflow form counts). A workflow is wired for a check only through one of two structured forms:
     1. a job that `uses:` exactly `<owner of repo>/botvaerk/.github/workflows/reusable-toolkit-pr.yml@<40-hex sha>` (or the local file when the
-       repo is botvaerk itself; a toolkit-v* tag is mutable and not accepted), `with.toolkit_ref` the same sha, `with.event` an event the
+       repo is botvaerk itself; a tag is mutable and not accepted), `with.toolkit_ref` the same sha, `with.event` an event the
        check handles (default pr); duroflex/botvaerk may leave toolkit_ref out on the local file; `with` may hold nothing else (the workflow has no `only` input), so it runs every check of the event;
     2. a step whose `run:` is the one line `python3 -P -m botvaerk_checks run --event E --only <id> --context github --trusted-root R`
        (see `command_event`).

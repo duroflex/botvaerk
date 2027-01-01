@@ -1,5 +1,4 @@
 """The Forge interface: the calls Botvaerk makes on a code host. Add a method only when a module needs it."""
-from typing import NamedTuple, Optional
 
 
 class ForgeError(RuntimeError):
@@ -18,15 +17,6 @@ class ForgeError(RuntimeError):
     def brief(self):
         """"HTTP Error 404: Not Found" when the status text is known, else the whole error."""
         return f"HTTP Error {self.status}: {self.reason}" if self.reason else str(self)
-
-
-class Reply(NamedTuple):
-    """The host's answer to a write whose refusal the caller wants to show or act on."""
-    ok: bool
-    status: Optional[int] = None   # HTTP status, when the answer was asked for with its headers
-    head: tuple = ()               # the status line, then the header lines
-    body: str = ""
-    error: str = ""                # what the client said
 
 
 class Forge:
@@ -261,26 +251,6 @@ class Forge:
 
     def commit_statuses(self, ref):
         """Commit statuses (not check runs) of a commit or branch: dicts with `context` and `state`."""
-        raise NotImplementedError
-
-    def tag_ref(self, tag):
-        """What the tag `tag` points at, as {"type": "commit"|"tag"|..., "sha"}, or None when there is no such tag."""
-        raise NotImplementedError
-
-    def tag_object(self, sha):
-        """What the annotated tag object `sha` points at, like tag_ref, or None."""
-        raise NotImplementedError
-
-    def create_tag(self, tag, sha, with_headers=False):
-        """Create a lightweight tag; a Reply, with status, header lines and body when `with_headers`."""
-        raise NotImplementedError
-
-    def create_annotated_tag(self, tag, sha):
-        """Create a tag object and the tag that points at it; a Reply whose `error` names the step that failed."""
-        raise NotImplementedError
-
-    def create_prerelease(self, tag, sha, title, notes):
-        """Publish a pre-release at `sha`, which creates the tag; a Reply."""
         raise NotImplementedError
 
     def get_branch(self, name):

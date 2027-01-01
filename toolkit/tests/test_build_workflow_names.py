@@ -147,7 +147,6 @@ RENAMED = {
     "qa-queue": ("merge-qa-queue", "qa queue"),
     "botvaerk-next-bot": ("merge-bot", "botvaerk next bot"),
     "refresh-prs": ("merge-refresh-prs", "refresh prs"),
-    "toolkit-tag": ("release-toolkit-tag", "toolkit tag"),
     "botvaerk-branch-cleanup": ("chore-branch-cleanup", "botvaerk branch cleanup"),
     "flow-report": ("chore-flow-report", "flow report"),
     "stage-bot": ("chore-stage-bot", "stage bot"),

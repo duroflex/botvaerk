@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
-"""Check that plugins/botvaerk/.claude-plugin/plugin.json version matches the newest versioned
-CHANGELOG.md heading ('## Unreleased' is skipped).
+"""Botværk has one version: both plugins, toolkit/VERSION and marketplace.json (where it names one) equal the newest
+versioned CHANGELOG.md heading ('## Unreleased' is skipped).
 
-Usage: python3 scripts/check_versions.py [plugin_json] [changelog]
+Usage: python3 scripts/check_versions.py [--write] [repo root]
+--write sets them all to the CHANGELOG version (scripts/assemble_changelog.py does the same at a release).
 Exit 0 = consistent, 1 = mismatch.
 """
-import json
 import os
 import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))
 from botvaerk_forge import ci  # noqa: E402
+
+PLUGINS = ("plugins/botvaerk/.claude-plugin/plugin.json", "plugins/botvaerk-guard/.claude-plugin/plugin.json")
+MARKET = ".claude-plugin/marketplace.json"
+TOOLKIT = "toolkit/VERSION"
+FIELD = re.compile(r'("version"\s*:\s*")([^"]*)(")')
 
 
 def newest_version(changelog_text):
@@ -22,18 +27,52 @@ def newest_version(changelog_text):
     return None
 
 
+def _read(root, rel):
+    try:
+        with open(os.path.join(root, rel), encoding="utf-8") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def versions(root):
+    """[(file, version)], one for each place that holds the version; None where a file or its number is missing."""
+    out = []
+    for rel in PLUGINS:
+        found = FIELD.search(_read(root, rel) or "")
+        out.append((rel, found and found[2]))
+    text = _read(root, TOOLKIT)
+    out.append((TOOLKIT, text and text.strip()))
+    return out + [(MARKET, m[2]) for m in FIELD.finditer(_read(root, MARKET) or "")]
+
+
+def write_versions(root, version):
+    """Puts `version` in every place that exists."""
+    for rel in (*PLUGINS, MARKET, TOOLKIT):
+        text = _read(root, rel)
+        if text is None:
+            continue
+        new = version + "\n" if rel == TOOLKIT else FIELD.sub(lambda m: m[1] + version + m[3], text)
+        with open(os.path.join(root, rel), "w", encoding="utf-8") as f:
+            f.write(new)
+
+
 def main(argv):
-    plugin = argv[1] if len(argv) > 1 else "plugins/botvaerk/.claude-plugin/plugin.json"
-    changelog = argv[2] if len(argv) > 2 else "CHANGELOG.md"
-    with open(plugin, encoding="utf-8") as f:
-        version = json.load(f).get("version")
-    with open(changelog, encoding="utf-8") as f:
-        newest = newest_version(f.read())
-    if version != newest:
-        ci.error(f"plugin.json says {version} but newest CHANGELOG heading is {newest}", title="version")
+    args = [a for a in argv[1:] if a != "--write"]
+    root = args[0] if args else "."
+    newest = newest_version(_read(root, "CHANGELOG.md") or "")
+    if newest is None:
+        ci.error("CHANGELOG.md has no version heading", title="version")
         return 1
-    print(f"ok: version {version}")
-    return 0
+    if "--write" in argv:
+        write_versions(root, newest)
+    wrong = [(rel, v) for rel, v in versions(root) if v != newest]
+    for rel, v in wrong:
+        ci.error(f"{rel} says {v} but newest CHANGELOG heading is {newest}; run python3 scripts/check_versions.py --write",
+                 title="version")
+    if not wrong:
+        print(f"ok: version {newest}")
+    return 1 if wrong else 0
 
 
 if __name__ == "__main__":

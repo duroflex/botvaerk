@@ -66,25 +66,41 @@ class PluginDir(unittest.TestCase):
 
 
 class Versions(unittest.TestCase):
-    def rc(self, version, changelog):
+    FILES = {"plugins/botvaerk/.claude-plugin/plugin.json": '{"name": "a", "version": "%s"}',
+             "plugins/botvaerk-guard/.claude-plugin/plugin.json": '{"version": "%s"}',
+             "toolkit/VERSION": "%s\n", ".claude-plugin/marketplace.json": '{"metadata": {"version": "%s"}}'}
+
+    def project(self, d, changelog="# C\n\n<!-- note -->\n\n## Unreleased\n- x\n\n## 0.2.0\n- y\n", **other):
+        write(d, "CHANGELOG.md", changelog)
+        for rel, text in self.FILES.items():
+            write(d, rel, text % other.get(rel.split("/")[-1].replace(".", "_"), "0.2.0"))
+
+    def test_all_the_same(self):
         with tempfile.TemporaryDirectory() as d:
-            write(d, "p.json", json.dumps({"version": version}))
-            write(d, "c.md", changelog)
-            return run("check_versions.py", os.path.join(d, "p.json"), os.path.join(d, "c.md"))[0]
+            self.project(d)
+            self.assertEqual(run("check_versions.py", d)[0], 0)
 
-    def test_match(self):
-        self.assertEqual(self.rc("0.2.0", "# Changelog\n\n## Unreleased\n- x\n\n## 0.2.0\n- y\n"), 0)
+    def test_any_one_differs_and_write_repairs_it(self):
+        for name in ("plugin_json", "VERSION", "marketplace_json"):
+            with self.subTest(name), tempfile.TemporaryDirectory() as d:
+                self.project(d, **{name: "0.1.0"})
+                rc, out = run("check_versions.py", d)
+                self.assertEqual(rc, 1)
+                self.assertIn("says 0.1.0", out)
+                self.assertEqual(run("check_versions.py", "--write", d)[0], 0)
+                self.assertEqual(run("check_versions.py", d)[0], 0)
 
-    def test_mismatch(self):
-        self.assertEqual(self.rc("0.1.0", "# Changelog\n\n## 0.2.0\n"), 1)
-
-    def test_no_heading(self):
-        self.assertEqual(self.rc("0.1.0", "# Changelog\n"), 1)
+    def test_missing_file_and_no_heading(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.project(d)
+            os.remove(os.path.join(d, "toolkit/VERSION"))
+            self.assertEqual(run("check_versions.py", d)[0], 1)
+        with tempfile.TemporaryDirectory() as d:
+            self.project(d, changelog="# C\n")
+            self.assertEqual(run("check_versions.py", d)[0], 1)
 
     def test_repo_is_consistent(self):
-        root = os.path.dirname(HERE)
-        self.assertEqual(run("check_versions.py", os.path.join(root, "plugins/botvaerk/.claude-plugin/plugin.json"),
-                             os.path.join(root, "CHANGELOG.md"))[0], 0)
+        self.assertEqual(run("check_versions.py", os.path.dirname(HERE))[0], 0)
 
 
 class Fragments(unittest.TestCase):
@@ -155,11 +171,16 @@ class Assemble(unittest.TestCase):
             self.assertEqual(run("assemble_changelog.py", "x", frag, log)[0], 1)
             self.assertTrue(os.path.exists(os.path.join(frag, "1-a.md")))
 
-    def test_versions_ignores_note_and_unreleased(self):
+    def test_assemble_sets_every_version(self):
         with tempfile.TemporaryDirectory() as d:
-            write(d, "p.json", json.dumps({"version": "0.1.0"}))
-            write(d, "CHANGELOG.md", "# C\n\n<!-- note -->\n\n## Unreleased\n- x\n\n## 0.1.0\n- y\n")
-            self.assertEqual(run("check_versions.py", os.path.join(d, "p.json"), os.path.join(d, "CHANGELOG.md"))[0], 0)
+            frag, log = self.setup(d, {"1-a.md": "- a\n"})
+            write(d, "plugins/botvaerk/.claude-plugin/plugin.json", '{"name": "a", "version": "0.1.0"}')
+            write(d, "toolkit/VERSION", "0.1.0\n")
+            self.assertEqual(run("assemble_changelog.py", "0.2.0", frag, log)[0], 0)
+            with open(os.path.join(d, "plugins/botvaerk/.claude-plugin/plugin.json")) as f:
+                self.assertEqual(json.load(f), {"name": "a", "version": "0.2.0"})
+            with open(os.path.join(d, "toolkit/VERSION")) as f:
+                self.assertEqual(f.read(), "0.2.0\n")
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from botvaerk_forge.base import Forge, ForgeError, Reply
+from botvaerk_forge.base import Forge, ForgeError
 from botvaerk_forge.client import ApiError, GhApi
 
 # GitHub lists at most 250 commits and 300 files per compare; at the limit the list may be cut
@@ -478,59 +478,6 @@ class GitHubForge(Forge):
 
     def commit_statuses(self, ref):
         return self.raw_get(f"repos/{self.repo}/commits/{ref}/status").get("statuses", [])
-
-    # Tags go through the `gh` CLI (GhApi.send): the answers to a refused write are part of what the caller shows.
-    def _target(self, path):
-        r = self._call(self.api.send, path)
-        if r.returncode == 0:
-            try:
-                return json.loads(r.stdout).get("object") or {}
-            except ValueError:
-                raise ForgeError(0, f"unreadable answer for {path}: {r.stdout[:200]!r}") from None
-        if "HTTP 404" in r.stderr:
-            return None
-        raise ForgeError(0, f"gh api {path} failed (exit {r.returncode}): {(r.stderr or r.stdout).strip()[:300]}")
-
-    def tag_ref(self, tag):
-        return self._target(f"repos/{self.repo}/git/ref/tags/{tag}")
-
-    def tag_object(self, sha):
-        return self._target(f"repos/{self.repo}/git/tags/{sha}")
-
-    def _reply(self, r, with_headers=False):
-        status, head, body = None, (), r.stdout or ""
-        if with_headers:
-            m = re.match(r"HTTP/\S+\s+(\d{3})", body.lstrip())
-            status = int(m.group(1)) if m else None
-            top, _, body = body.replace("\r\n", "\n").partition("\n\n")
-            head = tuple(top.split("\n"))
-        return Reply(r.returncode == 0, status, head, body, r.stderr or "")
-
-    def _create_ref(self, tag, sha, include=False):
-        return self._call(self.api.send, f"repos/{self.repo}/git/refs", {"ref": f"refs/tags/{tag}", "sha": sha}, None, include)
-
-    def create_tag(self, tag, sha, with_headers=False):
-        return self._reply(self._create_ref(tag, sha, with_headers), with_headers)
-
-    def create_annotated_tag(self, tag, sha):
-        r = self._call(self.api.send, f"repos/{self.repo}/git/tags", None,
-                       {"tag": tag, "message": tag, "object": sha, "type": "commit"})
-        if r.returncode != 0:
-            return Reply(False, error=f"creating the tag object failed: {(r.stderr or r.stdout).strip()}")
-        try:
-            obj = json.loads(r.stdout)["sha"]
-        except (ValueError, KeyError, TypeError):
-            return Reply(False, error="unreadable tag object answer")
-        r = self._create_ref(tag, obj)
-        if r.returncode != 0:
-            return Reply(False, error=f"creating the ref failed: {(r.stderr or r.stdout).strip()}")
-        return Reply(True)
-
-    def create_prerelease(self, tag, sha, title, notes):
-        r = self._call(self.api.send, f"repos/{self.repo}/releases", None, {
-            "tag_name": tag, "target_commitish": sha, "name": title, "draft": False, "prerelease": True,
-            "generate_release_notes": False, "body": notes})
-        return Reply(r.returncode == 0, body=r.stdout or "", error=r.stderr or "")
 
     def get_branch(self, name):
         return self._object(f"/repos/{self.repo}/branches/{urllib.parse.quote(name, safe='/')}", "commit", dict)

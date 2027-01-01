@@ -4,11 +4,14 @@
 Usage: python3 scripts/assemble_changelog.py <version> [fragments_dir] [changelog]
 Reads every changelog.d/*.md except README.md in filename order, writes '## <version>' above the
 newest existing version heading of CHANGELOG.md, then deletes the fragments.
+Both plugins, toolkit/VERSION and marketplace.json next to the changelog get the same number.
 Exit 0 = done, 1 = bad input (no fragments, bad or duplicate version).
 """
 import os
 import re
 import sys
+
+import check_versions
 
 VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 
@@ -57,6 +60,7 @@ def main(argv):
         contents.append(body)
     with open(changelog, "w", encoding="utf-8") as f:
         f.write(assemble(text, version, contents))
+    check_versions.write_versions(os.path.dirname(os.path.abspath(changelog)), version)
     for n in names:
         os.remove(os.path.join(directory, n))
     print(f"assembled {len(names)} fragments into {version}")

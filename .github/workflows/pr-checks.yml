@@ -41,7 +41,7 @@ jobs:
         run: python3 -m unittest discover -s plugins/botvaerk-guard/hooks
       - name: Plugin directory is free of scripts, hooks, build files and command blocks
         run: python3 scripts/check_plugin_dir.py plugins/botvaerk
-      - name: Plugin version matches CHANGELOG
+      - name: One version, the CHANGELOG's
         run: python3 scripts/check_versions.py
       - name: Every engine check runs here or is listed as not fitting
         run: python3 scripts/check_own_checks.py

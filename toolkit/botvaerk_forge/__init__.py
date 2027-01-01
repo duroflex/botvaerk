@@ -12,7 +12,7 @@ REST shape for now; a second adapter will map its own answers to that shape.
 """
 import os
 
-from botvaerk_forge.base import Forge, ForgeError, Reply  # noqa: F401
+from botvaerk_forge.base import Forge, ForgeError  # noqa: F401
 from botvaerk_forge.github import GitHubForge, HttpApi, connect, login_token, reader  # noqa: F401
 
 FORGES = {"github": connect}   # name -> factory(repo, token, dry_run, **options)

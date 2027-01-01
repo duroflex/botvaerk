@@ -52,19 +52,6 @@ class GhApi:
         except ValueError as e:
             raise ApiError(0, f"bad JSON: {e}", where, unreadable=True) from None
 
-    def send(self, path, fields=None, payload=None, include=False):
-        """`gh api [-i] path` with string `fields` or a JSON `payload` (a POST), else a GET. Returns the finished process."""
-        if self.dry_run and (fields or payload is not None):
-            raise RuntimeError(f"dry-run: refusing to send POST {path}")
-        cmd = [self.gh, "api"] + (["-i"] if include else []) + [path]
-        stdin = None
-        if payload is not None:
-            cmd += ["--input", "-"]
-            stdin = json.dumps(payload)
-        for k, v in (fields or {}).items():
-            cmd += ["-f", f"{k}={v}"]
-        return self._run(cmd, capture_output=True, text=True, input=stdin)
-
     def get(self, path):
         return self.request("GET", path)
 

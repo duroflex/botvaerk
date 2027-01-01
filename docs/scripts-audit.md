@@ -12,7 +12,7 @@ Rule (owner): a step with a deterministic expected result is a script or a block
 | PR size under about 400 changed lines | branching, reviewer | yes | stays prose, candidate later | needs a "generated files" judgement; not worth a script yet |
 | Changelog fragment per PR, no `CHANGELOG.md` edit outside a release, fragment names | branching, self-check | yes | script `scripts/check_fragments.py` plus own workflow `pr-changelog-fragments.yml` (issue #49) | pure pattern match on the branch, labels and changed files |
 | Assemble fragments into a version section | release | yes | script `scripts/assemble_changelog.py <version>` | deterministic, filename order |
-| `plugin.json` version equals newest `CHANGELOG.md` heading | self-check, README | yes | script `scripts/check_versions.py` plus CI | pure comparison, easy to forget |
+| One version: plugins, toolkit and newest `CHANGELOG.md` heading agree | self-check, README | yes | script `scripts/check_versions.py` plus CI | pure comparison, easy to forget |
 | `plugins/botvaerk` has no scripts, hooks, shebangs, build files or fenced command blocks | README, devsecops | yes | script `scripts/check_plugin_dir.py` plus CI | the plugin-directory validator rejects these; catch it before submission |
 | Commit on protected branch, plain `--force`, `gh pr merge` | branching | yes | already hook (`botvaerk-guard`) | exists |
 | Attribution lines in commit and PR body | self-check | yes | stays prose, candidate later | differs per session; no stable pattern |
@@ -23,7 +23,7 @@ Rule (owner): a step with a deterministic expected result is a script or a block
 
 ## What was built
 - `scripts/check_plugin_dir.py`: forbidden content in a plugin folder.
-- `scripts/check_versions.py`: `plugin.json` against `CHANGELOG.md`.
+- `scripts/check_versions.py`: both plugins, `toolkit/VERSION` and `marketplace.json` against `CHANGELOG.md`.
 - `scripts/check_fragments.py` and `scripts/assemble_changelog.py` (#49): changelog fragments in `changelog.d/`, see `changelog.d/README.md`.
 - `scripts/test_scripts.py`: tests for all of them. Run `python3 -m unittest discover -s scripts`.
 - `.github/workflows/pr-checks.yml`: runs the tests and these script checks on every PR.

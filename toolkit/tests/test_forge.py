@@ -436,24 +436,6 @@ class GitHubForgeScriptCallsTest(unittest.TestCase):
         url = "repos/o/r/pulls?state=closed&sort=updated&direction=desc&per_page=100&page="
         self.assertEqual([c[1] for c in api.calls], [url + "1", url + "1", url + "2"])
 
-    def test_tag_calls_run_gh(self):
-        answers = iter([(1, "", "gh: Not Found (HTTP 404)"), (1, "", "boom (HTTP 500)"),
-                        (1, 'HTTP/2 403 no\r\nX-A: b\r\n\r\n{"m":1}', "gh: no")])
-        cmds = []
-
-        def run(cmd, **kw):
-            cmds.append(cmd)
-            code, out, err = next(answers)
-            return mock.Mock(returncode=code, stdout=out, stderr=err)
-        f = GitHubForge(api=GhApi("o/r", run=run, gh="/x/gh"))
-        self.assertIsNone(f.tag_ref("v1"))
-        with self.assertRaises(ForgeError) as c:
-            f.tag_ref("v1")
-        self.assertIn("gh api repos/o/r/git/ref/tags/v1 failed (exit 1)", c.exception.message)
-        r = f.create_tag("v1", "abc", with_headers=True)
-        self.assertEqual((r.ok, r.status, r.head, r.body), (False, 403, ("HTTP/2 403 no", "X-A: b"), '{"m":1}'))
-        self.assertEqual(cmds[-1], ["/x/gh", "api", "-i", "repos/o/r/git/refs", "-f", "ref=refs/tags/v1", "-f", "sha=abc"])
-
 
 class RedirectAndPreviewTest(unittest.TestCase):
     def test_a_redirect_to_another_host_goes_without_the_token(self):

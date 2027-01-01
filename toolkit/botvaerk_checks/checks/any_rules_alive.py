@@ -12,7 +12,7 @@ is a run of the enforcing workflow and ran on the last_run date; run_posted_at i
 whose body, a comment or text contains the evidence_run link, and it is the decision thread itself or a thread the decision
 links to. Wiring is read from the base workflows and counts only through
 two structured forms, everything else is not wired (fail closed): (1) a job that `uses:` exactly `<owner of this repository>/botvaerk/.github/workflows/reusable-toolkit-pr.yml@<40-hex
-sha>` (the local file when the repository is botvaerk itself; a toolkit-v* tag is mutable and not accepted), with `with.toolkit_ref` the same sha and `with.event` an event the check
+sha>` (the local file when the repository is botvaerk itself; a tag is mutable and not accepted), with `with.toolkit_ref` the same sha and `with.event` an event the check
 handles (botvaerk itself may leave toolkit_ref out on the local file); `with` may hold nothing else (reusable-toolkit-pr.yml has no `only` input: it runs every check of the event); (2) a step whose `run:` is ONE line, exactly
 `python3 -P|-I -m botvaerk_checks run --event <ev> --only <id> --context github --trusted-root <R>` plus known flags (`--repo --pr --base --body-file --stage --data-root --format`),
 optionally after `env`/`VAR=x`, with no shell operator, backslash, glob or quote (except a `$VAR` value in double quotes; an unquoted `$VAR` is refused), no `--help` or `--fixture`.
