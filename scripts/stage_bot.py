@@ -102,7 +102,7 @@ def body_unedited_since_merge(forge, pr):
         edited = forge.pr_body_edited_at(pr["number"])
         return edited is None or edited <= pr["merged_at"]
     except Exception as e:
-        print(f"::warning::cannot tell when PR #{pr['number']} was last edited, so its body does not count: {e!r}")
+        print(f"::warning::cannot tell when PR #{pr['number']} was last edited, so its body does not count: {e.brief() if isinstance(e, ForgeError) else repr(e)}")
         return False
 
 
