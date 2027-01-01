@@ -136,10 +136,18 @@ def _fail(check_id, finding, evidence=""):
 
 
 def run_check(check, ctx):
+    unfit = ctx.config.does_not_fit(check.id)
+    if unfit:
+        return Result(check.id, Status.SKIP, (f"does not fit this project: {unfit}",))
     reason, notes = waivers.find(check.id, ctx.config, ctx.label_events, ctx.labels)
     if reason:
         return Result(check.id, Status.WAIVED, (), "; ".join([f"waived: {reason}", *notes]))
+    draft_param = ctx.config.skip_on_draft(check.id)
+    if not isinstance(draft_param, bool):
+        return _fail(check.id, f"config error: param 'skip_on_draft' of {check.id} must be true or false, got {draft_param!r}")
     try:
+        if draft_param and (ctx.pr or {}).get("draft"):
+            return Result(check.id, Status.SKIP, ("PR is a draft",), "; ".join(notes))
         with _no_hard_exit():
             r = check.run(ctx)
         if not isinstance(r, Result):

@@ -7,7 +7,8 @@ from . import strict_json
 from .lib import low_risk, protected
 
 # allowed_types/branch_prefix/protected_branches belong to the git guard hook; the engine ignores them.
-KEYS = {"owner", "params", "waivers", "allowed_types", "branch_prefix", "protected_branches",
+DOES_NOT_FIT = "does_not_fit"
+KEYS = {"owner", "params", "waivers", DOES_NOT_FIT, "allowed_types", "branch_prefix", "protected_branches",
         protected.KEY, low_risk.KEY}
 
 
@@ -33,6 +34,7 @@ class Config:
         self.owner = data.get("owner", "")
         self._params = self._obj(data.get("params"), "params")
         self._waivers = self._obj(data.get("waivers"), "waivers")
+        self._does_not_fit = self._reasons(data.get(DOES_NOT_FIT, {}))
         try:
             self.protected_paths = protected.parse(data.get(protected.KEY, []))
             self.low_risk_paths = low_risk.parse(data.get(low_risk.KEY, []))
@@ -45,6 +47,15 @@ class Config:
             return {}
         if not isinstance(value, dict):
             raise ConfigError(f"{what} must be a JSON object, got {type(value).__name__}")
+        return value
+
+    @staticmethod
+    def _reasons(value):
+        if not isinstance(value, dict):
+            raise ConfigError(f'{DOES_NOT_FIT} must be a JSON object such as {{"<check id>": "<reason>"}}, got {type(value).__name__}')
+        bad = sorted(k for k, v in value.items() if not (isinstance(v, str) and v.strip()))
+        if bad:
+            raise ConfigError(f"{DOES_NOT_FIT}: write a reason in words for {', '.join(bad)}; it cannot be empty")
         return value
 
     @classmethod
@@ -62,6 +73,15 @@ class Config:
 
     def params(self, check_id):
         return dict(self._params.get(check_id, {}))
+
+    def does_not_fit(self, check_id):
+        """The reason the project gives for this exact check id (no globs), or None."""
+        return self._does_not_fit.get(check_id)
+
+    def skip_on_draft(self, check_id):
+        """params.<check id>.skip_on_draft as written; False when absent."""
+        value = self._params.get(check_id)
+        return value.get("skip_on_draft", False) if isinstance(value, dict) else False
 
     def waiver(self, check_id):
         for pattern, reason in self._waivers.items():

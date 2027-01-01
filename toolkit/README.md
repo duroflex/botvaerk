@@ -128,9 +128,21 @@ A check's own `protected_paths` or a `base_paths` list still replaces the defaul
 {"low_risk_paths": ["docs/**/*.md", "README.md"]}
 ```
 
-Globs from the repo root: `*` stops at `/`, `**` is any number of folders. A change is low only when every changed file (both names of a rename) is a plain file on the list, and none is protected or risky (`docs/adr/` is risky). Files that instruct agents are never low, whatever the list says: anything in a folder that starts with a dot (`.claude`, `.github`, `.cursor`, ...) and `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, `GEMINI.md`, `SKILL.md` in any case. The list is read from the base commit. Then the merge gate asks for no report (a trusted report that does not say PASS still fails), `validate.qa-report` passes without one and the QA queue sets no `qa:` label. All other checks run as before. Anything unreadable means not low. Size does not count for a listed change; with the list set, `validate.qa-tier` `deep_lines: 0` makes every other change deep. No key: nothing changes.
+Globs from the repo root: `*` stops at `/`, `**` is any number of folders. A change is low only when every changed file (both names of a rename) is a plain file on the list, and none is protected or risky (`docs/adr/` is risky). Files that instruct agents are never low, whatever the list says: anything in a folder that starts with a dot (`.claude`, `.github`, `.cursor`, ...) and `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, `GEMINI.md`, `SKILL.md` in any case. The list is read from the base commit. Then the merge gate asks for no report (a trusted report that does not say PASS still fails), `validate.qa-report` is skipped without one (`validate.bugs-linked` is skipped whenever there is no report) and the QA queue sets no `qa:` label. All other checks run as before. Anything unreadable means not low. Size does not count for a listed change; with the list set, `validate.qa-tier` `deep_lines: 0` makes every other change deep. No key: nothing changes.
+
+## Checks that do not fit
+
+A project lists a check that has no meaning for it under `does_not_fit` in `.botvaerk/config.json`, each with a reason:
+
+```json
+{"does_not_fit": {"ready.tenant": "We run no service, so there are no tenants."}}
+```
+
+The check is not run and is shown as SKIP with `does not fit this project: <reason>`. Use exact check ids (no globs). A value that is not an object, or a blank reason, is a config error. The config is read from the base commit, so a pull request cannot switch off a check for itself. Use a waiver instead for a check that is only broken for now.
 
 ## Params
+
+- Every check: `{"skip_on_draft": true}` (default `false`) skips the check while the pull request is a draft (SKIP, "PR is a draft"). A value that is not `true` or `false` FAILs.
 
 - `build.base-allowed`: `{"allowed_bases": [{"head": "claude/*", "bases": ["main"]}, {"head": "dependabot/*", "bases": ["main"], "author": "dependabot[bot]"}]}`. An ordered list of rules; each has a `head` glob, a list of `bases` globs and an optional `author` (the PR author's login, so a rule cannot be claimed by someone else). The first rule whose head matches (and whose author matches, if given) decides: the base must match one of its `bases`, else FAIL. No matching rule = FAIL. Hard-coded, not configurable: a `claude/*` head never targets a `claude/*` base (no stacked PRs), even if a rule allows it. Default without `allowed_bases`: every head may target only `main` (legacy param `default_branch`, default `main`, still honoured). Config is read from the trusted root only, so a PR cannot widen its own bases. A leading `origin/` on the base (local context, `--base origin/main`) is ignored.
 - `build.base-allowed` `base_paths` (optional per rule): `{"head": "claude/*", "bases": ["main", "docs-site"], "base_paths": {"docs-site": ["docs/*"]}}`, or the value `"protected_paths"` for the built-ins plus the top-level `protected_paths` (see above; a list must cover the same paths the merge bot refuses, or such PRs get stuck). When the PR base matches a key, the PR must change at least one file matching that key's globs, else FAIL (with the rule's optional `else_hint`). Known limit: a rename out of a matched path is judged by its new name only, so it fails (safe side). `*` matches `/`. Read from the trusted root only.

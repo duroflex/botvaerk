@@ -8,6 +8,7 @@ import textwrap
 import unittest
 
 from botvaerk_checks.api import Status
+from botvaerk_checks.checks.validate_bugs_linked import BugsLinked
 from botvaerk_checks.checks.validate_qa_report import ValidateQaReport
 from botvaerk_checks.checks.validate_qa_tier import ValidateQaTier
 from botvaerk_checks.config import Config, ConfigError
@@ -156,12 +157,14 @@ def check(cls, files, lines=5, comments=(), config=None, **data):
 
 
 class CheckTest(unittest.TestCase):
-    def test_low_whatever_the_size_and_no_report_passes_with_the_reason(self):
+    def test_low_whatever_the_size_and_no_report_skips_with_the_reason(self):
         r = check(ValidateQaTier, ["docs/a.md"], 5000)
         self.assertIn("tier=low", r.evidence)
         r = check(ValidateQaReport, ["docs/a.md"])
-        self.assertEqual(r.status, Status.PASS)
-        self.assertIn("no QA report required", r.evidence)
+        self.assertEqual(r.status, Status.SKIP)
+        self.assertIn("no QA report required", r.findings[0])
+        r = check(BugsLinked, ["docs/a.md"])
+        self.assertEqual((r.status, r.findings), (Status.SKIP, ("no QA report comment yet",)))
 
     def test_a_report_that_says_fail_still_fails(self):
         r = check(ValidateQaReport, ["docs/a.md"], comments=[report("FAIL")], issue={"number": 1, "body": ""})

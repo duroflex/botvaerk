@@ -1,0 +1,1 @@
+- A project can list checks that do not fit it under `does_not_fit` in `.botvaerk/config.json`, each with a reason; they are shown as skipped. The new param `skip_on_draft` skips any check while the pull request is a draft. A low-risk change without a QA report now shows `validate.qa-report` as skipped. The QA report template has a `Bugs found` line (#519).
