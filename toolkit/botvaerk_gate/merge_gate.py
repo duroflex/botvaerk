@@ -437,6 +437,18 @@ def reviewed_format_problem(body):
     return stale_problem(body, None)
 
 
+def config_qa_bases(path):
+    """`merge_gate.qa_bases` of the BASE commit's config (default ["main"]). Raises on anything unreadable or odd."""
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, dict) or not isinstance(data.get("merge_gate") or {}, dict):
+        raise ValueError("the config is not an object")
+    bases = (data.get("merge_gate") or {}).get("qa_bases", ["main"])
+    if not (isinstance(bases, list) and bases and all(isinstance(b, str) and valid_base(b) for b in bases)):
+        raise ValueError("merge_gate.qa_bases must be a non-empty list of branch names")
+    return tuple(bases)
+
+
 def needs_qa(head, base, require_qa=True, qa_bases=DEFAULT_QA_BASES):
     if isinstance(qa_bases, str):
         qa_bases = (qa_bases,)
@@ -499,6 +511,7 @@ def main(argv=None, api=None):
                    help="independent QA report for claude/* -> a QA base (default on)")
     p.add_argument("--qa-base", action="append", default=None, metavar="BASE",
                    help="base branch that needs the QA report; repeatable (default: main)")
+    p.add_argument("--qa-bases-from-config", action="store_true", help="read the QA bases from --config instead of --qa-base")
     p.add_argument("--export-trusted-root", metavar="DIR")
     p.add_argument("--config", help="the BASE commit's config.json: for low_risk_paths, and the source of --export-trusted-root "
                                     "(default there: .botvaerk/config.json)")
@@ -521,6 +534,14 @@ def main(argv=None, api=None):
     if not a.pr:
         p.error("--pr is required")
     qa_bases = tuple(a.qa_base) if a.qa_base else DEFAULT_QA_BASES
+    if a.qa_bases_from_config:
+        if a.qa_base or not a.config:
+            p.error("--qa-bases-from-config needs --config and no --qa-base")
+        try:
+            qa_bases = config_qa_bases(a.config)
+        except (OSError, ValueError) as e:
+            print(f"FAILED: {e}; failing closed", file=sys.stderr)
+            return 1
     bad = [b for b in qa_bases if not valid_base(b)]
     if bad:
         print(f"bad --qa-base {bad}", file=sys.stderr)

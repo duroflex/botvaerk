@@ -553,9 +553,10 @@ class GitHubForge(Forge):
     def list_labels(self):
         return self._call(self.api.paged, f"/repos/{self.repo}/labels")
 
-    def create_label(self, name, color):
+    def create_label(self, name, color, description=""):
+        body = {"name": name, "color": color, **({"description": description} if description else {})}
         try:
-            self._call(self.api.request, "POST", f"/repos/{self.repo}/labels", {"name": name, "color": color})
+            self._call(self.api.request, "POST", f"/repos/{self.repo}/labels", body)
         except ForgeError as e:
             if e.status != 422:   # 422: it exists already
                 raise

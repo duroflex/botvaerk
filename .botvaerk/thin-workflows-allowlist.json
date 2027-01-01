@@ -1,0 +1,16 @@
+{
+  "merge-qa-queue.yml: label: Judge and label": "Follow-up: the command exists now, but this pull request is judged with base code that lacks it. Switches after this lands.",
+  "pr-branch-policy.yml: branch-policy: Read the pull request": "Runs before the engine is checked out, and toolkit_ref (default main) may be older than this workflow. Follow-up.",
+  "pr-changelog-fragments.yml: fragments: Read the PR (dispatch)": "Runs before the trusted code is checked out. Follow-up: the command exists now, but this pull request is judged with base code that lacks it. Switches after this lands.",
+  "pr-checks.yml: merge-bot-env-only: Read the PR": "Runs before the trusted code is checked out. Follow-up: the command exists now, but this pull request is judged with base code that lacks it. Switches after this lands.",
+  "reusable-merge-gate.yml: merge-gate: Read the PR (dispatch)": "Runs before the trusted code is checked out. Follow-up: the command exists now, but this pull request is judged with base code that lacks it. Switches after this lands.",
+  "reusable-merge-gate.yml: merge-gate: Independent QA (claude -> QA bases)": "Follow-up: the command exists now, but this pull request is judged with base code that lacks it. Switches after this lands.",
+  "reusable-toolkit-pr.yml: toolkit-pr: Read the PR (dispatch)": "Runs before the trusted code is checked out. Follow-up: the command exists now, but this pull request is judged with base code that lacks it. Switches after this lands.",
+  "security-secret-scan.yml: gitleaks: Read the PR (dispatch)": "Runs before the trusted code is checked out. Follow-up: the command exists now, but this pull request is judged with base code that lacks it. Switches after this lands.",
+  "reusable-wake-merge-bot.yml: wake: Dispatch the merge bot on the default branch": "One guarded dispatch in a job with actions: write that checks out no code.",
+  "reusable-hotfix.yml: plan: Plan the hotfix": "Moves to hotfix.py in the next, stacked pull request (#532).",
+  "reusable-hotfix.yml: pick: Cherry-pick onto the hotfix branch and push it": "Moves to hotfix.py in the next, stacked pull request (#532).",
+  "reusable-hotfix.yml: heavy: Dispatch ${{ matrix.workflow }} on the hotfix branch and wait": "Moves to hotfix.py in the next, stacked pull request (#532).",
+  "reusable-hotfix.yml: land: Fast-forward the release branch and the release pointer, then delete the hotfix branch": "Moves to hotfix.py in the next, stacked pull request (#532).",
+  "reusable-hotfix.yml: report: Summary and comment on every listed PR": "Moves to hotfix.py in the next, stacked pull request (#532)."
+}

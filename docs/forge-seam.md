@@ -28,6 +28,12 @@ There are two plug-in places. Everything but the installed pre-push hook is in `
 
 `botvaerk_forge.ci` is the one place that knows how a CI job talks to a script: `repo()`, `token()`, `event_name()`, `event_path()`, `event()`, `ref_name()`, `run_id()`, `workflow_ref()`, `commit_bot()`, `write_summary(text)`, `set_output(name, value)`, `error(text)`, `warning(text)`, `group(title)` and `end_group()`. `var(what)` gives a variable's name, for messages that ask for it. A log command stays on one line: `%` and line breaks are escaped. An output of several lines goes between two random marks.
 
+## Thin workflows
+
+A workflow checks out code, hands over values through `env` and calls a command. `scripts/check_thin_workflows.py` fails a `run:` block with more than 12 lines that are no comment, one that runs `gh` or names the API host, and a step that uses `actions/github-script`, unless `.botvaerk/thin-workflows-allowlist.json` gives a reason for that step. Stale lines fail too. A step that runs before trusted code is checked out cannot call the repo's Python; keep it short.
+
+Commands for what workflows did in shell: `python3 -m botvaerk_checks pr-info` (read and validate a PR), `python3 -m botvaerk_gate.qa_queue` (QA labels) and `python3 -m botvaerk_gate.merge_gate --qa-bases-from-config`.
+
 ## Checks for one host
 
 A check that judges GitHub's own files or features has the class attribute `forge = "github"`. On a project with another forge the engine skips it: "only for projects on github". The name comes from `forge_name`, with the config read from the trusted base only, so a PR cannot change it for itself. A wrong name stops the run.
