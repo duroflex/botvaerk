@@ -1,0 +1,1 @@
+- **Breaking** for code that runs toolkit internals (#536): the `botvaerk_merge_bot.py` command no longer sweeps every labelled pull request; the simple merge bot that needed it is gone.
