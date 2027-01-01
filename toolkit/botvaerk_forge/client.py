@@ -17,6 +17,8 @@ class ApiError(Exception):
         self.message = message
         self.unreadable = unreadable
         self.where = where   # "GET repos/o/r/...": which call failed
+        self.reason = self.url = ""
+        self.rate_limited = False
 
 
 class GhApi:

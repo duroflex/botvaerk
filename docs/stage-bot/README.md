@@ -2,7 +2,7 @@
 
 Role audit 2026-12-10: 26 of 28 closed issues sat at `stage:build` or `stage:ready`, none reached deliver, and 17 of 66 issues had no Type. A rule that only lives in a playbook is not followed. The stage bot makes three of them a script.
 
-Files (not part of the plugin): `scripts/stage_bot.py`, `toolkit/botvaerk_forge/path_api.py` (tiny REST client), `scripts/test_stage_bot.py`, and `stage-bot.yml.example` here.
+Files (not part of the plugin): `scripts/stage_bot.py`, `toolkit/botvaerk_forge/` (the calls to GitHub), `scripts/test_stage_bot.py`, and `stage-bot.yml.example` here.
 
 ## What it does
 1. **Merged PR → Validate.** When a PR merges into the default branch, every issue it closes (`Closes #N`) gets `stage:validate` (other `stage:` labels removed) and one gate stub comment (`Verdict: PENDING`, the QA checklist from the `qa` skill). A stub is never a gate. An issue already at deliver or operate is left alone.

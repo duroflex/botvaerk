@@ -7,7 +7,12 @@ class FakeForge(Forge):
                  jobs=None, compares=None, default="main", repo="o/r", branches=None, texts=None, trees=None,
                  dry_run=False, reach=None, events=None, commit_checks=None, timelines=None, parents=None,
                  pr_commits=None, blobs=None, required=None, raw=None,
-                 statuses=None, main_commits=None):
+                 statuses=None, main_commits=None, artifacts=(), labels=(), branch_info=None, prs_of_commit=None, edited=None):
+        self.artifacts = list(artifacts)
+        self.labels = list(labels)                  # label names
+        self.branch_info = dict(branch_info or {})  # name -> branch dict
+        self.prs_of_commit = dict(prs_of_commit or {})  # sha -> [PR]
+        self.edited = dict(edited or {})            # PR number -> time its body was last edited
         self.timelines = dict(timelines or {})  # number -> [timeline item]
         self.parents = dict(parents or {})      # number -> parent issue dict
         self.commit_lists = dict(pr_commits or {})  # number -> [commit]
@@ -104,7 +109,7 @@ class FakeForge(Forge):
         self.reads.append(("reachable_from", repo, branch, sha))
         return self.reach.get((repo, branch, sha))
 
-    def compare(self, base, head):
+    def compare(self, base, head, counts_only=False):
         self.reads.append(("compare", base, head))
         return self._need(self.compares, (base, head), "compare")
 
@@ -200,9 +205,10 @@ class FakeForge(Forge):
     def rerun_failed_jobs(self, run_id):
         self.writes.append(("rerun_failed_jobs", run_id))
 
-    def list_runs(self, status):
+    def list_runs(self, status, created=None):
         self.reads.append(("list_runs", status))
-        return [r for runs in self.runs.values() for r in runs if r.get("status") == status]
+        return [r for runs in self.runs.values() for r in runs if r.get("status") == status
+                and (not created or str(created[0]) <= r.get("created_at", "")[:10] <= str(created[1]))]
 
     def get_run(self, run_id):
         self.reads.append(("get_run", run_id))
@@ -274,3 +280,49 @@ class FakeForge(Forge):
     def commit_statuses(self, ref):
         self.reads.append(("commit_statuses", ref))
         return list(self.statuses.get(ref, []))
+
+    def get_branch(self, name):
+        self.reads.append(("get_branch", name))
+        return self._need(self.branch_info, name, "branch")
+
+    def branch_names(self):
+        self.reads.append(("branch_names",))
+        return list(self.branches)
+
+    def list_artifacts(self):
+        self.reads.append(("list_artifacts",))
+        return list(self.artifacts)
+
+    def delete_artifact(self, artifact_id):
+        self.writes.append(("delete_artifact", artifact_id))
+
+    def delete_run(self, run_id):
+        self.writes.append(("delete_run", run_id))
+
+    def delete_run_logs(self, run_id):
+        self.writes.append(("delete_run_logs", run_id))
+
+
+    def list_labels(self):
+        self.reads.append(("list_labels",))
+        return [{"name": n} for n in self.labels]
+
+    def create_label(self, name, color):
+        self.writes.append(("create_label", name, color))
+
+    def delete_label(self, name):
+        self.writes.append(("delete_label", name))
+
+    def reopen_issue(self, number):
+        self.writes.append(("reopen_issue", number))
+        if number in self.issues:
+            self.issues[number]["state"] = "open"
+
+
+    def commit_prs(self, sha):
+        self.reads.append(("commit_prs", sha))
+        return list(self.prs_of_commit.get(sha, []))
+
+    def pr_body_edited_at(self, number):
+        self.reads.append(("pr_body_edited_at", number))
+        return self.edited.get(number)

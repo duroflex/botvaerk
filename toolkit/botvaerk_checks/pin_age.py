@@ -77,7 +77,7 @@ def _compare(root, sha, head):
     """Finding for one pin against main's commit `head`, or None when the pin is up to date."""
     if sha == head:
         return None
-    data = root.api(f"repos/{TOOLKIT_REPO}/compare/{sha}...{head}?per_page=1")
+    data = root.forge().for_repo(TOOLKIT_REPO).compare(sha, head, counts_only=True)
     status, behind = data["status"], data["ahead_by"]  # `ahead_by`: commits main has and the pin lacks
     if status == "identical":
         return None
@@ -100,7 +100,7 @@ def check(root):
         head, skipped, stale = None, todo[MAX_PINS:], False
         if todo:
             start = time.monotonic()
-            head = root.api(f"repos/{TOOLKIT_REPO}/commits/main")["sha"]
+            head = root.forge().for_repo(TOOLKIT_REPO).get_commit("main")["sha"]
             if not re.fullmatch(r"[0-9a-f]{40}", str(head)):
                 raise ValueError("main has no commit SHA in the API answer")
         for i, sha in enumerate(todo[:MAX_PINS]):

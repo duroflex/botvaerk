@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -24,30 +25,47 @@ class _SameHostAuth(urllib.request.HTTPRedirectHandler):
         return new
 
 
+def api_error(e):
+    """The ApiError of an HTTPError, with what callers need to report it and to know a rate limit."""
+    text = e.read().decode(errors="replace") if e.fp else ""
+    error = ApiError(e.code, text[:300])
+    error.reason, error.url = str(e.reason), e.url or ""
+    headers = e.headers or {}
+    error.rate_limited = e.code == 429 or (e.code == 403 and bool(
+        headers.get("Retry-After") or str(headers.get("X-RateLimit-Remaining", "")).strip() == "0"
+        or "secondary rate limit" in text.lower() or "rate limit exceeded" in text.lower()))
+    return error
+
+
 class HttpApi:
     """GhApi-like client that calls api.github.com with a token (urllib, no `gh`). With dry_run, every non-GET call is
-    refused locally."""
+    refused locally; with `preview` too, it is printed and skipped instead."""
 
-    def __init__(self, token, repo, dry_run=False, base="https://api.github.com"):
-        self.token, self.repo, self.dry_run, self.base = token, repo, dry_run, base
+    def __init__(self, token, repo, dry_run=False, base="https://api.github.com", preview=False):
+        self.token, self.repo, self.dry_run, self.base, self.preview = token, repo, dry_run, base, preview
 
     def _url(self, path):
         """`path` is always read as a path under `base`, never as a URL or a host."""
         return f"{self.base}/{path.lstrip('/')}"
 
     def request(self, method, path, body=None):
-        if self.dry_run and method != "GET":
-            raise RuntimeError(f"dry-run: refusing to send {method} {path}")
+        query = path == "/graphql" and str((body or {}).get("query", "")).startswith("query")  # reads only
+        if self.dry_run and method != "GET" and not query:
+            if not self.preview:
+                raise RuntimeError(f"dry-run: refusing to send {method} {path}")
+            short = path.lstrip("/").removeprefix(f"repos/{self.repo}/")
+            print(f"DRY-RUN {method} {short} {json.dumps(body) if body is not None else ''}", file=sys.stderr)
+            return None
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(self._url(path), data=data, method=method,
                                      headers=self._headers("application/vnd.github+json"))
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:
+            with urllib.request.build_opener(_SameHostAuth).open(req, timeout=30) as r:
                 raw = r.read()
                 return json.loads(raw) if raw else {}
         except urllib.error.HTTPError as e:
             with e:
-                raise ApiError(e.code, e.read().decode(errors="replace")[:300]) from None
+                raise api_error(e) from None
 
     def _headers(self, accept):
         headers = {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "botvaerk-merge-bot",
@@ -112,11 +130,11 @@ def reader(repo, get):
     return GitHubForge(api=ReadApi(repo, get))
 
 
-def connect(repo=None, token=None, dry_run=False, timeout=120, gh="gh"):
+def connect(repo=None, token=None, dry_run=False, timeout=120, gh="gh", preview=False):
     """The GitHub factory of `open_forge`. No token at all: the `gh` CLI and its sign-in. A token, also "" (anonymous): HTTP."""
     if token is None:
         return GitHubForge(api=GhApi(repo, dry_run=dry_run, timeout=timeout, gh=gh))
-    return GitHubForge(api=HttpApi(token, repo, dry_run))
+    return GitHubForge(api=HttpApi(token, repo, dry_run, preview=preview))
 
 
 def login_token():
@@ -144,6 +162,7 @@ class GitHubForge(Forge):
         except ApiError as e:
             error = ForgeError(e.status, e.message, e.where)
             error.unreadable = e.unreadable
+            error.reason, error.url, error.rate_limited = e.reason, e.url, e.rate_limited
             raise error from None
 
     def for_repo(self, repo):
@@ -155,7 +174,7 @@ class GitHubForge(Forge):
         return self._call(self.api.get, f"/repos/{self.repo}/pulls/{int(number)}")
 
     def list_prs(self, state="open", base=None, head=None):
-        q = f"state={state}" + (f"&base={base}" if base else "") + (f"&head={head}" if head else "")
+        q = f"state={state}" + "".join(f"&{k}={urllib.parse.quote(v, safe='/:')}" for k, v in (("base", base), ("head", head)) if v)
         return self._call(self.api.paged, f"/repos/{self.repo}/pulls?{q}")
 
     def pr_files(self, number):
@@ -195,8 +214,9 @@ class GitHubForge(Forge):
             self._default_branch = self._call(self.api.get, f"/repos/{self.repo}").get("default_branch")
         return self._default_branch
 
-    def compare(self, base, head):
-        return self._call(self.api.get, f"/repos/{self.repo}/compare/{urllib.parse.quote(base, safe='/')}...{head}")
+    def compare(self, base, head, counts_only=False):
+        return self._call(self.api.get, f"/repos/{self.repo}/compare/{urllib.parse.quote(base, safe='/')}...{head}"
+                          + ("?per_page=1" if counts_only else ""))
 
     def reachable_from(self, repo, branch, sha):
         try:
@@ -208,7 +228,7 @@ class GitHubForge(Forge):
         return None if status is None else status in ("behind", "identical")
 
     def list_issues(self, state="open", label=None):
-        q = f"state={state}" + (f"&labels={urllib.parse.quote(label)}" if label else "")
+        q = f"state={state}" + (f"&labels={urllib.parse.quote(label, safe='')}" if label else "")
         return self._call(self.api.paged, f"/repos/{self.repo}/issues?{q}")
 
     def run_jobs(self, run_id):
@@ -275,7 +295,7 @@ class GitHubForge(Forge):
 
     def create_issue(self, title, body, labels=None):
         return self._call(self.api.request, "POST", f"/repos/{self.repo}/issues",
-                          {"title": title, "body": body, **({"labels": list(labels)} if labels else {})})
+                          {"title": title, **({"labels": list(labels)} if labels else {}), "body": body})
 
     def file_text(self, path, ref):
         try:
@@ -314,9 +334,9 @@ class GitHubForge(Forge):
     def rerun_failed_jobs(self, run_id):
         return self._call(self.api.request, "POST", f"/repos/{self.repo}/actions/runs/{run_id}/rerun-failed-jobs")
 
-    def list_runs(self, status):
-        return self._call(self.api.paged, f"/repos/{self.repo}/actions/runs?status={urllib.parse.quote(status, safe='')}",
-                          "workflow_runs")
+    def list_runs(self, status, created=None):
+        q = f"status={urllib.parse.quote(status, safe='')}" + (f"&created={created[0]}..{created[1]}" if created else "")
+        return self._call(self.api.paged, f"/repos/{self.repo}/actions/runs?{q}", "workflow_runs")
 
     def get_run(self, run_id):
         return self._call(self.api.get, f"/repos/{self.repo}/actions/runs/{int(run_id)}")
@@ -487,3 +507,52 @@ class GitHubForge(Forge):
             "tag_name": tag, "target_commitish": sha, "name": title, "draft": False, "prerelease": True,
             "generate_release_notes": False, "body": notes})
         return Reply(r.returncode == 0, body=r.stdout or "", error=r.stderr or "")
+
+    def get_branch(self, name):
+        return self._call(self.api.get, f"/repos/{self.repo}/branches/{urllib.parse.quote(name, safe='/')}")
+
+    def branch_names(self):
+        return [b["name"] for b in self._call(self.api.paged, f"/repos/{self.repo}/branches")]
+
+    def list_artifacts(self):
+        return self._call(self.api.paged, f"/repos/{self.repo}/actions/artifacts", "artifacts")
+
+    def delete_artifact(self, artifact_id):
+        return self._call(self.api.request, "DELETE", f"/repos/{self.repo}/actions/artifacts/{int(artifact_id)}")
+
+    def delete_run(self, run_id):
+        return self._call(self.api.request, "DELETE", f"/repos/{self.repo}/actions/runs/{int(run_id)}")
+
+    def delete_run_logs(self, run_id):
+        return self._call(self.api.request, "DELETE", f"/repos/{self.repo}/actions/runs/{int(run_id)}/logs")
+
+
+    def list_labels(self):
+        return self._call(self.api.paged, f"/repos/{self.repo}/labels")
+
+    def create_label(self, name, color):
+        try:
+            self._call(self.api.request, "POST", f"/repos/{self.repo}/labels", {"name": name, "color": color})
+        except ForgeError as e:
+            if e.status != 422:   # 422: it exists already
+                raise
+
+    def delete_label(self, name):
+        return self._call(self.api.request, "DELETE", f"/repos/{self.repo}/labels/{urllib.parse.quote(name, safe='')}")
+
+    def reopen_issue(self, number):
+        return self._call(self.api.request, "PATCH", f"/repos/{self.repo}/issues/{int(number)}", {"state": "open"})
+
+
+    def commit_prs(self, sha):
+        return self._call(self.api.get, f"/repos/{self.repo}/commits/{sha}/pulls") or []
+
+    def pr_body_edited_at(self, number):
+        owner, name = self.repo.split("/")
+        answer = self._call(self.api.request, "POST", "/graphql", {
+            "query": "query($owner: String!, $name: String!, $number: Int!) "
+                     "{ repository(owner: $owner, name: $name) { pullRequest(number: $number) { lastEditedAt } } }",
+            "variables": {"owner": owner, "name": name, "number": number}})
+        if answer.get("errors"):
+            raise ValueError(answer["errors"])
+        return answer["data"]["repository"]["pullRequest"]["lastEditedAt"]

@@ -21,13 +21,11 @@ import math
 import os
 import re
 import sys
-import urllib.error
-import urllib.parse
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))
-from botvaerk_forge.path_api import Api  # noqa: E402
+from botvaerk_forge import ForgeError, open_forge  # noqa: E402
 
 NEVER_EXACT = ("main", "release", "test", "next")
 NEVER_UNLESS_LISTED = ("rc/", "dependabot/", "batch/")
@@ -51,11 +49,11 @@ def valid_name(name):
 
 
 class Cleanup:
-    def __init__(self, api, stale, merged, now=None, min_age=FRESH):
-        self.api, self.stale, self.merged, self.min_age = api, stale, merged, min_age
+    def __init__(self, forge, stale, merged, now=None, min_age=FRESH):
+        self.forge, self.stale, self.merged, self.min_age = forge, stale, merged, min_age
         self.now = now or datetime.now(timezone.utc)
-        self.owner = api.repo.split("/")[0]
-        self.default = api.get(f"{api.base}/repos/{api.repo}")["default_branch"]
+        self.owner = forge.repo.split("/")[0]
+        self.default = forge.default_branch()
         self.bot_owned = BOT_OWNED + (f"{self.default}-test/",)  # the next bot's test branches
         self.leftovers = {}  # name -> why, for old branches without an open PR that the merged sweep keeps
 
@@ -68,11 +66,10 @@ class Cleanup:
         unlisted = name.startswith(NEVER_UNLESS_LISTED) and not listed
         if unlisted and not self.merged:
             return None, UNLISTED
-        q = urllib.parse.quote(name, safe="/")
-        head = urllib.parse.quote(f"{self.owner}:{name}", safe="/")
-        if self.api.get(f"pulls?state=open&head={head}") or self.api.get(f"pulls?state=open&base={q}"):
+        head = f"{self.owner}:{name}"
+        if self.forge.list_prs(head=head) or self.forge.list_prs(base=name):
             return None, "head or base of an open PR"
-        prs = self.api.paginate(f"pulls?state=all&head={head}")
+        prs = self.forge.list_prs("all", head=head)
         latest = max(prs, key=lambda p: p["number"], default=None)
         closed = latest is not None and latest["state"] == "closed"
         is_merged = closed and bool(latest.get("merged_at"))
@@ -88,9 +85,9 @@ class Cleanup:
         if not reason and not self.merged:
             return None, NO_RULE
         try:
-            tip = self.api.get(f"branches/{q}")
-        except urllib.error.HTTPError as e:
-            if e.code == 404:
+            tip = self.forge.get_branch(name)
+        except ForgeError as e:
+            if e.status == 404:
                 return None, GONE
             raise
         sha = tip["commit"]["sha"]
@@ -116,11 +113,10 @@ class Cleanup:
 
     def contained(self, ref, sha):
         """True when every commit of sha is in ref. 404 (no such ref or commit, or no common history): not contained."""
-        base = urllib.parse.quote(ref, safe="/")
         try:
-            return self.api.get(f"compare/{base}...{sha}?per_page=1")["ahead_by"] == 0
-        except urllib.error.HTTPError as e:
-            if e.code != 404:
+            return self.forge.compare(ref, sha, counts_only=True)["ahead_by"] == 0
+        except ForgeError as e:
+            if e.status != 404:
                 raise
             return False
 
@@ -133,9 +129,9 @@ class Cleanup:
             return None, None
         number = match[1]
         try:
-            pr = self.api.get(f"pulls/{number}")
-        except urllib.error.HTTPError as e:
-            if e.code != 404:
+            pr = self.forge.get_pr(number)
+        except ForgeError as e:
+            if e.status != 404:
                 raise
             pr = {}
         if not pr.get("merged_at") or pr["base"]["ref"] != self.default:
@@ -154,21 +150,21 @@ class Cleanup:
     def is_gone(self, name):
         """True only when a fresh GET of the branch answers 404."""
         try:
-            self.api.get(f"branches/{urllib.parse.quote(name, safe='/')}")
-        except urllib.error.HTTPError as e:
-            return e.code == 404
+            self.forge.get_branch(name)
+        except ForgeError as e:
+            return e.status == 404
         return False
 
     def delete(self, name):
-        self.api.delete(f"git/refs/heads/{urllib.parse.quote(name, safe='/')}")
+        self.forge.delete_branch(name)
 
 
-def run(api, listed, stale, merged, dry_run, out=sys.stdout, only="", min_age=FRESH, now=None, kept=None):
+def run(forge, listed, stale, merged, dry_run, out=sys.stdout, only="", min_age=FRESH, now=None, kept=None):
     """Print one line per branch and a summary; return (done names, skipped count, error count).
     `kept` (a dict, optional) is filled with the old branches that stay: name -> why."""
-    cleanup = Cleanup(api, stale, merged, now=now, min_age=min_age)
+    cleanup = Cleanup(forge, stale, merged, now=now, min_age=min_age)
     every = stale or merged
-    names = [only] if only else list(dict.fromkeys(listed + ([b["name"] for b in api.paginate("branches")] if every else [])))
+    names = [only] if only else list(dict.fromkeys(listed + (forge.branch_names() if every else [])))
     done, skipped, errors = [], 0, 0
     for name in sorted(names):
         reason = why = None
@@ -176,12 +172,12 @@ def run(api, listed, stale, merged, dry_run, out=sys.stdout, only="", min_age=FR
             reason, why = cleanup.check(name, name in listed)
             if reason and not dry_run:
                 cleanup.delete(name)
-        except urllib.error.HTTPError as e:
-            if e.code == 422 and reason and cleanup.is_gone(name):  # the ref vanished between the check and the delete
+        except ForgeError as e:
+            if e.status == 422 and reason and cleanup.is_gone(name):  # the ref vanished between the check and the delete
                 reason, why = None, GONE
             else:
                 errors += 1
-                print(f"error {name}: {e}", file=out)
+                print(f"error {name}: {e.brief()}", file=out)
                 continue
         if reason:
             done.append(name)
@@ -193,7 +189,7 @@ def run(api, listed, stale, merged, dry_run, out=sys.stdout, only="", min_age=FR
         print(f"kept {name}: {why}", file=out)
         if kept is not None:
             kept[name] = why
-    print(f"# summary: {len(done)} {'would be deleted' if dry_run else 'deleted'}, {skipped} skipped, {errors} error(s) in {api.repo}", file=out)
+    print(f"# summary: {len(done)} {'would be deleted' if dry_run else 'deleted'}, {skipped} skipped, {errors} error(s) in {forge.repo}", file=out)
     return done, skipped, errors
 
 
@@ -219,10 +215,10 @@ def main(env=os.environ, out=sys.stdout):
         return 2
     kept = {}
     try:
-        done, _, errors = run(Api(repo, token), listed, env.get("STALE") == "true", env.get("MERGED") == "true", dry_run, out,
+        done, _, errors = run(open_forge(repo, token), listed, env.get("STALE") == "true", env.get("MERGED") == "true", dry_run, out,
                               only, timedelta(hours=hours), kept=kept)
-    except urllib.error.HTTPError as e:
-        print(f"::error::{e}")
+    except ForgeError as e:
+        print(f"::error::{e.brief()}")
         return 1
     if env.get("GITHUB_STEP_SUMMARY"):
         with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:

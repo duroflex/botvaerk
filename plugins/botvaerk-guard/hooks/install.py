@@ -22,7 +22,7 @@ WRAPPER = f"""#!/bin/sh
 {MARKER}. Installed by the plugin; do not edit, put your own checks in pre-push.local.
 dir=$(dirname "$0")
 for py in python3 python; do
-  command -v "$py" >/dev/null 2>&1 && exec "$py" "$dir/pre-push.botvaerk.py" "$@"
+  command -v "$py" >/dev/null 2>&1 && exec "$py" -E -s "$dir/pre-push.botvaerk.py" "$@"  # isolated from the environment
 done
 echo "botvaerk-guard: python not found, push refused" >&2
 exit 1

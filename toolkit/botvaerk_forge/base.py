@@ -13,6 +13,13 @@ class ForgeError(RuntimeError):
         self.message = message
         self.where = where
 
+    reason = url = ""       # the status text and address of the failed request, when the client knows them
+    rate_limited = False    # True: the host refused because too many calls were made
+
+    def brief(self):
+        """"HTTP Error 404: Not Found" when the status text is known, else the whole error."""
+        return f"HTTP Error {self.status}: {self.reason}" if self.reason else str(self)
+
 
 class Reply(NamedTuple):
     """The host's answer to a write whose refusal the caller wants to show or act on."""
@@ -75,8 +82,9 @@ class Forge:
         """True when `sha` is on `branch` of `repo` (any readable repository), False when it is not, None when unknown."""
         raise NotImplementedError
 
-    def compare(self, base, head):
-        """How `head` relates to `base`: a dict with `status` (identical|ahead|behind|diverged) and `ahead_by`."""
+    def compare(self, base, head, counts_only=False):
+        """How `head` relates to `base`: a dict with `status` (identical|ahead|behind|diverged) and `ahead_by`.
+        `counts_only` asks for as little of the commit and file lists as the host allows."""
         raise NotImplementedError
 
     def list_issues(self, state="open", label=None):
@@ -170,8 +178,9 @@ class Forge:
     def rerun_failed_jobs(self, run_id):
         raise NotImplementedError
 
-    def list_runs(self, status):
-        """CI workflow runs of the repository that are in `status` (queued, in_progress, ...)."""
+    def list_runs(self, status, created=None):
+        """CI workflow runs of the repository that are in `status` (queued, in_progress, ...), optionally only those
+        created between the two dates `created` = (first, last)."""
         raise NotImplementedError
 
     def get_run(self, run_id):
@@ -263,4 +272,50 @@ class Forge:
 
     def create_prerelease(self, tag, sha, title, notes):
         """Publish a pre-release at `sha`, which creates the tag; a Reply."""
+        raise NotImplementedError
+
+    def get_branch(self, name):
+        """The branch `name` with its tip: `commit` holds `sha`, `parents` and `commit` (message, committer)."""
+        raise NotImplementedError
+
+    def branch_names(self):
+        """The names of all branches."""
+        raise NotImplementedError
+
+    def list_artifacts(self):
+        """The stored artifacts of all CI workflow runs."""
+        raise NotImplementedError
+
+    def delete_artifact(self, artifact_id):
+        raise NotImplementedError
+
+    def delete_run(self, run_id):
+        """Delete the record of one CI workflow run."""
+        raise NotImplementedError
+
+    def delete_run_logs(self, run_id):
+        raise NotImplementedError
+
+
+    def list_labels(self):
+        """The labels of the repository, as dicts with `name`."""
+        raise NotImplementedError
+
+    def create_label(self, name, color):
+        """Create a label; one that exists already is no error."""
+        raise NotImplementedError
+
+    def delete_label(self, name):
+        raise NotImplementedError
+
+    def reopen_issue(self, number):
+        raise NotImplementedError
+
+
+    def commit_prs(self, sha):
+        """The PRs that contain the commit `sha`."""
+        raise NotImplementedError
+
+    def pr_body_edited_at(self, number):
+        """When the body of PR `number` was last edited, or None for never; raises when it cannot be told."""
         raise NotImplementedError

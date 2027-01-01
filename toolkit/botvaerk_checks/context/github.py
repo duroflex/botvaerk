@@ -41,6 +41,15 @@ def _found(read, *args):
         return None
 
 
+def _object(answer):
+    """`answer` when it is a JSON object, else ForgeError: the answer cannot be read."""
+    if isinstance(answer, dict):
+        return answer
+    error = ForgeError(0, f"expected an object, got {type(answer).__name__}")
+    error.unreadable = True
+    raise error
+
+
 class ForgeContext(TrustDefaults):
     area_claim = None  # a claim belongs to a local worktree
 
@@ -68,7 +77,8 @@ class ForgeContext(TrustDefaults):
 
     def run_info(self, owner, repo, run_id):
         """The CI run dict (id, name, path, conclusion, created_at, ...) or None when it does not exist."""
-        return _found(self._forge.for_repo(f"{owner}/{repo}").get_run, run_id)
+        r = _found(self._forge.for_repo(f"{owner}/{repo}").get_run, run_id)
+        return None if r is None else _object(r)
 
     def thread_texts(self, repo, number):
         """Body and every comment of issue or PR `number` of `repo` (one list of texts), or None when it does not exist."""
@@ -76,7 +86,7 @@ class ForgeContext(TrustDefaults):
         r = _found(forge.get_issue, number)
         if r is None:
             return None
-        return [r.get("body") or ""] + [c.get("body") or "" for c in forge.list_comments(number)]
+        return [_object(x).get("body") or "" for x in [r, *forge.list_comments(number)]]
 
     @functools.cached_property
     def pr(self):

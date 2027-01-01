@@ -6,6 +6,7 @@ import unittest
 import urllib.error
 
 import labels_prune as lp
+from tests.path_forge import over
 
 LIST = [{"name": "bug", "reader": "f", "prefix": False}, {"name": "area:", "reader": "f", "prefix": True}]
 
@@ -29,7 +30,7 @@ def run(*argv):
         with open(f, "w") as h:
             json.dump(LIST, h)
         out, api = io.StringIO(), FakeApi()
-        code = lp.main([*argv, "--file", f, "--repo", "o/r"], env={}, out=out, api=api)
+        code = lp.main([*argv, "--file", f, "--repo", "o/r"], env={}, out=out, forge=over(api))
         return code, out.getvalue(), api
 
 
@@ -59,7 +60,7 @@ class PruneTest(unittest.TestCase):
             f = os.path.join(d, "l.json")
             open(f, "w").write('[{"name": "x"}]')
             out = io.StringIO()
-            self.assertEqual(lp.main(["--file", f], env={}, out=out, api=FakeApi()), 2)
+            self.assertEqual(lp.main(["--file", f], env={}, out=out, forge=over(FakeApi())), 2)
             self.assertIn("no reader", out.getvalue())
 
     def test_api_error_exits_3_with_one_line_error(self):
@@ -71,7 +72,7 @@ class PruneTest(unittest.TestCase):
             with open(f, "w") as h:
                 json.dump(LIST, h)
             out = io.StringIO()
-            self.assertEqual(lp.main(["--file", f, "--repo", "o/r"], env={}, out=out, api=Boom()), 3)
+            self.assertEqual(lp.main(["--file", f, "--repo", "o/r"], env={}, out=out, forge=over(Boom())), 3)
             self.assertEqual(len(out.getvalue().strip().splitlines()), 1)
             self.assertIn("403", out.getvalue())
 

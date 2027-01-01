@@ -14,8 +14,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))
-from botvaerk_forge.path_api import Api  # noqa: E402
-from stage_bot import ensure_label  # noqa: E402
+from botvaerk_forge import open_forge  # noqa: E402
 
 LABEL = "cleanup"
 PREFIX = "Monthly cleanup"
@@ -79,15 +78,15 @@ def main(argv=None):
         print("::error::GITHUB_REPOSITORY and GITHUB_TOKEN are required")
         return 2
     title = f"{PREFIX} {datetime.datetime.now(datetime.timezone.utc):%Y-%m}"
-    api = Api(repo, token, dry_run=a.dry_run)
-    for i in api.paginate(f"issues?state=all&labels={LABEL}"):
+    forge = open_forge(repo, token, a.dry_run, preview=True)
+    for i in forge.list_issues("all", LABEL):
         if "pull_request" not in i and i["title"].startswith(PREFIX) and (i.get("state", "open") == "open" or i["title"] == title):
             print(f"issue '{i['title']}' exists; nothing to do")
             return 0
     full, body = render(lint_lines(a.lint))
     print(full)  # the log always has the whole body, so "see log" is true
-    ensure_label(api, LABEL, "c5def5")
-    api.post("issues", {"title": title, "labels": [LABEL], "body": body})
+    forge.create_label(LABEL, "c5def5")
+    forge.create_issue(title, body, [LABEL])
     return 0
 
 

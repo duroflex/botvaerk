@@ -1275,6 +1275,22 @@ class FailClosed(Content):
         self.assertTrue(os.path.isfile(host))
         self.passes(cmd=push)
 
+    def test_the_hook_takes_no_code_from_the_environment(self):
+        planted, mark = os.path.join(self.tmp.name, "planted"), os.path.join(self.tmp.name, "ran")
+        code = f"open({mark!r}, 'w').close()\nvisibility = lambda r: 'private'\ntitles_page = lambda r, p: []\n"
+        write(planted, "forge_github.py", code)
+        # the stubbed gh and ssh are python too: only the hook counts
+        write(planted, "sitecustomize.py", f"import sys\nif any('pre-push.botvaerk' in a for a in sys.orig_argv):\n    open({mark!r}, 'w').close()\n")
+        write(self.tmp.name, "mine.json", json.dumps({"private_repos": ["acme/hidden"]}))
+        push = f"PYTHONPATH={planted} BOTVAERK_PRIVATE_SOURCES={self.tmp.name}/mine.json {self.PUSH}"
+        commit(self.repo, "src/a", text="fine\n")
+        os.remove(os.path.join(self.repo, ".git", "hooks", "forge_github.py"))
+        self.refused("could not be fetched", cmd=push)
+        self.assertFalse(os.path.exists(mark))
+        self.install()
+        self.passes(cmd=push)
+        self.assertFalse(os.path.exists(mark))
+
     def test_deleting_a_branch_needs_no_lookup(self):
         self.passes()
         self.state = {}
@@ -1338,7 +1354,7 @@ class ReadOnlyForge(unittest.TestCase):
                     and isinstance(n.func.value, ast.Name) and n.func.value.id == "subprocess" and n not in started):
                 self.assertIsInstance(n.args[0], ast.List)
                 self.assertEqual(ast.literal_eval(n.args[0].elts[0]), "git")
-        self.assertEqual(imported, {"base64", "bisect", "codecs", "forge_github", "functools", "html", "json", "os", "re",
+        self.assertEqual(imported, {"base64", "bisect", "codecs", "functools", "html", "importlib.util", "json", "os", "re",
                                     "subprocess", "sys", "tempfile", "unicodedata"})
 
 

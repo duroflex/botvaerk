@@ -1,6 +1,8 @@
 """Only `toolkit/botvaerk_forge/` and the guard's one host file may talk to the code host directly (ADR 0285).
 
-A Python module outside that package FAILS when it imports `gh_rest` (also `botvaerk_gate.gh_rest`), imports a module that is the plug-in's own (INTERNALS), runs the `gh` CLI
+A Python module outside that package FAILS when it imports `gh_rest` (also `botvaerk_gate.gh_rest`), imports or names as an attribute
+a module that is the plug-in's own (INTERNALS) or loads one by its file path, has a string that looks like a GitHub REST path
+(`repos/...`, `orgs/...`, `{repo}/issues`), runs the `gh` CLI
 (a list or tuple starting with "gh", "gh" as a keyword or default value, or a shell string such as "gh pr list" or
 "x | gh api"), imports it by string (import_module, __import__, spec_from_file_location) or has a string containing the GitHub API host.
 Docstrings, tests (`tests/` folders, `test_*.py`) and workflows are not looked at.
@@ -21,10 +23,7 @@ FORGE_DIR = "toolkit/botvaerk_forge/"
 # the one plug-in file outside it: the installed pre-push hook cannot import the package (docs/forge-seam.md)
 GUARD_FILE = "plugins/botvaerk-guard/hooks/forge_github.py"
 # modules of the plug-in that only the plug-in imports; `botvaerk_forge` itself, `base` and `fake` are for everyone
-INTERNALS = ("client", "github", "app_token", "path_api")
-# the bots that still use the path client; they move to Forge calls in the next part
-PATH_API_USERS = tuple(f"scripts/{n}.py" for n in ("branch_cleanup", "housekeeping", "labels_prune", "monthly_cleanup", "stage_bot"))
-PATH_API = "imports botvaerk_forge.path_api"
+INTERNALS = ("client", "github", "app_token")
 MIN_REASON = 10
 ALLOWLIST = ".botvaerk/forge-seam-allowlist.json"
 HOST = "api" + ".github.com"  # built in two parts so this file does not offend itself
@@ -35,6 +34,11 @@ _GH = "g" + "h"
 SHELL_GH = re.compile(rf"^\s*{_GH}\s+\w|(\||&&|;)\s*{_GH}\s")
 _REST = _GH + "_rest"
 _IMPORT_FUNCS = ("import_module", "__import__")
+_LOAD_BY_PATH = ("spec_from_file_location", "SourceFileLoader", "run_path")
+_INNER_FILE = re.compile(rf"botvaerk_forge\W+({'|'.join(INTERNALS)})\b")
+# The text of a string from its start (a value put into an f-string shows as "{name}"). Web addresses and prose do not match.
+_LEAF = "issues|pulls|commits|git|actions|contents|compare|branches|releases|labels|rules|merges"
+REST_PATH = re.compile(rf"^\s*(\{{[^}}]*\}})?/?(repos|orgs)/(\{{|\w|$)|^\s*/?\{{[^}}]*repo[^}}]*\}}/({_LEAF})\b")
 
 
 def _callee(call):
@@ -73,6 +77,23 @@ def _imported(node):
     return []
 
 
+def _text(node):
+    """The text of a string constant or f-string, else None; each value put into an f-string is written as "{source}"."""
+    if isinstance(node, ast.Constant):
+        return node.value if isinstance(node.value, str) else None
+    if isinstance(node, ast.JoinedStr):
+        return "".join(v.value if isinstance(v, ast.Constant) else "{" + ast.unparse(v.value) + "}" for v in node.values)
+    return None
+
+
+def _dotted(node):
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    return [node.id, *reversed(parts)] if isinstance(node, ast.Name) else []
+
+
 def _is_gh(node):
     return isinstance(node, ast.Constant) and node.value == "gh"
 
@@ -84,7 +105,22 @@ def reasons(source):
     except (SyntaxError, ValueError):
         return []
     docs, found = _docstrings(tree), set()
+    package = {"botvaerk_forge"} | {a.asname for n in ast.walk(tree) if isinstance(n, ast.Import)
+                                    for a in n.names if a.name == "botvaerk_forge" and a.asname}
+    # the pieces of an f-string are judged as one string; `package` holds the names that stand for botvaerk_forge
+    pieces = {id(v) for n in ast.walk(tree) if isinstance(n, ast.JoinedStr) for v in n.values}
     for node in ast.walk(tree):
+        parts = _dotted(node) if isinstance(node, ast.Attribute) else []
+        if len(parts) > 1 and parts[0] in package and parts[1] in INTERNALS:
+            found.add(f"uses botvaerk_forge.{parts[1]}")
+        if isinstance(node, ast.Call) and _callee(node) in _LOAD_BY_PATH:
+            given = "/".join(t for a in [*node.args, *(k.value for k in node.keywords)] for n in ast.walk(a)
+                             if (t := _text(n)) is not None)
+            if inner := _INNER_FILE.search(given):
+                found.add(f"loads botvaerk_forge.{inner[1]} by file path")
+        text = None if id(node) in docs or id(node) in pieces else _text(node)
+        if text is not None and REST_PATH.search(text):
+            found.add("contains a GitHub API path")
         for parts in (name.split(".") for name in _imported(node)):
             if parts[0] == "botvaerk_forge" and len(parts) > 1 and parts[1] in INTERNALS:
                 found.add(f"imports botvaerk_forge.{parts[1]}")
@@ -147,8 +183,6 @@ class ForgeSeam:
         for path in tree:
             if in_scope(path):
                 why = reasons(ctx.read(path) or "")
-                if path in PATH_API_USERS:
-                    why = [w for w in why if w != PATH_API]
                 if why:
                     offenders[path] = why
         errs = [f"{p} {', '.join(w)} outside {FORGE_DIR}; go through the Forge interface (ADR 0285), "

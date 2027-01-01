@@ -31,7 +31,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))
-from botvaerk_forge.path_api import Api  # noqa: E402
+from botvaerk_forge import ForgeError, open_forge  # noqa: E402
 
 STAGES = ["new", "ready", "build", "validate", "deliver", "operate"]
 CLOSE = re.compile(r"\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?):?\s+#(\d+)", re.I)
@@ -43,8 +43,6 @@ BOT_LOGIN = os.environ.get("STAGE_BOT_LOGIN", "github-actions[bot]")
 STUB_MARK = "<!-- botvaerk:gate-stub:validate -->"
 META_MARK = "<!-- botvaerk:metadata-flag -->"
 GUARD_MARK = "<!-- botvaerk:close-guard -->"
-EDITED_QUERY = ("query($owner: String!, $name: String!, $number: Int!) "
-                "{ repository(owner: $owner, name: $name) { pullRequest(number: $number) { lastEditedAt } } }")
 
 
 def closed_issues(body):
@@ -98,49 +96,45 @@ def failed_after(comments, owners, merged_at):
     return bool(g) and g[-1][1] == "FAIL" and g[-1][2] > merged_at
 
 
-def body_unedited_since_merge(api, pr):
+def body_unedited_since_merge(forge, pr):
     """True only if GitHub says the PR body was last edited before the merge, or never. Fails closed."""
-    owner, name = api.repo.split("/")
     try:
-        answer = api.graphql(EDITED_QUERY, {"owner": owner, "name": name, "number": pr["number"]})
-        if answer.get("errors"):
-            raise ValueError(answer["errors"])
-        edited = answer["data"]["repository"]["pullRequest"]["lastEditedAt"]
+        edited = forge.pr_body_edited_at(pr["number"])
         return edited is None or edited <= pr["merged_at"]
     except Exception as e:
         print(f"::warning::cannot tell when PR #{pr['number']} was last edited, so its body does not count: {e!r}")
         return False
 
 
-def closes_at_merge(api, pr, n):
+def closes_at_merge(forge, pr, n):
     """The PR closed #n with text as it stood at the merge: the unedited body, or the merge commit message."""
-    if n in closed_issues(pr.get("body")) and body_unedited_since_merge(api, pr):
+    if n in closed_issues(pr.get("body")) and body_unedited_since_merge(forge, pr):
         return True
     sha = pr.get("merge_commit_sha")
-    return bool(sha) and n in closed_issues(api.get(f"commits/{sha}")["commit"]["message"])
+    return bool(sha) and n in closed_issues(forge.get_commit(sha)["commit"]["message"])
 
 
-def merged_closing_pr(api, n, default_branch=None):
+def merged_closing_pr(forge, n, default_branch=None):
     """The latest merged PR of this repository into the default branch that closed #n at its merge, or None.
     A close by merge (or by hand) often carries no commit_id, so the timeline is the proof."""
     found = []
-    for e in api.paginate(f"issues/{n}/timeline"):
+    for e in forge.issue_timeline(n):
         src = (e.get("source") or {}).get("issue") or {}
         if (e.get("event") != "cross-referenced" or not (src.get("pull_request") or {}).get("merged_at")
-                or (src.get("repository") or {}).get("full_name", "").lower() != api.repo.lower()):
+                or (src.get("repository") or {}).get("full_name", "").lower() != forge.repo.lower()):
             continue
-        default_branch = default_branch or api.get(f"{api.base}/repos/{api.repo}")["default_branch"]
-        pr = api.get(f"pulls/{src['number']}")
-        if pr["base"]["ref"] == default_branch and closes_at_merge(api, pr, n):
+        default_branch = default_branch or forge.default_branch()
+        pr = forge.get_pr(src["number"])
+        if pr["base"]["ref"] == default_branch and closes_at_merge(forge, pr, n):
             found.append(pr)
     return max(found, key=lambda p: p["merged_at"], default=None)
 
 
-def owner_waived(api, issue, owners):
+def owner_waived(forge, issue, owners):
     """`gate:waived` is on the issue now, and its latest labeled/unlabeled event is a `labeled` by an owner."""
     if not any(l["name"] == "gate:waived" for l in issue.get("labels", [])):
         return False
-    ev = [e for e in api.paginate(f"issues/{issue['number']}/events")
+    ev = [e for e in forge.issue_events(issue["number"])
           if (e.get("label") or {}).get("name") == "gate:waived" and e.get("event") in ("labeled", "unlabeled")]
     return bool(ev) and ev[-1]["event"] == "labeled" and (ev[-1].get("actor") or {}).get("login", "").lower() in owners
 
@@ -148,10 +142,6 @@ def owner_waived(api, issue, owners):
 def find_comment(comments, marker):
     """A marker counts only in a comment written by the bot itself, never in one a user pasted."""
     return next((c for c in comments if marker in (c.get("body") or "") and (c.get("user") or {}).get("login") == BOT_LOGIN), None)
-
-
-def ensure_label(api, name, color="ededed"):
-    api.post("labels", {"name": name, "color": color})  # 422 (exists) is swallowed
 
 
 def gate_stub(n, pr_number, sha):  # pr_number may be None when found via the closing commit
@@ -169,12 +159,12 @@ Checked by: <QA hat: a separate agent or thread from the developer, other model 
 Post the real gate as a new comment (`Verdict: PASS | CONCERNS | FAIL | WAIVED`). Do not edit this one."""
 
 
-def check_metadata(api, issue):
+def check_metadata(forge, issue):
     miss = missing_metadata(issue)
     n = issue["number"]
     if "pull_request" in issue:
         return
-    existing = find_comment(api.paginate(f"issues/{n}/comments"), META_MARK)
+    existing = find_comment(forge.list_comments(n), META_MARK)
     if miss:
         text = f"{META_MARK}\nStage bot: this issue is missing " + ", ".join(miss) + \
             ". Set them so the flow report and the gates can find it."
@@ -183,29 +173,29 @@ def check_metadata(api, issue):
     else:
         return
     if existing is None:
-        api.post(f"issues/{n}/comments", {"body": text})
+        forge.add_comment(n, text)
     elif existing["body"].strip() != text.strip():
-        api.patch(f"issues/comments/{existing['id']}", {"body": text})
+        forge.update_comment(existing["id"], text)
 
 
-def move_to_validate(api, issue, pr_number, sha):
+def move_to_validate(forge, issue, pr_number, sha):
     """Idempotent. Returns True if the issue is at validate or later afterwards."""
     n = issue["number"]
     stage = stage_of(issue)
     if stage in ("deliver", "operate"):
         return True
-    ensure_label(api, "stage:validate", "1d76db")
+    forge.create_label("stage:validate", "1d76db")
     for l in issue.get("labels", []):
         if l["name"].startswith("stage:") and l["name"] != "stage:validate":
-            api.delete(f"issues/{n}/labels/{l['name'].replace(':', '%3A')}")
+            forge.remove_label(n, l["name"])
     if not any(l["name"] == "stage:validate" for l in issue.get("labels", [])):
-        api.post(f"issues/{n}/labels", {"labels": ["stage:validate"]})
-    if find_comment(api.paginate(f"issues/{n}/comments"), STUB_MARK) is None:
-        api.post(f"issues/{n}/comments", {"body": gate_stub(n, pr_number, sha)})
+        forge.add_labels(n, ["stage:validate"])
+    if find_comment(forge.list_comments(n), STUB_MARK) is None:
+        forge.add_comment(n, gate_stub(n, pr_number, sha))
     return True
 
 
-def guard_close(api, issue, owners, min_stage, default_branch=None):
+def guard_close(forge, issue, owners, min_stage, default_branch=None):
     n = issue["number"]
     if issue.get("state") != "closed" or issue.get("state_reason") in ("not_planned", "duplicate") or "pull_request" in issue:
         return
@@ -213,41 +203,41 @@ def guard_close(api, issue, owners, min_stage, default_branch=None):
     # Race: a PR merge closes the issue and fires both this event and the PR event. If a merge closed it,
     # do the PR path's move first, so the two jobs never disagree about the stage.
     if (stage is None or STAGES.index(stage) < STAGES.index("validate")):
-        closing = [e for e in api.paginate(f"issues/{n}/events") if e.get("event") == "closed"]
+        closing = [e for e in forge.issue_events(n) if e.get("event") == "closed"]
         if closing and closing[-1].get("commit_id"):
-            move_to_validate(api, issue, None, closing[-1]["commit_id"])
+            move_to_validate(forge, issue, None, closing[-1]["commit_id"])
             stage = "validate"
     reached = stage is not None and STAGES.index(stage) >= STAGES.index(min_stage)
     if reached and stage != "validate":
         return
-    comments = api.paginate(f"issues/{n}/comments")
+    comments = forge.list_comments(n)
     latest = gate_events(comments, owners)[-1:]
     if reached and not (latest and latest[0][1] == "FAIL"):  # at validate, only a FAIL needs a closer look
         return
-    if owner_waived(api, issue, owners) or has_pass_gate(comments, owners, min_stage):
+    if owner_waived(forge, issue, owners) or has_pass_gate(comments, owners, min_stage):
         return
-    pr = merged_closing_pr(api, n, default_branch)
+    pr = merged_closing_pr(forge, n, default_branch)
     if pr is None:
         if reached:
             return
     elif not failed_after(comments, owners, pr["merged_at"]):
         if stage is None or STAGES.index(stage) < STAGES.index("validate"):
-            move_to_validate(api, issue, pr["number"], pr.get("merge_commit_sha") or "0000000")
+            move_to_validate(forge, issue, pr["number"], pr.get("merge_commit_sha") or "0000000")
             stage = "validate"
         if STAGES.index(stage) >= STAGES.index(min_stage):
             return
-    api.patch(f"issues/{n}", {"state": "open"})
-    if find_comment(api.paginate(f"issues/{n}/comments"), GUARD_MARK) is None:
+    forge.reopen_issue(n)
+    if find_comment(forge.list_comments(n), GUARD_MARK) is None:
         why = (f"the latest gate comment is FAIL, posted after the merged PR, at `stage:{stage}`" if reached else
                f"it closed at `stage:{stage or 'none'}`, below `stage:{min_stage}`, with no latest gate comment "
                f"that passed into `{min_stage}` or later")
-        api.post(f"issues/{n}/comments", {"body": (
+        forge.add_comment(n, (
             f"{GUARD_MARK}\nStage bot: reopened: {why}, and there is no owner waiver. Post a passing gate "
             "(`### Gate: <From> → <To>` with `Verdict: PASS`) "
-            "or ask the owner to set the `gate:waived` label, then close it.")})
+            "or ask the owner to set the `gate:waived` label, then close it."))
 
 
-def handle(api, event_name, event, owners, min_stage, default_branch=None):
+def handle(forge, event_name, event, owners, min_stage, default_branch=None):
     """Returns the number of issues that failed (each failure is reported, the rest still run)."""
     action, failed = event.get("action"), 0
     prs = []
@@ -258,7 +248,7 @@ def handle(api, event_name, event, owners, min_stage, default_branch=None):
         # which used to deliver the closed event, is blocked by default in public repos since 2026-12-02).
         sha, ref = event.get("after") or "", event.get("ref") or ""
         if sha and default_branch and ref == f"refs/heads/{default_branch}":
-            for p in api.get(f"commits/{sha}/pulls") or []:
+            for p in forge.commit_prs(sha):
                 if p.get("merged_at") and (p.get("merge_commit_sha") or sha) == sha:
                     prs.append(dict(p, merged=True))
     for pr in prs:
@@ -268,21 +258,21 @@ def handle(api, event_name, event, owners, min_stage, default_branch=None):
             continue
         for n in closed_issues(pr.get("body")):
             try:
-                issue = api.get(f"issues/{n}")
+                issue = forge.get_issue(n)
                 if issue.get("pull_request"):
                     continue
-                move_to_validate(api, issue, pr.get("number"), pr.get("merge_commit_sha") or "0000000")
-                check_metadata(api, api.get(f"issues/{n}"))
-                guard_close(api, api.get(f"issues/{n}"), owners, min_stage, default_branch)
+                move_to_validate(forge, issue, pr.get("number"), pr.get("merge_commit_sha") or "0000000")
+                check_metadata(forge, forge.get_issue(n))
+                guard_close(forge, forge.get_issue(n), owners, min_stage, default_branch)
             except Exception as e:  # keep going with the other issues
                 failed += 1
-                print(f"::error::stage bot failed on #{n}: {e}")
+                print(f"::error::stage bot failed on #{n}: {e.brief() if isinstance(e, ForgeError) else e}")
     if event_name == "issues" and (event.get("issue") or {}).get("number"):
-        issue = api.get(f"issues/{event['issue']['number']}")
+        issue = forge.get_issue(event["issue"]["number"])
         if action == "closed":
-            guard_close(api, issue, owners, min_stage, default_branch)
+            guard_close(forge, issue, owners, min_stage, default_branch)
         if action in ("opened", "reopened", "closed"):
-            check_metadata(api, api.get(f"issues/{issue['number']}"))
+            check_metadata(forge, forge.get_issue(issue["number"]))
     return failed
 
 
@@ -300,11 +290,11 @@ def main(argv=None):
     if min_stage not in STAGES:
         print(f"::error::STAGE_BOT_CLOSE_MIN_STAGE must be one of {STAGES}")
         return 2
-    api = Api(repo, token, dry_run=a.dry_run)
+    forge = open_forge(repo, token, a.dry_run, preview=True)
     if a.issue:
-        issue = api.get(f"issues/{a.issue}")
-        check_metadata(api, issue)
-        guard_close(api, issue, owners, min_stage)
+        issue = forge.get_issue(a.issue)
+        check_metadata(forge, issue)
+        guard_close(forge, issue, owners, min_stage)
         return 0
     name, path = os.environ.get("GITHUB_EVENT_NAME"), os.environ.get("GITHUB_EVENT_PATH")
     if not name or not path:
@@ -312,7 +302,7 @@ def main(argv=None):
         return 2
     with open(path) as f:
         event = json.load(f)
-    failed = handle(api, name, event, owners, min_stage, (event.get("repository") or {}).get("default_branch"))
+    failed = handle(forge, name, event, owners, min_stage, (event.get("repository") or {}).get("default_branch"))
     return 1 if failed else 0
 
 
