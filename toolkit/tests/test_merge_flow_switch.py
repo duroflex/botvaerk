@@ -20,7 +20,7 @@ def load(name):
 
 
 @unittest.skipIf(yaml is None, "PyYAML not installed")
-class NextFlowSwitch(unittest.TestCase):
+class MergeFlowSwitch(unittest.TestCase):
     def test_no_workflow_reads_the_old_switch_and_the_release_pr_workflow_is_gone(self):
         for name in sorted(os.listdir(WF)):
             with open(os.path.join(WF, name), encoding="utf-8") as f:

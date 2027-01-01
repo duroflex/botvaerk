@@ -38,10 +38,14 @@ def findings(files, table):
     for path, text in sorted(files.items()):
         if skipped(path, table):
             continue
+        kept = table.get("allowed_text", {}).get(path, [])
         for number, line in [(0, path), *enumerate(text.splitlines(), 1)]:
+            for words in kept:
+                line = line.replace(words, "")
             for entry, rule in rules:
                 if rule.search(line):
-                    out.append(f"{path}:{number}: old name `{entry['old']}`, write `{entry['new']}`")
+                    say = f"write `{entry['new']}`" if entry["new"] else "it was removed"
+                    out.append(f"{path}:{number}: old name `{entry['old']}`, {say}")
     return out
 
 
