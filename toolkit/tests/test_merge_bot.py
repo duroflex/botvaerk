@@ -381,7 +381,7 @@ class LandProtected(unittest.TestCase):
         self.assertEqual(bot.evaluate(forge, forge.pr, dict(CFG, land_protected=True))[0], "merge")
 
     def test_input_plumbing(self):
-        from botvaerk_next import common
+        from botvaerk_merge import common
         cfg = common.load_cfg({"INPUT_BASE": "main", "INPUT_TRUNK": "true", "INPUT_LAND_PROTECTED": "true",
                                "INPUT_PROTECTED_REQUIRED_CHECKS": "a, b"})
         self.assertEqual((cfg["land_protected"], cfg["protected_required_checks"]), (True, ["a", "b"]))
