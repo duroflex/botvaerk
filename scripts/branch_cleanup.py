@@ -25,14 +25,13 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))
-from botvaerk_forge import ForgeError, ci, open_forge  # noqa: E402
+from botvaerk_forge import ForgeError, UnknownForge, ci, open_forge  # noqa: E402
 
 NEVER_EXACT = ("main", "release", "test", "next")
 NEVER_UNLESS_LISTED = ("rc/", "dependabot/", "batch/")
 BOT_OWNED = ("releases/", "next-bot/", "main-test/")  # may sit at a commit of the default branch and still be in use
 HOTFIX = re.compile(r"hotfix/(\d+)")
 PICKED = re.compile(r"^\(cherry picked from commit ([0-9a-f]{40})\)$", re.M)
-BOT = ci.commit_bot()  # as reusable-hotfix.yml commits
 FRESH = timedelta(hours=24)
 LEFTOVER = timedelta(days=7)
 SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
@@ -139,7 +138,7 @@ class Cleanup:
         if not pr.get("merged_at") or pr["base"]["ref"] != self.default:
             return None, f"hotfix branch, but #{number} is not a PR merged into {self.default}"
         committer = tip["commit"]["committer"]
-        if (committer.get("name"), committer.get("email")) != BOT:
+        if (committer.get("name"), committer.get("email")) != ci.commit_bot():   # as reusable-hotfix.yml commits
             return None, "hotfix branch, but the tip was not committed by github-actions[bot]"
         picked = PICKED.findall(tip["commit"]["message"])
         if not picked or not self.contained(self.default, picked[-1]):
@@ -196,7 +195,11 @@ def run(forge, listed, stale, merged, dry_run, out=sys.stdout, only="", min_age=
 
 
 def main(env=os.environ, out=sys.stdout):
-    repo, token = ci.repo(env), ci.token(env)
+    try:
+        repo, token = ci.repo(env), ci.token(env)
+    except UnknownForge as e:   # ci.error needs a known host too
+        print(f"error: {e}", file=out)
+        return 2
     if not repo or not token:
         ci.error(f"{ci.var('repo', env)} and {ci.var('token', env)} are required")
         return 2

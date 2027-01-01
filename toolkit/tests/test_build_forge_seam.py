@@ -152,7 +152,9 @@ class CoreWordsTest(unittest.TestCase):
         up, web = self.HUB.upper(), self.HUB + ".com"
         for src in (f"x = '{up}_TOKEN'\n", f"x = f'set {up}_{{n}}'\n", f"{up}_X = 1\n", f"x = env.{up}_Y\n", f"f({up}_Z=1)\n",
                     f"u = 'https://{web}/o/r'\n", f"r = r'{self.HUB}\\.com/x'\n", f"u = 'https://api.{self.HUB}.example'\n",
-                    "print('::error::no')\n", "print(f'::warning title=t::{x}')\n", "m = '::add-mask::x'\n"):
+                    "print('::error::no')\n", "print(f'::warning title=t::{x}')\n", "m = '::add-mask::x'\n",
+                    "print('::group::g')\n", "print('::debug::d')\n", "print('::set-output name=a::b')\n",
+                    "x = b'::error::no'\n", f"x = b'{up}_TOKEN'\n"):
             self.assertTrue(words(src), src)
             self.assertEqual(run_words({"scripts/a.py": src}).status, Status.FAIL, src)
 

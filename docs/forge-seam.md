@@ -26,7 +26,7 @@ There are two plug-in places. Everything but the installed pre-push hook is in `
 
 ## The CI job
 
-`botvaerk_forge.ci` is the one place that knows how a CI job talks to a script: `repo()`, `token()`, `event_name()`, `event_path()`, `event()`, `ref_name()`, `run_id()`, `workflow_ref()`, `commit_bot()`, `write_summary(text)`, `set_output(name, value)`, `error(text)` and `warning(text)`. `var(what)` gives a variable's name, for messages that ask for it. A log command stays on one line: `%` and line breaks are escaped. An output of several lines goes between two random marks.
+`botvaerk_forge.ci` is the one place that knows how a CI job talks to a script: `repo()`, `token()`, `event_name()`, `event_path()`, `event()`, `ref_name()`, `run_id()`, `workflow_ref()`, `commit_bot()`, `write_summary(text)`, `set_output(name, value)`, `error(text)`, `warning(text)`, `group(title)` and `end_group()`. `var(what)` gives a variable's name, for messages that ask for it. A log command stays on one line: `%` and line breaks are escaped. An output of several lines goes between two random marks.
 
 ## Thin workflows
 
@@ -71,7 +71,7 @@ Every entry needs a reason. The list only shrinks: when a file no longer needs i
 
 ## Names of the host in core code
 
-With `params: {"build.forge-seam": {"core_words": true}}` (off unless a project asks; Botvaerk's config asks) the check also fails a core file that names GitHub in code: a string or an identifier that holds `GITHUB_`, `github.com` (also written `github\.com` in a pattern), `api.github`, or a log command `::error`, `::warning`, `::notice` or `::add-mask`.
+With `params: {"build.forge-seam": {"core_words": true}}` (off unless a project asks; Botvaerk's config asks) the check also fails a core file that names GitHub in code: a string or an identifier that holds `GITHUB_`, `github.com` (also written `github\.com` in a pattern), `api.github`, or a log command `::error`, `::warning`, `::notice`, `::add-mask`, `::group`, `::debug` or `::set-output` (bytes strings count too).
 
 Core files are the Python files the rule above reads, except a file whose classes with an `id` all say `forge = "github"`. Not judged: comments, docstrings, the arguments `help=`, `description=` and `epilog=`, and links to Botvaerk's own pages (`https://github.com/duroflex/botvaerk/` followed by `blob`, `tree`, `issues` or `pull`).
 

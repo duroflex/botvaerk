@@ -141,6 +141,13 @@ class Rules(unittest.TestCase):
         self.assertEqual(bc.Cleanup(over(api), False, True, now=NOW).check("x", False)[1], bc.TOO_NEW)
 
 
+class UnknownHost(unittest.TestCase):
+    def test_is_a_plain_error(self):
+        out = io.StringIO()
+        self.assertEqual(bc.main({"BOTVAERK_FORGE": "githbu"}, out), 2)
+        self.assertIn("error: unknown forge 'githbu'", out.getvalue())
+
+
 class Leftovers(unittest.TestCase):
     MERGED = "2026-01-01T00:00:00Z"
 
