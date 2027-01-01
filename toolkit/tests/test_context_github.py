@@ -130,10 +130,10 @@ class GitHubContextTest(unittest.TestCase):
     def test_gh_error_is_exit_2(self):
         from unittest import mock
         from botvaerk_checks.context.github import GhError
-        with mock.patch("botvaerk_checks.context.github.gh_json", side_effect=GhError("boom")):
+        with mock.patch("botvaerk_checks.context.github.gh_json", side_effect=GhError(0, "boom")):
             rc, _, err = cli3("run", "--event", "local", "--context", "github", "--repo", R, "--pr", "5")
         self.assertEqual(rc, 2)
-        self.assertIn("error: boom", err)
+        self.assertIn("boom", err)
 
     def test_usage_errors(self):
         for kw in ({"repo": "bad", "pr": 1}, {"repo": R, "pr": None}):

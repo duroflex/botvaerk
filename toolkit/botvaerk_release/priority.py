@@ -18,7 +18,7 @@ import sys
 import time
 
 import botvaerk_merge_bot as bot
-from botvaerk_forge import ForgeError, GitHubForge, HttpApi
+from botvaerk_forge import ForgeError, open_forge
 
 ACTIVE = ("queued", "in_progress", "waiting", "requested", "pending")
 EVENTS = ("pull_request",)   # a pull_request_target run carries the base branch and sha, so it would never match a PR head
@@ -174,7 +174,11 @@ def main(argv=None, env=None, forge=None):
         if not token or not repo:
             print("GITHUB_TOKEN and GITHUB_REPOSITORY are required", file=sys.stderr)
             return 2
-        forge = GitHubForge(api=HttpApi(token, repo))
+        try:
+            forge = open_forge(repo, token)
+        except ForgeError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
     if a.mode == "resume":
         try:
             records = parse_records(env.get("INPUT_CANCELLED"))

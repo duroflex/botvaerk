@@ -324,7 +324,7 @@ class ReleaseSourceTest(Base):
     @contextlib.contextmanager
     def api(self, answer):
         """`release:` sources talk to a localhost server; yields the requests it saw."""
-        with serve(answer) as (url, seen), mock.patch("botvaerk_forge.HttpApi", partial(HttpApi, base=url)), \
+        with serve(answer) as (url, seen), mock.patch("botvaerk_forge.github.HttpApi", partial(HttpApi, base=url)), \
                 mock.patch.dict(os.environ, {"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}):
             yield seen
 
@@ -395,7 +395,7 @@ class ReleaseSourceTest(Base):
                     return 302, {"Location": cdn + "/signed"}, b""
                 return 404, {}, b"{}"
 
-            with serve(api) as (url, seen), mock.patch("botvaerk_forge.HttpApi", partial(HttpApi, base=url)), \
+            with serve(api) as (url, seen), mock.patch("botvaerk_forge.github.HttpApi", partial(HttpApi, base=url)), \
                     mock.patch.dict(os.environ, {"GH_TOKEN": "t0ken", "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}):
                 found = pk._open_source("release:o/r@pk/v1", lambda n: n.startswith("pkg-"), self.tmp)
         self.assertEqual({n: p.read_bytes() for n, p in found.items()}, {"pkg-1.0.0-py3-none-any.whl": b"bytes"})
@@ -403,7 +403,7 @@ class ReleaseSourceTest(Base):
         self.assertNotIn("Authorization", cdn_seen[0][1])
 
     def test_unknown_tag(self):
-        with serve(lambda h: (404, {}, b"{}")) as (url, _), mock.patch("botvaerk_forge.HttpApi", partial(HttpApi, base=url)), \
+        with serve(lambda h: (404, {}, b"{}")) as (url, _), mock.patch("botvaerk_forge.github.HttpApi", partial(HttpApi, base=url)), \
                 mock.patch.dict(os.environ, {"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}):
             with self.assertRaises(pk.Refusal) as c:
                 pk._open_source("release:o/r@nope", bool, self.tmp)

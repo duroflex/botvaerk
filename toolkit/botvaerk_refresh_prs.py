@@ -51,7 +51,7 @@ import time
 import botvaerk_merge_bot as mb
 from botvaerk_checks.checks import build_ready_means_ready as rmr
 from botvaerk_checks.lib import protected
-from botvaerk_forge import ForgeError, GitHubForge, HttpApi
+from botvaerk_forge import ForgeError, open_forge
 
 LABEL = "needs:base-merge"
 FOOTER = mb.FOOTER
@@ -352,7 +352,7 @@ def main(argv=None):
            "qa_gates": mb.split_list(a.qa_gates), "ignore_workflows": mb.split_list(a.ignore_workflows),
            "protected_paths": mb.split_list(a.protected_paths)}
     try:
-        forge = GitHubForge(api=HttpApi(token, repo, a.dry_run))
+        forge = open_forge(repo, token, a.dry_run)
         if a.mode == "guard":
             with open(a.event_path, encoding="utf-8") as f:
                 results = guard(forge, json.load(f), cfg)

@@ -11,7 +11,8 @@ from io import StringIO
 from unittest import mock
 
 from botvaerk_next import __main__ as entry
-from botvaerk_next import common, mint_app_token as mint, watch
+from botvaerk_forge import app_token as mint
+from botvaerk_next import common, watch
 
 from .test_next_flow import FakeGh, WatchTest, cfg, run_queue
 
@@ -167,7 +168,7 @@ class MainWiringTest(unittest.TestCase):
         env = {k: v for k, v in {**self.BASE, **extra}.items()}
         with mock.patch.dict(os.environ, env, clear=True), \
                 mock.patch.dict(entry.ACTIONS, {"queue": lambda api, c, dry: seen.update(cfg=c) or 0}), \
-                mock.patch.object(entry.mint_app_token, "main", return_value=minted), redirect_stderr(StringIO()):
+                mock.patch.object(entry.app_token, "main", return_value=minted), redirect_stderr(StringIO()):
             return entry.main(["queue"]), seen
 
     def test_opt_in_mints_and_sets_push_forge(self):
@@ -179,7 +180,7 @@ class MainWiringTest(unittest.TestCase):
         self.assertEqual((code, seen), (2, {}))
 
     def test_secrets_without_an_environment_fail_closed_and_never_mint(self):
-        with mock.patch.object(entry.mint_app_token, "main") as minter:
+        with mock.patch.object(entry.app_token, "main") as minter:
             code, seen = self.run_main({"INPUT_PUSH_ENVIRONMENT": "", "PUSH_APP_ID": "1", "PUSH_APP_PRIVATE_KEY": "k"})
         self.assertEqual((code, seen), (2, {}))
         minter.assert_not_called()

@@ -1,6 +1,6 @@
 # 0285. Forge seam: Botværk talks to the code host through one small interface
 
-- Status: accepted
+- Status: accepted; everything under `toolkit/` is behind the interface (#523, 2027-01-01), the scripts follow
 - Date: 2026-12-13
 - Decided by: the owner (decision card in the project thread "Make Botværk forge-independent", option 1, 2026-12-13)
 - Issue: #285

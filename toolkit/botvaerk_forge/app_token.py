@@ -99,5 +99,5 @@ def main(env=None, out=None, send=http):
     return token
 
 
-if __name__ == "__main__":   # `python3 -m botvaerk_next.mint_app_token`: prints only the add-mask line (a smoke test); the bot mints in-process
+if __name__ == "__main__":   # `python3 -m botvaerk_forge.app_token`: prints only the add-mask line (a smoke test); the bot mints in-process
     sys.exit(0 if isinstance(main(), str) else 2)

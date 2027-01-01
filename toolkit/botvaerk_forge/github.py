@@ -1,12 +1,18 @@
 """GitHub adapter of the Forge interface. The only place that knows GitHub REST paths."""
 import base64
 import json
+import os
+import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
 
 from botvaerk_forge.base import Forge, ForgeError
-from botvaerk_gate.gh_rest import ApiError, GhApi
+from botvaerk_forge.client import ApiError, GhApi
+
+# GitHub lists at most 250 commits and 300 files per compare; at the limit the list may be cut
+COMPARE_COMMIT_LIMIT = 250
+COMPARE_FILE_LIMIT = 300
 
 
 class _SameHostAuth(urllib.request.HTTPRedirectHandler):
@@ -70,6 +76,55 @@ class HttpApi:
             page += 1
 
 
+class ReadApi:
+    """Read-only client over one function `get(path)` (the path has no leading slash)."""
+
+    def __init__(self, repo, get):
+        self.repo, self._get = repo, get
+
+    def request(self, method, path, body=None):
+        if method != "GET":
+            raise RuntimeError(f"read-only: refusing to send {method} {path}")
+        return self.get(path)
+
+    def get(self, path):
+        return self._get(path.lstrip("/"))
+
+    def paged(self, path, key=None):
+        out, page = [], 1
+        sep = "&" if "?" in path else "?"
+        while True:
+            data = self.get(f"{path}{sep}per_page=100&page={page}")
+            items = (data or {}).get(key, []) if key else (data or [])
+            out.extend(items)
+            if len(items) < 100:
+                return out
+            page += 1
+
+
+def reader(repo, get):
+    """A read-only forge over `get(path)`."""
+    return GitHubForge(api=ReadApi(repo, get))
+
+
+def connect(repo=None, token=None, dry_run=False, timeout=120):
+    """The GitHub factory of `open_forge`. No token at all: the `gh` CLI and its sign-in. A token, also "" (anonymous): HTTP."""
+    if token is None:
+        return GitHubForge(api=GhApi(repo, dry_run=dry_run, timeout=timeout))
+    return GitHubForge(api=HttpApi(token, repo, dry_run))
+
+
+def login_token():
+    """GITHUB_TOKEN or GH_TOKEN, else the token `gh` is signed in with, else ""."""
+    t = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if t:
+        return t
+    try:
+        return subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+
+
 class GitHubForge(Forge):
     def __init__(self, repo=None, api=None):
         """`api` is a GhApi-like object (request/get/paged); tests inject a fake, nothing else touches the network."""
@@ -83,6 +138,11 @@ class GitHubForge(Forge):
             return fn(*args)
         except ApiError as e:
             raise ForgeError(e.status, e.message, e.where) from None
+
+    def for_repo(self, repo):
+        other = GitHubForge(api=self.api)
+        other.repo = repo
+        return other
 
     def get_pr(self, number):
         return self._call(self.api.get, f"/repos/{self.repo}/pulls/{int(number)}")
@@ -256,3 +316,93 @@ class GitHubForge(Forge):
 
     def rerun_run(self, run_id):
         return self._call(self.api.request, "POST", f"/repos/{self.repo}/actions/runs/{int(run_id)}/rerun")
+
+    def raw_get(self, path):
+        return self._call(self.api.get, path)
+
+    def required_status_checks(self, branch):
+        names = set()
+        for rule in self.raw_get(f"repos/{self.repo}/rules/branches/{branch}"):
+            if rule.get("type") == "required_status_checks":
+                names.update(c["context"] for c in rule.get("parameters", {}).get("required_status_checks", []))
+        try:
+            prot = self.raw_get(f"repos/{self.repo}/branches/{branch}/protection/required_status_checks")
+            names.update(prot.get("contexts", []))
+            names.update(c["context"] for c in prot.get("checks", []))
+        except RuntimeError:
+            pass  # no classic protection (404) or not readable: rulesets alone may be the truth
+        return sorted(names)
+
+    def issue_timeline(self, number):
+        return self._call(self.api.paged, f"/repos/{self.repo}/issues/{int(number)}/timeline")
+
+    def parent_issue(self, number):
+        return self._call(self.api.get, f"/repos/{self.repo}/issues/{int(number)}/parent")
+
+    def pr_commits(self, number):
+        return self._call(self.api.paged, f"/repos/{self.repo}/pulls/{int(number)}/commits")
+
+    def pr_commit_shas(self, number):
+        shas, page = [], 1
+        while True:
+            d = self._call(self.api.get, f"/repos/{self.repo}/pulls/{int(number)}/commits?per_page=100&page={page}")
+            if not isinstance(d, list):
+                raise ValueError("unexpected commit list")
+            shas += [str((c or {}).get("sha") or "") for c in d]
+            if len(d) < 100:
+                return shas
+            page += 1
+            if page > 3:
+                raise ValueError("PR has too many commits")
+
+    def merge_base(self, base, head):
+        d = self._call(self.api.get, f"/repos/{self.repo}/compare/{base}...{head}?per_page=1")
+        return d["merge_base_commit"]["sha"]
+
+    def compare_full(self, base, head):
+        commits, files, page, base_sha, merge_base = [], [], 1, None, None
+        while True:
+            d = self._call(self.api.get, f"/repos/{self.repo}/compare/{base}...{head}?per_page=100&page={page}")
+            c, f = d.get("commits"), d.get("files") or []
+            if not isinstance(c, list) or not isinstance(f, list):
+                raise ValueError("unexpected compare answer")
+            if page == 1:
+                base_sha = (d.get("base_commit") or {}).get("sha")
+                merge_base = (d.get("merge_base_commit") or {}).get("sha")
+            commits += c
+            files += f
+            if len(c) < 100 and len(f) < 100:
+                break
+            page += 1
+            if page > 10:
+                raise ValueError("compare too large")
+        total = d.get("total_commits")
+        if len(commits) >= COMPARE_COMMIT_LIMIT or len(files) >= COMPARE_FILE_LIMIT or (isinstance(total, int) and total > len(commits)):
+            raise ValueError("compare list is truncated")
+        return commits, files, d.get("status"), base_sha, merge_base
+
+    def compare_files(self, base, head):
+        # compare returns `files` (max 300) on page 1 only; later pages come back empty, so paging stops there
+        return self._call(self.api.paged, f"/repos/{self.repo}/compare/{base}...{head}", "files")
+
+    def branch_commit(self, branch):
+        ref = self._call(self.api.get, f"/repos/{self.repo}/git/ref/heads/{urllib.parse.quote(branch, safe='/')}")
+        obj = ref.get("object") or {}
+        return (obj.get("sha") or "") if obj.get("type", "commit") == "commit" else ""
+
+    def blob(self, sha):
+        d = self._call(self.api.get, f"/repos/{self.repo}/git/blobs/{sha}")
+        if d.get("encoding") != "base64":
+            raise ValueError("unexpected blob answer")
+        return base64.b64decode(d["content"])
+
+    def file_content(self, path, ref):
+        try:
+            item = self._call(self.api.get, f"/repos/{self.repo}/contents/{urllib.parse.quote(path)}?ref={ref}")
+        except ForgeError as e:
+            if e.status == 404:
+                return None
+            raise
+        if not isinstance(item, dict) or item.get("encoding") != "base64":
+            return None
+        return base64.b64decode(item.get("content", "")).decode("utf-8", errors="replace")

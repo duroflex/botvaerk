@@ -843,7 +843,7 @@ class Scope(unittest.TestCase):
         with mock.patch.object(bot, "run", return_value=[]) as m, \
              mock.patch.dict("os.environ", {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO,
                                             "INPUT_ACCEPT_DISPATCH_RUNS": "true"}, clear=True), \
-             mock.patch.object(bot, "GitHubForge"), mock.patch("builtins.open", mock.mock_open(read_data="{}")):
+             mock.patch.object(bot, "open_forge"), mock.patch("builtins.open", mock.mock_open(read_data="{}")):
             bot.main(["--event-path", "e.json"])
             self.assertIs(m.call_args[0][2]["accept_dispatch_runs"], True)
 
@@ -851,7 +851,7 @@ class Scope(unittest.TestCase):
         for argv, want in ((["--accept-dispatch-runs", "true"], True), ([], False), (["--accept-dispatch-runs", "false"], False)):
             with mock.patch.object(bot, "run", return_value=[]) as m, \
                  mock.patch.dict("os.environ", {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO}, clear=True), \
-                 mock.patch.object(bot, "GitHubForge"), mock.patch("builtins.open", mock.mock_open(read_data="{}")):
+                 mock.patch.object(bot, "open_forge"), mock.patch("builtins.open", mock.mock_open(read_data="{}")):
                 bot.main(argv + ["--event-path", "e.json"])
                 self.assertIs(m.call_args[0][2]["accept_dispatch_runs"], want)
 
@@ -1041,7 +1041,7 @@ class Sweep(unittest.TestCase):
             with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
                 _j.dump({"schedule": "x"}, f)
             env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO}
-            with mock.patch.dict(os.environ, env), mock.patch.object(bot, "GitHubForge", lambda *a, **k: forge), \
+            with mock.patch.dict(os.environ, env), mock.patch.object(bot, "open_forge", lambda *a, **k: forge), \
                     contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 return bot.main(["--event-path", f.name, "--required-checks", "build", "--target-branches", "batch/*",
                                  "--dry-run"])
@@ -1260,7 +1260,7 @@ class MergeMethods(unittest.TestCase):
         env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO}
         for v in self.BAD:
             with self.subTest(v=v), mock.patch.dict(os.environ, env), \
-                    mock.patch.object(bot, "GitHubForge", side_effect=AssertionError("API touched")), \
+                    mock.patch.object(bot, "open_forge", side_effect=AssertionError("API touched")), \
                     mock.patch.object(bot, "run", side_effect=AssertionError("run called")):
                 err = io.StringIO()
                 with redirect_stderr(err):
@@ -1596,7 +1596,7 @@ class EveryRunSweeps(unittest.TestCase):
             with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
                 json.dump({"workflow_run": {"head_sha": "sha7"}}, f)
             env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO}
-            with mock.patch.dict(os.environ, env), mock.patch.object(bot, "GitHubForge", lambda *a, **k: forge), \
+            with mock.patch.dict(os.environ, env), mock.patch.object(bot, "open_forge", lambda *a, **k: forge), \
                     redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                 return bot.main(["--event-path", f.name, "--required-checks", "build", "--target-branches", "batch/*",
                                  "--dry-run"])
@@ -1742,7 +1742,7 @@ class EventErrors(unittest.TestCase):
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
             json.dump(event, f)
         env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO}
-        with mock.patch.dict(os.environ, env), mock.patch.object(bot, "GitHubForge", lambda *a, **k: forge), \
+        with mock.patch.dict(os.environ, env), mock.patch.object(bot, "open_forge", lambda *a, **k: forge), \
                 redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             return bot.main(["--event-path", f.name, "--required-checks", "build", "--target-branches", "batch/*",
                              "--dry-run"])

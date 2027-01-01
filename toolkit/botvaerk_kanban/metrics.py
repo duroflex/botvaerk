@@ -30,8 +30,9 @@ def normalize(timeline):
 
 
 def fetch_events(api, issue):
-    """Read the timeline of an issue through REST. `api` has `paged(path)` (botvaerk_gate.gh_rest.GhApi)."""
-    return normalize(api.paged(f"repos/{{repo}}/issues/{int(issue)}/timeline"))
+    """Read the timeline of an issue. `api`: a Forge, or the client of one (get, paged, repo)."""
+    from botvaerk_forge import as_forge   # lazy: the rest of this module is pure
+    return normalize(as_forge(api).issue_timeline(issue))
 
 
 def current_stage(stages):

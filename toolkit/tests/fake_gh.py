@@ -1,5 +1,5 @@
 """Fake GitHub REST API for offline unit tests of botvaerk_gate. Routes: (METHOD, path-prefix) -> value | callable | ApiError."""
-from botvaerk_gate.gh_rest import ApiError  # noqa: F401  (re-exported for the tests)
+from botvaerk_forge.client import ApiError  # noqa: F401  (re-exported for the tests)
 
 
 class FakeApi:
@@ -23,7 +23,7 @@ class FakeApi:
         path = path.replace("{repo}", self.repo)
         self.calls.append((method, path, body))
         for m, prefix, value in self.routes:
-            if m == method and path.startswith(prefix.replace("{repo}", self.repo)):
+            if m == method and path.lstrip("/").startswith(prefix.replace("{repo}", self.repo).lstrip("/")):
                 if isinstance(value, Exception):
                     raise value
                 return value(path, body) if callable(value) else value
@@ -37,8 +37,8 @@ class FakeApi:
         return data.get(key, []) if key else data
 
     def made(self, method, prefix):
-        prefix = prefix.replace("{repo}", self.repo)
-        return [c for c in self.calls if c[0] == method and c[1].startswith(prefix)]
+        prefix = prefix.replace("{repo}", self.repo).lstrip("/")
+        return [c for c in self.calls if c[0] == method and c[1].lstrip("/").startswith(prefix)]
 
     def writes(self):
         return [c for c in self.calls if c[0] != "GET"]

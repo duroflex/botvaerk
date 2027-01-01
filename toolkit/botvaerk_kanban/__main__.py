@@ -4,7 +4,7 @@ column   --labels a,b --state open|closed          print the Project Status colu
 metrics  --issue N | --events FILE.json            print stage, lead and blocked time
 alerts   --issue N | --events FILE.json [--blocked-hours H] [--stage-hours build=120,validate=48]
          print the alert comment (empty output = nothing to say)
-`--issue` reads the timeline with the `gh` CLI (GH_TOKEN, GITHUB_REPOSITORY). REST only.
+`--issue` reads the timeline from the forge (GitHub: the `gh` CLI, GH_TOKEN, GITHUB_REPOSITORY).
 """
 import argparse
 import json
@@ -18,8 +18,8 @@ def _events(args):
     if args.events:
         with open(args.events, encoding="utf-8") as f:
             return metrics.normalize(json.load(f))
-    from botvaerk_gate.gh_rest import GhApi
-    return metrics.fetch_events(GhApi(), args.issue)
+    from botvaerk_forge import open_forge
+    return metrics.fetch_events(open_forge(), args.issue)
 
 
 def _stage_hours(text):

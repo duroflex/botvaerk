@@ -1,8 +1,12 @@
 # Forge seam
 
-Botværk talks to the code host (GitHub today) through one small interface, so that moving to another host means writing one adapter and new workflow wrappers, not new logic. Decision: [ADR 0285](adr/0285-forge-seam.md). Not every module has moved yet.
+Botværk talks to the code host (GitHub today) through one small interface, so that moving to another host means writing one adapter and new workflow wrappers, not new logic. Decision: [ADR 0285](adr/0285-forge-seam.md). Everything under `toolkit/` has moved; some scripts and the guard hook have not.
 
-All of it is in `toolkit/botvaerk_forge/`: `base.py` (the `Forge` interface and `ForgeError`), `github.py` (`GitHubForge`, the only adapter, and `HttpApi`, its token client) and `fake.py` (`FakeForge`).
+All of it is in `toolkit/botvaerk_forge/`: `base.py` (the `Forge` interface and `ForgeError`), `github.py` (`GitHubForge`, the only adapter, and `HttpApi`, its token client), `client.py` (its client on the `gh` CLI), `app_token.py` (the GitHub App token) and `fake.py` (`FakeForge`).
+
+## Open a forge
+
+`botvaerk_forge.open_forge(repo=None, token=None, dry_run=False, name=None)` picks the plug-in: the `name` argument, else the environment variable `BOTVAERK_FORGE`, else `github`. An unknown name raises `ForgeError`. Without `token` the GitHub plug-in uses the `gh` CLI and its sign-in. `--context forge` of the check engine reads through it; `--context github` is the same, fixed to GitHub.
 
 ## The calls
 
@@ -15,6 +19,9 @@ All of it is in `toolkit/botvaerk_forge/`: `base.py` (the `Forge` interface and 
 | Branches, commits, files | `default_branch` `branch_sha` `list_branches` `create_branch` `move_branch` `delete_branch` `merge_branch` `get_commit` `compare` `reachable_from` `file_text` `get_tree` `create_tree` `create_commit` |
 | CI | `check_runs` `commit_check_runs` `list_runs` `get_run` `run_jobs` `cancel_run` `rerun_run` `rerun_failed_jobs` `dispatch_workflow` |
 | Releases | `release_by_tag` `release_assets` `asset_bytes` |
+| Reading for the gate, the checks and reports | `for_repo` `issue_timeline` `parent_issue` `pr_commits` `pr_commit_shas` `merge_base` `compare_full` `compare_files` `branch_commit` `blob` `file_content` `required_status_checks` `raw_get` |
+
+`raw_get` takes a path in the host's own API. It is behind `root.api` of project checks and `doctor.pin-age`, which are therefore still tied to GitHub.
 
 ## Add a call
 
@@ -50,6 +57,8 @@ Every entry needs a reason. The list only shrinks: when a file no longer needs i
 ## What a second adapter needs
 
 - Every `Forge` method, returning the same dict shapes and raising `ForgeError`.
-- A way to choose it: entry points such as the merge bot construct `GitHubForge` themselves today.
+- A factory in `FORGES` (`botvaerk_forge/__init__.py`).
+- Its own sign-in: the token variables and the App token are still GitHub's.
 - New workflow files that call the same commands.
 - The files on the allowlist moved behind the seam, or replaced for that host.
+- `doctor.pin-age` and project checks that use `root.api` moved off GitHub paths.

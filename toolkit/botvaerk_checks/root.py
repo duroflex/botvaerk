@@ -3,6 +3,8 @@ import json
 import os
 import subprocess
 
+from botvaerk_forge import open_forge, reader
+
 from .config import Config, Profile
 
 CHECK_DIR = ".botvaerk/checks"
@@ -57,16 +59,9 @@ class MemoryRoot(Root):
         return self._status
 
 
-def _gh(args):
-    p = subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=60)
-    if p.returncode:
-        lines = (p.stderr or p.stdout).strip().splitlines()
-        raise RuntimeError(lines[-1] if lines else f"gh exited {p.returncode}")
-    return json.loads(p.stdout)
-
-
 class FsRoot(Root):
-    def __init__(self, directory, repo=None, gh=_gh):
+    def __init__(self, directory, repo=None, gh=None):
+        """`gh`: a function([path]) -> parsed JSON that replaces the forge; tests inject it."""
         self.dir = os.path.realpath(directory)
         self.repo, self._gh = repo, gh
         self.profile = Profile.load(os.path.join(self.dir, ".botvaerk", "profile.md"), root=self.dir)
@@ -93,26 +88,19 @@ class FsRoot(Root):
             return []
         return sorted(os.path.relpath(os.path.join(d, f), self.dir).replace(os.sep, "/") for d, _, fs in os.walk(base) for f in fs)
 
+    def _forge(self):
+        return reader(self.repo, lambda p: self._gh([p])) if self._gh else open_forge(self.repo, timeout=60)
+
     def api(self, path):
-        return self._gh([path])
+        return self._forge().raw_get(path)
 
     def required_status_checks(self):
         if not self.repo:
             self.status_checks_note = "no --repo given, so branch rules were not read"
             return None
         try:
-            branch = self._gh([f"repos/{self.repo}"])["default_branch"]
-            names = set()
-            for rule in self._gh([f"repos/{self.repo}/rules/branches/{branch}"]):
-                if rule.get("type") == "required_status_checks":
-                    names.update(c["context"] for c in rule.get("parameters", {}).get("required_status_checks", []))
-            try:
-                prot = self._gh([f"repos/{self.repo}/branches/{branch}/protection/required_status_checks"])
-                names.update(prot.get("contexts", []))
-                names.update(c["context"] for c in prot.get("checks", []))
-            except RuntimeError:
-                pass  # no classic protection (404) or not readable: rulesets alone may be the truth
-            return sorted(names)
+            forge = self._forge()
+            return forge.required_status_checks(forge.default_branch())
         except (RuntimeError, OSError, subprocess.SubprocessError, ValueError, KeyError) as e:
             self.status_checks_note = f"could not read branch rules of {self.repo} ({e}); the token may lack access"
             return None

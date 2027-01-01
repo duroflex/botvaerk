@@ -35,7 +35,7 @@ toolkit/README.md). All params come from the trusted config, so a PR cannot set 
 
 from .. import roles, runner
 from ..api import Result, Status
-from ..context.github import GhError
+from botvaerk_forge import ForgeError
 from ..lib import rules as rl
 
 WORKFLOW_DIR = ".github/workflows/"
@@ -148,7 +148,7 @@ def _verifier(ctx, notes):
             return [f"is a run of {owner}/{repo}, not of this repository ({here or 'unknown'}); link a run of this repository"]
         try:
             info = ctx.run_info(owner, repo, run_id)
-        except GhError:
+        except ForgeError:
             notes.append("the run lookup was refused or failed (the workflow token needs actions: read)")
             return []
         if not info:
@@ -181,7 +181,7 @@ def _posted_verifier(ctx, notes):
             return ctx.trusted_read(what)  # the base only, never the PR head
         try:
             texts = ctx.thread_texts(repo, what)
-        except GhError:
+        except ForgeError:
             notes.append("the issue and PR lookup failed (the workflow token needs issues: read)")
             return FAILED
         return None if texts is None else "\n".join(texts)

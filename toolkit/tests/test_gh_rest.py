@@ -2,7 +2,7 @@ import subprocess
 import unittest
 from types import SimpleNamespace
 
-from botvaerk_gate.gh_rest import ApiError, GhApi
+from botvaerk_forge.client import ApiError, GhApi
 
 
 def runner(rc=0, out="{}", err="", exc=None, seen=None):

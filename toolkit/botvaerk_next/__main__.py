@@ -8,9 +8,9 @@ import argparse
 import os
 import sys
 
-from botvaerk_forge import GitHubForge, HttpApi
+from botvaerk_forge import ForgeError, app_token, open_forge
 
-from . import mint_app_token, tested_merge, watch
+from . import tested_merge, watch
 from .common import load_cfg
 
 ACTIONS = {"queue": tested_merge.main, "watch": watch.main}
@@ -35,17 +35,22 @@ def main(argv=None):
         print("error: push_app_id / push_app_private_key were passed but push_environment is empty: the App key must live in an "
               "environment (deployment branch policy: the default branch only), not in a repository secret; set push_environment", file=sys.stderr)
         return 2
+    try:
+        forge = open_forge(repo, token, a.dry_run)
+    except ForgeError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
     if push_env:
         if not (app_id and app_key):   # opted in but the secrets did not arrive: never fall back to the weaker token silently
             print("error: push_environment is set but push_app_id / push_app_private_key are empty: the caller must pass both "
                   "secrets by name (`push_app_id: ${{ secrets.NAME }}`), the environment of the job supplies the values", file=sys.stderr)
             return 2
         if not a.dry_run:
-            push_token = mint_app_token.main()
+            push_token = app_token.main()
             if not isinstance(push_token, str):
                 return 2   # fail closed, nothing is pushed with GITHUB_TOKEN instead
-            cfg["push_forge"] = GitHubForge(api=HttpApi(push_token, repo))
-    return ACTIONS[a.action](GitHubForge(api=HttpApi(token, repo, a.dry_run)), cfg, a.dry_run)
+            cfg["push_forge"] = open_forge(repo, push_token)
+    return ACTIONS[a.action](forge, cfg, a.dry_run)
 
 
 if __name__ == "__main__":

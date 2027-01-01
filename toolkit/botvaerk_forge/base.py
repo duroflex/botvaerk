@@ -1,7 +1,7 @@
 """The Forge interface: the calls Botvaerk makes on a code host. Add a method only when a module needs it."""
 
 
-class ForgeError(Exception):
+class ForgeError(RuntimeError):
     """A forge call failed. `status` is the HTTP status (0 = no answer), `where` names the call."""
 
     def __init__(self, status, message="", where=""):
@@ -12,6 +12,10 @@ class ForgeError(Exception):
 
 
 class Forge:
+    def for_repo(self, repo):
+        """The same forge and sign-in, reading the repository `repo` ("owner/name")."""
+        raise NotImplementedError
+
     repo = ""   # the repository this forge talks to, as "owner/name"
     dry_run = False   # True: the client refuses every write locally (GETs only)
 
@@ -167,4 +171,51 @@ class Forge:
 
     def rerun_run(self, run_id):
         """Run every job of a finished run again."""
+        raise NotImplementedError
+
+    def raw_get(self, path):
+        """Parsed answer of a read-only GET in the host's own API; only for project checks (`root.api`)."""
+        raise NotImplementedError
+
+    def required_status_checks(self, branch):
+        """Names of the status checks that `branch` requires."""
+        raise NotImplementedError
+
+    def issue_timeline(self, number):
+        raise NotImplementedError
+
+    def parent_issue(self, number):
+        """The parent issue of `number`; ForgeError 404 when it has none."""
+        raise NotImplementedError
+
+    def pr_commits(self, number):
+        """The commits of a PR that are not on its base."""
+        raise NotImplementedError
+
+    def pr_commit_shas(self, number):
+        """The shas of `pr_commits`, read strictly: raises ValueError on an odd or too long answer."""
+        raise NotImplementedError
+
+    def merge_base(self, base, head):
+        """Sha of the merge base of two commits."""
+        raise NotImplementedError
+
+    def compare_full(self, base, head):
+        """(commits, files, status, base commit sha, merge base sha) of base...head; raises ValueError when a list is cut."""
+        raise NotImplementedError
+
+    def compare_files(self, base, head):
+        """The files changed on `head` since it last took `base`."""
+        raise NotImplementedError
+
+    def branch_commit(self, branch):
+        """Sha of the commit at the tip of `branch` (a tag of that name never counts), or "" when it is not a commit."""
+        raise NotImplementedError
+
+    def blob(self, sha):
+        """The bytes of blob `sha`."""
+        raise NotImplementedError
+
+    def file_content(self, path, ref):
+        """Text of the regular file `path` at `ref`, or None when there is none or its content is not given."""
         raise NotImplementedError

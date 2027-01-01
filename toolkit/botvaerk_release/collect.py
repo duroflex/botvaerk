@@ -3,7 +3,7 @@ import re
 from datetime import datetime, timedelta
 
 from botvaerk_checks.lib.gates import OVERALL
-from botvaerk_gate.gh_rest import ApiError
+from botvaerk_forge import ForgeError, as_forge
 from botvaerk_gate.merge_gate import reviewed_sha
 
 CLOSES_RE = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", re.I)
@@ -215,13 +215,13 @@ def reverted_title(title):
     return re.sub(r"\s*\(#\d+\)\s*$", "", m.group(1)).strip() if m else None
 
 
-def outcome_of(api, number, cache):
+def outcome_of(forge, number, cache):
     """Title of the closed issue's parent issue, else its milestone, else the issue itself. Cached per issue."""
     if number not in cache:
-        issue = api.get(f"/repos/{api.repo}/issues/{number}")
+        issue = forge.get_issue(number)
         try:
-            parent = api.get(f"/repos/{api.repo}/issues/{number}/parent").get("title")
-        except ApiError as e:
+            parent = forge.parent_issue(number).get("title")
+        except ForgeError as e:
             if e.status != 404:   # 404: no parent, or sub-issues not available here
                 raise
             parent = None
@@ -229,21 +229,21 @@ def outcome_of(api, number, cache):
     return cache[number]
 
 
-def pr_facts(api, number, cfg, issues):
-    pr = api.get(f"/repos/{api.repo}/pulls/{number}")
+def pr_facts(forge, number, cfg, issues):
+    pr = forge.get_pr(number)
     body, sha = pr.get("body") or "", pr["head"]["sha"]
-    comments = api.paged(f"/repos/{api.repo}/issues/{number}/comments")
-    file_rows = api.paged(f"/repos/{api.repo}/pulls/{number}/files")
+    comments = forge.list_comments(number)
+    file_rows = forge.pr_files(number)
     files = [f["filename"] for f in file_rows]
-    runs = api.paged(f"/repos/{api.repo}/commits/{sha}/check-runs", "check_runs")
+    runs = forge.commit_check_runs(sha)
     labels = [x["name"] for x in pr.get("labels", [])]
     head_repo, base_repo = ((pr.get(k) or {}).get("repo") or {} for k in ("head", "base"))
-    same_repo = bool(head_repo.get("full_name")) and head_repo.get("full_name") == (base_repo.get("full_name") or api.repo)
+    same_repo = bool(head_repo.get("full_name")) and head_repo.get("full_name") == (base_repo.get("full_name") or forge.repo)
     qa_comments = [c for c in comments if QA_HEADER_RE.search(c.get("body") or "")
                    and c.get("author_association") in cfg["qa_trusted_associations"]]
     commits = []
     if qa_comments:   # +1 call (first 250 commits): freshness of the QA. A merge of the base branch is not a change.
-        commits = api.paged(f"/repos/{api.repo}/pulls/{number}/commits")
+        commits = forge.pr_commits(number)
     closes = CLOSES_RE.search(body)
     title = pr["title"]
     return {
@@ -255,7 +255,7 @@ def pr_facts(api, number, cfg, issues):
         "cycle_minutes": minutes_between(pr.get("created_at"), pr.get("merged_at")),
         "reverted": any(x in cfg["revert_labels"] for x in labels),
         "closes": int(closes.group(1)) if closes else None,
-        "outcome": outcome_of(api, int(closes.group(1)), issues) if closes else None,
+        "outcome": outcome_of(forge, int(closes.group(1)), issues) if closes else None,
         "qa": qa_facts(comments, body, sha, cfg, commits, runs),
         "checks": {label: check_state(runs, name, cfg) for label, name in cfg["checks"].items()},
         "mutation": mutation_score(runs, cfg),
@@ -265,6 +265,6 @@ def pr_facts(api, number, cfg, issues):
 
 
 def gather(api, pr_numbers, cfg):
-    """Facts for each PR number, in the given order."""
-    issues = {}
-    return [pr_facts(api, n, cfg, issues) for n in pr_numbers]
+    """Facts for each PR number, in the given order. `api`: a Forge, or the client of one (get, paged, repo)."""
+    forge, issues = as_forge(api), {}
+    return [pr_facts(forge, n, cfg, issues) for n in pr_numbers]
