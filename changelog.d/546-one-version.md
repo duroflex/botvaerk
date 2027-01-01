@@ -1,0 +1,1 @@
+- **Breaking** (#546): no new `toolkit-v*` tags are made; pin the full commit SHA of a release. From 1.0.0 Botværk has one version: both plugins and the toolkit carry the same number, and `scripts/check_versions.py` fails when they differ.

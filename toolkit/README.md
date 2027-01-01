@@ -260,4 +260,4 @@ Context shapes (github): `check_runs` are the raw GitHub check-run dicts (id, na
 
 ## Releasing the toolkit
 
-The toolkit has no version of its own: both plugins, `toolkit/VERSION` and `marketplace.json` carry Botværk's one version, set by `scripts/assemble_changelog.py` at a release and checked by `scripts/check_versions.py`. A feature PR never changes them. Projects pin the full commit SHA of a release (`uses: duroflex/botvaerk/.github/workflows/reusable-toolkit-doctor.yml@<sha>`), not a tag or branch name. Tags named `toolkit-v*` from before stay; no new ones are made.
+From 1.0.0 the toolkit has no version of its own: both plugins, `toolkit/VERSION` and `marketplace.json` carry Botværk's one version, set by `scripts/assemble_changelog.py` at a release and checked by `scripts/check_versions.py`. A feature PR never changes them. Projects pin the full commit SHA of a release (`uses: duroflex/botvaerk/.github/workflows/reusable-toolkit-doctor.yml@<sha>`), not a tag or branch name. Tags named `toolkit-v*` from before stay; no new ones are made.

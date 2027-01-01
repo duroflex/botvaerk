@@ -72,6 +72,11 @@ def main(argv=None):
 """,
     "toolkit/botvaerk_tool/more.py": "def add(parser):\n    g = parser.add_mutually_exclusive_group()\n    g.add_argument('path')\n",
     "plugins/botvaerk-guard/hooks/git_guard.py": 'DEFAULTS = {"branch_prefix": "claude/"}\n',
+    "docs/use.md": "Run `python3 scripts/tool.py`. Tests: scripts/test_tool.py.\n",
+    "docs/adr/1.md": "the agent runs scripts/private.py\n",
+    "scripts/tool.py": "import argparse\nap = argparse.ArgumentParser(prog='t')\nap.add_argument('--dry-run', action='store_true')\n",
+    "scripts/test_tool.py": "import unittest\n",
+    "scripts/private.py": "",
     ".botvaerk/labels.json": '[{"name": "stage:", "prefix": true}]',
     "plugins/p/skills/s/SKILL.md": "x",
     "plugins/p/commands/setup.md": "x",
@@ -138,6 +143,9 @@ class Collect(Repo):
         self.assertEqual(found["command botvaerk_tool three option path"], {"required": True})
         self.assertEqual(found["guard config branch_prefix"], {"default": "claude/"})
         self.assertEqual(found["label stage:"], {"prefix": True})
+        self.assertEqual(found["command scripts/tool.py option --dry-run"], {"action": "store_true", "required": False})
+        self.assertEqual([k for k in found if k.startswith("command scripts/") and " option " not in k],
+                         ["command scripts/tool.py"])
 
     def test_a_commit_reads_like_a_folder(self):
         self.commit()
@@ -178,6 +186,15 @@ class Compare(unittest.TestCase):
         self.assertEqual(surface.compare({self.W: {}, f"{self.W} input x": {}}, {})[0], [f"removed or renamed: {self.W}"])
 
 
+class BreakingMarker(unittest.TestCase):
+    def test_only_at_the_start_of_a_bullet_outside_comments(self):
+        for text in ("- **Breaking**: x", "**Breaking** (#1): x", "- a\n- **Breaking** for y"):
+            self.assertTrue(surface.breaking_lines(text), text)
+        for text in ("This is not **Breaking**", "- not **Breaking**", "<!-- **Breaking** -->", "<!--\n- **Breaking**\n-->\n- a",
+                     "- a\n  **Breaking** in passing", "- a <!-- open\n- **Breaking**"):
+            self.assertFalse(surface.breaking_lines(text), text)
+
+
 class Gate(Repo):
     def setUp(self):
         super().setUp()
@@ -203,7 +220,7 @@ class Gate(Repo):
         code, out = self.gate()
         self.assertEqual(code, 1)
         self.assertIn("removed or renamed: workflow reusable-x.yml input base", out)
-        self.assertIn("says **Breaking**", out)
+        self.assertIn("starts with **Breaking**", out)
         write(self.root, {"changelog.d/1-x.md": "- **Breaking**: `base` is `trunk`.\n"})
         self.commit()
         self.assertEqual(self.gate()[0], 0)

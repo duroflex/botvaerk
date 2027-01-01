@@ -1,1 +1,0 @@
-- **Breaking** (#545): Botværk has one version. Both plugins and the toolkit carry the same number (the guard and the toolkit move from 0.4.0 to 0.15.0), and no new `toolkit-v*` tags are made; pin the full commit SHA of a release. `scripts/assemble_changelog.py` sets the number everywhere.

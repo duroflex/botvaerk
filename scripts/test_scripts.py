@@ -70,10 +70,10 @@ class Versions(unittest.TestCase):
              "plugins/botvaerk-guard/.claude-plugin/plugin.json": '{"version": "%s"}',
              "toolkit/VERSION": "%s\n", ".claude-plugin/marketplace.json": '{"metadata": {"version": "%s"}}'}
 
-    def project(self, d, changelog="# C\n\n<!-- note -->\n\n## Unreleased\n- x\n\n## 0.2.0\n- y\n", **other):
+    def project(self, d, changelog="# C\n\n<!-- note -->\n\n## Unreleased\n- x\n\n## 1.2.0\n- y\n", **other):
         write(d, "CHANGELOG.md", changelog)
         for rel, text in self.FILES.items():
-            write(d, rel, text % other.get(rel.split("/")[-1].replace(".", "_"), "0.2.0"))
+            write(d, rel, text % other.get(rel.split("/")[-1].replace(".", "_"), "1.2.0"))
 
     def test_all_the_same(self):
         with tempfile.TemporaryDirectory() as d:
@@ -83,12 +83,24 @@ class Versions(unittest.TestCase):
     def test_any_one_differs_and_write_repairs_it(self):
         for name in ("plugin_json", "VERSION", "marketplace_json"):
             with self.subTest(name), tempfile.TemporaryDirectory() as d:
-                self.project(d, **{name: "0.1.0"})
+                self.project(d, **{name: "1.1.0"})
                 rc, out = run("check_versions.py", d)
                 self.assertEqual(rc, 1)
-                self.assertIn("says 0.1.0", out)
+                self.assertIn("says 1.1.0", out)
                 self.assertEqual(run("check_versions.py", "--write", d)[0], 0)
                 self.assertEqual(run("check_versions.py", d)[0], 0)
+
+    def test_below_one_only_the_plugin_has_to_match(self):
+        old = "# C\n\n## 0.2.0\n- y\n"
+        with tempfile.TemporaryDirectory() as d:
+            self.project(d, changelog=old, plugin_json="0.2.0", VERSION="0.1.0", marketplace_json="0.1.0")
+            write(d, "plugins/botvaerk-guard/.claude-plugin/plugin.json", '{"version": "0.1.0"}')
+            self.assertEqual(run("check_versions.py", d)[0], 0)
+            self.assertEqual(run("check_versions.py", "--write", d)[0], 0)
+            with open(os.path.join(d, "toolkit/VERSION")) as f:
+                self.assertEqual(f.read(), "0.2.0\n")
+            write(d, "plugins/botvaerk/.claude-plugin/plugin.json", '{"version": "0.1.0"}')
+            self.assertEqual(run("check_versions.py", d)[0], 1)
 
     def test_missing_file_and_no_heading(self):
         with tempfile.TemporaryDirectory() as d:
