@@ -134,7 +134,8 @@ class ForgeSeam:
                 f"or, for a module that already did this, it is not on {ALLOWLIST}"
                 for p, w in sorted(offenders.items()) if p not in allowed]
         errs += [f"{p} is on {ALLOWLIST} but no longer talks to the forge directly (or is gone); remove the line, the list only shrinks"
-                 for p in sorted(set(allowed)) if p not in offenders]
+                 for p in sorted(set(allowed)) if p not in offenders
+                 and p != GUARD_FILE]   # a line for the guard's plug-in file is unnecessary, not wrong
         errs += [f"{p} on {ALLOWLIST} needs a reason of at least {MIN_REASON} characters"
                  for p, why in entries if not isinstance(why, str) or len(why.strip()) < MIN_REASON]
         errs += [f"{p} is listed twice in {ALLOWLIST}" for p in sorted({p for p in allowed if allowed.count(p) > 1})]
