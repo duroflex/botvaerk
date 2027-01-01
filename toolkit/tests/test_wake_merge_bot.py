@@ -116,7 +116,7 @@ class ReusableWake(unittest.TestCase):
 class CallerWakeJobs(unittest.TestCase):
     """The `wake-merge-bot` job of each check workflow (#219): the bot dispatches the checks with no inputs."""
 
-    def test_every_dispatched_check_has_a_wake_next_job(self):
+    def test_every_dispatched_check_has_a_wake_merge_bot_job(self):
         for name, needs in CALLERS.items():
             text = read(name)
             self.assertIn("workflow_dispatch:", text, name)
@@ -126,7 +126,7 @@ class CallerWakeJobs(unittest.TestCase):
             self.assertIn("pr: '0'", job, name)
             self.assertIn("bot_workflow: merge-bot.yml", job, name)
 
-    def test_wake_next_keys_equal_reusable_inputs(self):
+    def test_wake_merge_bot_keys_equal_reusable_inputs(self):
         declared = set(re.findall(r"(?m)^      ([a-z_]+):\n        description:", re.search(r"(?ms)^on:\n  workflow_call:\n    inputs:\n(.*?)^permissions:", read(REUSABLE)).group(1)))
         self.assertEqual(declared, {"pr", "bot_workflow", "runs_on"})
         required = declared - {"runs_on"}   # runs_on is optional (default ubuntu-latest)
@@ -137,14 +137,14 @@ class CallerWakeJobs(unittest.TestCase):
             self.assertIsNotNone(m, name)
             self.assertEqual(set(re.findall(r"^      ([A-Za-z_-]+):", m.group(1), re.M)), required, name)
 
-    def test_wake_next_job_has_exactly_actions_write(self):
+    def test_wake_merge_bot_job_has_exactly_actions_write(self):
         for name in CALLERS:
             job = job_block(read(name), "wake-merge-bot")
             m = re.search(r"^    permissions:\n((?:      .*\n)+)", job, re.M)
             self.assertIsNotNone(m, name)
             self.assertEqual(dict(re.findall(r"^      ([a-z-]+):\s*(\w+)", m.group(1), re.M)), {"actions": "write"}, name)
 
-    def test_wake_next_is_last_job_and_not_a_required_check_name(self):
+    def test_wake_merge_bot_is_last_job_and_not_a_required_check_name(self):
         for name in CALLERS:
             text = read(name)
             jobs = re.findall(r"(?m)^  ([a-z-]+):$", text.split("\njobs:\n", 1)[1])

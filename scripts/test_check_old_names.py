@@ -11,15 +11,26 @@ class Findings(unittest.TestCase):
     def test_each_old_name_is_found_in_text_and_in_a_path(self):
         for old, new in OLD.items():
             with self.subTest(old=old):
-                found = check.findings({"docs/a.md": f"see {old}bot here" if old.endswith("_") else f"see {old} here"}, TABLE)
-                self.assertTrue(any(f"old name `{old}`, write `{new}`" in f for f in found), found)
+                found = check.findings({"docs/a.md": f"see {old} here"}, TABLE)
+                say = f"write `{new}`" if new else "it was removed"
+                self.assertTrue(any(f"old name `{old}`, {say}" in f for f in found), found)
         path = "toolkit/" + next(o for o in OLD if o.startswith("botvaerk")) + "/a.py"
         self.assertTrue(check.findings({path: ""}, TABLE))
 
     def test_ordinary_uses_of_next_pass(self):
         text = ("the next run; the next bot run; next: do it; a `next` branch; next(iter(x)); --next flag; "
-                "wake at its next wake; NEXT_STEP; next-test/1; nextbot; the next bottle")
+                "wake at its next wake; NEXT_STEP; next-test/1; the next bottle")
         self.assertEqual(check.findings({"docs/a.md": text}, TABLE), [])
+
+    def test_other_spellings_are_found(self):
+        ne = "ne" + "xt"
+        for text in (f"class {ne.title()}BotTest", f"def test_wake_{ne}_keys", f"{ne.title()} is red", f"test_{ne}_flow.py"):
+            self.assertTrue(check.findings({"docs/a.md": text}, TABLE), text)
+
+    def test_allowed_words_only_pass_in_their_file(self):
+        path, words = next(iter(TABLE["allowed_text"].items()))
+        self.assertEqual(check.findings({path: words[0]}, TABLE), [])
+        self.assertTrue(check.findings({"docs/a.md": words[0]}, TABLE))
 
     def test_history_and_allowed_files_are_left_out(self):
         old = next(iter(OLD))

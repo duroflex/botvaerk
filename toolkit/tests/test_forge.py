@@ -115,7 +115,7 @@ class GitHubForgeMergeBotCallsTest(unittest.TestCase):
         self.assertEqual(c.exception.status, 409)
 
 
-class GitHubForgeNextFlowCallsTest(unittest.TestCase):
+class GitHubForgeFlowCallsTest(unittest.TestCase):
     def test_reads_hit_the_right_paths(self):
         import base64
         text = base64.b64encode(b"checks\n").decode()
@@ -370,7 +370,7 @@ class FakeForgeTest(unittest.TestCase):
                                     ("merge_pr", 7, "merge", "abc"), ("dispatch_workflow", "p.yml", "b")])
         self.assertIn(("run_jobs", 5), f.reads)
 
-    def test_next_flow_methods(self):
+    def test_the_branch_and_issue_methods(self):
         f = FakeForge(branches={"next": "b0"}, texts={("flakes", "main"): "checks\n"}, trees={"t": {"tree": []}},
                       prs={7: {"number": 7, "state": "open", "draft": False}})
         self.assertEqual(f.branch_sha("next"), "b0")

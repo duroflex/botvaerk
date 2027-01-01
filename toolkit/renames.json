@@ -1,22 +1,29 @@
 {
-  "about": "Names changed before 1.0. scripts/check_old_names.py keeps the old ones out of the tracked files; the migration command reads the same table. `pattern` (a regular expression) is used instead of the word `old` when it is given.",
+  "about": "Names changed before 1.0. scripts/check_old_names.py keeps the old ones out of the tracked files; the migration command reads the same table. `pattern` (a regular expression) is used instead of the word `old` when it is given. `new` null: removed without a successor. `allowed_text` names the only words a file may keep.",
   "renames": [
-    {"old": "reusable-next-bot.yml", "new": "reusable-merge-bot.yml", "pattern": "reusable-next-bot"},
+    {"old": "reusable-next-bot.yml", "new": "reusable-merge-bot.yml", "pattern": "(?i)reusable-next-bot"},
     {"old": "botvaerk_next", "new": "botvaerk_merge"},
+    {"old": "botvaerk_merge_bot.py", "new": "botvaerk_merge/pr_rules.py", "pattern": "(?<![A-Za-z0-9_])botvaerk_merge_bot(?![A-Za-z0-9_])"},
+    {"old": "post_merge_workflow", "new": null},
+    {"old": "merge_methods", "new": null},
     {"old": "examples/next-bot/next-bot-caller.yml", "new": "examples/merge-bot/merge-bot-caller.yml", "pattern": "examples/next-bot|next-bot-caller"},
-    {"old": "next bot", "new": "merge bot", "pattern": "(?i)(?<![A-Za-z0-9_])next[ -]bot(?![A-Za-z0-9_])(?![- ]run\\b)"},
-    {"old": "wake-next", "new": "wake-merge-bot"},
+    {"old": "next bot", "new": "merge bot", "pattern": "(?<![A-Za-z0-9])(?i:next[ _-]?bot)(?![a-z])(?![- ]run\\b)"},
+    {"old": "wake-next", "new": "wake-merge-bot", "pattern": "(?i)(?<![a-z0-9])wake[-_ ]?next(?![a-z])"},
     {"old": "next:reverted", "new": "merge:reverted"},
     {"old": "next:unblock", "new": "merge:unblock"},
     {"old": "next-red", "new": "merge-red"},
     {"old": "next-revert-failed", "new": "merge-revert-failed"},
     {"old": "next-report:", "new": "merge-report:"},
-    {"old": "next is red", "new": "base is red"},
+    {"old": "next is red", "new": "base is red", "pattern": "(?i)(?<![a-z0-9])next[-_ ]is[-_ ]red(?![a-z])"},
     {"old": "next-bot/", "new": "merge-bot/"},
     {"old": "Next-group", "new": "Merge-group"},
-    {"old": "test_next_", "new": "test_merge_", "pattern": "(?<![A-Za-z0-9])test_next_(?:bot|plan|push|release|skip|wait|workflow|flow_switch)"}
+    {"old": "test_next_flow.py", "new": "test_merge_flow.py", "pattern": "test_next_(?:flow|bot|plan|push|release|skip|wait|workflow)"}
   ],
   "history": ["CHANGELOG.md", "changelog.d/", "docs/adr/"],
+  "allowed_text": {
+    ".github/workflows/reusable-merge-bot.yml": ["group: next-bot-"],
+    "toolkit/tests/test_merge_workflow.py": ["group: next-bot-"]
+  },
   "allowed": {
     "toolkit/renames.json": "the table itself",
     "toolkit/tests/test_merge_old_names.py": "tests that the old forms are still read; removed in 2.0",
