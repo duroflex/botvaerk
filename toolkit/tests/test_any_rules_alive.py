@@ -1,14 +1,19 @@
 import datetime
 import json
 import os
+import subprocess
 import unittest
+from unittest import mock
 
 from botvaerk_checks import doctor, roles
 from botvaerk_checks.api import Status
 from botvaerk_checks.checks.any_rules_alive import RulesAlive, builtin_check_ids, rules_in_use
 from botvaerk_checks.context.fixture import FixtureContext
+from botvaerk_checks.context.github import ForgeContext
 from botvaerk_checks.lib import rules as rl
 from botvaerk_checks.root import MemoryRoot, SplitRoot
+from botvaerk_forge import GitHubForge
+from botvaerk_forge.client import GhApi
 
 TODAY = datetime.date(2026, 12, 12)
 RUN = "https://github.com/o/r/actions/runs/1"
@@ -57,6 +62,37 @@ def one(test, r, text):
     test.assertIn(text, r.findings[0])
     test.assertIn("[qa]", r.findings[0])
     return r
+
+
+class LookupErrorTest(unittest.TestCase):
+    """A run or thread lookup that fails never counts as verified."""
+
+    def check(self, code, out="", err="", boom=None):
+        def gh(cmd, **kw):
+            if boom:
+                raise boom
+            return mock.Mock(returncode=code, stdout=out, stderr=err)
+        ctx = FixtureContext({"tree": [rl.PATH, WF], "files": {rl.PATH: json.dumps({"rules": [rule()]}), WF: WF_TEXT}, "runs": {}})
+        forge = ForgeContext("o/r", 1, GitHubForge(api=GhApi("o/r", run=gh)))
+        ctx.run_info, ctx.thread_texts = forge.run_info, forge.thread_texts
+        return RulesAlive(today=TODAY, known_checks=lambda: ["build.pr-size"]).run(ctx)
+
+    def test_bad_json_fails(self):
+        r = self.check(0, "<html>")
+        self.assertEqual(r.status, Status.FAIL, r)
+        self.assertIn("unreadable answer", " ".join(r.findings))
+
+    def test_refused_failed_or_slow_lookup_is_unverified(self):
+        for kw in ({"code": 1, "err": "gh: Forbidden (HTTP 403)"}, {"code": 1, "err": "gh: Bad Gateway (HTTP 502)"},
+                   {"code": 0, "boom": subprocess.TimeoutExpired("gh", 1)}):
+            r = self.check(**kw)
+            self.assertEqual(r.status, Status.WARN, kw)
+            self.assertIn("UNVERIFIED", r.findings[0])
+
+    def test_404_is_does_not_exist(self):
+        r = self.check(1, err="gh: Not Found (HTTP 404)")
+        self.assertEqual(r.status, Status.FAIL, r)
+        self.assertIn("does not exist", " ".join(r.findings))
 
 
 class AliveTest(unittest.TestCase):

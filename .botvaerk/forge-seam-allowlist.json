@@ -1,3 +1,1 @@
-{
-  "plugins/botvaerk-guard/hooks/forge_github.py": "The guard's own plug-in file; the engine on main does not know it yet. Goes with the next change (#526)."
-}
+{}

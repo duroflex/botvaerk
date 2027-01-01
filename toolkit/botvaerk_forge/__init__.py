@@ -30,6 +30,12 @@ def open_forge(repo=None, token=None, dry_run=False, name=None, **options):
     return FORGES[name](repo, token, dry_run, **options)
 
 
+def mint_push_token():
+    """The token for the next bot's pushes (a GitHub App token today), or an exit code; see app_token.main."""
+    from botvaerk_forge import app_token
+    return app_token.main()
+
+
 def as_forge(api):
     """`api` itself when it is a Forge, else the GitHub adapter around that client (anything with get, paged and repo)."""
     return api if isinstance(api, Forge) else GitHubForge(api=api)

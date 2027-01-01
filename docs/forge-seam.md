@@ -45,7 +45,7 @@ assert forge.writes == [("add_comment", 7, "hello")]
 
 ## The check and the allowlist
 
-`build.forge-seam` reads the Python files outside the two plug-in places (`toolkit/botvaerk_forge/`, and the guard's file, named `GUARD_FILE` in the check; tests excluded). It fails a file that imports `gh_rest`, runs the `gh` CLI or contains the GitHub API host. It does not see GitHub paths passed to `raw_get` or `path_api.Api`.
+`build.forge-seam` reads the Python files outside the two plug-in places (`toolkit/botvaerk_forge/`, and the guard's file, named `GUARD_FILE` in the check; tests excluded). It fails a file that imports `gh_rest`, imports `botvaerk_forge.client`, `.github`, `.app_token` or `.path_api`, runs the `gh` CLI or contains the GitHub API host. The five bots that use `path_api` (`branch_cleanup`, `housekeeping`, `labels_prune`, `monthly_cleanup`, `stage_bot`) are excused that one import until they move to Forge calls. It does not see GitHub paths passed to `raw_get` or `path_api.Api`.
 
 A project, or Botvaerk, may excuse a file in `.botvaerk/forge-seam-allowlist.json`, a JSON object of path to reason:
 

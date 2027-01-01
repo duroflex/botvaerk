@@ -148,7 +148,9 @@ def _verifier(ctx, notes):
             return [f"is a run of {owner}/{repo}, not of this repository ({here or 'unknown'}); link a run of this repository"]
         try:
             info = ctx.run_info(owner, repo, run_id)
-        except ForgeError:
+        except ForgeError as e:
+            if e.unreadable:
+                return ["could not be verified: the run lookup gave an unreadable answer"]
             notes.append("the run lookup was refused or failed (the workflow token needs actions: read)")
             return []
         if not info:
@@ -181,12 +183,21 @@ def _posted_verifier(ctx, notes):
             return ctx.trusted_read(what)  # the base only, never the PR head
         try:
             texts = ctx.thread_texts(repo, what)
-        except ForgeError:
+        except ForgeError as e:
+            if e.unreadable:
+                raise
+
             notes.append("the issue and PR lookup failed (the workflow token needs issues: read)")
             return FAILED
         return None if texts is None else "\n".join(texts)
 
     def verify(rule):
+        try:
+            return look(rule)
+        except ForgeError:   # only the unreadable answers get this far
+            return ["could not be verified: the issue and PR lookup gave an unreadable answer"]
+
+    def look(rule):
         run, posted = str(rule.get("evidence_run") or "").strip(), rule["run_posted_at"].strip()
         if not rl.run_base_url(run):
             return []  # no real run link: reported as no-run, there is nothing to look for

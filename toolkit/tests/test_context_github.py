@@ -1,10 +1,13 @@
 import base64
 import json
 import unittest
+from unittest import mock
 
 from botvaerk_checks.context import load
 from botvaerk_checks.context.fixture import FixtureContext
-from botvaerk_checks.context.github import GhNotFound, GitHubContext
+from botvaerk_checks.context.github import GhError, GhNotFound, GitHubContext, gh_json
+from botvaerk_forge import GitHubForge
+from botvaerk_forge.client import GhApi
 from tests.helpers import cli3
 
 R = "o/n"
@@ -154,6 +157,15 @@ class ContractTest(unittest.TestCase):
         lo -= {"cwd", "base"}
         self.assertEqual(fx, gh)
         self.assertEqual(fx, lo)
+
+
+class GhJsonTest(unittest.TestCase):
+    def test_raises_gh_errors(self):
+        for err, kind in (("HTTP 404", GhNotFound), ("HTTP 500", GhError)):
+            done = mock.Mock(returncode=1, stdout="", stderr=err)
+            with mock.patch("botvaerk_checks.context.github.connect", lambda: GitHubForge(api=GhApi("o/r", run=lambda *a, **k: done))):
+                with self.assertRaises(kind):
+                    gh_json("repos/o/r")
 
 
 if __name__ == "__main__":

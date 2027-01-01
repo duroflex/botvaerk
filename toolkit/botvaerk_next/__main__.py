@@ -8,7 +8,7 @@ import argparse
 import os
 import sys
 
-from botvaerk_forge import ForgeError, app_token, open_forge
+from botvaerk_forge import ForgeError, mint_push_token, open_forge
 
 from . import tested_merge, watch
 from .common import load_cfg
@@ -46,7 +46,7 @@ def main(argv=None):
                   "secrets by name (`push_app_id: ${{ secrets.NAME }}`), the environment of the job supplies the values", file=sys.stderr)
             return 2
         if not a.dry_run:
-            push_token = app_token.main()
+            push_token = mint_push_token()
             if not isinstance(push_token, str):
                 return 2   # fail closed, nothing is pushed with GITHUB_TOKEN instead
             cfg["push_forge"] = open_forge(repo, push_token)
