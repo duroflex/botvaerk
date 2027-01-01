@@ -1,11 +1,7 @@
 # The trunk bot, as a 0.14.0 project wired it (toolkit/docs/trunk-flow.md).
 name: next bot
 
-on:
-  workflow_run:
-    workflows: ["repo checks", "merge request"]
-    types: [completed]
-  workflow_dispatch:
+on: {workflow_run: {workflows: ["repo checks", "merge request"], types: [completed]}, workflow_dispatch: }
 
 permissions: {}
 
