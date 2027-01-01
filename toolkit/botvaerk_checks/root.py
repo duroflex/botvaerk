@@ -31,8 +31,11 @@ class Root:
         raise NotImplementedError
 
     def api(self, path):
-        """Parsed JSON of a read-only REST GET; raises when it cannot be read."""
+        """Parsed JSON of a read-only GET of a GitHub REST path (GitHub only, for project checks); raises if unreadable."""
         raise RuntimeError("this root has no API access")
+
+    def forge(self):
+        return reader(getattr(self, "repo", None), self.api)
 
     def required_status_checks(self):
         """Names of required status checks, or None when unreadable (see status_checks_note)."""
@@ -88,18 +91,18 @@ class FsRoot(Root):
             return []
         return sorted(os.path.relpath(os.path.join(d, f), self.dir).replace(os.sep, "/") for d, _, fs in os.walk(base) for f in fs)
 
-    def _forge(self):
+    def forge(self):
         return reader(self.repo, lambda p: self._gh([p])) if self._gh else open_forge(self.repo, timeout=60)
 
     def api(self, path):
-        return self._forge().raw_get(path)
+        return self.forge().raw_get(path)
 
     def required_status_checks(self):
         if not self.repo:
             self.status_checks_note = "no --repo given, so branch rules were not read"
             return None
         try:
-            forge = self._forge()
+            forge = self.forge()
             return forge.required_status_checks(forge.default_branch())
         except (RuntimeError, OSError, subprocess.SubprocessError, ValueError, KeyError) as e:
             self.status_checks_note = f"could not read branch rules of {self.repo} ({e}); the token may lack access"
@@ -139,6 +142,9 @@ class SplitRoot(Root):
 
     def api(self, path):
         return self.trusted.api(path)
+
+    def forge(self):
+        return self.trusted.forge()
 
     def required_status_checks(self):
         return self.trusted.required_status_checks()

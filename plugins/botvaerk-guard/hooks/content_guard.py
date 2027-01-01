@@ -18,6 +18,7 @@ import bisect
 import codecs
 import functools
 import html
+import importlib.util
 import json
 import os
 import re
@@ -53,9 +54,12 @@ RETIRED = frozenset({"cpr", "email", "phone"})
 
 def _load_host():
     """visibility() and titles_page() of forge_github.py. Missing or broken, they answer like an unreachable host."""
-    try:
-        import forge_github
-        return forge_github.visibility, forge_github.titles_page
+    try:  # only the file beside this one, whatever else is on the import path
+        here = os.path.dirname(os.path.abspath(__file__))
+        spec = importlib.util.spec_from_file_location("forge_github", os.path.join(here, "forge_github.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.visibility, module.titles_page
     except (Exception, SystemExit):
         return (lambda repo: None), (lambda repo, page: None)
 

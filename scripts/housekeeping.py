@@ -19,12 +19,11 @@ STALE_DAYS (7), both at most 3650, GITHUB_STEP_SUMMARY (optional). Exit 2 on bad
 import os
 import sys
 import time
-import urllib.error
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))
-from botvaerk_forge.path_api import Api  # noqa: E402
+from botvaerk_forge import ForgeError, open_forge  # noqa: E402
 from monthly_cleanup import safe  # noqa: E402
 
 BOT = "github-actions[bot]"
@@ -43,29 +42,12 @@ def parse(date):
     return datetime.fromisoformat(date.replace("Z", "+00:00"))
 
 
-def rate_limited(e):
-    """True for a 429, or a 403 that carries rate-limit signals (a plain 403 is a permission error, not a limit)."""
-    code = getattr(e, "code", None)
-    if code == 429:
-        return True
-    if code != 403:
-        return False
-    headers = getattr(e, "headers", None) or {}
-    if headers.get("Retry-After") or str(headers.get("X-RateLimit-Remaining", "")).strip() == "0":
-        return True
-    try:
-        text = e.read().decode("utf-8", "replace").lower()
-    except Exception:  # no body to read
-        return False
-    return "secondary rate limit" in text or "rate limit exceeded" in text
-
-
 class Housekeeping:
-    def __init__(self, api, retention_days, stale_days, now=None, out=sys.stdout, sleep=time.sleep, delay=WRITE_DELAY):
-        self.api, self.out, self.sleep, self.delay = api, out, sleep, delay
+    def __init__(self, forge, retention_days, stale_days, now=None, out=sys.stdout, sleep=time.sleep, delay=WRITE_DELAY):
+        self.forge, self.out, self.sleep, self.delay = forge, out, sleep, delay
         self.now = now or datetime.now(timezone.utc)
         self.retention, self.stale = timedelta(days=retention_days), timedelta(days=stale_days)
-        self.verb = "would delete" if api.dry_run else "deleted"
+        self.verb = "would delete" if forge.dry_run else "deleted"
         self.deletions = self.errors = self.calls = self.writes = 0
         self.halted = False  # set by the first rate-limit answer
         self.gone = set()  # ids of runs deleted in step 1
@@ -82,26 +64,27 @@ class Housekeeping:
     def failed(self, what, e):
         """Count an error; the first rate-limit answer also stops every further call."""
         self.errors += 1
-        if rate_limited(e):
+        said = e.brief() if isinstance(e, ForgeError) else e
+        if getattr(e, "rate_limited", False):
             self.halted = True
-            self.say(f"rate limit hit at {what}: {e}; stopping all deletions")
+            self.say(f"rate limit hit at {what}: {said}; stopping all deletions")
         else:
-            self.say(f"error {what}: {e}")
+            self.say(f"error {what}: {said}")
 
     def attempt(self, what, action, write=True):
         """Run one API call; True when it worked, False when it failed or was not made (budget, rate limit).
         A 404 or 410 is already done: no error, but the call counts against MAX_CALLS."""
         if self.full():
             return False
-        if write and self.writes and not self.api.dry_run:
+        if write and self.writes and not self.forge.dry_run:
             self.sleep(self.delay)
         self.calls += 1
         self.writes += write
         try:
             action()
             return True
-        except OSError as e:
-            if getattr(e, "code", None) not in (404, 410):
+        except (ForgeError, OSError) as e:
+            if getattr(e, "status", None) not in (404, 410):
                 self.failed(what, e)
             return False
 
@@ -109,14 +92,14 @@ class Housekeeping:
         try:
             step()
             return True
-        except OSError as e:  # a failed list call: this job is skipped, the others still run
+        except (ForgeError, OSError) as e:  # a failed list call: this job is skipped, the others still run
             self.failed(name, e)
             return False
 
     def delete_run(self, run, why):
         if self.full():
             return
-        if self.attempt(f"run {run['id']}", lambda: self.api.delete(f"actions/runs/{run['id']}")):
+        if self.attempt(f"run {run['id']}", lambda: self.forge.delete_run(run["id"])):
             self.deletions += 1
             self.counts["runs"] += 1
             self.gone.add(run["id"])
@@ -125,16 +108,16 @@ class Housekeeping:
     def parked(self):
         runs = {}
         for status in ("action_required", "waiting"):
-            for r in self.api.paginate(f"actions/runs?status={status}", "workflow_runs"):
+            for r in self.forge.list_runs(status):
                 if r.get("conclusion") == "action_required" or r.get("status") == "action_required":
                     runs[r["id"]] = r
         bot_prs = {p["head"]["ref"]: p for p in self.open_prs
-                   if p["user"]["login"] == BOT and p["head"]["repo"]["full_name"] == self.api.repo}
+                   if p["user"]["login"] == BOT and p["head"]["repo"]["full_name"] == self.forge.repo}
         for r in sorted(runs.values(), key=lambda r: r["id"]):
             if self.full():
                 return
             pr = bot_prs.get(r["head_branch"])
-            same_repo = (r.get("head_repository") or {}).get("full_name") == self.api.repo
+            same_repo = (r.get("head_repository") or {}).get("full_name") == self.forge.repo
             if pr is not None and same_repo and r["head_sha"] == pr["head"]["sha"]:
                 self.delete_run(r, f"parked on bot PR #{pr['number']}")
             elif self.now - parse(r["created_at"]) > CLOSED_PR_GRACE:
@@ -143,14 +126,14 @@ class Housekeeping:
     def delete_closed_pr_run(self, run):
         """Delete only when every linked PR is closed, the run's commit is not the head of any open PR and the run
         belongs to this repository. A failed or skipped look-up keeps the run."""
-        same_repo = (run.get("head_repository") or {}).get("full_name") == self.api.repo
+        same_repo = (run.get("head_repository") or {}).get("full_name") == self.forge.repo
         refs = run.get("pull_requests") or []
         if not refs or not same_repo or run["head_sha"] in {p["head"]["sha"] for p in self.open_prs}:
             return
         closed = []
         for ref in refs:
             found = []
-            if not self.attempt(f"lookup of PR #{ref['number']}", lambda: found.append(self.api.get(f"pulls/{ref['number']}")), write=False):
+            if not self.attempt(f"lookup of PR #{ref['number']}", lambda: found.append(self.forge.get_pr(ref["number"])), write=False):
                 return
             if found[0]["state"] != "closed":
                 return
@@ -161,11 +144,11 @@ class Housekeeping:
         newest = self.now - self.retention
         oldest = newest - EXPIRY_WINDOW
         open_shas = {p["head"]["sha"] for p in self.open_prs}
-        runs = self.api.paginate(f"actions/runs?status=completed&created={oldest:%Y-%m-%d}..{newest:%Y-%m-%d}", "workflow_runs")
+        runs = self.forge.list_runs("completed", created=(f"{oldest:%Y-%m-%d}", f"{newest:%Y-%m-%d}"))
         old = {r["id"]: r for r in runs
                if oldest <= parse(r["created_at"]) < newest and r["id"] not in self.gone and r["head_sha"] not in open_shas}
         artifacts = {}
-        for a in self.api.paginate("actions/artifacts", "artifacts"):
+        for a in self.forge.list_artifacts():
             if a["expired"] or a["workflow_run"]["id"] not in old:
                 continue
             if a.get("created_at") and a.get("expires_at") and parse(a["expires_at"]) - parse(a["created_at"]) > MAX_ARTIFACT_LIFETIME:
@@ -180,7 +163,7 @@ class Housekeeping:
     def expire_logs(self, run):
         if self.full():
             return
-        if self.attempt(f"logs of run {run['id']}", lambda: self.api.delete(f"actions/runs/{run['id']}/logs")):
+        if self.attempt(f"logs of run {run['id']}", lambda: self.forge.delete_run_logs(run["id"])):
             self.deletions += 1
             self.counts["run logs"] += 1
             self.say(f"{self.verb} logs of run {run['id']} (older than {self.retention.days} days)")
@@ -190,7 +173,7 @@ class Housekeeping:
         for a in artifacts:
             if self.full():
                 break
-            if self.attempt(f"artifact {a['id']}", lambda: self.api.delete(f"actions/artifacts/{a['id']}")):
+            if self.attempt(f"artifact {a['id']}", lambda: self.forge.delete_artifact(a["id"])):
                 self.deletions += 1
                 n += 1
         if n:
@@ -200,7 +183,7 @@ class Housekeeping:
     def findings(self):
         cutoff = self.now - self.stale
         out = []
-        for i in self.api.paginate("issues?state=open"):
+        for i in self.forge.list_issues("open"):
             stages = [l["name"] for l in i["labels"] if l["name"].startswith("stage:")]
             if "pull_request" not in i and stages and parse(i["updated_at"]) < cutoff:
                 out.append(f"- issue #{i['number']} {safe(i['title'])} ({safe(stages[0])}): {self.idle(i)}")
@@ -226,7 +209,7 @@ class Housekeeping:
         return "Stale items (nothing is closed or deleted for you):\n\n" + "\n".join(found[:MAX_LISTED]) + more
 
     def run(self):
-        if self.run_step("open PRs", lambda: setattr(self, "open_prs", self.api.paginate("pulls?state=open"))):  # without them nothing is deleted
+        if self.run_step("open PRs", lambda: setattr(self, "open_prs", self.forge.list_prs("open"))):  # without them nothing is deleted
             for name, step in (("parked runs", self.parked), ("expiry", self.expire)):
                 if not self.halted:  # no list call follows a rate-limit answer
                     self.run_step(name, step)
@@ -239,8 +222,8 @@ class Housekeeping:
         elif self.full():
             capped = f", stopped at the cap of {MAX_DELETIONS} deletions or {MAX_CALLS} calls"
         self.summary = (f"{c['runs']} run(s), {c['run logs']} run log(s) and {c['artifacts']} artifact(s) "
-                        f"{'would be deleted' if self.api.dry_run else 'deleted'}, {c['flagged']} stale item(s), "
-                        f"{self.errors} error(s){capped} in {self.api.repo}")
+                        f"{'would be deleted' if self.forge.dry_run else 'deleted'}, {c['flagged']} stale item(s), "
+                        f"{self.errors} error(s){capped} in {self.forge.repo}")
         self.say(f"# summary: {self.summary}")
         return self.errors
 
@@ -265,7 +248,7 @@ def main(env=os.environ, out=sys.stdout, sleep=time.sleep):
     if retention is None or stale is None:
         return 2
     dry_run = env.get("DRY_RUN", "true") != "false"
-    work = Housekeeping(Api(repo, token, dry_run=dry_run), retention, stale, out=out, sleep=sleep)
+    work = Housekeeping(open_forge(repo, token, dry_run, preview=True), retention, stale, out=out, sleep=sleep)
     errors = work.run()
     if env.get("GITHUB_STEP_SUMMARY"):
         with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:

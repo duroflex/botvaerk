@@ -13,6 +13,12 @@ class ForgeError(RuntimeError):
         self.message = message
         self.where = where
 
+    reason, url, rate_limited = "", "", False   # status text and address of the request; True: too many calls
+
+    def brief(self):
+        """"HTTP Error 404: Not Found" when the status text is known, else the whole error."""
+        return f"HTTP Error {self.status}: {self.reason}" if self.reason else str(self)
+
 
 class Reply(NamedTuple):
     """The host's answer to a write whose refusal the caller wants to show or act on."""
@@ -75,7 +81,7 @@ class Forge:
         """True when `sha` is on `branch` of `repo` (any readable repository), False when it is not, None when unknown."""
         raise NotImplementedError
 
-    def compare(self, base, head):
+    def compare(self, base, head, counts_only=False):   # counts_only: as short commit and file lists as can be
         """How `head` relates to `base`: a dict with `status` (identical|ahead|behind|diverged) and `ahead_by`."""
         raise NotImplementedError
 
@@ -170,7 +176,7 @@ class Forge:
     def rerun_failed_jobs(self, run_id):
         raise NotImplementedError
 
-    def list_runs(self, status):
+    def list_runs(self, status, created=None):   # created: (first date, last date)
         """CI workflow runs of the repository that are in `status` (queued, in_progress, ...)."""
         raise NotImplementedError
 
@@ -264,3 +270,25 @@ class Forge:
     def create_prerelease(self, tag, sha, title, notes):
         """Publish a pre-release at `sha`, which creates the tag; a Reply."""
         raise NotImplementedError
+
+    def get_branch(self, name):
+        """The branch `name` with its tip: `commit` holds `sha`, `parents` and `commit` (message, committer)."""
+        raise NotImplementedError
+
+    def create_label(self, name, color):
+        """Create a label; one that exists already is no error."""
+        raise NotImplementedError
+
+    def commit_prs(self, sha):
+        """The PRs that contain the commit `sha`."""
+        raise NotImplementedError
+
+    def pr_body_edited_at(self, number):
+        """When the body of PR `number` was last edited, or None for never; raises when it cannot be told."""
+        raise NotImplementedError
+
+    def _missing(self, *args):   # for the calls whose name says it all
+        raise NotImplementedError
+
+    branch_names = list_artifacts = list_labels = reopen_issue = _missing
+    delete_artifact = delete_run = delete_run_logs = delete_label = _missing

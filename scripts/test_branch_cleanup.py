@@ -7,6 +7,9 @@ import urllib.error
 from datetime import datetime, timedelta, timezone
 
 import branch_cleanup as bc
+from botvaerk_forge import ForgeError
+from botvaerk_forge import ForgeError
+from tests.path_forge import over
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 WF = open(os.path.join(ROOT, ".github", "workflows", "reusable-branch-cleanup.yml"), encoding="utf-8").read()
@@ -37,8 +40,8 @@ class FakeApi:
     def get(self, path):
         if path.endswith("/repos/o/r"):
             return {"default_branch": "trunk"}
-        if path.startswith("pulls?state=open&head=o%3A"):
-            return [{}] if path.split("o%3A", 1)[1] in self.open_heads else []
+        if path.startswith("pulls?state=open&head=o:"):
+            return [{}] if path.split("o:", 1)[1] in self.open_heads else []
         if path.startswith("pulls?state=open&base="):
             return [{}] if path.split("base=", 1)[1] in self.open_bases else []
         if path.startswith("compare/"):
@@ -62,9 +65,11 @@ class FakeApi:
                            "commit": {"committer": {**self.committer, "date": self.branches[name]}, "message": self.message}}}
 
     def paginate(self, path):
+        if path.startswith("pulls?state=open"):
+            return self.get(path)
         if path == "branches":
             return [{"name": n} for n in self.branches]
-        return self.prs.get(path.split("o%3A", 1)[1], [])
+        return self.prs.get(path.split("o:", 1)[1], [])
 
     def delete(self, path):
         name = path.split("heads/", 1)[1]
@@ -79,14 +84,14 @@ def closed(number=1, merged=None, sha="tip"):
 
 def run(api, listed=(), stale=False, merged=False, dry_run=False):
     out = io.StringIO()
-    result = bc.run(api, list(listed), stale, merged, dry_run, out, now=NOW)
+    result = bc.run(over(api), list(listed), stale, merged, dry_run, out, now=NOW)
     return result, out.getvalue()
 
 
 class Rules(unittest.TestCase):
     def check(self, name, listed=True, stale=False, merged=False, **kw):
         api = FakeApi({name: OLD, "trunk": OLD}, **kw)
-        return bc.Cleanup(api, stale, merged, now=NOW).check(name, listed)
+        return bc.Cleanup(over(api), stale, merged, now=NOW).check(name, listed)
 
     def test_listed_old_branch_is_deletable(self):
         self.assertEqual(self.check("claude/x"), ("listed", None))
@@ -111,8 +116,8 @@ class Rules(unittest.TestCase):
 
     def test_tip_newer_than_24h_is_skipped_and_missing_branch_is_gone(self):
         api = FakeApi({"x": NEW})
-        self.assertEqual(bc.Cleanup(api, False, False, now=NOW).check("x", True)[1], bc.TOO_NEW)
-        self.assertEqual(bc.Cleanup(api, False, False, now=NOW).check("y", True)[1], "branch is already gone")
+        self.assertEqual(bc.Cleanup(over(api), False, False, now=NOW).check("x", True)[1], bc.TOO_NEW)
+        self.assertEqual(bc.Cleanup(over(api), False, False, now=NOW).check("y", True)[1], "branch is already gone")
 
     def test_stale_means_latest_pr_closed_unmerged(self):
         self.assertEqual(self.check("x", False, True, prs={"x": [closed(3)]}), ("PR #3 was closed unmerged", None))
@@ -133,7 +138,7 @@ class Rules(unittest.TestCase):
         pr = closed(4, "2026-01-01T00:00:00Z")
         self.assertEqual(self.check("x", False, merged=True, prs={"x": [pr]}, open_heads=["x"])[1], "head or base of an open PR")
         api = FakeApi({"x": NEW}, prs={"x": [pr]})
-        self.assertEqual(bc.Cleanup(api, False, True, now=NOW).check("x", False)[1], bc.TOO_NEW)
+        self.assertEqual(bc.Cleanup(over(api), False, True, now=NOW).check("x", False)[1], bc.TOO_NEW)
 
 
 class Leftovers(unittest.TestCase):
@@ -141,7 +146,7 @@ class Leftovers(unittest.TestCase):
 
     def check(self, name, date=OLD, merged=True, **kw):
         api = FakeApi({name: date}, **kw)
-        return bc.Cleanup(api, False, merged, now=NOW).check(name, False)
+        return bc.Cleanup(over(api), False, merged, now=NOW).check(name, False)
 
     def test_tip_already_in_the_default_branch_is_deletable(self):
         self.assertEqual(self.check("x", ahead=0), ("tip is already in trunk", None))
@@ -149,7 +154,7 @@ class Leftovers(unittest.TestCase):
         self.assertEqual(self.check("x", ahead=0, merged=False)[1], bc.NO_RULE)
         self.assertEqual(self.check("x", ahead=1)[1], bc.NO_RULE)
         self.assertEqual(self.check("x", ahead=http_error(404))[1], bc.NO_RULE)  # no common history
-        with self.assertRaises(urllib.error.HTTPError):
+        with self.assertRaises(ForgeError):
             self.check("x", ahead=http_error(500))
 
     def test_contained_branch_keeps_the_safety_rules(self):
@@ -210,7 +215,7 @@ class Leftovers(unittest.TestCase):
                        "releases/1": week, "trunk": week}, open_heads=["open"],
                       prs={"b": [closed(2)], "c": [closed(3, self.MERGED, "old")]})
         kept, out = {}, io.StringIO()
-        bc.run(api, [], False, True, True, out, now=NOW, kept=kept)
+        bc.run(over(api), [], False, True, True, out, now=NOW, kept=kept)
         self.assertEqual(kept, {"a": "no PR, and the tip is not in trunk", "b": "PR #2 was closed unmerged, and the tip is not in trunk",
                                 "batch/x": bc.UNLISTED, "c": bc.MOVED_ON})
         self.assertIn("kept a: no PR", out.getvalue())
@@ -247,7 +252,7 @@ class Run(unittest.TestCase):
     def test_reason_does_not_leak_to_the_next_branch_when_check_raises(self):
         class Boom(FakeApi):
             def get(self, path):
-                if path.startswith("pulls?state=open&head=o%3Aa"):
+                if path.startswith("pulls?state=open&head=o:a"):
                     raise http_error(500)
                 return super().get(path)
         api = Boom({"a": OLD, "b": OLD})
@@ -313,7 +318,7 @@ class Only(unittest.TestCase):
 
 def run_only(api, only, min_age=bc.FRESH, **kw):
     out = io.StringIO()
-    return bc.run(api, [], kw.get("stale", False), kw.get("merged", False), False, out, only, min_age, now=NOW), out.getvalue()
+    return bc.run(over(api), [], kw.get("stale", False), kw.get("merged", False), False, out, only, min_age, now=NOW), out.getvalue()
 
 
 class Main(unittest.TestCase):

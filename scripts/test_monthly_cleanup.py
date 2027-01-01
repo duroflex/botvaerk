@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 import monthly_cleanup as mc
+from tests.path_forge import over
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 WF = open(os.path.join(ROOT, ".github", "workflows", "reusable-monthly-cleanup.yml"), encoding="utf-8").read()
@@ -71,7 +72,7 @@ class Main(unittest.TestCase):
     def run_main(self, issues, lint=None):
         api, out = FakeApi(issues), io.StringIO()
         with mock.patch.dict(os.environ, GITHUB_REPOSITORY="o/r", GITHUB_TOKEN="t"), \
-                mock.patch.object(mc, "Api", lambda *a, **k: api), contextlib.redirect_stdout(out):
+                mock.patch.object(mc, "open_forge", lambda *a, **k: over(api)), contextlib.redirect_stdout(out):
             mc.main(["--lint", lint or ""])
         return api.posts, out.getvalue()
 

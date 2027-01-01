@@ -78,9 +78,10 @@ class LookupErrorTest(unittest.TestCase):
         return RulesAlive(today=TODAY, known_checks=lambda: ["build.pr-size"]).run(ctx)
 
     def test_bad_json_fails(self):
-        r = self.check(0, "<html>")
-        self.assertEqual(r.status, Status.FAIL, r)
-        self.assertIn("unreadable answer", " ".join(r.findings))
+        for out in ("<html>", "[]", '["x"]', '"ok"', "7", "true"):   # not JSON, or not an object
+            r = self.check(0, out)
+            self.assertEqual(r.status, Status.FAIL, out)
+            self.assertIn("unreadable answer", " ".join(r.findings), out)
 
     def test_refused_failed_or_slow_lookup_is_unverified(self):
         for kw in ({"code": 1, "err": "gh: Forbidden (HTTP 403)"}, {"code": 1, "err": "gh: Bad Gateway (HTTP 502)"},

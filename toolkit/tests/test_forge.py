@@ -1,9 +1,14 @@
+import contextlib
+import io
 import json
+import os
 import unittest
+import urllib.error
 import urllib.parse
+import urllib.request
 from unittest import mock
 
-from botvaerk_forge import Forge, ForgeError, GitHubForge, HttpApi, open_forge
+from botvaerk_forge import Forge, ForgeError, GitHubForge, HttpApi, app_token, github, open_forge
 from botvaerk_forge.fake import FakeForge
 from botvaerk_forge.client import ApiError, GhApi
 
@@ -13,6 +18,10 @@ from .fake_gh import FakeApi
 def gh(api=None):
     api = api or FakeApi()
     return GitHubForge(api=api), api
+
+
+def opening(call):
+    return mock.patch("urllib.request.build_opener", lambda *a: mock.Mock(open=call))
 
 
 class GitHubForgeTest(unittest.TestCase):
@@ -243,7 +252,7 @@ class HttpApiTest(unittest.TestCase):
             return self.Resp({"workflow_runs": [{"id": page * 1000 + i} for i in range(pages[page])]})
 
         api = HttpApi("t", "o/r", base="https://x")
-        with mock.patch("urllib.request.urlopen", urlopen):
+        with opening(urlopen):
             out = api.paged("/repos/o/r/actions/runs?head_sha=abc", "workflow_runs")
         self.assertEqual(len(out), 203)
         self.assertEqual(urls, [f"https://x/repos/o/r/actions/runs?head_sha=abc&per_page=100&page={n}"
@@ -263,12 +272,12 @@ class HttpApiTest(unittest.TestCase):
             seen.append((req.get_method(), req.full_url, req.get_header("Authorization"), req.data))
             return self.Resp({"ok": 1})
 
-        with mock.patch("urllib.request.urlopen", urlopen):
+        with opening(urlopen):
             self.assertEqual(GitHubForge(api=HttpApi("tok", "o/r", base="https://x")).add_comment(3, "hi"), {"ok": 1})
         self.assertEqual(seen, [("POST", "https://x/repos/o/r/issues/3/comments", "Bearer tok", b'{"body": "hi"}')])
 
     def test_dry_run_refuses_writes_locally(self):
-        with mock.patch("urllib.request.urlopen", side_effect=AssertionError("network")):
+        with opening(mock.Mock(side_effect=AssertionError("network"))):
             with self.assertRaises(RuntimeError):
                 HttpApi("t", "o/r", dry_run=True).request("PUT", "/x")
             with self.assertRaises(RuntimeError):
@@ -278,7 +287,7 @@ class HttpApiTest(unittest.TestCase):
         import io
         import urllib.error
         err = urllib.error.HTTPError("u", 404, "nf", {}, io.BytesIO(b"gone"))
-        with mock.patch("urllib.request.urlopen", side_effect=err):
+        with opening(mock.Mock(side_effect=err)):
             with self.assertRaises(ForgeError) as c:
                 GitHubForge(api=HttpApi("t", "o/r")).get_pr(1)
         self.assertEqual((c.exception.status, str(c.exception)), (404, "HTTP 404: gone"))
@@ -288,7 +297,7 @@ class HttpApiTest(unittest.TestCase):
         import urllib.error
         api = HttpApi("t", "o/r")
         for name, target, call in (
-                ("request", "urllib.request.urlopen", lambda: api.request("GET", "/x")),
+                ("request", "urllib.request.OpenerDirector.open", lambda: api.request("GET", "/x")),
                 ("download", "urllib.request.OpenerDirector.open", lambda: api.download("/x"))):
             with self.subTest(name):
                 body = io.BytesIO(b"gone")
@@ -401,8 +410,7 @@ class HttpApiHostTest(unittest.TestCase):
             answer.__enter__.return_value.read.return_value = b"{}"
             return answer
         api = HttpApi("t", "o/r")
-        with mock.patch("urllib.request.urlopen", opened), \
-                mock.patch("urllib.request.build_opener", lambda *a: mock.Mock(open=opened)):
+        with opening(opened):
             for path in self.PATHS:
                 api.get(path)
                 api.download(path)
@@ -412,8 +420,9 @@ class HttpApiHostTest(unittest.TestCase):
 
 class GitHubForgeScriptCallsTest(unittest.TestCase):
     def test_a_token_client_takes_a_path_with_or_without_the_slash(self):
-        with mock.patch("urllib.request.urlopen") as urlopen:
-            urlopen.return_value.__enter__.return_value.read.return_value = b"{}"
+        urlopen = mock.MagicMock()
+        with opening(urlopen):
+            urlopen.return_value.__enter__.return_value.read.return_value = b'{"state": "open"}'
             forge = GitHubForge(api=HttpApi("t", "o/r"))
             forge.raw_get("repos/o/r")
             forge.get_pr(1)
@@ -444,6 +453,39 @@ class GitHubForgeScriptCallsTest(unittest.TestCase):
         r = f.create_tag("v1", "abc", with_headers=True)
         self.assertEqual((r.ok, r.status, r.head, r.body), (False, 403, ("HTTP/2 403 no", "X-A: b"), '{"m":1}'))
         self.assertEqual(cmds[-1], ["/x/gh", "api", "-i", "repos/o/r/git/refs", "-f", "ref=refs/tags/v1", "-f", "sha=abc"])
+
+
+class RedirectAndPreviewTest(unittest.TestCase):
+    def test_a_redirect_to_another_host_goes_without_the_token(self):
+        request = urllib.request.Request("https://a.example/x", headers={"Authorization": "Bearer t"})
+        moved = github._SameHostAuth().redirect_request(request, None, 302, "", {}, "https://b.example/y")
+        self.assertFalse(moved.has_header("Authorization"))
+        for call in (lambda: HttpApi("t", "o/r").get("x"), lambda: app_token.http("GET", "/x", "jwt")):
+            with mock.patch("urllib.request.build_opener") as build:
+                build.return_value.open.return_value.__enter__.return_value.read.return_value = b"{}"
+                call()
+            build.assert_called_once_with(github._SameHostAuth)
+
+    def test_preview_prints_a_write_and_sends_nothing(self):
+        forge = GitHubForge(api=HttpApi("t", "o/r", dry_run=True, preview=True))
+        with opening(mock.Mock(side_effect=AssertionError("network"))), contextlib.redirect_stderr(io.StringIO()) as err:
+            forge.create_label("cleanup", "c5def5")
+            forge.delete_branch("x")
+        self.assertEqual(err.getvalue(), 'DRY-RUN POST labels {"name": "cleanup", "color": "c5def5"}\n'
+                         "DRY-RUN DELETE git/refs/heads/x \n")
+
+    def test_a_label_that_exists_is_no_error_and_other_refusals_are(self):
+        gh(FakeApi().on("POST", "/repos/o/r/labels", ApiError(422, "no")))[0].create_label("a", "ededed")
+        with self.assertRaises(ForgeError):
+            gh(FakeApi().on("POST", "/repos/o/r/labels", ApiError(403, "no")))[0].create_label("a", "ededed")
+
+    def test_rate_limits_are_told_apart_from_other_refusals(self):
+        for code, headers, body, limited in ((429, {}, b"", True), (403, {"Retry-After": "1"}, b"", True),
+                (403, {"X-RateLimit-Remaining": "0"}, b"", True), (403, {}, b"secondary rate limit", True), (403, {}, b"", False)):
+            err = urllib.error.HTTPError("u", code, "x", headers, io.BytesIO(body))
+            with opening(mock.Mock(side_effect=err)), self.assertRaises(ForgeError) as c:
+                GitHubForge(api=HttpApi("t", "o/r")).get_pr(1)
+            self.assertEqual((c.exception.rate_limited, c.exception.brief()), (limited, f"HTTP Error {code}: x"), body)
 
 
 if __name__ == "__main__":

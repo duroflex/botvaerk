@@ -81,14 +81,26 @@ class ForgeSeamTest(unittest.TestCase):
 
     def test_plug_in_internals_are_not_imported_from_outside(self):
         for src in ("import botvaerk_forge.client\n", "from botvaerk_forge.github import HttpApi\n",
-                    "from botvaerk_forge import app_token\n", "from botvaerk_forge.path_api import Api\n",
-                    "import importlib\nimportlib.import_module('botvaerk_forge.client')\n"):
+                    "from botvaerk_forge import app_token\n",
+                    "import importlib\nimportlib.import_module('botvaerk_forge.client')\n",
+                    "import botvaerk_forge\nbotvaerk_forge.github.HttpApi\n",
+                    "import botvaerk_forge as bf\nbf.client.GhApi()\n",
+                    "import importlib.util as u\nu.spec_from_file_location('m', 'toolkit/botvaerk_forge/github.py')\n",
+                    "import os, runpy\nrunpy.run_path(os.path.join(ROOT, 'botvaerk_forge', 'app_token.py'))\n",
+                    "from importlib.machinery import SourceFileLoader\nSourceFileLoader('m', f'{d}/botvaerk_forge/client.py')\n"):
             self.assertEqual(run({"toolkit/x.py": src}, allow=[]).status, Status.FAIL, src)
-        fine = "from botvaerk_forge import open_forge\nfrom botvaerk_forge.fake import FakeForge\nimport x.github\n"
+        fine = ("from botvaerk_forge import open_forge\nfrom botvaerk_forge.fake import FakeForge\nimport x.github\nimport botvaerk_forge\n"
+                "botvaerk_forge.open_forge()\nx.github.y\nrunpy.run_path('botvaerk_forge/base.py')\n")
         self.assertEqual(run({"toolkit/x.py": fine}, allow=[]).status, Status.PASS)
-        bot = "from botvaerk_forge.path_api import Api\n"
-        self.assertEqual(run({"scripts/stage_bot.py": bot}, allow=[]).status, Status.PASS)
-        self.assertEqual(run({"scripts/stage_bot.py": bot + GH_CLI}, allow=[]).status, Status.FAIL)
+
+    def test_github_rest_paths_are_found_and_lookalikes_pass(self):
+        for text in ('"repos/o/r"', '"/repos/o/r/pulls"', 'f"repos/{repo}/issues"', '"repos/" + r', 'f"orgs/{org}/members"',
+                     '"{repo}/issues?state=open"', 'f"{self.repo}/pulls/{n}"', 'f"{base}/repos/{r}"', '"/orgs/acme"'):
+            r = run({"scripts/new.py": f"x = {text}\n"}, allow=[])
+            self.assertIn("GitHub API path", " ".join(r.findings), text)
+        for text in ('f"https://github.com/{repo}/issues/1"', '"see the repos/ folder of it"', '"myrepos/x"', '"repositories"',
+                     '"a/repos/b"', '"(^|/)(repos/[^/]+)/merges$"', 'f"{repo_dir}/src/x"', '"issues/comments"', '"docs/orgs.md"'):
+            self.assertEqual(run({"scripts/ok.py": f"x = {text}\n"}, allow=[]).status, Status.PASS, text)
 
     def test_a_line_for_a_named_file_is_not_stale(self):
         for path in ("plugins/botvaerk-guard/hooks/forge_github.py", "scripts/flow_report.py"):

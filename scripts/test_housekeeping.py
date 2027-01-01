@@ -8,6 +8,7 @@ import urllib.error
 from datetime import datetime, timedelta, timezone
 
 import housekeeping as hk
+from tests.path_forge import over
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 WF = open(os.path.join(ROOT, ".github", "workflows", "reusable-housekeeping.yml"), encoding="utf-8").read()
@@ -78,7 +79,7 @@ def issue(number, labels=("stage:build",), updated=10, title="An issue", **kw):
 
 def go(api, retention=30, stale=7):
     out = io.StringIO()
-    work = hk.Housekeeping(api, retention, stale, now=NOW, out=out, sleep=lambda s: None)
+    work = hk.Housekeeping(over(api), retention, stale, now=NOW, out=out, sleep=lambda s: None)
     errors = work.run()
     return work, errors, out.getvalue()
 
@@ -100,7 +101,7 @@ class Parked(unittest.TestCase):
         api = FakeApi(prs=[pr(5, "feat", user="dad")], runs=[
             run(1, branch="feat", age=0, conclusion="action_required"),
             run(2, branch="batch/1", age=0, conclusion="failure")])
-        self.assertEqual(deletes(go(api)[0].api), [])
+        self.assertEqual(deletes((go(api), api)[1]), [])
 
     def test_fork_pr_with_the_same_branch_name_is_not_a_bot_pr(self):
         api = FakeApi(prs=[pr(5, "batch/1", user=hk.BOT, repo="fork/r")], runs=[run(1, branch="batch/1", age=0, conclusion="action_required")])
@@ -113,7 +114,7 @@ class Parked(unittest.TestCase):
 
     def test_run_of_another_commit_than_the_bot_pr_head_is_not_deleted_as_parked(self):
         api = FakeApi(prs=[pr(5, "batch/1", sha="s", user=hk.BOT)], runs=[run(1, sha="other", branch="batch/1", age=0, conclusion="action_required")])
-        self.assertEqual(deletes(go(api)[0].api), [])
+        self.assertEqual(deletes((go(api), api)[1]), [])
 
     def test_failed_pr_lookup_does_not_stop_the_other_parked_runs(self):
         class Broken(FakeApi):
@@ -131,27 +132,27 @@ class Parked(unittest.TestCase):
         closed = {"number": 9, "state": "closed"}
         api = FakeApi(runs=[run(1, age=2, conclusion="action_required", prs=[9]), run(2, age=0, conclusion="action_required", prs=[9])],
                       closed_prs=[closed])
-        self.assertEqual(deletes(go(api)[0].api), ["actions/runs/1"])
+        self.assertEqual(deletes((go(api), api)[1]), ["actions/runs/1"])
 
     def test_run_on_a_sha_shared_by_closed_and_open_pr_is_kept(self):
         api = FakeApi(prs=[pr(10, "other", sha="shared")], runs=[run(1, sha="shared", age=2, conclusion="action_required", prs=[9])],
                       closed_prs=[{"number": 9, "state": "closed"}])
-        self.assertEqual(deletes(go(api)[0].api), [])
+        self.assertEqual(deletes((go(api), api)[1]), [])
 
     def test_run_with_one_open_and_one_closed_linked_pr_is_kept(self):
         api = FakeApi(runs=[run(1, age=2, conclusion="action_required", prs=[9, 11])],
                       closed_prs=[{"number": 9, "state": "closed"}, {"number": 11, "state": "open"}])
-        self.assertEqual(deletes(go(api)[0].api), [])
+        self.assertEqual(deletes((go(api), api)[1]), [])
 
     def test_old_run_of_only_closed_prs_is_deleted_but_a_fork_run_is_not(self):
         api = FakeApi(runs=[run(1, age=2, conclusion="action_required", prs=[9, 11]),
                             run(2, age=2, conclusion="action_required", prs=[9], repo="fork/r")],
                       closed_prs=[{"number": 9, "state": "closed"}, {"number": 11, "state": "closed"}])
-        self.assertEqual(deletes(go(api)[0].api), ["actions/runs/1"])
+        self.assertEqual(deletes((go(api), api)[1]), ["actions/runs/1"])
 
     def test_open_pr_run_that_is_not_a_bot_pr_stays(self):
         api = FakeApi(runs=[run(1, age=2, conclusion="action_required", prs=[9])], closed_prs=[{"number": 9, "state": "open"}])
-        self.assertEqual(deletes(go(api)[0].api), [])
+        self.assertEqual(deletes((go(api), api)[1]), [])
 
 
 class Expiry(unittest.TestCase):
@@ -164,12 +165,12 @@ class Expiry(unittest.TestCase):
 
     def test_runs_inside_the_retention_and_open_pr_heads_stay(self):
         api = FakeApi(prs=[pr(5, sha="live")], runs=[run(1, age=10), run(2, sha="live", age=40)], artifacts=[artifact(7, 2)])
-        self.assertEqual(deletes(go(api)[0].api), [])
+        self.assertEqual(deletes((go(api), api)[1]), [])
 
     def test_a_run_deleted_as_parked_is_not_expired_again(self):
         api = FakeApi(prs=[pr(5, "batch/1", sha="s", user=hk.BOT)],
                       runs=[run(1, sha="s", branch="batch/1", age=40, conclusion="action_required")])
-        self.assertEqual(deletes(go(api)[0].api), ["actions/runs/1"])
+        self.assertEqual(deletes((go(api), api)[1]), ["actions/runs/1"])
 
     def test_logs_already_gone_are_not_an_error(self):
         api = FakeApi(runs=[run(1, age=40)], fail={"actions/runs/1/logs": 404})
@@ -261,7 +262,7 @@ class Errors(unittest.TestCase):
     def test_one_second_between_writes_but_not_before_the_first(self):
         slept = []
         api = FakeApi(runs=[run(1, age=40), run(2, age=40), run(3, age=40)])
-        hk.Housekeeping(api, 30, 7, now=NOW, out=io.StringIO(), sleep=slept.append).run()
+        hk.Housekeeping(over(api), 30, 7, now=NOW, out=io.StringIO(), sleep=slept.append).run()
         self.assertEqual(slept, [1.0, 1.0])
 
     def test_main_exit_code(self):
@@ -295,10 +296,9 @@ class Flagging(unittest.TestCase):
         self.assertIn("... 3 more, see the workflow log", work.stale_report())
 
     def test_main_appends_the_list_to_the_step_summary(self):
-        class Api(FakeApi):
-            def __init__(self, repo, token, dry_run):
-                super().__init__(dry_run=dry_run, issues=[issue(1, updated=100000)])
-        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(hk, "Api", Api):
+        def open_forge(repo, token, dry_run, preview):
+            return over(FakeApi(dry_run=dry_run, issues=[issue(1, updated=100000)]))
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(hk, "open_forge", open_forge):
             path = os.path.join(tmp, "summary.md")
             self.assertEqual(hk.main({"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t", "GITHUB_STEP_SUMMARY": path}, io.StringIO()), 0)
             with open(path, encoding="utf-8") as f:
