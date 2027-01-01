@@ -1,11 +1,13 @@
 """Config of the release report: the `release_report` object of the caller's .botvaerk/config.json. Every key is optional."""
 import json
 
+from botvaerk_merge.compat import OLD_REVERT_LABEL
+
 DEFAULTS = {
     "checks": {"tests": "tests", "mutation": "mutation", "security": "security", "merge gate": "merge-gate"},   # label -> check run name
     "required_checks": ["tests", "security", "merge gate"],   # labels that must be green on the PR head
     "mutation_regex": r"mutation score[: ]+(\d+)%",           # searched in the title and summary of the check runs
-    "revert_labels": ["next:reverted"],
+    "revert_labels": ["merge:reverted", OLD_REVERT_LABEL],
     "waiver_labels": ["risk:accepted"],
     "waiver_texts": [],                                       # texts in the PR body or comments that count as an explicit acceptance (none by default)
     "accepted_risk_files": [],                                # a PR that adds lines to one of these files counts as accepting a risk

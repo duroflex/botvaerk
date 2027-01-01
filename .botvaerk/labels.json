@@ -21,8 +21,11 @@
   {"name": "no-changelog", "prefix": false, "reader": "scripts/check_fragments.py"},
   {"name": "gate:waived", "prefix": false, "reader": "scripts/stage_bot.py"},
   {"name": "gate:waived:", "prefix": true, "reader": "toolkit/botvaerk_checks/waivers.py"},
-  {"name": "next:reverted", "prefix": false, "reader": "toolkit/botvaerk_merge/common.py"},
-  {"name": "next:unblock", "prefix": false, "reader": "toolkit/botvaerk_merge/common.py"},
-  {"name": "next-red", "prefix": false, "reader": "toolkit/botvaerk_merge/report.py"},
+  {"name": "merge:reverted", "prefix": false, "reader": "toolkit/botvaerk_merge/common.py"},
+  {"name": "merge:unblock", "prefix": false, "reader": "toolkit/botvaerk_merge/common.py"},
+  {"name": "merge-red", "prefix": false, "reader": "toolkit/botvaerk_merge/report.py"},
+  {"name": "next:reverted", "prefix": false, "reader": "toolkit/botvaerk_merge/compat.py"},
+  {"name": "next:unblock", "prefix": false, "reader": "toolkit/botvaerk_merge/compat.py"},
+  {"name": "next-red", "prefix": false, "reader": "toolkit/botvaerk_merge/compat.py"},
   {"name": "cleanup", "prefix": false, "reader": "scripts/monthly_cleanup.py"}
 ]

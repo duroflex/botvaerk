@@ -37,7 +37,7 @@ def duration(minutes):
 def undone(facts):
     """{N: revert PR number} for PRs in this release that a merged revert PR in it undoes. Pairing is strict: the revert's title is
     `Revert "<title of N>"`, or its body says "Reverts #N" / "This reverts #N" / "This reverts commit <N's merge commit>", or the title or body of a PR that says "revert" names the first 7 or more hex characters of N's merge commit.
-    The `next:reverted` label is not needed."""
+    The `merge:reverted` label is not needed."""
     out = {}
     for f in facts:
         if not (f.get("is_revert") or f.get("says_reverts")) or not f["merged"]:

@@ -65,7 +65,7 @@ def openssl_sign(key, data):
 def http(method, path, jwt, body=None):
     req = urllib.request.Request(API + path, method=method, data=json.dumps(body).encode() if body is not None else None, headers={
         "Authorization": f"Bearer {jwt}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "botvaerk-next-bot", "Content-Type": "application/json"})
+        "User-Agent": "botvaerk-merge-bot", "Content-Type": "application/json"})
     try:
         with urllib.request.build_opener(_SameHostAuth).open(req, timeout=30) as r:  # redirects as in HttpApi
             return json.loads(r.read() or b"{}")

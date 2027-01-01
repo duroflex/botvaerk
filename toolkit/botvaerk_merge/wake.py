@@ -5,11 +5,11 @@ runs the bot dispatches with GITHUB_TOKEN fire no `workflow_run`. So a queue run
 and the watch run that finds base settled, or no longer frozen while its checks run (the freeze timed out; a revert-commit head
 wakes at once), dispatches the caller workflow once and removes the marker. Not while the watch has a failed run to re-run.
 
-The marker is the branch `next-bot/queue-waiting/<base>`: it needs only the `contents: write` the jobs already hold (a commit
+The marker is the branch `merge-bot/queue-waiting/<base>`: it needs only the `contents: write` the jobs already hold (a commit
 status would need `statuses: write` in every caller), it costs no label, and no run starts from a ref made with GITHUB_TOKEN.
 A marker error never fails a run: it is printed, and a marker that stays is tried again by the next watch run.
 
-A queue held by a release run (releases.py) leaves its own marker, `next-bot/release-waiting/<base>`: only a watch that has
+A queue held by a release run (releases.py) leaves its own marker, `merge-bot/release-waiting/<base>`: only a watch that has
 `release_workflows` reads it, and it wakes the queue only when no release run is left. A watch without the input therefore
 cannot wake a held queue again and again during a release.
 """
@@ -18,28 +18,31 @@ import sys
 from . import pr_rules as bot
 from botvaerk_forge import ForgeError, ci
 
-from . import releases
+from . import compat, releases
 from .common import WORKFLOW_RE
 
-MARKER_PREFIX = "next-bot/queue-waiting/"
-RELEASE_PREFIX = "next-bot/release-waiting/"
+MARKER_PREFIX = compat.BRANCH_PREFIX + "queue-waiting/"
+RELEASE_PREFIX = compat.BRANCH_PREFIX + "release-waiting/"
 
 
 def waiting(forge, cfg, prefix=MARKER_PREFIX):
-    name = prefix + cfg["base"]
-    return name in forge.list_branches(name)
+    """The marker branches that are there: the one of now, or the one the old version left."""
+    for name in compat.branches(prefix + cfg["base"]):
+        if name in forge.list_branches(name):
+            return [name]
+    return []
 
 
 def mark(forge, cfg, held):
     """Queue: `held` = a ready PR waits for base, so set the marker; else remove it (nothing to wake for)."""
     name = MARKER_PREFIX + cfg["base"]
     try:
-        if waiting(forge, cfg) == held:
-            return
-        if held:
+        there = waiting(forge, cfg)
+        if held and not there:
             forge.create_branch(name, forge.branch_sha(cfg["base"]))
-        else:
-            forge.delete_branch(name)
+        elif not held:
+            for old in there:
+                forge.delete_branch(old)
     except ForgeError as e:
         print(f"warning: could not {'set' if held else 'remove'} the queue-waiting marker {bot.code(name)}: {bot.code(e, 200)}",
               file=sys.stderr)
@@ -66,7 +69,8 @@ def wake(forge, cfg, free=None, prefix=MARKER_PREFIX):
     the default branch (= base in trunk mode), the only ref the callers accept. The marker is removed only after it.
     `free` (checks still running) is asked only when the queue waits: wake only if it says base is no longer frozen (#420)."""
     try:
-        if not waiting(forge, cfg, prefix) or (free and not free()):
+        there = waiting(forge, cfg, prefix)
+        if not there or (free and not free()):
             return
         caller = cfg["workflow_ref"].split("@")[0].rsplit("/", 1)[-1]   # owner/repo/.github/workflows/x.yml@ref -> x.yml
         if not WORKFLOW_RE.fullmatch(caller):
@@ -74,6 +78,7 @@ def wake(forge, cfg, free=None, prefix=MARKER_PREFIX):
             return
         forge.dispatch_workflow(caller, forge.default_branch())
         print(f"woke the queue: dispatched {caller}", file=sys.stderr)
-        forge.delete_branch(prefix + cfg["base"])
+        for name in there:
+            forge.delete_branch(name)
     except ForgeError as e:
         print(f"warning: waking the queue failed, the next watch run tries again: {bot.code(e, 200)}", file=sys.stderr)

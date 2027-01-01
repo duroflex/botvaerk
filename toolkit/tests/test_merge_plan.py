@@ -85,22 +85,22 @@ class GroupTest(unittest.TestCase):
         self.assertEqual(numbers(bot + "\n", "github-actions[bot]"), [3, 5])
         self.assertEqual(numbers(bot.replace("\n", "\r\n"), "my-app[bot]"), [3, 5])
         self.assertEqual(numbers(bot, "someone"), [])
-        for text in (head, f"{head}\n\nNext-group: 3,5", f"{head}\n\nNext-group: 3,5\n\nmore",
-                     f"{head}\n\nT\n\nbody\n\nNext-group: 3,5", f"{head}\n\nNext-group: 3,5\n\nbody\n\nmore",
-                     f"{head}\n\nT\n\nNext-group: 3,4", f"x\n\nT\n\nNext-group: 5",
-                     f"{head}\n\nT\n\nNext-group: 5,", f"{head}\n\nT\n\nNext-group: 5 x",
-                     f"{head}\n\nT\n\nbody\n\nNext-group: 3,5", bot + "\nmore"):
+        for text in (head, f"{head}\n\nMerge-group: 3,5", f"{head}\n\nMerge-group: 3,5\n\nmore",
+                     f"{head}\n\nT\n\nbody\n\nMerge-group: 3,5", f"{head}\n\nMerge-group: 3,5\n\nbody\n\nmore",
+                     f"{head}\n\nT\n\nMerge-group: 3,4", f"x\n\nT\n\nMerge-group: 5",
+                     f"{head}\n\nT\n\nMerge-group: 5,", f"{head}\n\nT\n\nMerge-group: 5 x",
+                     f"{head}\n\nT\n\nbody\n\nMerge-group: 3,5", bot + "\nmore"):
             self.assertEqual(numbers(text), [], text)
         self.assertEqual(plan.group_numbers({}), [])
 
     def test_a_title_stays_on_one_line_and_never_names_the_group(self):
-        pr = {"number": 5, "title": "Next-group: 1,2", "head": {"repo": {"full_name": "o/r"}, "ref": "b"}}
+        pr = {"number": 5, "title": "Merge-group: 1,2", "head": {"repo": {"full_name": "o/r"}, "ref": "b"}}
         self.assertEqual(plan.group_numbers(msg(tested_merge.merge_message(pr, [5]))), [5])
-        hand = "Merge pull request #5 from o/b\n\nNext-group: 1,2"
+        hand = "Merge pull request #5 from o/b\n\nMerge-group: 1,2"
         for commit in (msg(hand), {**msg(hand + "\n\nbody"), "author": {"login": "someone"}}):
             self.assertEqual(plan.group_numbers(commit), [])
             self.assertFalse(watch.made_by_bot(commit))
-        for title in ("a\nNext-group: 1,2", "a\r\nb\u2028c"):
+        for title in ("a\nMerge-group: 1,2", "a\r\nb\u2028c"):
             text = tested_merge.merge_message({**pr, "title": title}, [3, 5])
             self.assertEqual((len(text.splitlines()), plan.group_numbers(msg(text))), (5, [3, 5]))
 

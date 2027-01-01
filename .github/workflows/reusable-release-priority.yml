@@ -36,7 +36,7 @@ on:
         description: "cancel: runs of PRs with this label are never cancelled (the merge bot's unblock label)."
         type: string
         required: false
-        default: "next:unblock"
+        default: "merge:unblock"
       test_branch_prefix:
         description: "cancel: runs on branches starting with this are never cancelled. Empty = the default branch name plus -test/."
         type: string

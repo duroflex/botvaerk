@@ -10,7 +10,7 @@ from .test_merge_flow import ENV, REPO, FakeGh, cfg, made
 from .test_merge_wait_release import START, Gh
 from .test_merge_workflow import caller_if, evaluates, read
 
-MARKER = "next-bot/release-waiting/main"
+MARKER = "merge-bot/release-waiting/main"
 WAKE = ("dispatch_workflow", "merge-bot.yml", "main")
 HELD = "release run 900 of release.yml is in progress"
 
@@ -117,12 +117,12 @@ class QueueHoldTest(unittest.TestCase):
     def test_the_repair_pr_is_held_too_and_the_log_says_so(self):
         gh = HoldGh(prs=(3,))
         gh.releases = [release()]
-        gh.prs[3]["labels"].append({"name": "next:unblock"})
+        gh.prs[3]["labels"].append({"name": "merge:unblock"})
         gh.add_run("base0", "main", False, attempt=2)   # red and not revertible: only the repair may land
         rows, log = queue(gh)
         self.assertEqual(rows[-1], {"decision": "wait", "reasons": [HELD]})
         self.assertEqual(writes(gh, "move_branch"), [])
-        self.assertIn("also no next:unblock repair", log)
+        self.assertIn("also no merge:unblock repair", log)
 
     def test_a_dry_run_reports_and_writes_nothing(self):
         gh = HoldGh(prs=(3,))
@@ -202,7 +202,7 @@ class WatchTest(unittest.TestCase):
         gh = HoldGh(prs=(3,))
         queue(gh, release_workflows="")   # lands #3, so the head of main is a merge the watch can revert
         head = gh.branches["main"]
-        gh.commits[head] = {"commit": {"message": "Merge pull request #3 from o/x\n\nNext-group: 3", "tree": {"sha": "t"}},
+        gh.commits[head] = {"commit": {"message": "Merge pull request #3 from o/x\n\nMerge-group: 3", "tree": {"sha": "t"}},
                             "parents": [{"sha": "base0"}, {"sha": "h3"}]}
         gh.commits["base0"] = {"commit": {"message": "x", "tree": {"sha": "t0"}}, "parents": []}
         gh.runs[head] = []

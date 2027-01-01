@@ -2,6 +2,8 @@
 
 The Botværk flow for a repo where many agents open small PRs (Release Flow, #370). Standard library Python plus GitHub Actions.
 `claude/<type>-<issue>-<topic>` PRs target `main`; the merge bot test-merges each and fast-forwards `main`.
+Until 2.0 the bot also reads the labels, branches, issue and commit lines that the earlier names left behind
+(`toolkit/botvaerk_merge/compat.py`); it writes only the names used here.
 
 ## Config
 
@@ -33,7 +35,7 @@ and `tested_checks` point at the checks that run on `main`.
 3. The first `group_size` ready PRs (default 1) become one group. The bot reads the head of `base`, creates the branch
    `<base>-test/<numbers>` (`main-test/...`) there, and merges each PR head into it (merge commits through the merges API, no force push).
    The messages are GitHub's own (`Merge pull request #N from owner/branch`, so the watch can revert them) plus a
-   `Next-group: 3,5` trailer. The group is read only from the line the bot itself wrote: the whole message must have the
+   `Merge-group: 3,5` trailer. The group is read only from the line the bot itself wrote: the whole message must have the
    bot's shape, with the trailer last and the PR's own number in it. A conflict is red.
 4. It dispatches `check_workflows` on the test branch and waits (polling, up to `timeout_minutes`) for `tested_checks`,
    counting only `workflow_dispatch` runs the bot itself dispatched.
@@ -57,7 +59,7 @@ nothing half-way, because landing is one ref update.
 The landed commit is the one the group test ran on, so the checks are not dispatched on `base` again, and `base` counts as
 green (queue, freeze and watch), when all of this holds for the head of `base`, by its full sha:
 
-- it is a queue landing (`Merge pull request #N` with the `Next-group:` trailer) and the bot has no run of a check workflow
+- it is a queue landing (`Merge pull request #N` with the `Merge-group:` trailer) and the bot has no run of a check workflow
   on `base` for it (a run there is judged as before: red, re-run and revert are unchanged);
 - the bot's own `workflow_dispatch` runs on that sha come from one `<base>-test/*` branch of exactly those PRs, one run per
   `check_workflows` file, none being re-run;
@@ -85,7 +87,7 @@ that time. With `wait: release` it builds the test branch, dispatches the checks
 - Only one test is in flight. Other branches under `<base>-test/` are deleted.
 - Before any verdict the branch must be exactly what the bot would build: from the current `base`, one merge per PR with
   that PR's current head as second parent and the bot's message, and each tree equal to a fresh rebuild of the same merges
-  on `next-bot/scratch/<base>/<sha>` (deleted right after). Anything else (base moved, new push to a PR, pushed to or
+  on `merge-bot/scratch/<base>/<sha>` (deleted right after). Anything else (base moved, new push to a PR, pushed to or
   made-up branch) deletes the branch and rebuilds. Results count only from the runs the bot dispatched. All re-checks before
   the landing are those of `hold`, and `base` is never forced.
 - A branch with a missing bot run is dispatched again after 5 minutes.
@@ -105,7 +107,7 @@ gh api "repos/OWNER/REPO/git/matching-refs/heads/main-test/" \
 ```
 
 No new permission: the jobs already hold `contents: write` and `actions: write`. A ruleset must not stop `GITHUB_TOKEN`
-from creating and deleting `<base>-test/*` and `next-bot/*` branches. A complete caller is `examples/merge-bot/merge-bot-caller.yml`.
+from creating and deleting `<base>-test/*` and `merge-bot/*` branches. A complete caller is `examples/merge-bot/merge-bot-caller.yml`.
 
 ## Releases go first (`release_workflows`, opt-in)
 
@@ -125,7 +127,7 @@ approval), queued or in progress, whatever event started it:
   progress"]}` and exits 0; the PRs keep their label. With `wait: release` the test branch stays and lands after the
   release without a new test (unless `main` or a PR moved, then it is rebuilt). With `wait: hold` the group is tested
   again. The state is read again before each new group and right before each landing;
-- the `next:unblock` repair is held too, and the watch does not revert: both move `main`, so both would fail the release
+- the `merge:unblock` repair is held too, and the watch does not revert: both move `main`, so both would fail the release
   like any landing. `main` can stay red for as long as the release runs; the log says so. Re-runs and check dispatches go
   on. To land a repair at once, cancel the release run.
 
@@ -133,7 +135,7 @@ A run older than `release_wait_max_minutes` (from the start of its latest attemp
 the run log, so a stuck run cannot stop the queue for ever. A run whose state cannot be read holds: the run fails and
 nothing lands. Another run can still start between the last read and the write; the window is one API call.
 
-**Waking after a release.** The held queue leaves the marker branch `next-bot/release-waiting/<base>`, and the first watch
+**Waking after a release.** The held queue leaves the marker branch `merge-bot/release-waiting/<base>`, and the first watch
 run that finds no release left dispatches the caller (so the watch needs `release_workflows` too, and a `schedule`). To go on
 at once, also wake the caller when the release ends. The release runs on the default branch, so a queue job that skips
 `workflow_run` events of `main` must let this one through:
@@ -165,7 +167,7 @@ Run it when the checks on `base` finish (`workflow_run` with `head_branch == 'ma
   counts as "still being checked". It does so once: while a bot run of such a workflow exists (queued, running or
   finished) it does not dispatch again; a finished bot run without the job is a real red. The watch job needs
   `check_workflows` (as for the revert). The watch only does this for a head a person made: a head the bot made itself
-  (author `github-actions[bot]`, or the bot's `Next-group:` message: queue landings, reverts) is skipped, because
+  (author `github-actions[bot]`, or the bot's `Merge-group:` message: queue landings, reverts) is skipped, because
   those paths dispatch their own checks and their commit date is not when they reached `base`. A person's hand merge
   into `main` gets its checks after 10 minutes, and until then (and while they run) the queue pauses on it. Red means
   a re-run and then a revert as usual, also of a `Merge pull request #N` commit a person made with the merge button.
@@ -174,13 +176,13 @@ Run it when the checks on `base` finish (`workflow_run` with `head_branch == 'ma
   one exact job name per line, `#` comments): no revert, the run reports it.
 - red after the re-run otherwise: revert. The bot only reverts when the head of `base` is a `Merge pull request #N`
   commit with two parents. It creates a normal commit with the tree before the merge and moves `base` to it with a
-  non-forced ref update (it fails if `base` moved). If the head is the last merge of a group (`Next-group:` trailer)
+  non-forced ref update (it fails if `base` moved). If the head is the last merge of a group (`Merge-group:` trailer)
   the whole group is reverted by one commit (tree before its first merge), so no culprit stays; the merges of the
   group must all be on top, else it is reported. Anything else on top is reported, never guessed. The bot then
   dispatches `check_workflows` (give them to the watch job too) on the new head. The revert commit names the PR merge
   that is reverted (`This reverts the merge of pull request abc1234 (#41)`).
 - **A report is an issue.** When the watch reports (red `base` it cannot revert, or a revert whose write failed) it opens
-  ONE issue `next is red: <head sha, 7 characters>` (label `next-red`) or comments on the open one, and exits 0 while
+  ONE issue `base is red: <head sha, 7 characters>` (label `merge-red`) or comments on the open one, and exits 0 while
   that issue is open: the issue is the signal. The bot never closes it; a person does once `base` is green. If the issue
   cannot be written the run exits 1.
 - **A failed revert write must not deadlock `base`.** If the revert is plannable but a write fails (HTTP error other than
@@ -188,7 +190,7 @@ Run it when the checks on `base` finish (`workflow_run` with `head_branch == 'ma
   the next run on the head counts as red-and-not-revertible: the freeze lifts for a PR with the label `unblock_label`.
   The watch still retries the revert on its next run. Closing the issue removes the marker.
 - The PRs cannot be reopened (GitHub does not reopen merged PRs). Each gets a comment with the failure and the label
-  `revert_label` (default `next:reverted`) so the owning agent is woken, and re-lands with a fix and `merge:ready`.
+  `revert_label` (default `merge:reverted`) so the owning agent is woken, and re-lands with a fix and `merge:ready`.
 
 ## Freeze while red
 
@@ -201,19 +203,19 @@ bot-dispatched `tested_checks` on the head of `base` (as the watch does) and lan
 | checks running or pending | wait (a head that is the bot's revert commit is normal: the revert is the repair) |
 | the bot has run something on it but none of the check workflows (a person merged or dispatched them) | wait: row `main has no bot verdict yet, waiting for the watch to start the checks`; the watch dispatches them once |
 | red, the watch will act (first red: re-run; after it: a revert it can make) | wait: row `main is red, waiting for the watch`, exit 0 |
-| red, but no run failed (a required job is missing from the finished bot runs: skipped, renamed, typo in `tested_checks`, no `check_workflows`) | wait, except PRs with the label `unblock_label`; the watch only reports it (issue `next is red`, reason "required job(s) X missing from finished bot runs: check tested_checks/job names"), never re-runs or reverts |
+| red, but no run failed (a required job is missing from the finished bot runs: skipped, renamed, typo in `tested_checks`, no `check_workflows`) | wait, except PRs with the label `unblock_label`; the watch only reports it (issue `base is red`, reason "required job(s) X missing from finished bot runs: check tested_checks/job names"), never re-runs or reverts |
 | red, only known-flake jobs failed | normal (the watch never reverts those) |
-| red and **not revertible** (the watch reported), or its revert write failed for this head | wait, except PRs with the label `unblock_label` (default `next:unblock`) |
+| red and **not revertible** (the watch reported), or its revert write failed for this head | wait, except PRs with the label `unblock_label` (default `merge:unblock`) |
 | checks queued or running for more than `freeze_timeout_minutes` (default 90), counted from the oldest bot run of the check workflows | normal, and reported in the issue (a lost run cannot hold `base` forever) |
 | no bot verdict and the watch has not dispatched the check workflows yet | wait, never times out on that basis (unrelated bot runs do not start the timer); the issue says the watch has not started the checks yet |
 
-`next:unblock` is for the PR that repairs `base` and nothing else: the owner puts it on that PR (the PR still has to
+`merge:unblock` is for the PR that repairs `base` and nothing else: the owner puts it on that PR (the PR still has to
 pass `merge:ready` and every gate; the label only lifts the freeze). Without it a red `base` that the watch cannot
 revert stays closed until a person fixes it by hand. Inside one queue run the head is read again after every landing,
 and a head the bot has dispatched nothing on yet counts as running, so one landing never stacks on an unverified one.
 A frozen run is not a failure: it exits 0 with a `wait` row, and the next run (after the checks finish) tries again.
 A head that has been frozen for more than `timeout_minutes` (the queue's own timeout, default 45) is reported in the
-issue `next is red: <sha>` as well, so a person looks at it.
+issue `base is red: <sha>` as well, so a person looks at it.
 
 ## Waking the bot (required)
 
@@ -223,14 +225,14 @@ check workflow dispatches the caller on the default branch (`workflow_dispatch`)
 runs queue and watch on that dispatch. Without a wake, queued PRs wait for the next gate or label event.
 
 **A queue that waited for `base` is woken by the watch (#418).** A queue run that holds a ready PR back because `base` is
-still being checked or is red leaves the marker branch `next-bot/queue-waiting/<base>`. The first watch run that finds
+still being checked or is red leaves the marker branch `merge-bot/queue-waiting/<base>`. The first watch run that finds
 `base` settled (green, or only known flakes), or its checks open for longer than
 `freeze_timeout_minutes` (the freeze no longer applies), or whose head is the bot's revert commit with checks still open (never
 frozen, so it wakes at once), except while the watch has a failed run to re-run, dispatches the caller workflow (from `GITHUB_WORKFLOW_REF`, no inputs, so
 queue and watch run) on the default branch and then deletes the marker; no marker, no dispatch. A failed dispatch is a
 warning in the run log and the marker stays for the next watch run. Needs: `workflow_dispatch` in the caller that runs the
 queue without inputs, a watch that runs on a `schedule` or a wake, and no ruleset that forbids `GITHUB_TOKEN` to create
-and delete `next-bot/*` branches. No extra permission.
+and delete `merge-bot/*` branches. No extra permission.
 
 The bot dispatches the checks on `main` and `main-test/*` with no inputs, but the reusable requires `pr` as 1 to 9 digits (otherwise it
 only warns and wakes nothing), so pass `pr: '0'`:
@@ -362,7 +364,7 @@ events for the caller). Note that App-token pushes also start the `on: push` wor
 - Keep the caller's existing `if:` that skips `workflow_run` events of `main-test/*`.
 
 `made_by_bot` (the watch's test for "this head is the bot's own, its paths dispatch their own checks") accepts the author `github-actions[bot]`, the bot's
-own `Next-group:` message, and `bot_login`. The revert commit is created with the App token, so its author is the App's bot user; landings are commits the
+own `Merge-group:` message, and `bot_login`. The revert commit is created with the App token, so its author is the App's bot user; landings are commits the
 queue merged with `GITHUB_TOKEN` onto the test branch, so they stay `github-actions[bot]`. Set `bot_login` to the App's exact bot login, or the watch treats
 the App's revert as a person's merge once it is older than ten minutes.
 

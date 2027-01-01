@@ -1,0 +1,30 @@
+{
+  "about": "Names changed before 1.0. scripts/check_old_names.py keeps the old ones out of the tracked files; the migration command reads the same table. `pattern` (a regular expression) is used instead of the word `old` when it is given.",
+  "renames": [
+    {"old": "reusable-next-bot.yml", "new": "reusable-merge-bot.yml", "pattern": "reusable-next-bot"},
+    {"old": "botvaerk_next", "new": "botvaerk_merge"},
+    {"old": "examples/next-bot/next-bot-caller.yml", "new": "examples/merge-bot/merge-bot-caller.yml", "pattern": "examples/next-bot|next-bot-caller"},
+    {"old": "next bot", "new": "merge bot", "pattern": "(?i)(?<![A-Za-z0-9_])next[ -]bot(?![A-Za-z0-9_])(?![- ]run\\b)"},
+    {"old": "wake-next", "new": "wake-merge-bot"},
+    {"old": "next:reverted", "new": "merge:reverted"},
+    {"old": "next:unblock", "new": "merge:unblock"},
+    {"old": "next-red", "new": "merge-red"},
+    {"old": "next-revert-failed", "new": "merge-revert-failed"},
+    {"old": "next-report:", "new": "merge-report:"},
+    {"old": "next is red", "new": "base is red"},
+    {"old": "next-bot/", "new": "merge-bot/"},
+    {"old": "Next-group", "new": "Merge-group"},
+    {"old": "test_next_", "new": "test_merge_", "pattern": "(?<![A-Za-z0-9])test_next_(?:bot|plan|push|release|skip|wait|workflow|flow_switch)"}
+  ],
+  "history": ["CHANGELOG.md", "changelog.d/", "docs/adr/"],
+  "allowed": {
+    "toolkit/renames.json": "the table itself",
+    "toolkit/tests/test_merge_old_names.py": "tests that the old forms are still read; removed in 2.0",
+    "toolkit/botvaerk_merge/compat.py": "reads what the old version left behind; removed in 2.0",
+    "toolkit/botvaerk_next/__main__.py": "the old entry point; removed in 2.0",
+    "toolkit/botvaerk_next/__init__.py": "the old entry point; removed in 2.0",
+    ".botvaerk/labels.json": "old labels may still be on open pull requests and issues; removed in 2.0",
+    "toolkit/tests/test_build_workflow_names.py": "the table of an earlier rename (#386)",
+    ".gitleaksignore": "names a file of an old commit"
+  }
+}

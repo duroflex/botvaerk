@@ -1,4 +1,4 @@
-"""The human signal of the merge bot: ONE open issue per red head ("next is red: <head sha short>", label `next-red`).
+"""The human signal of the merge bot: ONE open issue per red head ("base is red: <head sha short>", label `merge-red`).
 
 The watch opens it (or comments on it) when `base` is red and the bot cannot or failed to revert it, and the freeze does
 when a head has been checked or frozen for too long. The bot never closes it; a person does when `base` is green again.
@@ -7,17 +7,18 @@ write failed for a head (a hidden marker), which lifts the freeze for the repair
 """
 import hashlib
 
+from . import compat
 from . import pr_rules as bot
 
-LABEL = "next-red"
+LABEL = "merge-red"
 
 
 def title(head):
-    return f"next is red: {head[:7]}"
+    return f"base is red: {head[:7]}"
 
 
 def failed_marker(head):
-    return f"<!-- next-revert-failed: {head} -->"
+    return f"<!-- merge-revert-failed: {head} -->"
 
 
 def by_bot(item):
@@ -27,26 +28,27 @@ def by_bot(item):
 
 
 def find(forge, head):
-    """The open issue (never a PR) of this head: label `next-red`, opened by the bot, with the exact title. Else None."""
-    for issue in forge.list_issues("open", LABEL):
-        labels = [(x.get("name") if isinstance(x, dict) else x) for x in issue.get("labels") or []]
-        if (issue.get("title") == title(head) and LABEL in labels and by_bot(issue)
-                and "pull_request" not in issue):
-            return issue
+    """The open issue (never a PR) of this head: label `merge-red`, opened by the bot, with the exact title. Else None."""
+    for label in sorted(compat.labels(LABEL)):
+        for issue in forge.list_issues("open", label):
+            labels = [(x.get("name") if isinstance(x, dict) else x) for x in issue.get("labels") or []]
+            if (compat.current(issue.get("title")) == title(head) and label in labels and by_bot(issue)
+                    and "pull_request" not in issue):
+                return issue
     return None
 
 
 def bot_texts(forge, issue):
     """Issue body (bot-authored, see find) and the comments the bot wrote, oldest first. Other authors are dropped."""
     comments = forge.list_comments(issue["number"])
-    return [issue.get("body") or ""] + [c.get("body") or "" for c in comments if by_bot(c)]
+    return [compat.current(issue.get("body"))] + [compat.current(c.get("body")) for c in comments if by_bot(c)]
 
 
 texts = bot_texts
 
 
 def digest_marker(text):
-    return f"<!-- next-report: {hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]} -->"
+    return f"<!-- merge-report: {hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]} -->"
 
 
 def revert_failed(forge, head):

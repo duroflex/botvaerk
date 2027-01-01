@@ -77,10 +77,10 @@ class Select(unittest.TestCase):
         self.assertEqual(chosen([run(head_branch="queue/7")], [pr(ref="queue/7")], env), [])
 
     def test_never_a_pr_with_the_repair_label(self):
-        self.assertEqual(chosen([run()], [pr(labels=["next:unblock"])]), [])
+        self.assertEqual(chosen([run()], [pr(labels=["merge:unblock"])]), [])
         env = {**ENV, "INPUT_REPAIR_LABEL": "fix-main"}
         self.assertEqual(chosen([run()], [pr(labels=["fix-main"])], env), [])
-        self.assertEqual(chosen([run(head_sha="old")], [pr(labels=["next:unblock"])]), [])
+        self.assertEqual(chosen([run(head_sha="old")], [pr(labels=["merge:unblock"])]), [])
 
     def test_never_the_calling_run(self):
         self.assertEqual(chosen([run(900)]), [])

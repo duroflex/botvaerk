@@ -3,7 +3,7 @@
 Reads the required jobs on the head of the base branch (runs the bot dispatched after its merge). Decision logic is in
 `plan.watch_decision`. The revert is a normal commit (the tree of the merge commit's first parent) added with a
 non-forced ref update, so it fails safe if the branch moved. A merged PR cannot be reopened on GitHub, so the PR gets
-a comment with the failure and the label `next:reverted` (configurable) for its owner to pick up. A group landed together (`Next-group:` trailer on its merge commits) is reverted
+a comment with the failure and the label `merge:reverted` (configurable) for its owner to pick up. A group landed together (`Merge-group:` trailer on its merge commits) is reverted
 as a whole by one commit, and the checks are dispatched on the revert commit.
 """
 import json
@@ -117,7 +117,7 @@ def freeze(forge, cfg, strict=False):
                                    typo in tested_checks); the watch reports it and neither re-runs nor reverts
     `strict` also freezes a head the bot has dispatched nothing on yet (e.g. right after its own landing).
     No bot verdict: the timer starts at the oldest bot run of a check workflow; while there is none (the watch has not
-    started the checks) the freeze never times out. A head checked or frozen for more than `timeout_minutes` is reported in the issue `next is red: <sha>`; checks still
+    started the checks) the freeze never times out. A head checked or frozen for more than `timeout_minutes` is reported in the issue `base is red: <sha>`; checks still
     queued or running after `freeze_timeout_minutes` no longer freeze (and are reported), so a lost run cannot hold base."""
     head = forge.branch_sha(cfg["base"])
     st = commit_state(forge, head, cfg["base"], cfg["tested_checks"], cfg["check_workflows"])

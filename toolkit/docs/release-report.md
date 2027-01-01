@@ -37,7 +37,7 @@ Key `release_report` in the caller's `.botvaerk/config.json`. Every key is optio
 | `checks` | `{"tests": "tests", "mutation": "mutation", "security": "security", "merge gate": "merge-gate"}` | column label to check run name |
 | `required_checks` | `["tests", "security", "merge gate"]` | labels that must be green on the PR head |
 | `mutation_regex` | `mutation score[: ]+(\d+)%` | first group is the score |
-| `revert_labels` | `["next:reverted"]` | labels that mean reverted |
+| `revert_labels` | `["merge:reverted"]` | labels that mean reverted |
 | `waiver_labels` | `["risk:accepted"]` | labels shown as waivers |
 | `waiver_texts` | `[]` | texts in the PR body or comments that count as an explicit acceptance (a stated "nothing changed" reason is not one) |
 | `accepted_risk_files` | `[]` | a PR that adds lines to one of these files counts as accepting a risk |

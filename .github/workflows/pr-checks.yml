@@ -47,6 +47,8 @@ jobs:
         run: python3 scripts/check_own_checks.py
       - name: Workflows hold no logic
         run: python3 scripts/check_thin_workflows.py
+      - name: No old name comes back
+        run: python3 scripts/check_old_names.py
       # any.context-lint is a weekly and local check, so no PR event runs it: run it here, on the PR's own tree.
       - name: Docs point at paths that exist (any.context-lint)
         env:

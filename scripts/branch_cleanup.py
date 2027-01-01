@@ -12,7 +12,7 @@ Merged = the latest same-repo PR with that head is merged AND the branch tip is 
 pushed after the merge are never lost. MERGED also deletes a branch whose tip is already in the default branch, and
 an untouched hotfix/<n> (PR <n> merged into the default branch; the tip is committed by github-actions[bot], has one parent
 that is contained in release, and names a commit of the default branch in its "cherry picked from commit" line). The
-hotfix rule never applies to a branch with commits after its own merged PR. Neither rule ever takes releases/*, next-bot/*,
+hotfix rule never applies to a branch with commits after its own merged PR. Neither rule ever takes releases/*, merge-bot/*,
 main-test/* or <default>-test/*. It also lists the kept branches older than 7 days
 that have no open PR, each with the reason. Only the git ref of a branch is ever deleted.
 Exit 1 on an API error; a skipped branch is not an error.
@@ -26,10 +26,11 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "toolkit"))
 from botvaerk_forge import ForgeError, UnknownForge, ci, open_forge  # noqa: E402
+from botvaerk_merge import compat  # noqa: E402
 
 NEVER_EXACT = ("main", "release", "test", "next")
 NEVER_UNLESS_LISTED = ("rc/", "dependabot/", "batch/")
-BOT_OWNED = ("releases/", "next-bot/", "main-test/")  # may sit at a commit of the default branch and still be in use
+BOT_OWNED = ("releases/", compat.BRANCH_PREFIX, compat.OLD_BRANCH_PREFIX, "main-test/")  # may sit at a commit of the default branch and still be in use
 HOTFIX = re.compile(r"hotfix/(\d+)")
 PICKED = re.compile(r"^\(cherry picked from commit ([0-9a-f]{40})\)$", re.M)
 FRESH = timedelta(hours=24)

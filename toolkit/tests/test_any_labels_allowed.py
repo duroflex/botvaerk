@@ -87,7 +87,7 @@ class LabelsAllowedTest(unittest.TestCase):
         self.assertEqual(errors, [])
         root = os.path.join(os.path.dirname(__file__), "..", "..")
         readers = {e["name"]: e["reader"] for e in entries}
-        for label in ("next:reverted", "next:unblock", "next-red", "cleanup"):
+        for label in ("merge:reverted", "merge:unblock", "merge-red", "cleanup"):
             with open(os.path.join(root, readers[label]), encoding="utf-8") as f:
                 self.assertIn(f'"{label}"', f.read())
         self.assertEqual([n for n in readers if n.startswith("area:")], [])

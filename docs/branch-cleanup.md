@@ -71,7 +71,7 @@ Every branch is re-checked live right before its ref is deleted. A branch that f
   Anything else stays, for example a resolved conflict or a commit added by hand, and a repo without a `release` branch
   keeps them all. A branch with commits after its own merged PR is never taken by this rule. `hotfix/<first>-<last>` is not covered.
 
-Neither rule takes the bot's own branches: `releases/*`, `next-bot/*`, `main-test/*` or `<default>-test/*`.
+Neither rule takes the bot's own branches: `releases/*`, `merge-bot/*`, `main-test/*` or `<default>-test/*`.
 
 A sweep (not `only`) also lists, as `kept <name>: <reason>`, the branches older than 7 days that stay and have no open PR. Protected and bot-owned branches are not listed.
 

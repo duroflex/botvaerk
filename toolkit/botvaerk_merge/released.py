@@ -19,7 +19,7 @@ import sys
 from . import pr_rules as bot
 from botvaerk_forge import ForgeError
 
-from . import plan, releases
+from . import compat, plan, releases
 from .common import age_minutes, commit_state, dispatch
 from .tested_merge import (MOVED, LandError, admit_and_mark, build, land, landed_rows, merge_message, queue,
                            red_reasons, refuse_red, timed_out)
@@ -85,7 +85,7 @@ def chain_trees(forge, group, base_sha, tip):
         parents = [p["sha"] for p in commit.get("parents") or []]
         body = commit.get("commit") or {}
         if (len(parents) != 2 or parents[1] != pr["head"]["sha"]
-                or message_lines(body.get("message")) != message_lines(merge_message(pr, numbers))):
+                or message_lines(compat.current(body.get("message"))) != message_lines(merge_message(pr, numbers))):
             return None
         trees.append((body.get("tree") or {}).get("sha"))
         sha = parents[0]
@@ -94,7 +94,7 @@ def chain_trees(forge, group, base_sha, tip):
 
 def rebuilds(forge, cfg, group, base_sha, tip, trees):
     """True when GitHub, asked to make the same merges again on a scratch branch, gets the same trees."""
-    scratch = f"next-bot/scratch/{cfg['base']}/{tip[:12]}"
+    scratch = f"{compat.BRANCH_PREFIX}scratch/{cfg['base']}/{tip[:12]}"
     numbers = [p["number"] for p in group]
     drop(forge, scratch)
     forge.create_branch(scratch, base_sha)
@@ -184,7 +184,7 @@ def resume(forge, cfg, candidate, frozen, ready, rows):
         drop(forge, name, "its PRs are not in queue order")
         return DROPPED
     if len(admit_and_mark(forge, cfg, frozen, group, rows, False)) < len(group):
-        if frozen["unblock"] and any(cfg["unblock_label"] in {lb["name"] for lb in p.get("labels") or []} for p in ready):
+        if frozen["unblock"] and any(compat.labels(cfg["unblock_label"]) & {lb["name"] for lb in p.get("labels") or []} for p in ready):
             drop(forge, name, "the PR that repairs base goes first")
             return DROPPED
         return WAITING
@@ -244,7 +244,8 @@ def resume(forge, cfg, candidate, frozen, ready, rows):
 
 def run(forge, cfg, frozen, ready, rows):
     """One short pass: judge the test in flight; when there is none (any more), start the next one. Never waits."""
-    for name in forge.list_branches(f"next-bot/scratch/{cfg['base']}/"):   # left by a killed run
+    left = compat.branches(f"{compat.BRANCH_PREFIX}scratch/{cfg['base']}/")
+    for name in [n for prefix in left for n in forge.list_branches(prefix)]:   # left by a killed run
         drop(forge, name)   # safe: the workflow lets only one queue run at a time
     found = candidates(forge, cfg)
     while found:

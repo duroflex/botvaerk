@@ -173,7 +173,7 @@ class Leftovers(unittest.TestCase):
         self.assertEqual(self.check("rc/1", ahead=0)[1], bc.UNLISTED)
 
     def test_bot_owned_branches_are_never_taken(self):
-        for name in ("releases/2026-12-01", "next-bot/queue-waiting/trunk", "main-test/3", "trunk-test/3-4"):
+        for name in ("releases/2026-12-01", "merge-bot/queue-waiting/trunk", "main-test/3", "trunk-test/3-4"):
             self.assertEqual(self.check(name, ahead=0)[1], bc.NO_RULE, name)
 
     def pulls(self, merged_at=MERGED, base="trunk"):

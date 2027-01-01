@@ -152,7 +152,7 @@ class FailClosedTest(Base):
         gh.commits[head]["commit"]["message"] = "Merge pull request #3 from o/claude/feat-3-x"   # no group trailer
         with redirect_stderr(StringIO()):
             self.assertEqual(common.tested_proof(gh, cfg())[1], common.UNKNOWN)
-        gh.commits[head] = {"commit": {"message": "x\n\nNext-group: 3"}, "parents": []}
+        gh.commits[head] = {"commit": {"message": "x\n\nMerge-group: 3"}, "parents": []}
         with redirect_stderr(StringIO()):
             self.assertEqual(common.tested_proof(gh, cfg())[1], common.UNKNOWN)
 

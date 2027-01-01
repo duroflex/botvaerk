@@ -11,6 +11,7 @@ protected path, the PR-level gate jobs green on its head) when it is queued and 
 import json
 import sys
 
+from . import compat
 from . import pr_rules as bot
 from botvaerk_forge import ForgeError, ci
 
@@ -52,7 +53,7 @@ def merge_message(pr, numbers):
     head = pr["head"]
     title = " ".join((pr.get("title") or "").splitlines())
     return (f"Merge pull request #{pr['number']} from {head['repo']['full_name'].split('/')[0]}/{head['ref']}\n\n"
-            f"{title}\n\nNext-group: {','.join(str(n) for n in numbers)}")
+            f"{title}\n\nMerge-group: {','.join(str(n) for n in numbers)}")
 
 
 def github_message(err):
@@ -227,7 +228,7 @@ def admit(cfg, frozen, ready, rows):
     reverted) the PRs with the unblock label. A `wait` row says why the others stay."""
     if not frozen:
         return ready
-    keep = [p for p in ready if frozen["unblock"] and cfg["unblock_label"] in {lb["name"] for lb in p.get("labels") or []}]
+    keep = [p for p in ready if frozen["unblock"] and compat.labels(cfg["unblock_label"]) & {lb["name"] for lb in p.get("labels") or []}]
     if len(keep) < len(ready) or not ready:
         rows.append({"decision": "wait", "reasons": [frozen["reason"]]})
     return keep

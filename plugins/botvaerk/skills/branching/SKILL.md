@@ -16,7 +16,7 @@ fresh main ──▶ claude/<type>-<issue>-<topic> ──PR (checks green)──
 ## Who lands a PR on main
 - **Without a merge bot (default):** the merger in the profile squash-merges.
 - **With the merge bot in trunk mode** (inputs `base: main`, `trunk: true` of the reusable `reusable-merge-bot.yml`): the agent asks with the label `merge:ready`. The bot checks that the PR is ready (checks and independent QA green on the head), merges it onto a temporary `main-test/<numbers>` branch, runs the checks there and fast-forwards `main` to the exact commit they ran on. There is no integration branch, release PR or freeze for a release PR.
-- **Red `main`:** the bot re-runs the failed checks once, then reverts the last landing. The reverted PR is labelled `next:reverted` (the default `revert_label`): fix it on a new branch from fresh `main`, open a new PR and ask again. While `main` is red or still being checked, the queue waits.
+- **Red `main`:** the bot re-runs the failed checks once, then reverts the last landing. The reverted PR is labelled `merge:reverted` (the default `revert_label`): fix it on a new branch from fresh `main`, open a new PR and ask again. While `main` is red or still being checked, the queue waits.
 - **Protected paths** (workflows, actions, CODEOWNERS, `.botvaerk/`, `toolkit/` and `protected_paths` in `.botvaerk/config.json`): the bot refuses these PRs and the merger merges them by hand, unless the project opted in to `land_protected` (deep-tier QA PASS plus its extra required checks).
 - **QA is bound to the head.** The QA report names the PR's head on a `Reviewed head:` line. A later push needs a new QA; only a clean base merge that adds nothing to the PR's own files beyond the base's own changes keeps it.
 

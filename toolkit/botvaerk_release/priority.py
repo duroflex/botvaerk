@@ -45,7 +45,7 @@ def load_cfg(env, default_branch):
         raise ValueError(f"{ci.var('run_id', env)} is not set")
     return {"events": events, "default_branch": default_branch, "run_id": int(run_id),
             "protected": set(bot.split_list(env.get("INPUT_PROTECTED_WORKFLOWS")) or DEFAULT_PROTECTED),
-            "repair_label": (env.get("INPUT_REPAIR_LABEL") or "").strip() or "next:unblock",
+            "repair_label": (env.get("INPUT_REPAIR_LABEL") or "").strip() or "merge:unblock",
             "test_prefix": (env.get("INPUT_TEST_BRANCH_PREFIX") or "").strip() or f"{default_branch}-test/"}
 
 
@@ -69,7 +69,7 @@ def select(runs, prs, cfg):
             continue
         listed = {p.get("number") for p in run.get("pull_requests") or []}
         related = [p for p in prs if p["number"] in listed or _head(p)[1:] == (branch, repo) or _head(p)[0] == sha]
-        if any(cfg["repair_label"] in {lb.get("name") for lb in p.get("labels") or []} for p in related):
+        if any(compat.labels(cfg["repair_label"]) & {lb.get("name") for lb in p.get("labels") or []} for p in related):
             continue
         numbers = sorted(p["number"] for p in related if _head(p)[0] == sha and _head(p)[2] == repo)
         if numbers:   # without an open PR at this head `resume` could not run it again

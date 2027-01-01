@@ -92,7 +92,7 @@ class ReleaseTest(Base):
         self.assertEqual([(r.get("pr"), r["decision"]) for r in rows][0], (3, "merged"))
         self.assertEqual(self.landed(), [("move_branch", "main", tip, False)])
         self.assertNotIn(name, self.gh.branches)
-        self.assertEqual([b for b in self.gh.branches if b.startswith("next-bot/scratch/")], [])
+        self.assertEqual([b for b in self.gh.branches if b.startswith("merge-bot/scratch/")], [])
 
     def test_a_wake_while_checks_run_changes_nothing_and_starts_no_second_test(self):
         self.run_queue()
@@ -121,7 +121,7 @@ class ReleaseTest(Base):
         self.assertEqual([r["decision"] for r in self.run_queue()], ["merged", "wait"])
         self.assertEqual([r["decision"] for r in self.run_queue()], ["wait"])
         self.assertEqual((len(self.landed()), self.branches()), (1, []))
-        self.assertIn("next-bot/queue-waiting/main", self.gh.branches)   # the watch wakes the queue
+        self.assertIn("merge-bot/queue-waiting/main", self.gh.branches)   # the watch wakes the queue
 
     def test_after_a_landing_with_free_base_the_next_pr_is_started(self):
         self.gh.hang = False
@@ -188,11 +188,11 @@ class ReleaseTest(Base):
         self.assertNotIn("merged", [r["decision"] for r in self.run_queue()])
         self.assertEqual(self.gh.branches["main"], "person1")
         self.assertEqual(self.branches(), [])   # unchecked head of a person: frozen, the watch checks it first
-        self.assertIn("next-bot/queue-waiting/main", self.gh.branches)
+        self.assertIn("merge-bot/queue-waiting/main", self.gh.branches)
 
     def test_the_repair_pr_goes_before_the_test_in_flight_when_base_cannot_be_reverted(self):
         self.run_queue()
-        self.gh.prs[5]["labels"].append({"name": "next:unblock"})
+        self.gh.prs[5]["labels"].append({"name": "merge:unblock"})
         self.gh.add_run("base0", "main", False, attempt=2)   # red, and base0 is no merge commit: not revertible
         self.run_queue()
         self.assertRegex(self.branches()[0], r"^main-test/5\.t")
@@ -364,9 +364,9 @@ class ReleaseTest(Base):
         self.assertEqual(self.run_queue()[0]["decision"], "refuse")
 
     def test_a_scratch_branch_left_by_a_killed_run_is_removed(self):
-        self.gh.branches["next-bot/scratch/main/abc"] = "base0"
+        self.gh.branches["merge-bot/scratch/main/abc"] = "base0"
         self.run_queue()
-        self.assertNotIn("next-bot/scratch/main/abc", self.gh.branches)
+        self.assertNotIn("merge-bot/scratch/main/abc", self.gh.branches)
 
     def hand_built(self, name, *numbers):
         """A test branch with exactly the bot's merges of these PRs, but no run."""
@@ -427,7 +427,7 @@ class ReleaseTest(Base):
         job.update(status="in_progress", conclusion=None)
         self.assertEqual(self.run_queue()[0]["decision"], "wait")
         self.assertEqual((self.landed(), self.branches()), ([], [name]))
-        self.assertIn("next-bot/queue-waiting/main", self.gh.branches)
+        self.assertIn("merge-bot/queue-waiting/main", self.gh.branches)
 
 
 class ReleaseGroupTest(Base):

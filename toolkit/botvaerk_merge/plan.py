@@ -5,6 +5,8 @@ functions return, so every rule here has a unit test that runs offline.
 """
 import re
 
+from . import compat
+
 GREEN, WAIT, RED = "green", "wait", "red"   # outcome of a set of required checks on one commit
 
 
@@ -72,17 +74,18 @@ def is_revert_commit(commit):
     return msg.startswith("Revert #") and len(commit.get("parents") or []) == 1
 
 
-GROUP_TRAILER = re.compile(r"Next-group: (\d+(?:,\d+)*)")
+GROUP_TRAILER = re.compile(r"Merge-group: (\d+(?:,\d+)*)")
 
 
 def group_numbers(commit):
     """PR numbers tested and landed together with this PR merge commit, oldest first, else [].
 
     The group is read only from the line the bot itself wrote: the message must have the bot's whole shape (the merge
-    line with #N, one title line, then `Next-group:` as the last line, with N in it; blank lines do not count), and a
+    line with #N, one title line, then `Merge-group:` as the last line, with N in it; blank lines do not count), and a
     GitHub author of the commit, when known, must be a bot."""
     login = (commit.get("author") or {}).get("login")
-    lines = [line.rstrip() for line in ((commit.get("commit") or {}).get("message") or "").splitlines() if line.strip()]
+    message = compat.current((commit.get("commit") or {}).get("message"))
+    lines = [line.rstrip() for line in message.splitlines() if line.strip()]
     if len(lines) != 3 or (login and not login.endswith("[bot]")):
         return []
     merge, trailer = MERGE_MESSAGE.match(lines[0]), GROUP_TRAILER.fullmatch(lines[2])

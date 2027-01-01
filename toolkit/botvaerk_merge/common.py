@@ -40,8 +40,8 @@ def load_cfg(env=None):
         "land_protected": env.get("INPUT_LAND_PROTECTED", "").strip().lower() in ("true", "1", "yes"),
         "protected_required_checks": bot.split_list(env.get("INPUT_PROTECTED_REQUIRED_CHECKS")),
         "flake_file": env.get("INPUT_FLAKE_FILE", "").strip(),
-        "revert_label": env.get("INPUT_REVERT_LABEL", "next:reverted").strip(),
-        "unblock_label": env.get("INPUT_UNBLOCK_LABEL", "next:unblock").strip(),
+        "revert_label": env.get("INPUT_REVERT_LABEL", "merge:reverted").strip(),
+        "unblock_label": env.get("INPUT_UNBLOCK_LABEL", "merge:unblock").strip(),
         "bot_login": env.get("INPUT_BOT_LOGIN", "").strip() or DEFAULT_BOT_LOGIN,   # identity of the bot's own pushes (App: `<slug>[bot]`)
         "workflow_ref": ci.workflow_ref(env).strip(),   # the CALLER's workflow file, also in a reusable workflow
         "sleep": time.sleep, "clock": time.monotonic, "now": lambda: datetime.now(timezone.utc),

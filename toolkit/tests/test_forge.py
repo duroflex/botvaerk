@@ -144,7 +144,7 @@ class GitHubForgeNextFlowCallsTest(unittest.TestCase):
                     .on("PUT", "/repos/o/r/", {}))
         f.create_branch("next-test/1", "abc"); f.delete_branch("next-test/1"); f.move_branch("next", "def")
         f.move_branch("next", "ghi", force=True); f.merge_branch("next", "main0", "Merge main into next")
-        f.update_pr_branch(7, "abc"); f.close_pr(7); f.create_issue("t", "b"); f.create_issue("t", "b", ["next-red"])
+        f.update_pr_branch(7, "abc"); f.close_pr(7); f.create_issue("t", "b"); f.create_issue("t", "b", ["merge-red"])
         f.create_tree("base", [{"path": "a"}]); f.create_commit("m", "tree", ["p"]); f.rerun_failed_jobs(5)
         f.dispatch_workflow("a b.yml", "next"); f.dispatch_workflow("gate.yml", "x", {"pr": "5"})
         self.assertEqual(api.writes(), [
@@ -156,7 +156,7 @@ class GitHubForgeNextFlowCallsTest(unittest.TestCase):
             ("PUT", "/repos/o/r/pulls/7/update-branch", {"expected_head_sha": "abc"}),
             ("PATCH", "/repos/o/r/pulls/7", {"state": "closed"}),
             ("POST", "/repos/o/r/issues", {"title": "t", "body": "b"}),
-            ("POST", "/repos/o/r/issues", {"title": "t", "body": "b", "labels": ["next-red"]}),
+            ("POST", "/repos/o/r/issues", {"title": "t", "body": "b", "labels": ["merge-red"]}),
             ("POST", "/repos/o/r/git/trees", {"base_tree": "base", "tree": [{"path": "a"}]}),
             ("POST", "/repos/o/r/git/commits", {"message": "m", "tree": "tree", "parents": ["p"]}),
             ("POST", "/repos/o/r/actions/runs/5/rerun-failed-jobs", None),
@@ -384,8 +384,8 @@ class FakeForgeTest(unittest.TestCase):
         self.assertEqual((f.branches["next"], "next-test/1" in f.branches), ("b3", False))
         f.convert_to_draft({"number": 7}); f.close_pr(7)
         self.assertEqual((f.prs[7]["draft"], f.prs[7]["state"]), (True, "closed"))
-        issue = f.create_issue("t", "b", ["next-red"])
-        self.assertEqual((f.issues[issue["number"]]["title"], f.issues[issue["number"]]["labels"]), ("t", [{"name": "next-red"}]))
+        issue = f.create_issue("t", "b", ["merge-red"])
+        self.assertEqual((f.issues[issue["number"]]["title"], f.issues[issue["number"]]["labels"]), ("t", [{"name": "merge-red"}]))
         f.merge_branch("next", "main0", "m"); f.update_pr_branch(7, "abc"); f.rerun_failed_jobs(5)
         f.create_tree("base", [1]); f.create_commit("m", "tree", ["p"]); f.dispatch_workflow("g.yml", "x", {"pr": "7"})
         self.assertEqual([w[0] for w in f.writes[-6:]], ["merge_branch", "update_pr_branch", "rerun_failed_jobs",

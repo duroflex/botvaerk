@@ -14,7 +14,7 @@ A run is cancelled only when all of this holds:
   (default `<default branch>-test/`);
 - its workflow file is not in `protected_workflows` (default `merge-bot.yml`, `merge-request.yml`,
   `merge-refresh-prs.yml`; your own list replaces it) and it calls no merge bot reusable workflow;
-- none of its PRs has the `repair_label` (default `next:unblock`).
+- none of its PRs has the `repair_label` (default `merge:unblock`).
 
 `push`, `schedule`, `workflow_dispatch` and `workflow_run` runs are never cancelled.
 

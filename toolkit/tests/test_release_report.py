@@ -150,7 +150,7 @@ class ReleaseReportTest(unittest.TestCase):
         self.assertEqual(facts[0]["checks"], {"tests": "pass", "security": "fail", "merge gate": "pass", "mutation": "missing"})
 
     def test_reverted_and_waiver(self):
-        p = pr(1, labels=("next:reverted", "risk:accepted"), body="Risk register: unchanged because small.")
+        p = pr(1, labels=("merge:reverted", "risk:accepted"), body="Risk register: unchanged because small.")
         _, md, _ = report({1: p})
         att = section(md, "Needs your attention")
         self.assertIn("was reverted", att)
@@ -454,8 +454,8 @@ class ReleaseReportTest(unittest.TestCase):
         self.assertTrue(any("[#2]" in l and "[#6]" in l for l in undone))
         self.assertTrue(any("[#3]" in l and "[#5]" in l for l in undone))
         self.assertFalse(any("[#1]" in l or "[#4]" in l for l in undone))
-        _, md, _ = report({1: pr(1, labels=("next:reverted",)), 2: pr(2, title="Revert thing", body="Reverts #1, which broke what #3 relied on"),
-                           3: pr(3, labels=("next:reverted",))})
+        _, md, _ = report({1: pr(1, labels=("merge:reverted",)), 2: pr(2, title="Revert thing", body="Reverts #1, which broke what #3 relied on"),
+                           3: pr(3, labels=("merge:reverted",))})
         att = section(md, "Needs your attention")
         self.assertNotIn("#1]", att)
         self.assertIn("#3]", att)   # not paired: still "was reverted"
@@ -564,9 +564,9 @@ class ReleaseReportTest(unittest.TestCase):
         self.assertIn('text "accept this"', section(md, "Needs your attention"))
 
     def test_tried_and_undone_in_one_release(self):
-        prs = {1: pr(1, title="chore: throwaway", labels=("next:reverted",)),
+        prs = {1: pr(1, title="chore: throwaway", labels=("merge:reverted",)),
                2: pr(2, title="Revert throwaway", body="Reverts #1", comments=()),
-               3: pr(3, title="chore: other throwaway", labels=("next:reverted",))}
+               3: pr(3, title="chore: other throwaway", labels=("merge:reverted",))}
         _, md, _ = report(prs)
         att = section(md, "Needs your attention")
         self.assertNotIn("#1]", att)

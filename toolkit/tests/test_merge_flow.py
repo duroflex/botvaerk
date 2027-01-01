@@ -68,7 +68,7 @@ class FakeGh(FakeForge):
             {"name": "checks", "status": "completed", "conclusion": "success" if checks_ok else "failure"}))
 
     def _write(self, *record):
-        if record[0].endswith("_branch") and record[1].startswith("next-bot/"):
+        if record[0].endswith("_branch") and record[1].startswith("merge-bot/"):
             self.markers.append(record)
         else:
             self.writes.append(record)
@@ -210,10 +210,10 @@ class FakeGh(FakeForge):
 
 
 def only_issue(test, gh):
-    """A report changes nothing but opens the one issue `next is red: <sha>` (and exit 0 is the signal)."""
+    """A report changes nothing but opens the one issue `base is red: <sha>` (and exit 0 is the signal)."""
     test.assertEqual([w[0] for w in gh.writes], ["create_issue"])
-    test.assertTrue(gh.issues[0]["title"].startswith("next is red: "))
-    test.assertEqual(gh.issues[0]["labels"], ["next-red"])
+    test.assertTrue(gh.issues[0]["title"].startswith("base is red: "))
+    test.assertEqual(gh.issues[0]["labels"], ["merge-red"])
 
 
 def run_queue(gh, **env):
@@ -225,7 +225,7 @@ def run_queue(gh, **env):
 class QueueWakeTest(unittest.TestCase):
     """#418: a queue that waited for base is started again by the watch that finds base settled, once."""
 
-    MARKER = "next-bot/queue-waiting/main"
+    MARKER = "merge-bot/queue-waiting/main"
     WAKE = ("dispatch_workflow", "merge-bot.yml", "main")
 
     def setUp(self):
@@ -527,7 +527,7 @@ class TrunkTest(unittest.TestCase):
         self.assertEqual((commit[2], commit[3]), ("tree-before", ["m1"]))
         self.assertEqual(made(gh, "move_branch"), [("move_branch", "main", "revert1", False)])
         self.assertTrue(any(w[:2] == ("add_comment", 41) for w in gh.writes))
-        self.assertIn(("add_labels", 41, ["next:reverted"]), gh.writes)
+        self.assertIn(("add_labels", 41, ["merge:reverted"]), gh.writes)
         self.assertTrue(made(gh, "dispatch_workflow"))
         self.assertEqual(made(gh, "merge_branch"), [])
 
@@ -593,7 +593,7 @@ class LandGuardTest(unittest.TestCase):
 
     def test_a_head_whose_group_trailer_does_not_end_with_its_own_pr_is_not_reverted(self):
         gh = FakeGh(prs=())
-        gh.commits = {"m1": {"commit": {"message": "Merge pull request #41 from o/claude/feat-41-x\n\nT\n\nNext-group: 41,42"},
+        gh.commits = {"m1": {"commit": {"message": "Merge pull request #41 from o/claude/feat-41-x\n\nT\n\nMerge-group: 41,42"},
                              "parents": [{"sha": "p1"}, {"sha": "p2"}]},
                       "p1": {"commit": {"message": "x", "tree": {"sha": "tree-before"}}, "parents": []}}
         numbers, tree, why, _ = watch.revert_plan(gh, cfg(), "m1")
@@ -695,7 +695,7 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(tested, ["h3", "h5"])
         self.assertEqual([m.splitlines()[0] for m in gh.messages],
                          ["Merge pull request #3 from o/claude/feat-3-x", "Merge pull request #5 from o/claude/feat-5-x"])
-        self.assertTrue(all(m.endswith("Next-group: 3,5") for m in gh.messages))
+        self.assertTrue(all(m.endswith("Merge-group: 3,5") for m in gh.messages))
         self.assertEqual(plan.revert_target({"commit": {"message": gh.messages[1]}, "parents": [1, 2]}), (5, ""))
         patch, = made(gh, "move_branch", "close_pr")
         runs_on = [sha for sha, rs in gh.runs.items() if rs and rs[0][0]["head_branch"] == "main-test/3-5"]
@@ -869,7 +869,7 @@ class WatchTest(unittest.TestCase):
         self.assertEqual((commit[2], commit[3]), ("tree-before", ["m1"]))
         self.assertEqual(made(gh, "move_branch"), [("move_branch", "main", "revert1", False)])
         self.assertIn(41, [w[1] for w in made(gh, "add_comment")])
-        self.assertIn(("add_labels", 41, ["next:reverted"]), gh.writes)
+        self.assertIn(("add_labels", 41, ["merge:reverted"]), gh.writes)
 
     def test_the_flake_file_is_read_from_the_default_branch(self):
         gh = self.red_next(attempt=2, flakes="checks\n")
@@ -885,7 +885,7 @@ class WatchTest(unittest.TestCase):
 
     def test_a_red_group_is_reverted_as_a_whole_so_no_culprit_stays(self):
         gh = self.red_next(attempt=2)
-        trailer = "\n\nT\n\nNext-group: 41,42,43"
+        trailer = "\n\nT\n\nMerge-group: 41,42,43"
         gh.commits = {
             "m1": {"commit": {"message": "Merge pull request #43 from o/b" + trailer}, "parents": [{"sha": "m2"}, {"sha": "x"}]},
             "m2": {"commit": {"message": "Merge pull request #42 from o/b" + trailer}, "parents": [{"sha": "m3"}, {"sha": "x"}]},
@@ -900,7 +900,7 @@ class WatchTest(unittest.TestCase):
 
     def test_a_group_whose_merges_are_not_all_on_top_is_reported_not_reverted(self):
         gh = self.red_next(attempt=2)
-        trailer = "\n\nT\n\nNext-group: 41,43"
+        trailer = "\n\nT\n\nMerge-group: 41,43"
         gh.commits["m1"]["commit"]["message"] = "Merge pull request #43 from o/b" + trailer
         gh.commits["p1"] = {"commit": {"message": "Fix by hand"}, "parents": [{"sha": "q"}, {"sha": "x"}]}
         self.assertEqual(self.watch(gh)["decision"], "report")
@@ -1051,7 +1051,7 @@ class WatchHeadWithoutRunTest(unittest.TestCase):
     def test_a_queue_landing_with_an_old_commit_date_is_not_dispatched(self):
         """The merge commit was built on main-test before the checks ran (old date); it just reached next, green there."""
         for author, message in (({"login": "github-actions[bot]"}, "Merge pull request #3 from o/b"),
-                                (None, "Merge pull request #3 from o/b\n\nT\n\nNext-group: 3")):
+                                (None, "Merge pull request #3 from o/b\n\nT\n\nMerge-group: 3")):
             gh = FakeGh(prs=())
             gh.branches["main"], gh.compare_result = "landed", {"status": "diverged"}
             gh.commits["landed"] = {"author": author, "commit": {"message": message, "committer": {"date": "2026-01-01T11:00:00Z"}},
@@ -1124,18 +1124,18 @@ class RevertWriteFailureTest(unittest.TestCase):
         self.assertEqual((row["decision"], row["issue"], code), ("report", 77, 0))
         self.assertIn("writing the revert of #41 failed", row["reasons"][0])
         self.assertEqual(len(gh.issues), 1)   # the second run (main) found the first issue and wrote nothing new
-        self.assertEqual(gh.issues[0]["title"], "next is red: m1")
-        self.assertIn("<!-- next-revert-failed: m1 -->", gh.issues[0]["body"])
+        self.assertEqual(gh.issues[0]["title"], "base is red: m1")
+        self.assertIn("<!-- merge-revert-failed: m1 -->", gh.issues[0]["body"])
         self.assertFalse([w for w in gh.writes if (w[0] in ("add_comment", "add_labels") and w[1] == 41)
                                   or w[0] in ("move_branch", "close_pr")])
 
     def test_the_next_runs_let_only_the_unblock_pr_land(self):
         gh = self.failing(prs=(3, 5))
         self.watch(gh)
-        text = "main is red and the watch failed to revert it (see the issue next is red: m1); only a PR with the label next:unblock (the repair) lands"
+        text = "main is red and the watch failed to revert it (see the issue base is red: m1); only a PR with the label merge:unblock (the repair) lands"
         rows = run_queue(gh)
         self.assertEqual([(r["decision"], r["reasons"]) for r in rows], [("wait", [text])])
-        gh.prs[5]["labels"].append({"name": "next:unblock"})
+        gh.prs[5]["labels"].append({"name": "merge:unblock"})
         rows = run_queue(gh)
         self.assertEqual([(r.get("pr"), r["decision"]) for r in rows], [(None, "wait"), (5, "merged"), (3, "merged")])
 
@@ -1159,7 +1159,7 @@ class RevertWriteFailureTest(unittest.TestCase):
     def test_a_report_comments_on_the_open_issue_once(self):
         gh = WatchTest().red_next(attempt=2)
         gh.commits["m1"]["commit"]["message"] = "Fix by hand"
-        gh.issues = [{"number": 9, "title": "next is red: m1", "body": "old", "user": BOT_USER, "labels": [{"name": "next-red"}]}]
+        gh.issues = [{"number": 9, "title": "base is red: m1", "body": "old", "user": BOT_USER, "labels": [{"name": "merge-red"}]}]
         for _ in range(2):
             with redirect_stdout(StringIO()):
                 self.assertEqual(watch.main(gh, cfg(), False), 0)
@@ -1278,15 +1278,15 @@ class FreezeTest(unittest.TestCase):
         self.assertEqual([r["pr"] for r in self.rows(gh) if r["decision"] == "merged"], [3])
 
     def test_red_and_not_revertible_lets_only_the_unblock_pr_land(self):
-        text = "main is red and the watch cannot revert it; only a PR with the label next:unblock (the repair) lands"
+        text = "main is red and the watch cannot revert it; only a PR with the label merge:unblock (the repair) lands"
         self.assert_waits(self.frozen(revertible=False), text)
         gh = self.frozen(revertible=False, prs=(3, 5))
-        gh.prs[5]["labels"].append({"name": "next:unblock"})
+        gh.prs[5]["labels"].append({"name": "merge:unblock"})
         rows = self.rows(gh)
         self.assertEqual([(r.get("pr"), r["decision"]) for r in rows], [(None, "wait"), (5, "merged"), (3, "merged")])
 
     def test_the_unblock_label_does_not_help_while_the_watch_can_still_revert(self):
-        self.assert_waits(self.frozen(label="next:unblock"), "main is red, waiting for the watch")
+        self.assert_waits(self.frozen(label="merge:unblock"), "main is red, waiting for the watch")
 
     def test_the_queue_stops_after_a_landing_until_its_checks_are_green(self):
         gh = FakeGh(prs=(3, 5))
@@ -1400,7 +1400,7 @@ class UnseenHeadTest(unittest.TestCase):
     def test_a_missing_job_freezes_like_not_revertible_so_the_unblock_pr_lands(self):
         gh = self.typo_head()
         gh.prs = FakeGh(prs=(3, 5)).prs
-        gh.prs[5]["labels"].append({"name": "next:unblock"})
+        gh.prs[5]["labels"].append({"name": "merge:unblock"})
         rows = run_queue(gh)
         self.assertEqual([(r.get("pr"), r["decision"]) for r in rows], [(None, "wait"), (5, "merged"), (3, "merged")])
         self.assertIn("a required job is missing", rows[0]["reasons"][0])
@@ -1471,7 +1471,7 @@ if __name__ == "__main__":
 
 
 class IssueTrustTest(unittest.TestCase):
-    """The human signal is only trusted when the bot wrote it: label next-red AND author github-actions[bot]."""
+    """The human signal is only trusted when the bot wrote it: label merge-red AND author github-actions[bot]."""
 
     def api(self, issue):
         gh = WatchTest().red_next(attempt=2)
@@ -1479,7 +1479,7 @@ class IssueTrustTest(unittest.TestCase):
         return gh
 
     def issue(self, **kw):
-        base = {"number": 9, "title": "next is red: m1", "body": "old", "user": BOT_USER, "labels": [{"name": "next-red"}]}
+        base = {"number": 9, "title": "base is red: m1", "body": "old", "user": BOT_USER, "labels": [{"name": "merge-red"}]}
         base.update(kw)
         return base
 
