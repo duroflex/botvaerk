@@ -26,6 +26,7 @@
   },
   "allowed": {
     "toolkit/renames.json": "the table itself",
+    "toolkit/surface.json": "lists old labels and commands that still work; removed in 2.0",
     "toolkit/tests/test_merge_old_names.py": "tests that the old forms are still read; removed in 2.0",
     "toolkit/botvaerk_merge/compat.py": "reads what the old version left behind; removed in 2.0",
     "toolkit/botvaerk_next/__main__.py": "the old entry point; removed in 2.0",

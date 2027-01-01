@@ -33,6 +33,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0   # public_surface.py compares with the base commit
       - name: Script tests
         run: python3 -m unittest discover -s scripts
       - name: Check engine tests
@@ -45,6 +46,8 @@ jobs:
         run: python3 scripts/check_versions.py
       - name: Every engine check runs here or is listed as not fitting
         run: python3 scripts/check_own_checks.py
+      - name: Nothing projects rely on breaks without a Breaking fragment
+        run: python3 scripts/public_surface.py --against "${{ github.event.pull_request.base.sha || 'origin/main' }}"
       - name: Workflows hold no logic
         run: python3 scripts/check_thin_workflows.py
       - name: No old name comes back
