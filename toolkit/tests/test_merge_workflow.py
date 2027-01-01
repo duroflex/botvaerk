@@ -15,7 +15,7 @@ def read(*path):
         return f.read()
 
 
-class NextBotWorkflowTest(unittest.TestCase):
+class MergeBotWorkflowTest(unittest.TestCase):
     def setUp(self):
         self.text = read(".github", "workflows", "reusable-merge-bot.yml")
 
@@ -77,7 +77,7 @@ def evaluates(expr, event, head_branch="", path=""):
     return eval(py, {}, {"EV": event, "HB": head_branch, "ONLY": "", "PATH": path, "REF": "refs/heads/main"})   # noqa: S307  (our own file)
 
 
-class NextCallerWakeTest(unittest.TestCase):
+class MergeCallerWakeTest(unittest.TestCase):
     """After a landing the queue stops until woken: the wake is a workflow_dispatch of the caller, which runs both jobs."""
 
     def test_a_dispatch_runs_the_queue_and_the_watch(self):
