@@ -116,6 +116,11 @@ class ReportOnlyTest(unittest.TestCase):
         self.assertEqual(rl.blocking_count({"qa": [("a", warn, "s"), ("b", "no-enforcement", "s")], "ux": [("c", "no-enforcement", "s")]}), 2)
 
 
+def unwired_rules():
+    # the CLI uses the real clock, so the rule must have run today
+    return json.dumps({"rules": [rule(enforced_by=None, last_run=rl.utc_today().isoformat())]})
+
+
 class CliTest(unittest.TestCase):
     """End to end through the CLI: the trusted config decides, the PR head cannot, and WARN exits 0."""
 
@@ -131,7 +136,7 @@ class CliTest(unittest.TestCase):
             f.write(text)
 
     def go(self, trusted_cfg, head_cfg=None):
-        self.write(self.trusted, rl.PATH, json.dumps({"rules": [rule(enforced_by=None)]}))
+        self.write(self.trusted, rl.PATH, unwired_rules())
         if trusted_cfg is not None:
             self.write(self.trusted, ".botvaerk/config.json", json.dumps(trusted_cfg))
         self.write(self.head, ".botvaerk/config.json", json.dumps(head_cfg or {}))
@@ -166,7 +171,7 @@ class CliTest(unittest.TestCase):
         self.assertEqual((rc, res["status"]), (1, "FAIL"))
 
     def test_summary_shows_flag_count_and_markdown_exits_zero(self):
-        self.write(self.trusted, rl.PATH, json.dumps({"rules": [rule(enforced_by=None)]}))
+        self.write(self.trusted, rl.PATH, unwired_rules())
         self.write(self.trusted, ".botvaerk/config.json", json.dumps(cfg(True)))
         s = os.path.join(self.d, "summary.md")
         os.environ["GITHUB_STEP_SUMMARY"] = s
