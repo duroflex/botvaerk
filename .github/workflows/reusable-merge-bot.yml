@@ -144,8 +144,10 @@ jobs:
     # every run reads the whole queue again, so a replaced run loses nothing.
     # timeout-minutes must stay >= 3x the timeout_minutes input (a cut run leaves a temp branch, never a half landing).
     # The ref updates are never forced, so no action can overwrite another.
+    # The group keeps its name from before the rename, so that a run of the old file and one of this file never run at
+    # the same time (it may change in 2.0).
     concurrency:
-      group: merge-bot-${{ inputs.action == 'watch' && 'watch' || 'write' }}-${{ github.repository }}
+      group: next-bot-${{ inputs.action == 'watch' && 'watch' || 'write' }}-${{ github.repository }}
       cancel-in-progress: false
     # Loop guard (only with a push App): a push or run caused by the App's own identity must not wake the bot again.
     # An App-token push starts workflow runs (a GITHUB_TOKEN push does not). The bot dispatches its own checks with
