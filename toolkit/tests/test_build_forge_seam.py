@@ -90,6 +90,10 @@ class ForgeSeamTest(unittest.TestCase):
         self.assertEqual(run({"scripts/stage_bot.py": bot}, allow=[]).status, Status.PASS)
         self.assertEqual(run({"scripts/stage_bot.py": bot + GH_CLI}, allow=[]).status, Status.FAIL)
 
+    def test_a_line_for_the_guards_plug_in_file_is_not_stale(self):
+        path = "plugins/botvaerk-guard/hooks/forge_github.py"
+        self.assertEqual(run({path: GH_CLI}, allow=[path]).status, Status.PASS)
+
     def test_non_python_files_are_ignored(self):
         self.assertEqual(run({".github/workflows/x.yml": "gh api repos/o/r"}, allow=[]).status, Status.PASS)
 
