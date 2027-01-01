@@ -1,4 +1,6 @@
-"""All files or none (#541)."""
+"""All files or none (#544)."""
+import contextlib
+import io
 import os
 import tempfile
 import unittest
@@ -44,6 +46,21 @@ class Writing(unittest.TestCase):
         with mock.patch("os.replace", fail_second), self.assertRaisesRegex(replace_files.WriteError, "writing b failed.*put back.*a"):
             replace_files.write(self.root, self.changes)
         self.assertEqual(self.state(), dict.fromkeys("abc", "old"))
+
+    def test_an_interrupt_puts_the_written_files_back_and_goes_on(self):
+        real, calls = os.replace, []
+
+        def interrupt_after_second(source, target):
+            calls.append(target)
+            real(source, target)
+            if len(calls) == 2:
+                raise KeyboardInterrupt
+
+        with mock.patch("os.replace", interrupt_after_second), contextlib.redirect_stderr(io.StringIO()) as err, \
+                self.assertRaises(KeyboardInterrupt):
+            replace_files.write(self.root, self.changes)
+        self.assertEqual(self.state(), dict.fromkeys("abc", "old"))
+        self.assertIn("put back as before: a, b", err.getvalue())
 
 
 if __name__ == "__main__":
