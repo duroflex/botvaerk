@@ -1,1 +1,0 @@
-- `flow` has two short fill-in briefs for builder and reviewer sub-agents (`references/briefs.md`); `factory` and `qa` point to them and are shorter. `AGENTS.override.md` is never low risk (#514).

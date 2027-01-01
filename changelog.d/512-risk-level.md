@@ -1,1 +1,0 @@
-- New optional `low_risk_paths` in `.botvaerk/config.json`: a change to only those files (none protected or risky) is the `low` QA tier and needs no QA report; a report that says FAIL still blocks. Nothing changes for a project that does not set the key. Callers who copy the updated merge-gate example also skip the gate on draft PRs (#512).

@@ -1,1 +1,0 @@
-- The flow report shows where a change waits: minutes per phase for each merged PR (`flow_report.py --pr N`), and median and p85 in the weekly report. A project needs to do nothing, unless it still passes the removed flags `--dry-run` or `--print`, which now end in an error (#510).
