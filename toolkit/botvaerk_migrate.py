@@ -104,7 +104,8 @@ class _File:
         return out
 
     def leave(self, scalar, why):
-        self.unmoved.append((why, f"{self.rel}:{_line(self.text, scalar.start)}"))
+        start = scalar.start + len(scalar.value) - len(scalar.value.lstrip())  # a folded value starts on a later line
+        self.unmoved.append((why, f"{self.rel}:{_line(self.text, start)}"))
 
     def ref(self, scalar, ref):
         if ref in self.mig["old_refs"]:
@@ -123,7 +124,8 @@ class _File:
             self.set(uses, self.to, start, uses.start + len(uses.value))
             comment = re.compile(r"""["']?[,}\]]*[ \t]*#[^\n]*""").match(self.text, uses.end)
             if self.version and comment:
-                for m in re.finditer(r"\bv?\d+\.\d+\.\d+\b", comment[0]):
+                m = re.search(r"\bv?\d+\.\d+\.\d+\b", comment[0])  # the first: what follows is history
+                if m:
                     self.edits[(uses.end + m.start(), uses.end + m.end())] = "v" + self.version.lstrip("v")
         for old, new in self.mig["workflows"].items():
             if "/" + old + "@" in uses.value:
@@ -136,9 +138,12 @@ class _File:
             uses = child(step, "uses")
             if self.ours(uses):
                 self.pin(uses, self.ours(uses)[1])
+            elif self.mig["repo"] + "/" in word(uses):
+                self.leave(uses, "this uses: value cannot be read")
             with_ = child(step, "with")
-            if word(child(with_, "repository")).lower() != self.mig["repo"]:
-                if isinstance(child(step, "with"), Scalar) and self.mig["repo"] in word(with_):
+            repository = word(child(with_, "repository")).lower()
+            if repository != self.mig["repo"]:
+                if self.mig["repo"] in word(with_) or repository.strip() == self.mig["repo"]:
                     self.leave(with_, "this checkout cannot be read")
                 continue
             ref = child(with_, "ref")
@@ -201,6 +206,8 @@ class _File:
                 if self.call(job, uses, *found) and rule and found[0].endswith("/" + rule["calls"]) and rule["new"] not in jobs:
                     self.set(key, rule["new"])
                     renamed[job_id] = rule["new"]
+            elif self.mig["repo"] + "/" in word(uses):
+                self.leave(uses, "this uses: value cannot be read")
             elif isinstance(job, Scalar) and self.mig["repo"] in job.value:
                 self.leave(job, "this job cannot be read")
             self.modules(job, self.steps(child(job, "steps")))
@@ -305,8 +312,28 @@ def _item(what, why, where="outside the files"):
     return {"what": what, "why": why, "where": where}
 
 
+def _once(hand):
+    """One item for each file and line."""
+    out, at = [], {}
+    for item in hand:
+        seen = at.get(item["where"]) if re.search(r":\d+$", item["where"]) else None
+        if seen is None:
+            at[item["where"]] = item = dict(item)
+            out.append(item)
+        elif item["what"] not in seen["what"]:
+            seen["what"] += "; " + item["what"]
+            seen["why"] += "; " + item["why"]
+    return out
+
+
+def _old_call(text, mig):
+    """True when `text` names this repository with an old name or a 0.14.0 pin."""
+    text = re.sub(r"(?m)(^|\s)#.*", "", text)  # a comment may say where a pin came from
+    return mig["repo"] in text.lower() and (bool(re.search(mig["old_name"], text)) or any(r in text for r in mig["old_refs"]))
+
+
 def plan(root, to=None, version=None, use_git=True):
-    """(changes {path: (old text, new text)}, by hand [items], places with an old name or a 0.14.0 pin).
+    """(changes {path: (old text, new text)}, by hand [items], places with an old name or a 0.14.0 pin, read or not).
     Without `to` no pin is moved; the changes then only say where old names are."""
     table = load_table()
     mig = table["migration"]
@@ -322,24 +349,13 @@ def plan(root, to=None, version=None, use_git=True):
             changes[rel], lines = edit_doc(text, mig, own)
             hand += [_item("an old name is in this code; change it if it means Botværk's", "only a code span that is exactly the name is changed", f"{rel}:{n}") for n in lines]
     changes = {rel: (texts[rel], new) for rel, new in changes.items() if new != texts[rel]}
-    simple, old = [], []
+    simple, old = [], [rel for rel, _ in unread if _old_call(texts[rel], mig)]
     for rel, f in files.items():
         simple += f.simple
         old += f.old
         hand += [_item("move this pin yourself, and its names and toolkit_ref with it", why, where) for why, where in f.unmoved]
     hand += [_item(mig["simple"]["what"], mig["simple"]["why"], where) for where in simple]
     for rel, text in texts.items():
-        if WORKFLOW.match(rel) or ACTION.match(rel) or rel in CONFIGS:
-            new = changes.get(rel, (None, text))[1]
-            for number, line in enumerate(new.splitlines(), 1):
-                if line.lstrip().startswith("#"):
-                    continue
-                labelled = rel.endswith("labels.json") and any(f'"{x}"' in new for x in mig["labels"].values())
-                if re.search(mig["old_name"], line) and not labelled:
-                    hand.append(_item("an old name is left here; change it if it means Botværk's", "the command changes only what it is sure of", f"{rel}:{number}"))
-                if any(ref in line for ref in mig["old_refs"]) and not any(i["where"] == f"{rel}:{number}" for i in hand) \
-                        and f"{rel}:{number}" not in simple and rel not in CONFIGS and "toolkit_ref" not in line:
-                    hand.append(_item("a 0.14.0 commit or tag is left here; move it if it pins Botværk", "the command did not move it", f"{rel}:{number}"))
         if rel.startswith(".github/"):
             try:
                 found = pipefail.problems(rel, changes.get(rel, (None, text))[1]) if WORKFLOW.match(rel) or ACTION.match(rel) else []
@@ -360,10 +376,25 @@ def plan(root, to=None, version=None, use_git=True):
             m = re.search(d["pattern"], new)
             if m:
                 hand.append(_item(d["what"], d["why"], f"{rel}:{_line(new, m.start())}"))
+    for rel, text in texts.items():
+        if WORKFLOW.match(rel) or ACTION.match(rel) or rel in CONFIGS:
+            new = changes.get(rel, (None, text))[1]
+            for number, line in enumerate(new.splitlines(), 1):
+                if line.lstrip().startswith("#"):
+                    continue
+                if _old_call(line, mig):
+                    old.append(f"{rel}:{number}")
+                if any(i["where"] == f"{rel}:{number}" for i in hand):
+                    continue
+                labelled = rel.endswith("labels.json") and any(f'"{x}"' in new for x in mig["labels"].values())
+                if re.search(mig["old_name"], line) and not labelled:
+                    hand.append(_item("an old name is left here; change it if it means Botværk's", "the command changes only what it is sure of", f"{rel}:{number}"))
+                elif any(ref in line for ref in mig["old_refs"]) and f"{rel}:{number}" not in simple and rel not in CONFIGS and "toolkit_ref" not in line:
+                    hand.append(_item("a 0.14.0 commit or tag is left here; move it if it pins Botværk", "the command did not move it", f"{rel}:{number}"))
     if to and changes:  # once, by the run that moves the project
         joined = "\n".join(texts.values())
         hand += [_item(a["what"], a["why"]) for a in mig["after"] if re.search(a.get("if", ""), joined)]
-    return changes, hand, sorted(set(old + simple))
+    return changes, _once(hand), sorted(set(old + simple))
 
 
 def diff(changes):

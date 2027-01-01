@@ -54,7 +54,7 @@
     "old_name": "(?<![\\w-])(reusable-next-bot|botvaerk_next|[Nn]ext bot|wake-next|next:reverted|next:unblock|next-red|next-revert-failed|next-report|next is red|Next-group)(?![\\w-])|next-bot/",
     "old_refs": ["v0.14.0", "ae51acbdb8dae82d434cdb83c25efb6bc9f0fc65"],
     "breaking": {
-      "267": ["hand", "flow report copy needs pull-requests: write; --dry-run and --print are gone"],
+      "267": ["hand", "flow report copy needs pull-requests: write; --dry-run, --print and the label flow-report are gone"],
       "285": ["hand", "the forge seam allowlist needs a reason for each entry"],
       "403": ["hand", "protected_paths that protects nothing is refused"],
       "404": ["hand", "a run step whose pipe loses a failure now fails build.pipefail"],
@@ -84,13 +84,13 @@
     "simple": {"issue": "536", "what": "copy examples/merge-bot/merge-bot-caller.yml over this job: base, pr_checks (was required_checks), tested_checks, check_workflows; keep merge-request.yml, allow merge commits; App secrets go in the environment", "why": "the simple merge bot is gone; this job keeps its old pin until you replace it"},
     "by_hand": [
       {"issue": "267", "files": "^\\.github/workflows/", "pattern": "flow_report\\.py", "what": "give the flow report job `pull-requests: write`", "why": "with `read` each owner-wait comment fails with 403", "unless": "pull-requests:\\s*write"},
+      {"issue": "267", "files": "^\\.botvaerk/labels\\.json$", "pattern": "\"name\":\\s*\"flow-report\"", "what": "remove the label flow-report, here and on the code host", "why": "the flow report opens no issue any more"},
       {"issue": "510", "files": "(\\.(sh|py|md|ya?ml|json)|Makefile)$", "pattern": "flow_report\\.py[^\\n]*--(dry-run|print)\\b", "what": "drop --dry-run and --print", "why": "either flag now ends the run with exit code 2"},
       {"issue": "285", "files": "^\\.botvaerk/forge-seam-allowlist\\.json$", "pattern": "\\A\\s*\\[", "what": "write the allowlist as {\"path\": \"reason\"}", "why": "the plain list fails; only you know the reasons"},
       {"issue": "408", "files": "^\\.github/workflows/", "pattern": "secrets:\\s*inherit", "what": "pass the secrets by name", "why": "build.merge-bot-env-only now refuses `secrets: inherit`", "if": "duroflex/botvaerk"},
       {"issue": "408", "files": "^\\.github/workflows/", "pattern": "land_protected:\\s*[\\\"']?true", "what": "add params.\"build.merge-bot-env-only\".allowed_files to .botvaerk/config.json", "why": "without it the bot refuses every protected-path pull request", "unless_config": "allowed_files"},
       {"issue": "463", "files": "^\\.github/workflows/", "pattern": "python_version:", "what": "drop the input python_version", "why": "the release cut no longer takes it", "if": "reusable-release-cut"},
       {"issue": "493", "files": "^\\.(gitlab|gitea|forgejo|bitbucket)/CODEOWNERS$", "pattern": "\\A", "what": "check that this CODEOWNERS is right", "why": "it is now read and is a protected path"},
-      {"issue": "533", "files": "^\\.github/workflows/", "pattern": "toolkit_ref:\\s*[\"']?\\$\\{\\{", "what": "set toolkit_ref to the same commit as the uses: pin", "why": "it is an expression; the two must be equal"},
       {"issue": "526", "files": "\\.py$", "pattern": "botvaerk_gate(\\.| import (\\w+, )*)gh_rest|mint_app_token|botvaerk_forge(\\.| import (\\w+, )*)(client|github|app_token|path_api)\\b", "what": "import from `botvaerk_forge`", "why": "the module moved or is internal (#523, #526)"},
       {"issue": "528", "files": "\\.(py|sh|ya?ml)$", "pattern": "\\bbotvaerk_gh\\b|\\bpath_api\\b", "what": "replace the old GitHub client with calls from `botvaerk_forge`", "why": "botvaerk_gh.py and path_api.py are gone; a copied script needs toolkit/ beside it (#525)"},
       {"issue": "545", "files": "^\\.github/workflows/", "pattern": "toolkit-v\\d", "what": "pin the full commit SHA of a release, not a toolkit-v* tag", "why": "no new toolkit-v* tags are made; the old ones stay"},
