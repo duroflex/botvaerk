@@ -28,108 +28,11 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      pull-requests: read
     steps:
-      # workflow_dispatch with input pr only: the bot opened this PR with GITHUB_TOKEN, so no pull_request run exists.
-      # Read the PR through the API (the number comes through env, digits only, never interpolated into the script) and
-      # refuse a stale dispatch (head sha != this run's sha) or a PR that is not open. Rules and scripts of the checks
-      # below come from the PR's BASE sha (checkout `trusted-base`), never from the dispatched head branch.
-      - name: Read the PR (dispatch)
-        id: pr
-        if: github.event_name == 'workflow_dispatch' && inputs.pr != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          RUN_SHA: ${{ github.sha }}
-          PR: ${{ inputs.pr }}
-        run: |
-          if ! [[ "$PR" =~ ^[0-9]+$ ]]; then echo "::error::input pr must be digits only"; exit 1; fi
-          info=$(gh api "repos/$REPO/pulls/$PR" --jq '[.state, .base.sha, .head.sha, .head.ref, .base.ref, ([.labels[].name] | join(","))] | @tsv')
-          IFS=$'\t' read -r state base head head_ref base_ref labels <<< "$info"
-          if [ "$state" != "open" ]; then echo "::error::PR #$PR is not open ($state)"; exit 1; fi
-          if [ "$head" != "$RUN_SHA" ]; then
-            echo "::error::stale dispatch: PR #$PR head is $head but this run is on $RUN_SHA"; exit 1
-          fi
-          {
-            echo "base=$base"
-            echo "head_ref=$head_ref"
-            echo "base_ref=$base_ref"
-            echo "labels=$labels"
-          } >> "$GITHUB_OUTPUT"
-
-      # Trust order: the steps that judge the PR (description, base branch) run first and only with code of the BASE sha
-      # (checkout `trusted-base`, engine run from trusted-base/toolkit). Only they get a token. The
-      # steps below that run code of the PR head get no token and run after them.
+      # The engine's PR checks run in pr-own-checks.yml. These steps run code of the PR head and get no token.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Checkout base commit (trusted rules and scripts)
-        if: github.event_name == 'pull_request'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: trusted-base
-          persist-credentials: false
-      - name: Checkout base commit (dispatch, the base sha read from the API)
-        if: steps.pr.outcome == 'success'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ steps.pr.outputs.base }}
-          path: trusted-base
-          persist-credentials: false
-      # The PR description is judged by the engine checks build.pr-closes and build.pr-evidence (--only takes one id).
-      # Dispatch: only claude/* heads are judged (main heads are opened by the bot with generated
-      # descriptions, which these checks do not skip).
-      - name: PR description closes the branch's issue
-        if: github.event_name == 'pull_request' || (steps.pr.outcome == 'success' && startsWith(steps.pr.outputs.head_ref, 'claude/'))
-        working-directory: trusted-base/toolkit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
-        run: python3 -m botvaerk_checks run --event pr --context github --repo "$REPO" --pr "$PR_NUMBER" --trusted-root "$GITHUB_WORKSPACE/trusted-base" --only build.pr-closes
-      - name: PR description has verification evidence
-        if: github.event_name == 'pull_request' || (steps.pr.outcome == 'success' && startsWith(steps.pr.outputs.head_ref, 'claude/'))
-        working-directory: trusted-base/toolkit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
-        run: python3 -m botvaerk_checks run --event pr --context github --repo "$REPO" --pr "$PR_NUMBER" --trusted-root "$GITHUB_WORKSPACE/trusted-base" --only build.pr-evidence
-      - name: Base branch allowed (no stacked PRs)
-        if: github.event_name == 'pull_request' || steps.pr.outcome == 'success'
-        working-directory: trusted-base/toolkit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
-        run: python3 -m botvaerk_checks run --event pr --context github --repo "$REPO" --pr "$PR_NUMBER" --trusted-root "$GITHUB_WORKSPACE/trusted-base" --only build.base-allowed
-      - name: Every changed file has a CODEOWNERS owner
-        if: github.event_name == 'pull_request' || steps.pr.outcome == 'success'
-        working-directory: trusted-base/toolkit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
-        run: python3 -m botvaerk_checks run --event pr --context github --repo "$REPO" --pr "$PR_NUMBER" --trusted-root "$GITHUB_WORKSPACE/trusted-base" --only build.codeowners-complete
-      - name: PR stays in one area (or says Area override)
-        if: github.event_name == 'pull_request' || steps.pr.outcome == 'success'
-        working-directory: trusted-base/toolkit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
-        run: python3 -m botvaerk_checks run --event pr --context github --repo "$REPO" --pr "$PR_NUMBER" --trusted-root "$GITHUB_WORKSPACE/trusted-base" --only build.pr-area
-      # hashFiles: skipped only while the base commit's engine has no such check yet (the PR that adds it).
-      - name: Workflow names follow the namespace convention
-        if: (github.event_name == 'pull_request' || steps.pr.outcome == 'success') && hashFiles('trusted-base/toolkit/botvaerk_checks/checks/build_workflow_names.py') != ''
-        working-directory: trusted-base/toolkit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
-        run: python3 -m botvaerk_checks run --event pr --context github --repo "$REPO" --pr "$PR_NUMBER" --trusted-root "$GITHUB_WORKSPACE/trusted-base" --only build.workflow-names
-      # From here on code of the PR head runs: no token in the env of these steps.
       - name: Script tests
         run: python3 -m unittest discover -s scripts
       - name: Check engine tests
@@ -140,6 +43,13 @@ jobs:
         run: python3 scripts/check_plugin_dir.py plugins/botvaerk
       - name: Plugin version matches CHANGELOG
         run: python3 scripts/check_versions.py
+      - name: Every engine check runs here or is listed as not fitting
+        run: python3 scripts/check_own_checks.py
+      # any.context-lint is a weekly and local check, so no PR event runs it: run it here, on the PR's own tree.
+      - name: Docs point at paths that exist (any.context-lint)
+        env:
+          PYTHONPATH: ${{ github.workspace }}/toolkit
+        run: python3 -P -m botvaerk_checks run --event weekly --context local --only any.context-lint --trusted-root "$GITHUB_WORKSPACE" --data-root "$GITHUB_WORKSPACE"
 
   # Guard of the push App key (ADR 0889, #384): only merge-bot.yml and reusable-next-bot.yml may use the environment `merge-bot`
   # (params build.merge-bot-env-only). The merge bot requires this job by name before it lands a protected-path PR.

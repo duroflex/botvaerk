@@ -70,6 +70,8 @@ A child repo runs the engine on every PR with the reusable workflow. Pin both th
         with:
           toolkit_ref: <commit sha>
 
+Botværk runs its own checks with the same workflow (`.github/workflows/pr-own-checks.yml`). Only there may `toolkit_ref` be left out: the engine is then the one of the base commit. To start it by hand or from a bot, give the calling workflow a `workflow_dispatch` input `pr` and start it on the pull request's head branch. `scripts/check_own_checks.py` fails when a check neither runs in Botværk's workflows nor is listed under `does_not_fit`.
+
 ## Calling the QA queue
 
 `.github/workflows/merge-qa-queue.yml` (labels PRs `qa:needed`/`qa:done`) is reusable too. Call it from a workflow triggered by `pull_request` and `issue_comment`, pinned to a commit SHA, with `toolkit_ref` set to the same SHA (empty keeps the base commit's own `toolkit/`, for this repo):
@@ -142,7 +144,7 @@ The check is not run and is shown as SKIP with `does not fit this project: <reas
 
 ## Params
 
-- Every check: `{"skip_on_draft": true}` (default `false`) skips the check while the pull request is a draft (SKIP, "PR is a draft"). A value that is not `true` or `false` FAILs.
+- Every check: `{"skip_on_draft": true}` (default `false`) skips the check while the pull request is a draft (SKIP, "PR is a draft"). A value that is not `true` or `false` FAILs. A workflow that uses it must also run on `ready_for_review`, or a green run of the draft stays after the pull request is ready (see `.github/workflows/pr-own-checks.yml`).
 
 - `build.base-allowed`: `{"allowed_bases": [{"head": "claude/*", "bases": ["main"]}, {"head": "dependabot/*", "bases": ["main"], "author": "dependabot[bot]"}]}`. An ordered list of rules; each has a `head` glob, a list of `bases` globs and an optional `author` (the PR author's login, so a rule cannot be claimed by someone else). The first rule whose head matches (and whose author matches, if given) decides: the base must match one of its `bases`, else FAIL. No matching rule = FAIL. Hard-coded, not configurable: a `claude/*` head never targets a `claude/*` base (no stacked PRs), even if a rule allows it. Default without `allowed_bases`: every head may target only `main` (legacy param `default_branch`, default `main`, still honoured). Config is read from the trusted root only, so a PR cannot widen its own bases. A leading `origin/` on the base (local context, `--base origin/main`) is ignored.
 - `build.base-allowed` `base_paths` (optional per rule): `{"head": "claude/*", "bases": ["main", "docs-site"], "base_paths": {"docs-site": ["docs/*"]}}`, or the value `"protected_paths"` for the built-ins plus the top-level `protected_paths` (see above; a list must cover the same paths the merge bot refuses, or such PRs get stuck). When the PR base matches a key, the PR must change at least one file matching that key's globs, else FAIL (with the rule's optional `else_hint`). Known limit: a rename out of a matched path is judged by its new name only, so it fails (safe side). `*` matches `/`. Read from the trusted root only.

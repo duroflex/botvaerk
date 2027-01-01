@@ -139,8 +139,8 @@ Worked example: parallel PRs kept conflicting because each appended to the same 
 Stages or gates the project does not use are listed in the profile.
 
 AI features walk six guardrail layers and multi-user systems answer tenant isolation: `guardrails` skill and the `architect` dimensions.
-Where each stage runs (local, sandbox, test, staging, prod) and what stability each tier promises: `architect` skill (`references/environments.md`).
-A throw-away environment for a spike, an e2e run across parts, or a destructive test: `devsecops` skill (`references/sandbox.md`).
+Where each stage runs (local, sandbox, test, staging, prod) and what stability each tier promises: `architect` skill ([environments](../architect/references/environments.md)).
+A throw-away environment for a spike, an e2e run across parts, or a destructive test: `devsecops` skill ([sandbox](../devsecops/references/sandbox.md)).
 
 ## Learning at the point of failure
 Reflexion loop (ADR 0165; ledger format in `learning/ledger/README.md`). Every thread brief and every QA retry carries these steps:

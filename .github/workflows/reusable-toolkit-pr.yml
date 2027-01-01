@@ -3,15 +3,17 @@
 #   with: { toolkit_ref: <the same commit sha> }
 # A reusable workflow cannot read its own repo's files, so the job checks out duroflex/botvaerk at
 # toolkit_ref into ./toolkit-src and runs the check engine from there. Docs: toolkit/README.md
+# Only in duroflex/botvaerk itself may toolkit_ref be empty: the engine is then the one of the PR's BASE commit, never the head.
+# A run started by workflow_dispatch reads the PR named by the caller's dispatch input `pr`.
 name: "Reusable: Toolkit PR"
 
 on:
   workflow_call:
     inputs:
       toolkit_ref:
-        description: Commit SHA of duroflex/botvaerk that provides the check engine
+        description: Commit SHA of duroflex/botvaerk that provides the check engine (empty only in duroflex/botvaerk itself)
         type: string
-        required: true
+        default: ""
       event:
         description: Check event to run
         type: string
@@ -29,28 +31,58 @@ jobs:
       issues: read
     timeout-minutes: 10
     steps:
+      # workflow_dispatch only: a bot opened the PR with GITHUB_TOKEN, or a refresh runs the checks again, so there is no
+      # pull_request payload. Read the PR through the API (digits only, values through env) and refuse a closed PR or a head
+      # that is not the commit this run reports on.
+      - name: Read the PR (dispatch)
+        id: pr
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_SHA: ${{ github.sha }}
+          PR: ${{ github.event.inputs.pr }}
+        run: |
+          if ! [[ "$PR" =~ ^[0-9]+$ ]]; then echo "::error::input pr must be digits only"; exit 1; fi
+          info=$(gh api "repos/$REPO/pulls/$PR" --jq '[.state, .base.sha, .head.sha] | @tsv')
+          IFS=$'\t' read -r state base head <<< "$info"
+          if [ "$state" != "open" ]; then echo "::error::PR #$PR is not open ($state)"; exit 1; fi
+          if [ "$head" != "$RUN_SHA" ]; then
+            echo "::error::stale dispatch: PR #$PR head is $head but this run is on $RUN_SHA"; exit 1
+          fi
+          {
+            echo "base=$base"
+            echo "head=$head"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Validate toolkit_ref
         env:
           TOOLKIT_REF: ${{ inputs.toolkit_ref }}
+          REPO: ${{ github.repository }}
         run: |
+          if [ -z "$TOOLKIT_REF" ]; then
+            [ "$REPO" = "duroflex/botvaerk" ] || { echo "toolkit_ref is required: only duroflex/botvaerk may leave it empty"; exit 1; }
+            exit 0
+          fi
           printf '%s' "$TOOLKIT_REF" | grep -Eq '^[0-9a-f]{40}$' || { echo "toolkit_ref must be a full 40-char lowercase commit SHA"; exit 1; }
 
       # Trust boundary: base is trusted (rules, config, project checks), head is data only.
       - name: Checkout base (trusted)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.event.pull_request.base.sha || steps.pr.outputs.base }}
           path: trusted
           persist-credentials: false
 
       - name: Checkout head (data only)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || steps.pr.outputs.head }}
           path: head
           persist-credentials: false
 
       - name: Checkout toolkit
+        if: inputs.toolkit_ref != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: duroflex/botvaerk
@@ -62,10 +94,11 @@ jobs:
       # and its exit code fails the job.
       - name: Run checks
         env:
-          PYTHONPATH: ${{ github.workspace }}/toolkit-src/toolkit
+          # empty toolkit_ref (botvaerk only): the engine of the trusted base checkout
+          PYTHONPATH: ${{ github.workspace }}/${{ inputs.toolkit_ref != '' && 'toolkit-src' || 'trusted' }}/toolkit
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr }}
           EVENT: ${{ inputs.event }}
         run: |
           set -o pipefail

@@ -823,6 +823,21 @@ class StructuredWiringTest(unittest.TestCase):
         self.assertEqual(wired(job_wf([f"uses: {REUSE}", "with:", f"  toolkit_ref: {SHA}", "  event: pr"])), ["w.yml"])
         self.assertEqual(wired(job_wf(["uses: ./.github/workflows/reusable-toolkit-pr.yml", "with:", f"  toolkit_ref: {SHA}"]), repo="duroflex/botvaerk"), ["w.yml"])
 
+    def test_form_1_botvaerk_may_leave_toolkit_ref_out_on_its_local_copy(self):
+        local = "uses: ./.github/workflows/reusable-toolkit-pr.yml"
+        for lines in ([local], [local, "with:", "  event: pr"]):
+            with self.subTest(lines=lines):
+                self.assertEqual(wired(job_wf(lines), repo="duroflex/botvaerk"), ["w.yml"])
+        for name, lines, repo in (("a fork of the name", [local], "o/botvaerk"), ("a project", [local], "o/r"),
+                                  ("empty ref", [local, "with:", '  toolkit_ref: ""'], "duroflex/botvaerk"),
+                                  ("empty with", [local, "with:"], "duroflex/botvaerk"),
+                                  ("unknown input", [local, "with:", "  only: x"], "duroflex/botvaerk"),
+                                  ("if", ["if: false", local], "duroflex/botvaerk"),
+                                  ("remote", [f"uses: {REUSE.replace('o/', 'duroflex/', 1)}"], "duroflex/botvaerk"),
+                                  ("remote with no ref", [f"uses: {REUSE.replace('o/', 'duroflex/', 1)}", "with:", "  event: pr"], "duroflex/botvaerk")):
+            with self.subTest(name):
+                self.assertEqual(wired(job_wf(lines), repo=repo), [])
+
     def test_form_1_old_path_counts_for_one_release(self):
         """#393: `toolkit-pr.yml` was renamed to `reusable-toolkit-pr.yml` in 0.14.0."""
         ok = ["with:", f"  toolkit_ref: {SHA}"]
@@ -850,10 +865,10 @@ class StructuredWiringTest(unittest.TestCase):
             "event expression": [f"uses: {REUSE}", "with:", f"  toolkit_ref: {SHA}", "  event: ${{ inputs.e }}"],
             "event escaped key": [f"uses: {REUSE}", "with:", f"  toolkit_ref: {SHA}", '  "\\x65vent": weekly'],
             "if escaped key": ['"\\x69f": false', f"uses: {REUSE}", "with:", f"  toolkit_ref: {SHA}"],
-            "local no ref": ["uses: ./.github/workflows/reusable-toolkit-pr.yml"],
+            "local no ref elsewhere": ["uses: ./.github/workflows/reusable-toolkit-pr.yml"],
         }.items():
             with self.subTest(name):
-                self.assertEqual(wired(job_wf(lines), repo="duroflex/botvaerk" if name == "local no ref" else "o/r"), [])
+                self.assertEqual(wired(job_wf(lines)), [])
 
     def test_form_1_negatives(self):
         no = {
