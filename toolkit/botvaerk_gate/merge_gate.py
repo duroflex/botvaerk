@@ -20,11 +20,10 @@ the PR head, so a PR cannot change the rules that judge it. The workflow first r
 Usage: python3 -m botvaerk_gate.merge_gate --pr N [--repo OWNER/NAME] [--require-qa | --no-require-qa] [--qa-base BASE ...] [--config PATH]
        python3 -m botvaerk_gate.merge_gate --export-trusted-root DIR [--config PATH] [--drop-key KEY ...]
          (writes DIR/.botvaerk/config.json for the check engine, without the keys the engine's loader does not know)
-Env: GH_TOKEN, GH_REPO (used by gh).
+Env: GH_TOKEN, GH_REPO (used by the GitHub plug-in), BOTVAERK_FORGE (which plug-in, default github).
 Exit 0 = every applicable gate passes, 1 = a gate failed (or anything could not be read).
 """
 import argparse
-import base64
 import fnmatch
 import hashlib
 import json
@@ -33,12 +32,10 @@ import re
 import subprocess
 import sys
 import tempfile
-import urllib.parse
 
 from botvaerk_checks.config import Config
+from botvaerk_forge import ForgeError, as_forge, open_forge
 from botvaerk_checks.lib.gates import ac_errors, is_qa_report, linked_issue_number
-
-from .gh_rest import ApiError, GhApi
 
 VERDICT = re.compile(r"^[ \t>*\-]*\**(Overall|Verdict):\**[ \t]*(.*?)[ \t]*$", re.I | re.M)
 QA_BY = re.compile(r"^[ \t>*\-]*\**QA by:\**[ \t]*(.+?)[ \t]*\|[ \t]*(.+?)[ \t]*$", re.I | re.M)
@@ -170,33 +167,7 @@ def stale_problem(body, head_sha):
     return None
 
 
-COMPARE_COMMIT_LIMIT = 250   # GitHub lists at most 250 commits and 300 files per compare; at the limit the list may be cut
-COMPARE_FILE_LIMIT = 300
-
-
-def _compare(api, spec):
-    """(commits, files, status, base commit sha, merge-base commit sha) of `GET compare/<spec>`, all pages. Raises on a cut list."""
-    repo = getattr(api, "repo", "") or "{repo}"
-    commits, files, page, base_sha, merge_base = [], [], 1, None, None
-    while True:
-        d = api.get(f"/repos/{repo}/compare/{spec}?per_page=100&page={page}")
-        c, f = d.get("commits"), d.get("files") or []
-        if not isinstance(c, list) or not isinstance(f, list):
-            raise ValueError("unexpected compare answer")
-        if page == 1:
-            base_sha = (d.get("base_commit") or {}).get("sha")
-            merge_base = (d.get("merge_base_commit") or {}).get("sha")
-        commits += c
-        files += f
-        if len(c) < 100 and len(f) < 100:
-            break
-        page += 1
-        if page > 10:
-            raise ValueError("compare too large")
-    total = d.get("total_commits")
-    if len(commits) >= COMPARE_COMMIT_LIMIT or len(files) >= COMPARE_FILE_LIMIT or (isinstance(total, int) and total > len(commits)):
-        raise ValueError("compare list is truncated")
-    return commits, files, d.get("status"), base_sha, merge_base
+COMPARE_COMMIT_LIMIT = 250   # GitHub lists at most 250 commits of a PR; at the limit the list may be cut
 
 
 def _paths(files):
@@ -209,33 +180,21 @@ def _paths(files):
     return out
 
 
-def _tree(api, commit_sha):
-    """{path: (blob sha, mode, type)} of the whole tree of a commit. Raises when GitHub cut the list."""
-    repo = getattr(api, "repo", "") or "{repo}"
-    d = api.get(f"/repos/{repo}/git/trees/{commit_sha}?recursive=1")
+def _tree(forge, commit_sha):
+    """{path: (blob sha, mode, type)} of the whole tree of a commit. Raises when the host cut the list."""
+    d = forge.get_tree(commit_sha)
     if d.get("truncated") or not isinstance(d.get("tree"), list):
         raise ValueError("tree list is truncated")
     return {e["path"]: (e.get("sha"), e.get("mode"), e.get("type")) for e in d["tree"]}
 
 
-def _resolve_reviewed(api, pr_number, prefix):
+def _resolve_reviewed(forge, pr_number, prefix):
     """The full sha of the one commit of PR `pr_number` whose sha starts with `prefix` (7-40 hex). Resolved only against the PR's
     own commit list, never as a ref or a short name the API would look up (a branch or tag of that name cannot shadow it).
     Raises when the PR has 250 or more commits (the API's cap), or when no commit or several commits match."""
-    repo = getattr(api, "repo", "") or "{repo}"
     if not isinstance(pr_number, int) or isinstance(pr_number, bool) or pr_number <= 0:
         raise ValueError("no PR number to list the PR's commits")
-    shas, page = [], 1
-    while True:
-        d = api.get(f"/repos/{repo}/pulls/{pr_number}/commits?per_page=100&page={page}")
-        if not isinstance(d, list):
-            raise ValueError("unexpected commit list")
-        shas += [str((c or {}).get("sha") or "").lower() for c in d]
-        if len(d) < 100:
-            break
-        page += 1
-        if page > 3:
-            raise ValueError("PR has too many commits")
+    shas = [s.lower() for s in forge.pr_commit_shas(pr_number)]
     if len(shas) >= COMPARE_COMMIT_LIMIT:
         raise ValueError("PR commit list is truncated")
     hits = {x for x in shas if FULL_SHA.fullmatch(x) and x.startswith(prefix.lower())}
@@ -248,13 +207,9 @@ MERGE_BLOB_LIMIT = 1_000_000            # bytes per version of a file that is me
 MERGEABLE_MODES = ("100644", "100755")  # regular files only: no symlink or submodule
 
 
-def _blob(api, sha):
+def _blob(forge, sha):
     """The bytes of blob `sha`. Raises unless they are complete (they hash back to `sha`), text and within the size limit."""
-    repo = getattr(api, "repo", "") or "{repo}"
-    d = api.get(f"/repos/{repo}/git/blobs/{sha}")
-    if d.get("encoding") != "base64":
-        raise ValueError("unexpected blob answer")
-    data = base64.b64decode(d["content"])
+    data = forge.blob(sha)
     if _blob_sha(data) != sha:
         raise ValueError("blob content does not match its sha")
     if len(data) > MERGE_BLOB_LIMIT or b"\0" in data:
@@ -286,6 +241,7 @@ def clean_merge_entry(api, old, reviewed, new):
     """The (blob sha, mode, type) a clean three-way merge gives for a file that both sides have: `old` at the old merge-base,
     `reviewed` at the reviewed commit, `new` at the new merge-base. Raises when there is none: added, removed or renamed on
     a side, not a regular file, binary, or a content or mode conflict."""
+    api = as_forge(api)
     if not all(e and e[2] == "blob" and e[1] in MERGEABLE_MODES for e in (old, reviewed, new)):
         raise ValueError("added, removed or not a regular file on one side")
     pick = []
@@ -308,21 +264,20 @@ def base_merge_only(api, base, reviewed, head, pr_number=None):
     conflict resolution or a thrown-away base change is refused.
     `reviewed` (a 7-40 hex prefix) is resolved only against the PR's own commits to a full sha, used everywhere after that.
     `base` is resolved once to a commit sha (`git/ref/heads/<base>`, so a tag of the same name cannot shadow it) and that sha is
-    used in every compare. REST only, so no checkout of the PR is needed."""
+    used in every compare. API reads only, so no checkout of the PR is needed."""
     try:
-        repo = getattr(api, "repo", "") or "{repo}"
+        api = as_forge(api)
         reviewed_full = _resolve_reviewed(api, pr_number, reviewed)
         if not FULL_SHA.fullmatch(head or ""):
             return "could not resolve the head to a commit"
-        ref = api.get(f"/repos/{repo}/git/ref/heads/{urllib.parse.quote(base, safe='/')}")
-        base_sha = (ref.get("object") or {}).get("sha") or ""
-        if ref.get("object", {}).get("type", "commit") != "commit" or not FULL_SHA.fullmatch(base_sha):
+        base_sha = api.branch_commit(base)
+        if not FULL_SHA.fullmatch(base_sha):
             return f"could not resolve {base} to a commit"
-        after, _, status, _, _ = _compare(api, f"{reviewed_full}...{head}")
+        after, _, status, _, _ = api.compare_full(reviewed_full, head)
         if status != "ahead":
             return f"reviewed commit {reviewed[:7]} is not an ancestor of the head"
-        on_pr_head, files_head, _, _, mb_head = _compare(api, f"{base_sha}...{head}")
-        _, files_rev, _, _, mb_rev = _compare(api, f"{base_sha}...{reviewed_full}")
+        on_pr_head, files_head, _, _, mb_head = api.compare_full(base_sha, head)
+        _, files_rev, _, _, mb_rev = api.compare_full(base_sha, reviewed_full)
         if not (mb_head and mb_rev and FULL_SHA.fullmatch(mb_head) and FULL_SHA.fullmatch(mb_rev)):
             return "could not resolve the merge-base of the base and the PR"
         own = {c["sha"] for c in on_pr_head}
@@ -355,7 +310,7 @@ def base_merge_only(api, base, reviewed, head, pr_number=None):
                 return refused
             try:
                 if not forward:   # merging is only meaningful when the new merge-base descends from the old one
-                    if _compare(api, f"{mb_rev}...{mb_head}")[2] != "ahead":
+                    if api.compare_full(mb_rev, mb_head)[2] != "ahead":
                         raise ValueError("the new merge-base does not descend from the one QA saw")
                     forward = True
                 expected = clean_merge_entry(api, m_old.get(path), t_rev.get(path), m_new.get(path))
@@ -401,13 +356,13 @@ def low_risk_problem(api, pr_number, low, params, entries, head_sha):
     submodule, executable file or mode change is seen. Any API problem or cut tree is a reason (closed)."""
     from botvaerk_checks.lib import qa_tier   # lazy: qa_tier's imports are not needed by the other gates
     try:
-        repo = getattr(api, "repo", "") or "{repo}"
-        pr = api.get(f"/repos/{repo}/pulls/{pr_number}")
+        api = as_forge(api)
+        pr = api.get_pr(pr_number)
         if not FULL_SHA.fullmatch(head_sha or "") or pr["head"]["sha"] != head_sha:
             return "the PR head is not the commit being judged"
-        d = api.get(f"/repos/{repo}/compare/{pr['base']['sha']}...{head_sha}?per_page=1")
+        merge_base = api.merge_base(pr["base"]["sha"], head_sha)
         old, new = ({p: e for p, e in _tree(api, sha).items() if e[2] != "tree"}
-                    for sha in (d["merge_base_commit"]["sha"], head_sha))
+                    for sha in (merge_base, head_sha))
         changed = sorted(p for p in old.keys() | new.keys() if old.get(p) != new.get(p))
         for path in changed:
             if any(e[1:] != ("100644", "blob") for e in (old.get(path), new.get(path)) if e):
@@ -498,8 +453,8 @@ def evaluate(head, base, pr_body, comments, require_qa=True, qa_bases=DEFAULT_QA
         issue, issue_comments, unread = None, [], []
         if api is not None:
             try:
-                issue, issue_comments = linked_issue(head, pr_body, lambda n: api.get(f"repos/{{repo}}/issues/{n}"),
-                                                     lambda n: api.paged(f"repos/{{repo}}/issues/{n}/comments"))
+                forge = as_forge(api)
+                issue, issue_comments = linked_issue(head, pr_body, forge.get_issue, forge.list_comments)
             except Exception as e:   # closed on anything
                 unread = [unreadable_issue(e)]
         gates.append(("independent-qa", unread + check_qa(pr_body, comments, head_sha, api, base, pr_number,
@@ -520,11 +475,12 @@ def render(gates):
 def run(api, pr_number, out=print, require_qa=True, qa_bases=DEFAULT_QA_BASES, config_path=None):
     """Returns the exit code. Any read problem is a FAIL (closed)."""
     try:
-        pr = api.get(f"repos/{{repo}}/pulls/{pr_number}")
+        api = as_forge(api)
+        pr = api.get_pr(pr_number)
         head, base, head_sha = pr["head"]["ref"], pr["base"]["ref"], pr["head"]["sha"]
         body = pr.get("body") or ""
-        comments = api.paged(f"repos/{{repo}}/issues/{pr_number}/comments")
-    except (ApiError, KeyError, TypeError) as e:
+        comments = api.list_comments(pr_number)
+    except (ForgeError, KeyError, TypeError) as e:
         out(f"FAILED: could not read PR #{pr_number} ({e}); failing closed")
         return 1
     low, level = (low_level(api, pr_number, config_path, head_sha)
@@ -569,7 +525,11 @@ def main(argv=None, api=None):
     if bad:
         print(f"bad --qa-base {bad}", file=sys.stderr)
         return 2
-    api = api or GhApi(a.repo or None)
+    try:
+        api = api or open_forge(a.repo or None)
+    except ForgeError as e:
+        print(f"FAILED: {e}; failing closed")
+        return 1
     lines = []
 
     def out(s):

@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 import botvaerk_release as rr
-from botvaerk_gate.gh_rest import ApiError
+from botvaerk_forge.client import ApiError
 
 HEAD = "a" * 40
 BASE = "f" * 40   # a commit of the base branch, not in any PR commit list
@@ -530,7 +530,7 @@ class ReleaseReportTest(unittest.TestCase):
         self.assertIn("waiver", q)
         import botvaerk_release.__main__ as m
         calls = []
-        m.token = lambda: calls.append(1) or "t"
+        m.login_token = lambda: calls.append(1) or "t"
         m.gather = lambda *a, **k: []
         m.render = lambda *a, **k: ""
         m.main(["report", "--repo", "o/r", "--prs", "1"])

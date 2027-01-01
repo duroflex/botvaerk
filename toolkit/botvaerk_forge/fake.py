@@ -5,7 +5,14 @@ from botvaerk_forge.base import Forge, ForgeError
 class FakeForge(Forge):
     def __init__(self, prs=None, issues=None, comments=None, files=None, commits=None, runs=None,
                  jobs=None, compares=None, default="main", repo="o/r", branches=None, texts=None, trees=None,
-                 dry_run=False, reach=None, events=None, commit_checks=None):
+                 dry_run=False, reach=None, events=None, commit_checks=None, timelines=None, parents=None,
+                 pr_commits=None, blobs=None, required=None, raw=None):
+        self.timelines = dict(timelines or {})  # number -> [timeline item]
+        self.parents = dict(parents or {})      # number -> parent issue dict
+        self.commit_lists = dict(pr_commits or {})  # number -> [commit]
+        self.blobs = dict(blobs or {})          # sha -> bytes
+        self.required = dict(required or {})    # branch -> [check name]
+        self.raw = dict(raw or {})              # path -> answer of raw_get
         self.repo = repo
         self.dry_run = dry_run
         self.branches = dict(branches or {})  # name -> tip sha
@@ -203,3 +210,51 @@ class FakeForge(Forge):
 
     def rerun_run(self, run_id):
         self.writes.append(("rerun_run", run_id))
+
+    def for_repo(self, repo):
+        self.reads.append(("for_repo", repo))
+        return self
+
+    def raw_get(self, path):
+        self.reads.append(("raw_get", path))
+        return self._need(self.raw, path, "path")
+
+    def required_status_checks(self, branch):
+        self.reads.append(("required_status_checks", branch))
+        return sorted(self.required.get(branch, []))
+
+    def issue_timeline(self, number):
+        self.reads.append(("issue_timeline", number))
+        return list(self.timelines.get(number, []))
+
+    def parent_issue(self, number):
+        self.reads.append(("parent_issue", number))
+        return self._need(self.parents, number, "parent of")
+
+    def pr_commits(self, number):
+        self.reads.append(("pr_commits", number))
+        return list(self.commit_lists.get(number, []))
+
+    def pr_commit_shas(self, number):
+        return [c["sha"] for c in self.pr_commits(number)]
+
+    def merge_base(self, base, head):
+        return self.compare(base, head)["merge_base_commit"]["sha"]
+
+    def compare_full(self, base, head):
+        d = self.compare(base, head)
+        return (d.get("commits", []), d.get("files", []), d.get("status"),
+                (d.get("base_commit") or {}).get("sha"), (d.get("merge_base_commit") or {}).get("sha"))
+
+    def compare_files(self, base, head):
+        return self.compare(base, head).get("files", [])
+
+    def branch_commit(self, branch):
+        return self.branch_sha(branch)
+
+    def blob(self, sha):
+        self.reads.append(("blob", sha))
+        return self._need(self.blobs, sha, "blob")
+
+    def file_content(self, path, ref):
+        return self.file_text(path, ref)

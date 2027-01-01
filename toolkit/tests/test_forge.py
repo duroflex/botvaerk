@@ -2,9 +2,9 @@ import json
 import unittest
 from unittest import mock
 
-from botvaerk_forge import Forge, ForgeError, GitHubForge, HttpApi
+from botvaerk_forge import Forge, ForgeError, GitHubForge, HttpApi, open_forge
 from botvaerk_forge.fake import FakeForge
-from botvaerk_gate.gh_rest import ApiError
+from botvaerk_forge.client import ApiError
 
 from .fake_gh import FakeApi
 
@@ -169,6 +169,53 @@ class GitHubForgeNextFlowCallsTest(unittest.TestCase):
         self.assertTrue(GitHubForge(api=HttpApi("t", "o/r", dry_run=True)).dry_run)
         self.assertFalse(GitHubForge(api=HttpApi("t", "o/r")).dry_run)
         self.assertFalse(GitHubForge(api=FakeApi()).dry_run)
+
+
+class OpenForgeTest(unittest.TestCase):
+    def test_picks_by_argument_then_environment_then_github(self):
+        seen = []
+        with mock.patch.dict("botvaerk_forge.FORGES", {"x": lambda *a: seen.append(a) or "X"}):
+            with mock.patch.dict("os.environ", {"BOTVAERK_FORGE": "x"}):
+                self.assertEqual(open_forge("o/r", "t", True), "X")
+                self.assertIsInstance(open_forge("o/r", name="github"), GitHubForge)
+            with mock.patch.dict("os.environ", {"BOTVAERK_FORGE": ""}):
+                self.assertIsInstance(open_forge("o/r"), GitHubForge)
+                self.assertEqual(open_forge("o/r", name="x"), "X")
+        self.assertEqual(seen, [("o/r", "t", True), ("o/r", None, False)])
+
+    def test_unknown_name_is_refused_in_plain_words(self):
+        with mock.patch.dict("os.environ", {"BOTVAERK_FORGE": "gitlub"}), self.assertRaises(ForgeError) as cm:
+            open_forge("o/r")
+        self.assertIn("unknown forge 'gitlub'", str(cm.exception))
+        self.assertIn("known: github", str(cm.exception))
+
+    def test_token_picks_the_client_and_dry_run_refuses_writes(self):
+        self.assertIsInstance(open_forge("o/r", "").api, HttpApi)
+        with self.assertRaises(RuntimeError):
+            open_forge("o/r", dry_run=True).add_comment(1, "x")
+
+
+class GateAndContextCallsTest(unittest.TestCase):
+    def test_compare_full_refuses_a_cut_list(self):
+        f, _ = gh(FakeApi().on("GET", "/repos/o/r/compare/a...b", {"commits": [], "files": [{}] * 300}))
+        with self.assertRaises(ValueError):
+            f.compare_full("a", "b")
+
+    def test_only_a_404_status_means_missing(self):
+        for status, message in ((500, "Not Found 404"), (403, "404")):
+            f, _ = gh(FakeApi().on("GET", "/repos/o/r/contents/a", ApiError(status, message)))
+            with self.assertRaises(ForgeError):
+                f.file_content("a", "s")
+        f, _ = gh(FakeApi().on("GET", "/repos/o/r/contents/a", ApiError(404, "gone")))
+        self.assertIsNone(f.file_content("a", "s"))
+
+    def test_blob_branch_commit_and_other_repo(self):
+        f, api = gh(FakeApi().on("GET", "/repos/o/r/git/blobs/s", {"encoding": "base64", "content": "aGk="})
+                    .on("GET", "/repos/o/r/git/ref/heads/main", {"object": {"type": "tag", "sha": "x"}})
+                    .on("GET", "/repos/a/b/actions/runs/7", {"id": 7}))
+        self.assertEqual((f.blob("s"), f.branch_commit("main")), (b"hi", ""))
+        self.assertEqual(f.for_repo("a/b").get_run("7"), {"id": 7})
+        self.assertEqual(f.repo, "o/r")
 
 
 class HttpApiTest(unittest.TestCase):

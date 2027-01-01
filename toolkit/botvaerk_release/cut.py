@@ -24,7 +24,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # -I leaves it out
 
-from botvaerk_forge import ForgeError, GitHubForge  # noqa: E402
+from botvaerk_forge import ForgeError, open_forge  # noqa: E402
 
 SHA_RE = re.compile(r"\A[0-9a-f]{40}\Z")
 REPO_RE = re.compile(r"\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
@@ -186,9 +186,9 @@ def main(argv=None, runner=run, out=sys.stdout, sleep=time.sleep, clock=time.mon
         required = parse_checks(a.required_checks)
         result = plan(a.cut_sha, a.date, runner)
         if result["action"] == "cut":
-            require_green(forge or GitHubForge(a.repo), a.cut_sha, required, a.wait_minutes, sleep, clock)
+            require_green(forge or open_forge(a.repo), a.cut_sha, required, a.wait_minutes, sleep, clock)
             target = None if a.dry_run else push(result, runner)
-    except CutError as e:
+    except (CutError, ForgeError) as e:
         print(f"Release cut stopped: {e}", file=out)
         return 1
     if result["action"] == "none":

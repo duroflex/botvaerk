@@ -10,10 +10,11 @@ import sys
 
 from . import checks as checks_pkg
 from . import areas, report, roles, waivers
+from botvaerk_forge import ForgeError
+
 from .config import KEYS, Config, ConfigError, Profile
 from .api import Result, Status
 from .context import load as load_context
-from .context.github import GhError
 from .context.local import trusted_root_from_merge_base
 
 
@@ -158,7 +159,7 @@ def run_check(check, ctx):
             r = _fail(check.id, f"check returned status {r.status!r}, not a Status", r.evidence)
         elif r.status is Status.SKIP and not any(f.strip() for f in r.findings):
             r = Result(r.check_id, Status.FAIL, ("check skipped without a reason",), r.evidence)
-    except (KeyboardInterrupt, GhError):
+    except (KeyboardInterrupt, ForgeError):
         raise  # a failed API call is a usage/infra error (exit 2), not a verdict on the check
     except BaseException as e:  # a crashing check (even SystemExit) must fail the run, never pass it
         r = _fail(check.id, f"check crashed: {type(e).__name__}: {e}")
@@ -223,7 +224,7 @@ def main(argv=None):
     r.add_argument("--stage")
     r.add_argument("--only", help="check id, or several separated by commas")
     r.add_argument("--format", choices=["md", "json"], default="md")
-    r.add_argument("--context", default="fixture", choices=["fixture", "github", "local"])
+    r.add_argument("--context", default="fixture", choices=["fixture", "forge", "github", "local"])
     r.add_argument("--fixture")
     r.add_argument("--repo", help="OWNER/NAME (github context)")
     r.add_argument("--pr", type=int, help="PR number (github context)")
@@ -282,7 +283,7 @@ def main(argv=None):
             print(f"error: no checks selected (event={a.event}, stage={a.stage}, only={a.only})", file=sys.stderr)
             return 2
         results = [run_check(c, ctx) for c in selected]
-    except (RunnerError, ConfigError, ValueError, OSError, GhError) as ex:
+    except (RunnerError, ConfigError, ValueError, OSError, ForgeError) as ex:
         print(f"error: {ex}", file=sys.stderr)
         return 2
     finally:

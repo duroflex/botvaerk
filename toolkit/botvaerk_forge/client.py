@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Tiny GitHub REST helper for the merge gate script. Standard library only, uses the `gh` CLI.
+"""GitHub client of the adapter that uses the `gh` CLI. Standard library only.
 
-The scripts take an `api` object (request/get/paged) so unit tests inject a fake and never touch the network.
+GitHubForge takes an `api` object (request/get/paged) so unit tests inject a fake and never touch the network.
 Auth is whatever `gh` has: in Actions that is GH_TOKEN = the per-run GITHUB_TOKEN. GraphQL is never used.
 """
 import json
@@ -19,15 +19,18 @@ class ApiError(Exception):
 
 
 class GhApi:
-    def __init__(self, repo=None, run=subprocess.run, timeout=120):
+    def __init__(self, repo=None, run=subprocess.run, timeout=120, dry_run=False):
         self.repo = repo or os.environ.get("GH_REPO") or os.environ.get("GITHUB_REPOSITORY", "")
         self._run = run
         self.timeout = timeout   # seconds per call
+        self.dry_run = dry_run
 
     def request(self, method, path, body=None):
         """Return the parsed JSON answer ({} for an empty one). `{repo}` in path is filled in."""
         path = path.replace("{repo}", self.repo)
         where = f"{method} {path}"
+        if self.dry_run and method != "GET":
+            raise RuntimeError(f"dry-run: refusing to send {where}")
         cmd = ["gh", "api", "-X", method, path]
         if body is not None:
             cmd += ["--input", "-"]

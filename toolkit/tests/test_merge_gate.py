@@ -676,7 +676,7 @@ class BaseMergeTest(unittest.TestCase):
 
     def test_run_threads_the_pr_number(self):
         a = self.api()
-        a.first("GET", "repos/o/r/pulls/7", {"head": {"ref": "claude/feat-1-x", "sha": sha(self.M)}, "base": {"ref": "main"}, "body": BUILT})
+        a.on("GET", "repos/o/r/pulls/7", {"head": {"ref": "claude/feat-1-x", "sha": sha(self.M)}, "base": {"ref": "main"}, "body": BUILT})
         a.first("GET", "repos/o/r/issues/7/comments", [comment(report(extra=f"Reviewed head: {self.REV}\n"))])
         out = []
         self.assertEqual(mg.run(a, 7, out.append, True, ("main",)), 0, out)

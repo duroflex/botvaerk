@@ -346,7 +346,7 @@ bot then stops with exit 2 ("push_environment is set but ... empty") and never f
 is not described as adding environment secrets; do not rely on it. The deployment branch policy is checked against the ref of the run
 (the caller's: `workflow_run` and `workflow_dispatch` of the bot run on the default branch), so a run on another branch gets no secrets.
 
-How the token is minted (`toolkit/botvaerk_next/mint_app_token.py`, standard library and the `openssl` binary, no third-party action): an RS256
+How the token is minted (`toolkit/botvaerk_forge/app_token.py`, standard library and the `openssl` binary, no third-party action): an RS256
 JWT (issued 60 s back, valid 9 minutes) is signed with `openssl dgst -sha256 -sign` from a 0600 temporary file, `GET /repos/{owner}/{repo}/installation`
 finds the installation, `POST /app/installations/{id}/access_tokens` asks for a token narrowed to this one repository and to `contents: write` +
 `workflows: write` (valid 1 hour, longer than the job's queue timeout). The token is masked with `::add-mask::` before use, lives only in the process
