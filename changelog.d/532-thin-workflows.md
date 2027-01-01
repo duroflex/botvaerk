@@ -1,2 +1,1 @@
 - Workflow logic moves into tested commands: `botvaerk_checks pr-info`, `botvaerk_gate.qa_queue` and `merge_gate --qa-bases-from-config`. The QA queue, merge gate and PR-reading steps switch to them in a later change, once the base holds them. `scripts/check_thin_workflows.py` fails a workflow that holds logic (#532).
-- The Hotfix workflow holds no logic any more; its jobs run `botvaerk_release/hotfix_ci.py`. Keep `toolkit_ref` equal to the pinned workflow commit, as documented: an older `toolkit_ref` with this workflow does not work (#532).

@@ -1,0 +1,1 @@
+- The Hotfix workflow holds no logic any more; its jobs run `botvaerk_release/hotfix_ci.py`. Keep `toolkit_ref` equal to the pinned workflow commit, as documented: an older `toolkit_ref` with this workflow does not work (#533).
