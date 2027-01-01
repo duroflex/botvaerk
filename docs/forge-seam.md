@@ -32,7 +32,7 @@ There are two plug-in places. Everything but the installed pre-push hook is in `
 
 A workflow checks out code, hands over values through `env` and calls a command. `scripts/check_thin_workflows.py` fails a `run:` block with more than 12 lines that are no comment, and one that runs `gh` or names the API host, unless `.botvaerk/thin-workflows-allowlist.json` gives a reason for that step. Stale lines fail too. A step that runs before trusted code is checked out cannot call the repo's Python; keep it short.
 
-Commands for what workflows did in shell: `python3 -m botvaerk_checks pr-info` (read and validate a PR), `python3 -m botvaerk_gate.qa_queue` (QA labels) and `python3 -m botvaerk_gate.merge_gate --qa-bases-from-config`.
+Commands for what workflows did in shell: `python3 -m botvaerk_checks pr-info` (read and validate a PR), `python3 -m botvaerk_gate.qa_queue` (QA labels) and `python3 -m botvaerk_gate.merge_gate --qa-bases-from-config`, and for the Hotfix jobs `botvaerk_release/hotfix_ci.py` (run by file path with `-I`).
 
 ## Checks for one host
 

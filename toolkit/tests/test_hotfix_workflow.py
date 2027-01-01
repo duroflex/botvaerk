@@ -1,10 +1,7 @@
-"""Tests of .github/workflows/reusable-hotfix.yml (#380). The file is read (triggers, permissions, pins, gating), and its pick, land and
-report scripts are run with bash against a real temp repo or a fake `gh`. Needs PyYAML; the run tests also need bash and jq."""
-import json
+"""Tests of .github/workflows/reusable-hotfix.yml (#380): triggers, permissions, pins, gating and that the jobs only call
+hotfix_ci.py (whose behaviour test_hotfix_ci.py tests). Needs PyYAML."""
 import os
 import re
-import shutil
-import subprocess
 import unittest
 
 try:
@@ -12,15 +9,12 @@ try:
 except ImportError:  # pragma: no cover  (test_workflows_valid_yaml fails CI when it is missing)
     yaml = None
 
-from .test_hotfix import dependent
-
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 with open(os.path.join(ROOT, ".github", "workflows", "reusable-hotfix.yml"), encoding="utf-8") as f:
     TEXT = f.read()
 WF = yaml.safe_load(TEXT) if yaml else {}
 JOBS = WF.get("jobs", {})
 TRIGGERS = WF.get("on", WF.get(True, {}))   # YAML 1.1 reads a bare `on` as True
-RUNS = yaml is not None and shutil.which("bash") and shutil.which("jq")
 
 
 def code(text):
@@ -83,17 +77,24 @@ class Shape(unittest.TestCase):
             self.assertNotIn(bad, code(TEXT))
         self.assertEqual(set(re.findall(r"secrets\.(\w+)", TEXT)), set())
 
-    def test_the_script_is_the_pinned_toolkit_copy_moved_out_of_the_workspace(self):
+    def test_the_script_is_the_pinned_toolkit_copy(self):
+        for name, job in JOBS.items():
+            [co] = [s["with"] for s in job["steps"] if s.get("with", {}).get("repository")]
+            self.assertEqual((co["repository"], co["ref"]), ("duroflex/botvaerk", "${{ inputs.toolkit_ref }}"), name)
+            calls = re.findall(r"python3[^\n]*", run_text(name))
+            self.assertEqual(len(calls), 1, name)
+            self.assertRegex(calls[0], rf'^python3 -I "?(\$RUNNER_TEMP/toolkit|\.botvaerk-toolkit)/toolkit/botvaerk_release/hotfix_ci\.py"? {name}$')
+
+    def test_the_toolkit_is_moved_out_of_the_workspace_that_holds_caller_code(self):
         for name in ("plan", "pick"):
-            co = [s["with"] for s in JOBS[name]["steps"] if s.get("uses", "").startswith("actions/checkout")]
-            self.assertEqual((co[1]["repository"], co[1]["ref"]), ("duroflex/botvaerk", "${{ inputs.toolkit_ref }}"))
             run = run_text(name)
-            self.assertLess(run.index('mv .botvaerk-toolkit "$RUNNER_TEMP/toolkit"'), run.index("hotfix.py"))
-            for line in re.findall(r"python3[^\n]*", run):
-                self.assertRegex(line, r'^python3 -I "(\$script|\$RUNNER_TEMP/toolkit/toolkit/botvaerk_release/hotfix\.py)"')
-        for name in ("heavy", "land", "report"):
-            self.assertNotRegex(run_text(name), r"python|hotfix\.py")
-            self.assertFalse([s for s in JOBS[name]["steps"] if "uses" in s], name)   # no checkout: no branch code
+            self.assertLess(run.index('mv .botvaerk-toolkit "$RUNNER_TEMP/toolkit"'), run.index("hotfix_ci.py"))
+        for name in ("heavy", "land", "report"):   # no checkout of the caller: no branch code
+            self.assertEqual([s["with"]["repository"] for s in JOBS[name]["steps"] if s.get("uses", "").startswith("actions/checkout")],
+                             ["duroflex/botvaerk"], name)
+
+    def test_the_report_checks_the_toolkit_sha_before_it_runs_code(self):
+        self.assertIn("[0-9a-f]{40}", JOBS["report"]["steps"][0]["run"])
 
     def test_checkouts_of_the_caller(self):
         first = {n: [s["with"] for s in JOBS[n]["steps"] if s.get("uses", "").startswith("actions/checkout")][0]
@@ -111,11 +112,11 @@ class Shape(unittest.TestCase):
         heavy = JOBS["heavy"]
         self.assertEqual(heavy["strategy"], {"fail-fast": False, "matrix": {"workflow": "${{ fromJSON(needs.plan.outputs.heavy) }}"}})
         self.assertEqual(heavy["if"], "needs.pick.result == 'success' && needs.pick.outputs.result == 'picked'")
-        run = run_text("heavy")
-        for needle in ("actions/workflows/$WORKFLOW/dispatches", "inputs[$HEAVY_INPUT]=true", "head_sha=$SHA", "created_at >=",
-                       '[ "$n" -ge 5 ] && return 1', '"$conclusion" != "success"'):
-            self.assertIn(needle, run)
-        self.assertNotIn("|| true", run)
+
+    def test_the_push_follows_only_a_pick(self):
+        push = JOBS["pick"]["steps"][-1]
+        self.assertEqual(push["if"], "steps.pick.outputs.result == 'picked'")
+        self.assertIn("git ", push["run"])
 
     def test_land_only_when_pick_and_every_heavy_check_are_green(self):
         self.assertEqual(JOBS["land"]["if"],
@@ -125,164 +126,6 @@ class Shape(unittest.TestCase):
     def test_report_runs_after_any_started_plan(self):
         self.assertEqual(JOBS["report"]["if"], "always() && needs.plan.result != 'skipped'")
         self.assertEqual(sorted(JOBS["report"]["needs"]), ["heavy", "land", "pick", "plan"])
-
-
-FAKE_GH = """#!/bin/bash
-# records every call; answers the reads from env; FAIL_MATCH makes a matching call fail
-echo "$*" >> "$GH_LOG"
-if [ -n "$FAIL_MATCH" ] && [[ "$*" == *"$FAIL_MATCH"* ]]; then exit 1; fi
-case "$*" in
-  *git/ref/heads/releases/*) echo "$NOW_TARGET" ;;
-  *git/ref/heads/release*) echo "$NOW_RELEASE" ;;
-  *compare/*) echo "$COMPARE" ;;
-  *pulls/*) cat "$PR_DIR/pr-${2##*/}.json" ;;
-  *comments*) f="${@: -2:1}"; cat "${f#body=@}" >> "$COMMENTS" ;;
-esac
-"""
-
-
-@unittest.skipUnless(RUNS, "needs PyYAML, bash and jq")
-class Scripts(unittest.TestCase):
-    def setUp(self):
-        self.repo = dependent(self)
-        self.tmp = os.path.join(self.repo.root, "runner")
-        self.bin = os.path.join(self.repo.root, "bin")
-        os.mkdir(self.tmp)
-        os.mkdir(self.bin)
-        with open(os.path.join(self.bin, "gh"), "w", encoding="utf-8") as f:
-            f.write(FAKE_GH)
-        os.chmod(os.path.join(self.bin, "gh"), 0o755)
-
-    def path(self, name):
-        return os.path.join(self.repo.root, name)
-
-    def read(self, name):
-        if not os.path.exists(self.path(name)):
-            return ""
-        with open(self.path(name), encoding="utf-8") as f:
-            return f.read()
-
-    def bash(self, job, cwd, **env):
-        step = [s for s in JOBS[job]["steps"] if "run" in s][-1]
-        base = {**self.repo.env, "PATH": self.bin + os.pathsep + os.environ["PATH"], "RUNNER_TEMP": self.tmp,
-                "GITHUB_OUTPUT": self.path("output"), "GITHUB_STEP_SUMMARY": self.path("summary"), "GITHUB_REPOSITORY": "o/r",
-                "GITHUB_SERVER_URL": "https://example.invalid", "GH_TOKEN": "x", "GH_LOG": self.path("gh.log"),
-                "COMMENTS": self.path("comments"), "FAIL_MATCH": ""}
-        p = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=cwd, env={**base, **env},
-                           capture_output=True, text=True, check=False)
-        outputs = dict(line.split("=", 1) for line in self.read("output").splitlines())
-        return p.returncode, outputs
-
-    def toolkit_checkout(self):
-        shutil.copytree(os.path.join(ROOT, "toolkit", "botvaerk_release"),
-                        os.path.join(self.repo.work, ".botvaerk-toolkit", "toolkit", "botvaerk_release"), dirs_exist_ok=True)
-
-    def run_plan(self, prs):
-        for number, data in self.repo.prs.items():
-            with open(self.path(f"pr-{number}.json"), "w", encoding="utf-8") as f:
-                json.dump(data, f)
-        self.toolkit_checkout()
-        return self.bash("plan", self.repo.work, PRS=prs, HEAVY="a.yml b.yml", HEAVY_INPUT="heavy", PR_DIR=self.repo.root)
-
-    def test_the_plan_step_hands_the_picks_and_the_checks_to_the_next_jobs(self):
-        rc, out = self.run_plan("985 993")
-        self.assertEqual((rc, out["prs"], out["hotfix"], out["already"]), (0, "985 993", "hotfix/985-993", "false"))
-        self.assertEqual([p.split(":")[0] for p in out["picks"].split()], ["985", "993"])
-        self.assertEqual(json.loads(out["heavy"]), ["a.yml", "b.yml"])
-
-    def test_the_plan_step_stops_on_an_unmerged_pr_and_names_it(self):
-        self.repo.prs[993]["merged"] = False
-        rc, out = self.run_plan("985 993")
-        self.assertEqual(rc, 1)
-        self.assertEqual(out, {"reason": "hotfix: PR #993 is not merged"})
-
-    def test_the_plan_step_refuses_a_bad_list_before_any_api_call(self):
-        rc, out = self.run_plan("985,993")
-        self.assertEqual(rc, 1)
-        self.assertIn("not a PR number", out["reason"])
-        self.assertEqual(self.read("gh.log"), "")
-
-    def pick(self, *order):
-        _, plan, _ = self.repo.plan(*order)
-        work = self.repo.work
-        self.repo.git("checkout", "-q", "--detach", plan["tip"], cwd=work)
-        self.toolkit_checkout()
-        rc, out = self.bash("pick", work, PICKS=plan["picks"], HOTFIX=plan["hotfix"], TARGET=plan["branch"])
-        pushed = self.repo.git("for-each-ref", "--format=%(refname:short)", "refs/heads/hotfix/")
-        return rc, out, pushed
-
-    def test_two_dependent_prs_are_pushed_as_one_branch(self):
-        rc, out, pushed = self.pick(985, 993)
-        self.assertEqual((rc, out["result"], pushed), (0, "picked", "hotfix/985-993"))
-        self.assertEqual(out["tip"], self.repo.git("rev-parse", pushed))
-        self.assertEqual(self.repo.git("show", f"{pushed}:lib.txt"), "helper\nuses helper")
-
-    def test_a_conflict_pushes_nothing_and_names_the_pr(self):
-        rc, out, pushed = self.pick(993, 985)
-        self.assertEqual((rc, out["result"], out["failed"], pushed), (1, "conflict", "993", ""))
-        self.assertNotIn("tip", out)
-        self.assertIn("cherry-pick of PR #993 did not apply", self.read("summary"))
-
-    def land(self, **env):
-        base = {"HOTFIX": "hotfix/985-993", "TARGET": "releases/2026-12-21", "BASE": "b", "TIP": "t",
-                "NOW_TARGET": "b", "NOW_RELEASE": "b", "COMPARE": "ahead"}
-        rc, out = self.bash("land", self.repo.root, **{**base, **env})
-        calls = [c for c in self.read("gh.log").splitlines() if "-X " in c]
-        return rc, out, [" ".join(c.split()[1:3]) + " " + c.split()[3] for c in calls]
-
-    def test_land_moves_the_branch_then_the_pointer_then_deletes(self):
-        rc, out, calls = self.land()
-        self.assertEqual((rc, out["landed"]), (0, "true"))
-        self.assertEqual(calls, ["-X PATCH repos/o/r/git/refs/heads/releases/2026-12-21",
-                                 "-X PATCH repos/o/r/git/refs/heads/release",
-                                 "-X DELETE repos/o/r/git/refs/heads/hotfix/985-993"])
-        for c in self.read("gh.log").splitlines():
-            if "PATCH" in c:
-                self.assertIn("force=false", c)
-
-    def test_land_holds_and_moves_nothing_when_a_ref_moved_or_the_tip_is_not_ahead(self):
-        for env in ({"NOW_TARGET": "z"}, {"NOW_RELEASE": "z"}, {"COMPARE": "diverged"}, {"FAIL_MATCH": "compare/"}):
-            with self.subTest(env=env):
-                if os.path.exists(self.path("output")):
-                    os.unlink(self.path("output"))
-                rc, out, calls = self.land(**env)
-                self.assertEqual((rc, out["landed"], calls), (1, "false", []))
-
-    def test_a_failed_pointer_move_keeps_the_hotfix_branch(self):
-        rc, out, calls = self.land(FAIL_MATCH="refs/heads/release ")
-        self.assertEqual((rc, out["landed"]), (1, "false"))
-        self.assertIn("is ahead of release", out["reason"])
-        self.assertFalse([c for c in calls if "DELETE" in c])
-
-    def report(self, **env):
-        base = {"PRS": "985 993", "PLAN_RESULT": "success", "PLAN_REASON": "", "ALREADY": "false", "PLAN_SKIPPED": "",
-                "TARGET": "releases/2026-12-21", "HOTFIX": "hotfix/985-993", "PICK_RESULT": "success", "PICK_OUT": "picked",
-                "PICK_SKIPPED": "", "FAILED": "", "HEAVY_RESULT": "success", "LANDED": "true", "REASON": "done", "RUN_URL": "u"}
-        rc, _ = self.bash("report", self.repo.root, **{**base, **env})
-        self.assertEqual(rc, 0)
-        commented = re.findall(r"issues/(\d+)/comments", self.read("gh.log"))
-        return commented, self.read("comments")
-
-    def test_every_listed_pr_gets_a_comment(self):
-        commented, text = self.report(PLAN_SKIPPED="985")
-        self.assertEqual(commented, ["985", "993"])
-        self.assertIn("Hotfix for #985 (list: 985 993): already in release: this PR was skipped", text)
-        self.assertIn("Hotfix for #993 (list: 985 993): landed: done", text)
-
-    def test_a_stopped_plan_says_why_on_every_pr(self):
-        commented, text = self.report(PLAN_RESULT="failure", PLAN_REASON="PR #993 is not merged", PICK_RESULT="skipped")
-        self.assertEqual(commented, ["985", "993"])
-        self.assertEqual(text.count("stopped before the pick: PR #993 is not merged. Nothing moved"), 2)
-
-    def test_red_heavy_checks_are_not_reported_as_landed(self):
-        _, text = self.report(HEAVY_RESULT="failure", LANDED="")
-        self.assertIn("nothing was landed", text)
-        self.assertNotIn(": landed:", text)
-
-    def test_junk_in_the_list_is_never_expanded_or_quoted(self):
-        commented, text = self.report(PRS="985 * @someone", PLAN_RESULT="failure")
-        self.assertEqual(commented, ["985"])
-        self.assertNotIn("@someone", text)
 
 
 class Docs(unittest.TestCase):
