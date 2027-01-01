@@ -27,6 +27,9 @@ PATH_API_USERS = tuple(f"scripts/{n}.py" for n in ("branch_cleanup", "housekeepi
 PATH_API = "imports botvaerk_forge.path_api"
 MIN_REASON = 10
 ALLOWLIST = ".botvaerk/forge-seam-allowlist.json"
+# a line for one of these is unnecessary, not wrong: the guard's plug-in file, and a file that only the next, stricter
+# engine flags, so that the change bringing it in can list it while this engine judges it (CI runs the base's engine)
+NEVER_STALE = (GUARD_FILE, "scripts/flow_report.py")
 HOST = "api" + ".github.com"  # built in two parts so this file does not offend itself
 
 
@@ -156,7 +159,7 @@ class ForgeSeam:
                 for p, w in sorted(offenders.items()) if p not in allowed]
         errs += [f"{p} is on {ALLOWLIST} but no longer talks to the forge directly (or is gone); remove the line, the list only shrinks"
                  for p in sorted(set(allowed)) if p not in offenders
-                 and p != GUARD_FILE]   # a line for the guard's plug-in file is unnecessary, not wrong
+                 and p not in NEVER_STALE]
         errs += [f"{p} on {ALLOWLIST} needs a reason of at least {MIN_REASON} characters"
                  for p, why in entries if not isinstance(why, str) or len(why.strip()) < MIN_REASON]
         errs += [f"{p} is listed twice in {ALLOWLIST}" for p in sorted({p for p in allowed if allowed.count(p) > 1})]
