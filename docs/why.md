@@ -33,12 +33,13 @@ The same idea applies to your own project. If a rule has a deterministic answer,
 
 ## Sources
 
-- Anthropic, [The AI-native SDLC playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook): each stage commits an artifact the next reads; human gates; rehearsed rollback.
+- Anthropic, [The AI-native SDLC playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook): each stage commits an artifact the next reads; human gates; tiered prod autonomy; rehearsed rollback.
 - [BMAD method](https://docs.bmad-method.org/): role chain, and the gate verdicts PASS, CONCERNS, FAIL, WAIVED.
 - [GitHub Spec Kit](https://github.github.com/spec-kit/): spec, then plan, then tasks, then code.
 - [Kanban Guide](https://kanban.university/kanban-guide/): pull, WIP limits, explicit policies, flow metrics.
 - Google [SRE book](https://sre.google/sre-book/table-of-contents/): SLOs, error budgets, blameless postmortems.
 - [gstack](https://github.com/garrytan/gstack): forcing questions, premise challenge, one question at a time.
 - pstack ([deep dive](https://flaviocopes.com/pstack)): one playbook per job, attack the premise before building, proof over green builds, a separate verifier.
-
-The full list is at the end of the `factory` skill.
+- Shift-left (DevSecOps): find security and quality problems at the earliest stage.
+- gstack [office hours](https://github.com/garrytan/gstack) also: questions about demand and the status quo, alternatives before a plan. pstack [playbooks as factories](https://alexop.dev/posts/pstack-playbooks-as-factories/).
+- Outcome loops: [Yuval Yeret](https://yuvalyeret.com/blog/ai-agent-completion-goals-aim-at-outcomes/), [loop-driven development](https://ai-checker.webcoda.com.au/articles/loop-driven-development-claude-code-loops-goals-2026), [Ralph loop](https://leanware.co/insights/ralph-wiggum-ai-coding): state in git and issues, separate checker, turn caps, escalate on judgment calls.

@@ -11,7 +11,7 @@ RISKY = [".github/workflows/*", ".github/actions/*", "*token*", "*secret*", "*cr
          "plugins/*/hooks/*", "toolkit/*gate*", "toolkit/*check*", "scripts/*gate*", "scripts/*check*", "docs/adr/*", "*/security/*", "security/*", *PROTECTED]
 DEEP_LINES = 400
 # files that instruct agents (lowercase): never low, like anything in a dot folder (.claude, .github, .cursor, ...)
-AGENT_FILES = ("claude.md", "claude.local.md", "agents.md", "gemini.md", "skill.md")
+AGENT_FILES = ("claude.md", "claude.local.md", "agents.md", "agents.override.md", "gemini.md", "skill.md")
 EVIDENCE = "tier={}; QA model should be: trivial=self-check, light=Haiku or Sonnet, deep=Opus (Sonnet if the builder was Opus)"
 
 
