@@ -10,7 +10,7 @@ Each choice is here because the cheaper option fails in a predictable way once a
 - **A decision is done when it runs.** Not when it is written down. See "Every rule must be alive" in [how-it-works.md](how-it-works.md).
 - **Shift left.** Security, privacy, compliance, testability, UX and operability are raised in New, answered in Ready and checked in Build. A finding that first shows up in Validate or Operate counts as a process defect, and the missing check moves earlier.
 - **Every miss becomes a rule.** An escaped bug or an owner correction turns into a check in the step where it happened, plus a regression test for a bug. The system should get the same thing wrong once.
-- **GitHub is the only tracker.** One issue is one work item and one PR, and the hand-over notes live on the issue. The next stage starts in a fresh context and reads only the issue, so nothing depends on chat memory.
+- **The issue tracker is the only tracker.** Today that is GitHub. One issue is one work item and one PR, and the hand-over notes live on the issue. The next stage starts in a fresh context and reads only the issue, so nothing depends on chat memory.
 - **Lean and Kanban, not sprints.** Work is pulled, WIP is limited per stage, the policies are explicit exit checklists, and the line stops on FAIL. Agents finish work faster than people review it, so WIP limits stop half-done work from piling up.
 - **Clean and small by default.** Agents love to add. Every code-writing role makes the smallest change, deletes what the change makes obsolete, and says in the PR what it removes or replaces.
 - **"Considered and not done" is a decision.** Every relevant dimension (security, RBAC, secrets, backups, scaling, observability, cost, GDPR) is answered, even when the answer is "not now, because ...". Silence is not allowed.
@@ -22,7 +22,7 @@ Each choice is here because the cheaper option fails in a predictable way once a
 ## What we considered and did not do
 
 - **Several agents, one per role.** More setup and more loss at each hand-off. One agent switching hats is enough.
-- **Another tracker.** A second source of truth drifts. GitHub issues only.
+- **A second tracker.** A second source of truth drifts.
 - **Auto-release.** The merge bot may land tested, QA-passed PRs on `main`. What reaches prod stays a human decision.
 - **Sprints and estimates.** Kanban pull with WIP limits gives flow without the ceremony.
 - **Committing hand-over documents.** They go stale in the repository. The issue is the record, and only ADRs are files.

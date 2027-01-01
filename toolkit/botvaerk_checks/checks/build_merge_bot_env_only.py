@@ -1,4 +1,4 @@
-"""Only the merge bot's own jobs may use the environment that holds the push App key (ADR 0889, #370).
+"""Only the merge bot's own jobs may use the environment that holds the push App key (#370).
 
 A PR fails when it adds or changes a job that, unless `allowed_files` lists that job of that file, names the environment
 (`environment:` string or mapping `name:`, any case), has an expression or otherwise non-literal environment (it could resolve

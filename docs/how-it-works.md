@@ -6,7 +6,7 @@ Botværk is three layers. Each one exists because the layer above it is not enou
 |---|---|---|
 | Playbooks | Skills that tell Claude how to play each role at each stage | An agent can skip a step it was only told about |
 | Checks | Scripts and CI jobs that fail when a step was skipped | A check that nobody wired into CI never runs |
-| Liveness | A check that every agreed rule has a check, a workflow and a recent real run | Nothing above it. It ships in the toolkit; wiring it into this repository's own CI is still open |
+| Liveness | A check that every agreed rule has a check, a workflow and a recent real run | Nothing above it. In this repository it only reports for now |
 
 ## The pipeline
 
@@ -20,7 +20,7 @@ flowchart LR
     O -.->|incident becomes an issue| N
 ```
 
-One GitHub issue is one work item and one pull request. The issue carries a `stage:` label and moves left to right only.
+One issue is one work item and one pull request. The issue carries a `stage:` label and moves left to right only.
 
 | Stage | Roles | Hand-over on the issue | Gate |
 |---|---|---|---|
@@ -65,11 +65,11 @@ flowchart LR
     E[Event<br/>pr, stage-move, release, weekly] --> RN[Runner]
     C[Context<br/>GitHub, local or fixture] --> RN
     T[Trusted root<br/>base commit: config, waivers, project checks] --> RN
-    RN --> CH[47 checks<br/>one file, one rule, one owner]
+    RN --> CH[Checks<br/>one file, one rule, one owner]
     CH --> RP[Report<br/>table in the PR summary, exit code]
 ```
 
-Checks by stage today: 6 that apply at any stage, 3 for Ready, 31 for Build, 2 for Validate, 3 for Deliver and 2 for Operate. Run `python3 -m botvaerk_checks list` in `toolkit/` for the live list.
+Checks exist for every stage from Ready to Operate, and some apply at any stage. Run `python3 -m botvaerk_checks list` in `toolkit/` to see them. Each project switches off the ones that do not fit it, with a reason.
 
 ## The trust boundary
 
@@ -112,6 +112,7 @@ flowchart LR
 ```
 
 - The merge bot treats the `merge:ready` label as a request, not a permission. It re-reads the checks and refuses with a comment that names the reason.
+- The same merge bot serves every project, and one bot does all the merging.
 - PRs that touch workflows, `.botvaerk/`, `toolkit/` or other protected paths are refused by the bot and go to the owner (unless the project opted in to `land_protected`).
 - Each group is tested on a temporary branch first, and `main` moves only to the exact commit the checks ran on. If `main` still goes red, the bot re-runs the checks once, then reverts the merge and labels the PR.
 
@@ -120,6 +121,10 @@ Details are in `toolkit/docs/trunk-flow.md`.
 ## Models by task
 
 A small model watches (logs, CI, status). A mid model does (code, routine operations). A top model decides (design, ADRs, unclear failures, the review before merge). It steps up one level when a task is ambiguous, cannot be undone, or has already failed once. The table per role is in the `factory` skill.
+
+## Platforms
+
+The core of the checks and bots talks to the code platform through one small interface ([forge-seam.md](forge-seam.md)), so it is ready for other platforms. GitHub is the only plug-in, so GitHub is what works today. The plugins are made for Claude Code.
 
 ## Project profile
 

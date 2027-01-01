@@ -1,0 +1,30 @@
+# Your own tests, shaped so the merge bot can use them. Save as .github/workflows/tests.yml and put your test command in.
+# Needed only with the merge bot: it starts this workflow on the branch it wants to land, and the last job wakes it again.
+name: tests
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: echo "replace this line with your test command"
+
+  wake-merge-bot:
+    needs: [tests]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && (github.ref_name == 'main' || startsWith(github.ref_name, 'main-test/')) }}
+    permissions:
+      actions: write
+    uses: duroflex/botvaerk/.github/workflows/reusable-wake-merge-bot.yml@<release commit>
+    with:
+      pr: '0'
+      bot_workflow: merge-bot.yml

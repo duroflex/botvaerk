@@ -1,0 +1,20 @@
+# Runs the Botværk checks on every pull request. Save as .github/workflows/checks.yml.
+# Replace both <release commit> with the same 40 character commit of a Botværk release (docs/quick-start.md, step 2).
+# The required check is named `checks / toolkit pr`.
+name: checks
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions: {}
+
+jobs:
+  checks:
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    uses: duroflex/botvaerk/.github/workflows/reusable-toolkit-pr.yml@<release commit>
+    with:
+      toolkit_ref: <release commit>

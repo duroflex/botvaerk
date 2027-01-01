@@ -7,8 +7,9 @@ Start here:
 | [Quick start](quick-start.md) | Install Botværk and take a first issue through the factory |
 | [How it works](how-it-works.md) | Understand stages, gates, roles, the trust boundary and the merge bot |
 | [Why it works this way](why.md) | See the reasoning, and what we considered and did not do |
-| [Proof and status](proof.md) | Check real runs, and see what is live and what is roadmap |
-| [Contributing](contributing.md) | Send a change or run the tests |
+| [Proof](proof.md) | Check real runs |
+| [Migrate](migrate.md) | Update a project from an older version |
+| [Contributing](contributing.md) | Who may send changes, and how to run the tests |
 
 Reference, one topic each:
 

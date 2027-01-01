@@ -33,7 +33,7 @@
     "build.area-claim": "Claiming an area is an optional local helper that Botværk does not require."
   },
   "params": {
-    "any.context-lint": {"ignore_paths": ["CHANGELOG.md", "toolkit/tests/fixtures/**"], "ignore_targets": [".botvaerk/profile.md", ".botvaerk/checks", ".botvaerk/content-allow.json", ".botvaerk/manifest.json", ".github/actions", ".github/scripts", ".github/workflows/a11y-check.yml", ".github/workflows/branch-policy.yml", ".github/workflows/flow-report.yml", ".github/workflows/release-hotfix.yml", ".github/workflows/stage-bot.yml", ".github/workflows/toolkit-pr.yml", "docs/CODEOWNERS", "docs/adr/0003-x.md", "docs/architecture/architecture-definition.md", "scripts/check_"]},
+    "any.context-lint": {"ignore_paths": ["CHANGELOG.md", "toolkit/tests/fixtures/**"], "ignore_targets": [".botvaerk/profile.md", ".botvaerk/checks", ".botvaerk/content-allow.json", ".botvaerk/manifest.json", ".github/actions", ".github/scripts", ".github/workflows/a11y-check.yml", ".github/workflows/branch-policy.yml", ".github/workflows/checks.yml", ".github/workflows/flow-report.yml", ".github/workflows/release-hotfix.yml", ".github/workflows/stage-bot.yml", ".github/workflows/toolkit-pr.yml", "docs/CODEOWNERS", "docs/adr/0003-x.md", "docs/architecture/architecture-definition.md", "scripts/check_"]},
     "validate.qa-tier": {"deep_lines": 0},
     "build.forge-seam": {"core_words": true},
     "validate.qa-report": {"skip_on_draft": true},

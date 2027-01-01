@@ -1,0 +1,28 @@
+# The merge bot's second gate: a claude/* pull request needs a passing QA report from another model.
+# Save as .github/workflows/merge-gate.yml. The check is named `gate / merge-gate`.
+name: merge gate
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled, ready_for_review]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Number of the pull request (digits only)"
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    uses: duroflex/botvaerk/.github/workflows/reusable-merge-gate.yml@<release commit>
+    with:
+      pr: ${{ inputs.pr || github.event.pull_request.number }}
+      toolkit_ref: <release commit>

@@ -1,4 +1,4 @@
-# Botvaerk's own merge bot caller in TRUNK mode (ADR 0889; toolkit/docs/trunk-flow.md, #370).
+# Botvaerk's own merge bot caller in TRUNK mode (toolkit/docs/trunk-flow.md, #370).
 # `claude/*` PRs target `main`; the queue test-merges each on `main-test/<n>` and fast-forwards `main`.
 # Off switch: disable this workflow under Actions.
 # The repo calls its own reusable workflow by relative path and takes the script from `main` (toolkit_ref), so there is no pin
@@ -54,7 +54,7 @@ jobs:
       action: queue
       toolkit_ref: main
       base: main
-      trunk: "true"   # ADR 0889: land on main, test on main-test/<n>
+      trunk: "true"   # land on main, test on main-test/<n>
       pr_checks: |
         repo checks
         changelog fragments
@@ -97,7 +97,7 @@ jobs:
       action: watch
       toolkit_ref: main
       base: main
-      trunk: "true"   # ADR 0889: land on main, test on main-test/<n>
+      trunk: "true"   # land on main, test on main-test/<n>
       release_workflows: release-cut.yml   # releases go first: no revert while a cut runs
       tested_checks: |
         repo checks

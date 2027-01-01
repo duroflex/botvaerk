@@ -1,12 +1,10 @@
 # Quick start
 
-From nothing to a first issue moving through the factory. Steps 1 to 3 take about ten minutes. Steps 4 to 6 add hard enforcement and can wait until you trust the flow.
+From an empty GitHub repository to a first merged pull request.
 
-**You need:** a GitHub repository, the `gh` CLI signed in, and Claude Code.
+**You need:** a GitHub account, the `gh` command line tool signed in, `git` and Claude Code.
 
-## 0. Try the checks first (optional, one minute)
-
-No install and no token. Python 3, standard library only.
+## 0. Try the checks first (optional)
 
 ```bash
 git clone https://github.com/duroflex/botvaerk
@@ -16,97 +14,97 @@ python3 -m botvaerk_checks list
 python3 -m botvaerk_checks explain build.pr-evidence
 ```
 
-The first command judges a made-up pull request and fails it on seven counts. `list` shows all 47 checks with their stage and owner role. `explain` says what one check wants.
+The first command fails a made-up pull request. `list` shows every check. `explain` says what one check wants.
 
-## 1. Install the plugin
+## 1. Make the repository and set up the project
 
-In Claude Code, inside your project:
+Create a repository on GitHub with "Add a README file" ticked, so that `main` exists. Clone it. Then in Claude Code, inside it:
 
 ```
 /plugin marketplace add duroflex/botvaerk
 /plugin install botvaerk@botvaerk
-```
-
-Or commit it to the project so everyone gets it, in `.claude/settings.json`:
-
-```json
-{
-  "extraKnownMarketplaces": {
-    "botvaerk": {
-      "source": { "source": "github", "repo": "duroflex/botvaerk" }
-    }
-  },
-  "enabledPlugins": {
-    "botvaerk@botvaerk": true,
-    "botvaerk-guard@botvaerk": true
-  }
-}
-```
-
-## 2. Write the project profile
-
-```
+/plugin install botvaerk-guard@botvaerk
 /botvaerk:setup
 ```
 
-Claude looks at the repository first, then asks a few questions with a suggested answer for each: who the owner is and who merges, the areas of the product, which gates you keep, which environments exist, whether personal data or a regulated domain is involved, and which model does what. It writes `.botvaerk/profile.md`. Use `/botvaerk:setup full` to walk through every section.
+Setup asks a few questions and writes `.botvaerk/profile.md`, the file every playbook reads first. Say yes when it offers to create the labels. The second plugin, the guard, blocks the agent from committing or pushing to `main`.
 
-You can also copy `plugins/botvaerk/templates/profile.md` to `.botvaerk/profile.md` and fill it in by hand. Every skill reads the profile first, and the profile wins over the defaults. Product-specific things (threat model, personas, tone rules) go in your own skills, listed in the profile.
+## 2. Add the checks
 
-## 3. Take an issue through the factory
+Take the files from [`examples/quick-start/`](../examples/quick-start/):
 
-Open a GitHub issue with an idea or a pain point, then ask Claude:
+| Copy | To | Change |
+|---|---|---|
+| `checks.yml` | `.github/workflows/checks.yml` | Replace both `<release commit>` |
+| `config.json` | `.botvaerk/config.json` | If the file exists, add the keys to it |
 
-> Take issue #12 through the factory.
+The release commit is the one the `release` branch of Botværk points at:
 
-What happens, and where you come in:
+```bash
+git ls-remote https://github.com/duroflex/botvaerk refs/heads/release
+```
+
+The config switches off checks that a new project has nothing for, each with its reason. Turn them on when you need them. One of them asks for a changelog note per change in `changelog.d/`.
+
+Also add a file `.github/CODEOWNERS` with one line, so that every file has an owner:
+
+```
+* @your-login
+```
+
+Commit these files to `main` and push, **in your own terminal** (the guard stops the agent from doing it). The checks read their rules from `main`, so they must be there before the first pull request.
+
+## 3. Take an issue to a merged pull request
+
+Open an issue with an idea or a problem. In Claude Code:
+
+> Take issue #1 through the factory.
 
 | Stage | Claude does | You do |
 |---|---|---|
-| New | Reads the repo, attacks the premise, compares two or three approaches plus "do nothing" | Pick the approach |
-| Ready | Writes the spec with measurable acceptance criteria and a test plan | Approve the spec |
-| Build | Plans, codes in a sub-agent, pastes proof, runs security and compliance checks, gets a fresh-agent review | Merge, or not (nothing where the merge bot lands it, step 6) |
-| Validate | Independent QA in a separate thread, on a different model where you have one | Nothing on PASS |
-| Deliver | Prepares the release, the release note and the rollback step | Authorise prod |
-| Operate | Watches, handles incidents, files every incident as a new issue | Nothing, unless paged |
+| New | Questions the problem and compares approaches, including doing nothing | Pick one |
+| Ready | Writes the spec with acceptance criteria and a test plan | Approve it |
+| Build | Posts a plan, writes code on a `claude/` branch, pastes proof, opens the pull request | Nothing |
+| Validate | QA in a separate thread, on another model, posts a report on the pull request | Nothing |
 
-A passed gate is not a stopping point: Claude carries on into the next stage and stops only for a real decision. You can also ask *"How does the factory work?"* at any time.
+QA tests before the merge. Ask Claude to open the pull request as a draft and to mark it ready after the QA report. A report posted on a ready pull request does not start the checks again, so re-run the failed check: **Actions**, the run, **Re-run failed jobs**. A red row says what is missing; ask Claude to fix it.
 
-## 4. Add the git guard (recommended)
+When the check `checks / toolkit pr` is green, read the change and press **Squash and merge**. That is your first merged pull request.
 
-```
-/plugin install botvaerk-guard@botvaerk
-```
+## 4. Protect `main`
 
-The guard is a hook that blocks commits on protected branches, pushes to them, plain `--force`, badly named branches and `gh pr merge`, and can keep stray files off the repo root ([allowlist](branch-policy-setup.md#repo-root-allowlist-botvaerkroot-filesjson)). It is a separate plugin so that `botvaerk` itself stays skills and templates only. Without it the branch rules still apply as instructions, backed by your GitHub branch protection.
+Do this after the first run, because GitHub only offers a check by name once it has run.
 
-To change the defaults, copy `plugins/botvaerk/templates/config.json` to `.botvaerk/config.json`. A project that already has that file keeps working, because the guard reads the same one. Defaults: protected branches `main` and `release`, branch prefix `claude/`, types `feat,fix,chore,docs,eval,sec`, issue number required for `feat` and `fix`.
+- **Settings, Rules, Rulesets, New branch ruleset.** Target the default branch. Turn on **Require a pull request before merging** and **Require status checks to pass**, and add `checks / toolkit pr`. Set the ruleset to **Active**.
+- **Settings, General, Pull Requests.** Keep squash merging on, and tick **Automatically delete head branches**.
 
-## 5. Put the checks in CI
+On a private repository, GitHub may need a paid plan for rulesets.
 
-Instructions can be ignored. A red check cannot. Add these to your repository, each pinned to a commit SHA:
+## 5. Let a bot merge (optional)
 
-| What | How |
+When agents open many small pull requests, merging each one takes your time. The merge bot merges `claude/*` pull requests labelled `merge:ready` once the checks and an independent QA report pass and a test merge is green.
+
+1. Copy `examples/quick-start/tests.yml` (put your test command in) and `merge-gate.yml` to `.github/workflows/`.
+2. Copy `examples/merge-bot/merge-bot-caller.yml` to `.github/workflows/merge-bot.yml`, and `merge-request.yml` next to it.
+3. Replace `<release commit>`, `<pinned-sha>` and `<same-pinned-sha>` with the release commit.
+4. Create the label: `gh label create merge:ready`.
+5. Merge these files through a pull request that you merge yourself.
+
+Then decide how the bot pushes to `main`:
+
+- **With the built-in `GITHUB_TOKEN`:** only if `main` has no rule that requires a pull request or a check. Nothing to set up, but nothing stops a direct push either.
+- **With your own GitHub App** (recommended with the rules from step 4): give the App access to write contents and workflows, add it to the ruleset's bypass list, and store its ID and key in an environment named `merge-bot`. Follow "Push with a GitHub App token" in [trunk-flow.md](../toolkit/docs/trunk-flow.md).
+
+Pull requests that change workflows or `.botvaerk/` stay yours to merge.
+
+## 6. Add more when you need it
+
+| What | Where |
 |---|---|
-| The check engine on every PR | Call the reusable workflow `reusable-toolkit-pr.yml`. The caller snippet is under "Calling it" in `toolkit/README.md` |
-| Branch policy | [branch-policy-setup.md](branch-policy-setup.md) |
-| Stage bot | [stage-bot/README.md](stage-bot/README.md) |
-| Weekly flow report | [flow-report/README.md](flow-report/README.md) |
-| Secret scan and gitignore defaults | [secret-hygiene.md](secret-hygiene.md) |
-| `doctor`: is the project wired the way it says it is | "Doctor and the manifest" in `toolkit/README.md` |
+| Branch name and `Closes #N` rules | [branch-policy-setup.md](branch-policy-setup.md) |
+| Stage bot, which moves issues between stages | [stage-bot/README.md](stage-bot/README.md) |
+| Secret scan | [secret-hygiene.md](secret-hygiene.md) |
+| `doctor`, which checks that the setup matches what you declared | "Doctor and the manifest" in [the toolkit README](../toolkit/README.md) |
+| Your own checks | `.botvaerk/checks/`, see "Add a check" in the same file |
 
-Your own checks go in `.botvaerk/checks/`, one file per rule, with an id that starts with `project.` and one owner role.
-
-## 6. Let a bot do the merging (optional)
-
-When several agents open small PRs, merging each one becomes your bottleneck. In the trunk flow a merge bot does it: `claude/*` PRs branch from `main`; on the label `merge:ready` the bot checks that the PR is green and has an independent QA PASS, test-merges it on `main-test/<n>`, and fast-forwards `main` to the tested commit. A red `main` is re-run once, then the last landing is reverted. PRs on protected paths (workflows, `.botvaerk/`, `toolkit/` and the ones you list) stay yours to merge, unless you opt in to `land_protected`.
-
-Setup is in `toolkit/docs/trunk-flow.md`. Botværk's own caller, `.github/workflows/merge-bot.yml`, is a working example. Set `merge_gate.qa_bases` to `["main"]` in `.botvaerk/config.json`.
-
-Caller workflows to copy are `examples/merge-bot/merge-bot-caller.yml` (set `base: main` and `trunk: true`) and `examples/merge-bot/merge-request.yml`. Templates for per-PR sandboxes on Kubernetes (PR generator, project fence, guard-rails chart, alerts) are in `examples/sandbox/`.
-
-## Where next
-
-- [How it works](how-it-works.md) for the model behind all this.
-- [Proof and status](proof.md) for what is live today.
-- Stuck, or something reads wrong? [Open an issue](https://github.com/duroflex/botvaerk/issues).
+Next: [how it works](how-it-works.md).

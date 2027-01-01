@@ -1,6 +1,10 @@
 # Contributing
 
-Issues, ideas and pull requests are welcome. Botværk is changed with its own rules, so a PR here is also a good way to feel how it works.
+Contributions are by invitation only. Botværk is under the [Apache 2.0 licence](../LICENSE), so you may use, copy and change it in your own repository.
+
+You may open an [issue](https://github.com/duroflex/botvaerk/issues) to report a problem or share an idea, but there is no promise of an answer. For a security problem, please do not post details in public; say only that you have one.
+
+The rest of this page is for invited contributors, and for anyone who changes their own copy.
 
 ## Send a change
 
@@ -30,7 +34,3 @@ One file, one rule, one owner role, with PASS, FAIL and SKIP tests. The contract
 ## What a version number promises
 
 From 1.0.0, a change that breaks what projects rely on means a new first number. What they rely on is `toolkit/surface.json`, written by `python3 scripts/public_surface.py --write`: the reusable workflows (inputs, secrets, outputs, job names, permissions), check ids with their events and param names, config and guard keys, labels, commands with their options, skills, and the files in `examples/`, extras included. A pull request that removes or changes an entry needs a changelog fragment that says **Breaking**. Not covered: the Python modules inside the toolkit, message texts, what the files in `examples/` hold beyond the workflows they call, param defaults, and a param a check reads in a way the script does not see.
-
-## Report a problem
-
-[Open an issue](https://github.com/duroflex/botvaerk/issues). For a security problem, please do not post details in public; say only that you have one, and we will arrange a private channel.

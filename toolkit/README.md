@@ -1,6 +1,6 @@
 # Botværk check engine
 
-Deterministic, read-only checks for the stages of the flow. One check is one file with one rule; the runner, context, config and report are separate modules. Python stdlib only, no pins. Contract and rationale: see the stage-toolkit design (section 3). Version in `VERSION`.
+Deterministic, read-only checks for the stages of the flow. One check is one file with one rule; the runner, context, config and report are separate modules. Python stdlib only, no pins. Version in `VERSION`.
 
 ## CLI
 
@@ -17,45 +17,7 @@ Exit code 1 if any check FAILs (a WARN is shown in the table and never fails). T
 
 ## Calling it
 
-A child repo runs the engine on every PR with the reusable workflow. Pin both the workflow and `toolkit_ref` to the same commit SHA:
-
-    name: toolkit pr
-    on:
-      pull_request:
-        types: [opened, edited, reopened, synchronize]
-    permissions: {}
-    jobs:
-      checks:
-        permissions:
-          contents: read
-          pull-requests: read
-          issues: read
-        uses: duroflex/botvaerk/.github/workflows/reusable-toolkit-pr.yml@<commit sha>
-        with:
-          toolkit_ref: <commit sha>
-
-## Calling it
-
-A child repo runs the engine on every PR with the reusable workflow. Pin both the workflow and `toolkit_ref` to the same commit SHA:
-
-    name: toolkit pr
-    on:
-      pull_request:
-        types: [opened, edited, reopened, synchronize]
-    permissions: {}
-    jobs:
-      checks:
-        permissions:
-          contents: read
-          pull-requests: read
-          issues: read
-        uses: duroflex/botvaerk/.github/workflows/reusable-toolkit-pr.yml@<commit sha>
-        with:
-          toolkit_ref: <commit sha>
-
-## Calling it
-
-A child repo runs the engine on every PR with the reusable workflow. Pin both the workflow and `toolkit_ref` to the same commit SHA:
+A child repo runs the engine on every PR with the reusable workflow. Pin both the workflow and `toolkit_ref` to the same commit SHA (a copy to save as a file is `examples/quick-start/checks.yml`):
 
     name: toolkit pr
     on:
@@ -220,7 +182,7 @@ The report is **never self-attested** and the environment is not consulted (PR c
 
 Exit 0 = all pass (SKIPs are listed with their reason), 1 = a FAIL, 2 = usage, config or manifest error. `--repo` lets doctor read the default branch's required status checks (read-only `gh api`); without it, or without access, that part reports SKIP with the reason. `--skip-status-checks` skips parts that need the token (SKIP, with the reason); `--only-status-checks` runs only those and executes no project code. The reusable workflow `.github/workflows/reusable-toolkit-doctor.yml` uses both: project code runs in the first step with no token, the token goes only to the second. The toolkit version is always the commit the workflow is called at (`job.workflow_sha`); there is no input to override it, and `workflow-pin` fails a caller that passes `toolkit_ref`.
 
-**Trust boundary.** On a pull request the head is data, never rules or code. `--trusted-root` (the base commit) supplies the manifest, `config.json` (owner, waivers) and every project check module that is executed; `--data-root` (the PR head) is only read, for the existence and content of declared files, skills, workflow pins, test jobs and profile sections. Nothing from the data root is imported or executed; a check module that exists only in the head is reported SKIP ("added by this PR, judged after the owner merges"). `--root DIR` is shorthand for both and is for local use. `--event pr` refuses to start (exit 2) without `--trusted-root` and `--data-root`, with no fallback to the current directory. With `--event pr` and no manifest at base, doctor exits 0 with a SKIP row (bootstrapping); a missing `config.json` means built-in defaults, no owner, no waivers. The `rule-change-notice` row (always PASS) lists any of `manifest.json`, `config.json`, `profile.md` and `checks/*` that differ between the two roots, so the owner sees rule changes before merging. See design section 3a.
+**Trust boundary.** On a pull request the head is data, never rules or code. `--trusted-root` (the base commit) supplies the manifest, `config.json` (owner, waivers) and every project check module that is executed; `--data-root` (the PR head) is only read, for the existence and content of declared files, skills, workflow pins, test jobs and profile sections. Nothing from the data root is imported or executed; a check module that exists only in the head is reported SKIP ("added by this PR, judged after the owner merges"). `--root DIR` is shorthand for both and is for local use. `--event pr` refuses to start (exit 2) without `--trusted-root` and `--data-root`, with no fallback to the current directory. With `--event pr` and no manifest at base, doctor exits 0 with a SKIP row (bootstrapping); a missing `config.json` means built-in defaults, no owner, no waivers. The `rule-change-notice` row (always PASS) lists any of `manifest.json`, `config.json`, `profile.md` and `checks/*` that differ between the two roots, so the owner sees rule changes before merging.
 
 Project check modules run in a separate interpreter (empty directory, minimal environment without `GH_TOKEN`, 30 s limit). A module that calls `exit()`, `sys.exit()` or `os._exit()` while loading or running, hangs, or prints no valid result is a FAIL. `run` also turns `SystemExit` and `os._exit()` in check code into a FAIL or an import error (exit 2). Files and folders under `.botvaerk/` (config, profile, manifest, `checks/`) that resolve outside the project root, symlinks included, are refused. Duplicate JSON keys in the manifest or config are errors.
 

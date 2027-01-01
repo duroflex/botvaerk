@@ -1,0 +1,13 @@
+{
+  "does_not_fit": {
+    "build.pr-attribution": "We add no attribution line at the top of a pull request.",
+    "build.review": "The QA report is our independent review, and one sign-in posts everything.",
+    "deliver.ops-handover": "Nothing runs in production yet.",
+    "deliver.release-note": "We write no release notes yet."
+  },
+  "params": {
+    "build.changelog-fragment": {"enabled": false},
+    "validate.qa-report": {"skip_on_draft": true},
+    "validate.bugs-linked": {"skip_on_draft": true}
+  }
+}
