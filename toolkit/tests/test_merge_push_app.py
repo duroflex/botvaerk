@@ -10,11 +10,11 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from unittest import mock
 
-from botvaerk_next import __main__ as entry
+from botvaerk_merge import __main__ as entry
 from botvaerk_forge import app_token as mint
-from botvaerk_next import common, watch
+from botvaerk_merge import common, watch
 
-from .test_next_flow import FakeGh, WatchTest, cfg, run_queue
+from .test_merge_flow import FakeGh, WatchTest, cfg, run_queue
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 
@@ -137,7 +137,7 @@ class OnlyBaseWritesUseTheAppTest(unittest.TestCase):
         c = cfg()
         c["push_forge"] = Tagged(gh, "app", log)
         with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
-            from botvaerk_next import tested_merge
+            from botvaerk_merge import tested_merge
             rows = tested_merge.run(Tagged(gh, "gh", log), c, False)
         self.assertEqual([r["decision"] for r in rows], ["merged"])
         self.assertEqual([e for e in log if e[0] == "app"], [("app", "move_branch")])
@@ -154,7 +154,7 @@ class OnlyBaseWritesUseTheAppTest(unittest.TestCase):
     def test_without_push_forge_nothing_changes(self):
         gh, log = FakeGh(prs=(3,)), []
         with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
-            from botvaerk_next import tested_merge
+            from botvaerk_merge import tested_merge
             tested_merge.run(Tagged(gh, "gh", log), cfg(), False)
         self.assertFalse([e for e in log if e[0] == "app"])
         self.assertIs(common.pusher("x", {}), "x")

@@ -1,4 +1,4 @@
-"""Tests for botvaerk_next.pr_rules. Run: python3 -m unittest discover -s toolkit/tests -t toolkit"""
+"""Tests for botvaerk_merge.pr_rules. Run: python3 -m unittest discover -s toolkit/tests -t toolkit"""
 import inspect
 import io
 import json
@@ -9,7 +9,7 @@ from datetime import timedelta
 from contextlib import redirect_stderr
 from unittest import mock
 
-from botvaerk_next import pr_rules as bot
+from botvaerk_merge import pr_rules as bot
 from botvaerk_forge import ForgeError, GitHubForge
 from botvaerk_forge.fake import FakeForge
 from botvaerk_checks.lib.codeowners import LOCATIONS

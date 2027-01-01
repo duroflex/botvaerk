@@ -135,7 +135,7 @@ def parked(item):
 
 
 try:  # the merge bot's protected-path list; without it only the areas count
-    from botvaerk_next.pr_rules import PROTECTED_PREFIXES
+    from botvaerk_merge.pr_rules import PROTECTED_PREFIXES
 except ImportError:
     PROTECTED_PREFIXES = ()
 

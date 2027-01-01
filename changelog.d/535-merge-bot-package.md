@@ -1,0 +1,1 @@
+- **Breaking** for code that imports toolkit internals (#535): the package `botvaerk_next` is now `botvaerk_merge`. `python3 -m botvaerk_next` still starts the bot until 2.0.

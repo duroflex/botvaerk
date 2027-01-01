@@ -3,7 +3,7 @@ import json
 import unittest
 from unittest import mock
 
-from botvaerk_next import pr_rules as bot
+from botvaerk_merge import pr_rules as bot
 import botvaerk_refresh_prs as refresh
 from botvaerk_checks import doctor
 from botvaerk_checks.api import Status

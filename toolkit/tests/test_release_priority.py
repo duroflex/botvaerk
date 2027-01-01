@@ -10,7 +10,7 @@ from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 from io import StringIO
 
-from botvaerk_next import pr_rules as bot
+from botvaerk_merge import pr_rules as bot
 import botvaerk_refresh_prs as refresh
 from botvaerk_forge import ForgeError
 from botvaerk_forge.fake import FakeForge
