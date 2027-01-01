@@ -1,1 +1,0 @@
-- The push check of `botvaerk-guard` no longer looks for personal data (CPR numbers, e-mail addresses, phone numbers) or your own extra words. Secrets, private titles, binary and too large files are still refused. Old `extra_terms` and allow entries for these rules are ignored (#497).

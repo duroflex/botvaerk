@@ -1,1 +1,0 @@
-- `build.architecture-document` takes `planned_paths`: patterns that count like `component_paths` but give no warning while they match no file (#469).

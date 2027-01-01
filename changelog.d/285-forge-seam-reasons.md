@@ -1,1 +1,0 @@
-- `build.forge-seam` now needs a reason for every allowlist entry: `.botvaerk/forge-seam-allowlist.json` is a JSON object of path to reason, and the old plain list fails. The seam is described in `docs/forge-seam.md` (#285).

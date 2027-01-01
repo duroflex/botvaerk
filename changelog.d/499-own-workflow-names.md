@@ -1,1 +1,0 @@
-- `build.workflow-names` accepts an optional `names` map in `.botvaerk/workflow-groups.json`, so a workflow a person presses can have its own plain name, such as "Create New Release" (#499).

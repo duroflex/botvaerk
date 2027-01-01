@@ -1,1 +1,0 @@
-- Botværk's own release button is now called "Create New Release" (the file is still `release-cut.yml`). A caller that uses `build.workflow-names` and copies the name needs it in the `names` map (#500).
