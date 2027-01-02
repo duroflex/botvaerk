@@ -5,7 +5,7 @@ GitHub's default shell is `bash -e` without pipefail, so `check.sh | tee log` is
 """
 from ..api import Result, Status
 from ..lib import pipes, rules
-from .build_actions_pinned import is_workflow
+from .build_actions_pinned import is_workflow, present_files
 
 
 def _default_shell(node):
@@ -81,14 +81,12 @@ class Pipefail:
     requires = frozenset({"changed_files"})
 
     def run(self, ctx):
-        changes = getattr(ctx, "pr_file_changes", None) or []
-        removed = {c["filename"] for c in changes if c.get("status") == "removed"}
-        files = [p for p in ctx.changed_files if is_workflow(p) and p not in removed]
+        files = [p for p in present_files(ctx) if is_workflow(p)]
         errs, unread, judged = [], [], 0
         for path in files:
             text = ctx.read(path)
             if text is None:
-                continue  # deleted (local runs list deletions too); build.actions-pinned fails an unreadable file
+                continue  # build.actions-pinned fails an unreadable file
             try:
                 flow = []
                 errs += problems(path, text, flow)

@@ -1,0 +1,1 @@
+- `any.rules-alive` now blocks in Botværk's own run instead of only warning (#522). The evidence run of the declared rule holds through 2028-01-02 (365 days, the longest the schema allows). From 2028-01-03 (UTC) every pull request here stops until it is renewed, so renew it before that day.
