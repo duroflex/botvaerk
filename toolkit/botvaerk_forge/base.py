@@ -75,6 +75,10 @@ class Forge:
         `first_page_only` reads no more than the first 100."""
         raise NotImplementedError
 
+    def is_private(self):
+        """True unless anyone can read the repository."""
+        raise NotImplementedError
+
     def default_branch(self):
         """Name of the repository's default branch (read once, then cached)."""
         raise NotImplementedError
