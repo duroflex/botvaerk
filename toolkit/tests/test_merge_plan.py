@@ -1,7 +1,7 @@
 """Offline tests of the pure decision logic of the merge bot. Run: python3 -m unittest discover -s toolkit/tests -t toolkit"""
 import unittest
 
-from botvaerk_next import plan, tested_merge, watch
+from botvaerk_merge import plan, tested_merge, watch
 
 
 def pr(n, created):

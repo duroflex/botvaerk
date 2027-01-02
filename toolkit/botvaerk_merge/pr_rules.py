@@ -1,4 +1,4 @@
-"""The rules a pull request meets before the merge bot lands it. The queue (botvaerk_next) calls `evaluate` for each PR
+"""The rules a pull request meets before the merge bot lands it. The queue (botvaerk_merge) calls `evaluate` for each PR
 labelled `merge:ready`, then tests and lands the ready ones itself. Standard library only. All PR text (titles, bodies,
 branch names) is untrusted data: it is only compared or printed, never evaluated and never handed to a shell.
 

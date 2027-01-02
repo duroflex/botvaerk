@@ -1,4 +1,4 @@
-"""Tests for botvaerk_next.pr_rules. Run: python3 -m unittest discover -s toolkit/tests -t toolkit"""
+"""Tests for botvaerk_merge.pr_rules. Run: python3 -m unittest discover -s toolkit/tests -t toolkit"""
 import inspect
 import io
 import json
@@ -9,7 +9,7 @@ from datetime import timedelta
 from contextlib import redirect_stderr
 from unittest import mock
 
-from botvaerk_next import pr_rules as bot
+from botvaerk_merge import pr_rules as bot
 from botvaerk_forge import ForgeError, GitHubForge
 from botvaerk_forge.fake import FakeForge
 from botvaerk_checks.lib.codeowners import LOCATIONS
@@ -381,7 +381,7 @@ class LandProtected(unittest.TestCase):
         self.assertEqual(bot.evaluate(forge, forge.pr, dict(CFG, land_protected=True))[0], "merge")
 
     def test_input_plumbing(self):
-        from botvaerk_next import common
+        from botvaerk_merge import common
         cfg = common.load_cfg({"INPUT_BASE": "main", "INPUT_TRUNK": "true", "INPUT_LAND_PROTECTED": "true",
                                "INPUT_PROTECTED_REQUIRED_CHECKS": "a, b"})
         self.assertEqual((cfg["land_protected"], cfg["protected_required_checks"]), (True, ["a", "b"]))

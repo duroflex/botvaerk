@@ -5,9 +5,9 @@ from datetime import datetime, timedelta, timezone
 from io import StringIO
 
 from botvaerk_forge import ForgeError
-from botvaerk_next import common, tested_merge
+from botvaerk_merge import common, tested_merge
 
-from .test_next_flow import ENV, FakeGh, cfg, made
+from .test_merge_flow import ENV, FakeGh, cfg, made
 
 START = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
 
@@ -472,7 +472,7 @@ class HoldUnchangedTest(unittest.TestCase):
         self.assertIn(("create_branch", "main-test/3", "base0"), gh.writes)
 
     def test_the_workflow_passes_the_input_with_hold_as_default(self):
-        from .test_next_workflow import read
+        from .test_merge_workflow import read
         text = read(".github", "workflows", "reusable-next-bot.yml")
         self.assertRegex(text, r'(?s)\n      wait:\n.*?default: "hold"')
         self.assertIn("INPUT_WAIT: ${{ inputs.wait }}", text)

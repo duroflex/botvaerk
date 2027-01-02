@@ -10,7 +10,7 @@ from botvaerk_checks.api import Status
 from botvaerk_checks.checks.build_merge_bot_env_only import MergeBotEnvOnly, _before, pin_problems
 from botvaerk_checks.config import Config, Profile
 from botvaerk_checks.context.fixture import FixtureContext
-from botvaerk_next.pr_rules import PROTECTED_PREFIXES
+from botvaerk_merge.pr_rules import PROTECTED_PREFIXES
 
 W = ".github/workflows/"
 BOT = W + "bot.yml"

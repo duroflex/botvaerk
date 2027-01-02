@@ -17,7 +17,7 @@ import os
 import sys
 import time
 
-from botvaerk_next import pr_rules as bot
+from botvaerk_merge import pr_rules as bot
 from botvaerk_forge import ForgeError, ci, open_forge
 
 ACTIVE = ("queued", "in_progress", "waiting", "requested", "pending")

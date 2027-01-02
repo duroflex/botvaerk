@@ -4,11 +4,11 @@ from contextlib import redirect_stderr, redirect_stdout
 from datetime import timedelta
 from io import StringIO
 
-from botvaerk_next import common, tested_merge, watch
+from botvaerk_merge import common, tested_merge, watch
 
-from .test_next_flow import ENV, REPO, FakeGh, cfg, made
-from .test_next_wait_release import START, Gh
-from .test_next_workflow import caller_if, evaluates, read
+from .test_merge_flow import ENV, REPO, FakeGh, cfg, made
+from .test_merge_wait_release import START, Gh
+from .test_merge_workflow import caller_if, evaluates, read
 
 MARKER = "next-bot/release-waiting/main"
 WAKE = ("dispatch_workflow", "merge-bot.yml", "main")

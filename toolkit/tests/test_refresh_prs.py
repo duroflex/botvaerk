@@ -650,7 +650,7 @@ def reported_checks(text):
 
 
 class DispatchListCoversRequiredChecks(unittest.TestCase):
-    def test_every_pr_check_of_the_next_bot_is_dispatched_with_pr(self):
+    def test_every_pr_check_of_the_merge_bot_is_dispatched_with_pr(self):
         required = block_list(read_wf("merge-bot.yml"), "pr_checks")
         self.assertTrue(required, "could not read pr_checks of merge-bot.yml")
         wfs = block_list(read_wf("merge-refresh-prs.yml"), "dispatch_pr_workflows") + block_list(read_wf("merge-refresh-prs.yml"), "dispatch_workflows")

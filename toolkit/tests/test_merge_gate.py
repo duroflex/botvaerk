@@ -869,7 +869,7 @@ class FencedBuiltTest(unittest.TestCase):
         self.assertEqual(m.group(2), "Opus 5.5")
 
     def test_protected_landing_rejects_haiku_qa_with_fenced_sonnet_example(self):
-        from botvaerk_next import pr_rules as bot
+        from botvaerk_merge import pr_rules as bot
         from botvaerk_gate import qa_model
         sha = "abcdef1234567"
         rep = comment(report(qa="thread-qa | Haiku 4.5", extra=f"Reviewed head: {sha}\n"))

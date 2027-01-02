@@ -4,10 +4,10 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 
 from botvaerk_forge import ForgeError
-from botvaerk_next import common, tested_merge, watch
+from botvaerk_merge import common, tested_merge, watch
 
-from .test_next_flow import cfg, made
-from .test_next_wait_release import Gh
+from .test_merge_flow import cfg, made
+from .test_merge_wait_release import Gh
 
 MAIN_DISPATCH = ("dispatch_workflow", "checks.yml", "main")
 
