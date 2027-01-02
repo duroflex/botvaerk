@@ -165,6 +165,10 @@ class _File:
         inputs = with_ if isinstance(with_, dict) else {}
         toolkit_ref = child(with_, "toolkit_ref")
         why = None
+        if name == "merge-bot.yml":  # before 0.14.0 this was the simple merge bot, which is gone
+            self.simple.append(f"{self.rel}:{_line(self.text, uses.start)}")
+            self.blocked.add((name, ref))
+            return False
         if name == "reusable-merge-bot.yml" and ref != self.to:
             simple = [k for k in inputs if SIMPLE_KEYS.fullmatch(k)]
             if simple and "action" not in inputs:

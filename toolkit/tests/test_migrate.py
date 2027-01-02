@@ -187,6 +187,23 @@ jobs:
         self.assertEqual(after[".github/workflows/a.yml"].count(NEW), 5)
         self.assertEqual(len(old), 4)  # a, b, c and the action
 
+    def test_every_old_workflow_name_is_renamed_with_its_pin(self):
+        names = migrate.load_table()["migration"]["workflows"]
+        released = os.listdir(os.path.join(REPO, ".github", "workflows"))
+        self.assertIn("toolkit-pr.yml", names)
+        for old, new in names.items():
+            with self.subTest(old):
+                self.assertIn(new, released)
+                after, _, _ = planned({".github/workflows/a.yml": f"jobs:\n  a:\n    uses: {USE}{old}@{OLD}\n"})
+                self.assertIn(f"uses: {USE}{new}@{NEW}\n", after[".github/workflows/a.yml"])
+
+    def test_the_simple_merge_bot_by_its_first_name_is_left_and_listed(self):
+        text = f"jobs:\n  a:\n    uses: {USE}merge-bot.yml@{OLD}\n"
+        after, hand, old = planned({".github/workflows/a.yml": text})
+        self.assertEqual(after[".github/workflows/a.yml"], text)
+        self.assertTrue([x for x in hand if x.startswith(".github/workflows/a.yml:3 ") and "merge-bot-caller.yml" in x], hand)
+        self.assertEqual(old, [".github/workflows/a.yml:3"])
+
     def test_what_cannot_move_as_a_whole_is_left_and_listed(self):
         call = f"    uses: {USE}reusable-next-bot.yml@{OLD_PIN}\n"
         for text in (f"jobs:\n  a:\n{call}    with:\n      toolkit_ref: ${{{{ vars.REF }}}}\n      action: queue\n",

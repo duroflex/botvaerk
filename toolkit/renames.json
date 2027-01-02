@@ -40,7 +40,7 @@
   },
   "migration": {
     "repo": "duroflex/botvaerk",
-    "workflows": {"reusable-next-bot.yml": "reusable-merge-bot.yml"},
+    "workflows": {"reusable-next-bot.yml": "reusable-merge-bot.yml", "merge-gate.yml": "reusable-merge-gate.yml", "branch-cleanup.yml": "reusable-branch-cleanup.yml", "housekeeping.yml": "reusable-housekeeping.yml", "monthly-cleanup.yml": "reusable-monthly-cleanup.yml", "refresh-open-prs.yml": "reusable-refresh-open-prs.yml", "toolkit-pr.yml": "reusable-toolkit-pr.yml", "toolkit-doctor.yml": "reusable-toolkit-doctor.yml", "wake-merge-bot.yml": "reusable-wake-merge-bot.yml", "next-bot.yml": "reusable-merge-bot.yml", "branch-policy.yml": "pr-branch-policy.yml", "qa-queue.yml": "merge-qa-queue.yml"},
     "jobs": {"wake-next": {"new": "wake-merge-bot", "calls": "reusable-wake-merge-bot.yml"}},
     "labels": {"next:reverted": "merge:reverted", "next:unblock": "merge:unblock", "next-red": "merge-red"},
     "modules": {"botvaerk_next": "botvaerk_merge"},
@@ -81,7 +81,7 @@
       "539": ["auto", "the merge bot package is renamed"],
       "540": ["auto", "the merge bot workflow and its job are renamed"],
       "546": ["hand", "no new toolkit-v* tags; pin a release commit"],
-      "547": ["hand", "a caller of the file name from before 0.14.0 no longer counts as wired"]
+      "547": ["auto", "a call of a reusable workflow by its name from before 0.14.0 gets the new name with its pin"]
     },
     "simple": {"issue": "536", "what": "copy examples/merge-bot/merge-bot-caller.yml over this job: base, pr_checks (was required_checks), tested_checks, check_workflows; keep merge-request.yml, allow merge commits; App secrets go in the environment", "why": "the simple merge bot is gone; this job keeps its old pin until you replace it"},
     "by_hand": [
@@ -96,7 +96,6 @@
       {"issue": "526", "files": "\\.py$", "pattern": "botvaerk_gate(\\.| import (\\w+, )*)gh_rest|mint_app_token|botvaerk_forge(\\.| import (\\w+, )*)(client|github|app_token|path_api)\\b", "what": "import from `botvaerk_forge`", "why": "the module moved or is internal (#523, #526)"},
       {"issue": "528", "files": "\\.(py|sh|ya?ml)$", "pattern": "\\bbotvaerk_gh\\b|\\bpath_api\\b", "what": "replace the old GitHub client with calls from `botvaerk_forge`", "why": "botvaerk_gh.py and path_api.py are gone; a copied script needs toolkit/ beside it (#525)"},
       {"issue": "546", "files": "^\\.github/workflows/", "pattern": "toolkit-v\\d", "what": "pin the full commit SHA of a release, not a toolkit-v* tag", "why": "no new toolkit-v* tags are made; the old ones stay"},
-      {"issue": "547", "files": "^\\.github/workflows/", "pattern": "workflows/toolkit-pr\\.yml@", "what": "call reusable-toolkit-pr.yml instead, pinned to the release commit", "why": "any.rules-alive no longer counts the old file name as wired", "if": "duroflex/botvaerk"},
       {"issue": "536", "files": "\\.(py|sh|ya?ml)$", "pattern": "botvaerk_merge_bot|\\bbotvaerk_next\\.\\w", "what": "stop using this toolkit internal", "why": "the simple merge bot command and the old package are gone; see toolkit/botvaerk_merge/"}
     ],
     "after": [
