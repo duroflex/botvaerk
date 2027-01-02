@@ -75,6 +75,7 @@
       "525": ["hand", "copied scripts need toolkit/ beside them"],
       "526": ["hand", "import only from botvaerk_forge"],
       "528": ["hand", "path_api is gone"],
+      "533": ["auto", "same as #534"],
       "534": ["auto", "migrate sets toolkit_ref to the same commit as the pin"],
       "535": ["auto", "names of the merge bot, its workflow, labels and package"],
       "536": ["hand", "the simple merge bot is gone"],
