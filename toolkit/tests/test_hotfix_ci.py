@@ -1,4 +1,4 @@
-"""Tests of botvaerk_release/hotfix_ci.py (#532): the jobs of the Hotfix workflow on a real temp repo and FakeForge."""
+"""Tests of botvaerk_release/hotfix_ci.py (#533): the jobs of the Hotfix workflow on a real temp repo and FakeForge."""
 import contextlib
 import io
 import json
@@ -38,6 +38,14 @@ class Failing(FakeForge):
     def file_text(self, path, ref=None):
         self._maybe("file_text")
         return super().file_text(path, ref)
+
+    def compare(self, base, head, counts_only=False):
+        self._maybe("compare")
+        return super().compare(base, head, counts_only)
+
+    def dispatch_workflow(self, workflow, ref, inputs=None):
+        self._maybe("dispatch_workflow")
+        super().dispatch_workflow(workflow, ref, inputs)
 
     def add_comment(self, number, body):
         self._maybe("add_comment")
@@ -135,6 +143,21 @@ class Heavy(Case):
         self.assertEqual(self.heavy(text="on:\n"), 0)
         self.assertEqual(self.forge.writes, [("dispatch_workflow", "a.yml", "hotfix/1")])
 
+    def test_a_workflow_with_crlf_line_ends_gets_the_heavy_input(self):
+        self.assertEqual(self.heavy(text="on:\r\n  inputs:\r\n      heavy:\r\n        type: boolean\r\n"), 0)
+        self.assertEqual(self.forge.writes, [("dispatch_workflow", "a.yml", "hotfix/1", {"heavy": "true"})])
+
+    def test_a_missing_workflow_is_tried_five_times(self):
+        self.assertEqual(self.heavy(text=None), 1)
+        self.assertEqual([r[0] for r in self.forge.reads], ["file_text"] * 5)
+        self.assertEqual(self.forge.writes, [])
+
+    def test_a_refused_dispatch_fails(self):
+        with mock.patch.object(Failing, "fail", {"dispatch_workflow": 5}):
+            self.assertEqual(self.heavy(), 1)
+        self.assertEqual(self.forge.writes, [])
+        self.assertIn("cannot dispatch a.yml on hotfix/1", self.log)
+
     def test_anything_but_a_green_run_of_this_dispatch_fails(self):
         for kw in ({"conclusion": "failure"}, {"status": "in_progress"}, {"created_at": "2000-01-01T00:00:00Z"},
                    {"head_branch": "main"}, {"event": "push"}, {"path": ".github/workflows/b.yml"}):
@@ -164,7 +187,7 @@ class Land(Case):
 
     def test_it_holds_and_moves_nothing(self):
         for kw in ({"target": "z"}, {"release": "z"}, {"status": "diverged"}, {"fail": {"branch_sha": 1}},
-                   {"fail": {"move": "releases/d"}}):
+                   {"fail": {"compare": 1}}, {"fail": {"move": "releases/d"}}):
             rc, out, writes = self.land(**kw)
             self.assertEqual((rc, out["landed"], writes), (1, "false", []), kw)
 

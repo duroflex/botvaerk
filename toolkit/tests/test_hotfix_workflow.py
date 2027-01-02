@@ -1,13 +1,22 @@
 """Tests of .github/workflows/reusable-hotfix.yml (#380): triggers, permissions, pins, gating and that the jobs only call
 hotfix_ci.py (whose behaviour test_hotfix_ci.py tests). Needs PyYAML."""
+import contextlib
+import io
 import os
 import re
+import shutil
+import subprocess
 import unittest
+from unittest import mock
 
 try:
     import yaml
 except ImportError:  # pragma: no cover  (test_workflows_valid_yaml fails CI when it is missing)
     yaml = None
+
+from botvaerk_release import hotfix_ci
+
+from .test_hotfix import dependent
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 with open(os.path.join(ROOT, ".github", "workflows", "reusable-hotfix.yml"), encoding="utf-8") as f:
@@ -80,7 +89,8 @@ class Shape(unittest.TestCase):
     def test_the_script_is_the_pinned_toolkit_copy(self):
         for name, job in JOBS.items():
             [co] = [s["with"] for s in job["steps"] if s.get("with", {}).get("repository")]
-            self.assertEqual((co["repository"], co["ref"]), ("duroflex/botvaerk", "${{ inputs.toolkit_ref }}"), name)
+            ref = "${{ job.workflow_sha }}" if name == "report" else "${{ inputs.toolkit_ref }}"
+            self.assertEqual((co["repository"], co["ref"]), ("duroflex/botvaerk", ref), name)
             calls = re.findall(r"python3[^\n]*", run_text(name))
             self.assertEqual(len(calls), 1, name)
             self.assertRegex(calls[0], rf'^python3 -I "?(\$RUNNER_TEMP/toolkit|\.botvaerk-toolkit)/toolkit/botvaerk_release/hotfix_ci\.py"? {name}$')
@@ -93,8 +103,11 @@ class Shape(unittest.TestCase):
             self.assertEqual([s["with"]["repository"] for s in JOBS[name]["steps"] if s.get("uses", "").startswith("actions/checkout")],
                              ["duroflex/botvaerk"], name)
 
-    def test_the_report_checks_the_toolkit_sha_before_it_runs_code(self):
-        self.assertIn("[0-9a-f]{40}", JOBS["report"]["steps"][0]["run"])
+    def test_the_report_needs_no_valid_toolkit_ref_and_runs_only_the_workflow_commit(self):
+        first = JOBS["report"]["steps"][0]
+        self.assertEqual(first["env"], {"WORKFLOW_SHA": "${{ job.workflow_sha }}"})
+        self.assertIn("[0-9a-f]{40}", first["run"])
+        self.assertNotIn("toolkit_ref", str(JOBS["report"]))
 
     def test_checkouts_of_the_caller(self):
         first = {n: [s["with"] for s in JOBS[n]["steps"] if s.get("uses", "").startswith("actions/checkout")][0]
@@ -126,6 +139,44 @@ class Shape(unittest.TestCase):
     def test_report_runs_after_any_started_plan(self):
         self.assertEqual(JOBS["report"]["if"], "always() && needs.plan.result != 'skipped'")
         self.assertEqual(sorted(JOBS["report"]["needs"]), ["heavy", "land", "pick", "plan"])
+
+
+@unittest.skipIf(yaml is None or not shutil.which("bash"), "needs PyYAML and bash")
+class Push(unittest.TestCase):
+    """The push step, run with bash after a real pick, against a bare repository."""
+
+    def setUp(self):
+        self.repo = dependent(self)
+        self.bare = os.path.join(self.repo.root, "origin.git")
+        self.repo.git("clone", "-q", "--bare", self.repo.src, self.bare, cwd=self.repo.root)
+        self.repo.git("remote", "set-url", "origin", self.bare, cwd=self.repo.work)
+        _, plan, _ = self.repo.plan(985, 993)
+        self.repo.git("checkout", "-q", "--detach", plan["tip"], cwd=self.repo.work)
+        env = {"PICKS": plan["picks"], "HOTFIX": plan["hotfix"], "TARGET": plan["branch"]}
+        with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": os.devnull, "GITHUB_STEP_SUMMARY": os.devnull}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(hotfix_ci.main(["pick"], env=env, runner=self.repo.runner), 0)
+        self.tip = self.repo.git("rev-parse", "HEAD", cwd=self.repo.work)
+
+    def push(self):
+        env = {**self.repo.env, "GH_TOKEN": "x", "HOTFIX": "hotfix/985-993", "TARGET": "releases/2026-12-21", "TIP": self.tip,
+               "GITHUB_SERVER_URL": "https://example.invalid", "GITHUB_STEP_SUMMARY": os.path.join(self.repo.root, "summary")}
+        return subprocess.run(["bash", "-eo", "pipefail", "-c", JOBS["pick"]["steps"][-1]["run"]], cwd=self.repo.work, env=env,
+                              capture_output=True, text=True, check=False).returncode
+
+    def remote(self):
+        return self.repo.git("rev-parse", "refs/heads/hotfix/985-993", cwd=self.bare)
+
+    def test_the_branch_is_pushed_to_the_origin(self):
+        self.assertEqual(self.push(), 0)
+        self.assertEqual(self.remote(), self.tip)
+
+    def test_an_existing_branch_is_never_overwritten(self):
+        other = self.repo.git("rev-parse", "main", cwd=self.bare)
+        self.repo.git("branch", "hotfix/985-993", other, cwd=self.bare)
+        self.assertNotEqual(self.push(), 0)
+        self.assertEqual(self.remote(), other)
+        self.assertFalse(os.path.exists(os.path.join(self.repo.root, "summary")))
 
 
 class Docs(unittest.TestCase):
