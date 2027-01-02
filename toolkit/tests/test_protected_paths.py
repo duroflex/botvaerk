@@ -134,7 +134,7 @@ class Bot(unittest.TestCase):
         with self.assertRaises(ForgeError):
             decide(f)
         f = forge("src/a", {"main": "{"})
-        with mock.patch.object(bot, "find_prs", lambda forge_, event: [f.pr]):
+        with mock.patch.object(bot, "event_prs", lambda forge_, event: [f.pr]):
             rows = bot.run(f, {}, CFG, False)
         self.assertEqual([r["decision"] for r in rows], ["error"])
         self.assertEqual(f.writes, [])

@@ -24,12 +24,8 @@ Options (or env INPUT_TARGET_BRANCHES, INPUT_REQUIRED_CHECKS, INPUT_PROTECTED_PA
 Output: one JSON object per PR: {"pr", "decision", "reasons": [...]}.
 After a merge of a claude/* PR into a batch/* branch the bot closes the issues the PR body names with Closes/Fixes/Resolves #N
 (GitHub only does that for the default branch), each with a comment linking the PR.
-Wake events: pull_request labeled, workflow_run completed, schedule and workflow_dispatch (optional input `pr`).
-EVERY run evaluates the event's own PR(s) AND all other open PRs labelled merge:ready (deduplicated, at most 25 with a
-::warning:: when more): all bot runs share one concurrency group with one running and ONE pending run, and a newer narrow
-run replaces a pending one, so whichever run survives must cover everything. Cost per evaluated PR: the PR, its runs for
-the head sha (paged), the jobs of each latest run, its files (paged) and the repository, about 6 + 1 per workflow reads (7 when the base is not the default
-branch: config.json is read from both).
+Wake events: pull_request labeled, workflow_run completed, and workflow_dispatch with input `pr`; a run judges the PR(s) the
+event names.
 A pull_request run that completed unsuccessfully with zero jobs (a parked run turned failed) never counts.
 A cancelled run that a newer run of the same workflow replaced is a wait, never a refusal.
 A run cancelled less than CANCELLED_WAIT_MINUTES ago (e.g. by release priority, which runs it again later) is not finished:
@@ -628,27 +624,10 @@ def evaluate(forge, pr, cfg):
         return "skip", [f"label {LABEL} is not set"]
 
     base_ref = pr["base"]["ref"]
-    if not targets_base(base_ref, cfg) and (pr.get("_sweep_only") or base_ref not in HARD_BLOCKED):
-        # A base outside target_branches belongs to another bot or to the owner (e.g. a branch with its own bot).
-        # Leave it alone, whether swept in (#196) or named by the event: no refusal, no comment, the label stays. Only an
-        # event-named PR into main/release (or the default branch, checked in base_reasons) is still refused.
+    if not targets_base(base_ref, cfg) and base_ref not in HARD_BLOCKED:
+        # A base outside target_branches belongs to another bot or to the owner: leave it alone (#196): no refusal, no
+        # comment, the label stays. A PR into main/release (or the default branch, see base_reasons) is still refused.
         return "skip", [f"base branch {code(base_ref)} is not one of target_branches (left alone)"]
-
-    runs = None
-    if pr.get("_sweep_only") and cfg["required_checks"]:
-        # Cheap path for a PR that was only swept in (the event did not name it): read the runs of its head sha FIRST and,
-        # when a latest in-scope run is still queued or running (and no latest run finished unsuccessfully) or none exist
-        # yet, return a silent wait without reading jobs, files or the repository. This only ever returns `wait`, never
-        # `merge`; its own workflow_run or the next wake judges the PR in full. Any completed run that is not a success
-        # takes the full path below, which refuses it (a failure is never hidden by a run that is still going).
-        runs = forge.check_runs(pr["head"]["sha"])
-        latest = latest_runs(runs, repo, pr["number"], (pr["head"] or {}).get("ref"), cfg.get("accept_dispatch_runs", False),
-                             head_sha=pr["head"]["sha"])
-        if not latest:
-            return "wait", ["no workflow run for the head commit yet"]
-        if (any(r.get("status") != "completed" for r in latest)
-                and all(r.get("status") != "completed" or r.get("conclusion") == "success" for r in latest)):
-            return "wait", ["a workflow run for the head commit is still queued or running"]
 
     failures, waits = [], []
     jobs, runs_done = [], False
@@ -658,7 +637,7 @@ def evaluate(forge, pr, cfg):
         failures.append("required_checks is empty; the bot will not merge without named checks")
     else:
         # Actions runs API (not check-runs), so the token needs no `checks` scope.
-        f, w, jobs, runs_done, red, skipped = judge_runs(forge, pr, cfg, runs)
+        f, w, jobs, runs_done, red, skipped = judge_runs(forge, pr, cfg, None)
         # the label's own runs may not be listed yet (#192)
         if settle(forge, pr["number"], red, cfg, labelled_ready, skipped):
             f, w, jobs, runs_done, red, skipped = judge_runs(forge, pr, cfg, None)
@@ -756,28 +735,6 @@ def merge(forge, pr, cfg):
     return True, warnings
 
 
-MAX_PRS = 25         # PRs a schedule / dispatch run evaluates; the REST budget is 1000 requests/hour/repo (trunk-flow.md)
-EVENT_MAX_PRS = 10   # PRs an event run (workflow_run, labeled) evaluates: these are the frequent wakes
-
-
-def labelled_prs(forge, skip=(), limit=None):
-    """Open PRs carrying the label (except the numbers in `skip`), oldest first, each read once. Returns (prs, left_out):
-    at most `limit` PRs are read (the API cost is bounded), `left_out` are the numbers not read. This is the
-    wake for PRs the bot opened itself (their checks are dispatched with GITHUB_TOKEN and fire no workflow_run event)
-    and the safety net for a wake GitHub dropped. An unreadable PR becomes a {"fetch_error"} stub that run() reports as
-    that PR's error."""
-    issues = forge.list_issues("open", LABEL)
-    numbers = sorted(i["number"] for i in issues if "pull_request" in i and i["number"] not in skip)
-    numbers, left_out = (numbers, []) if limit is None else (numbers[:limit], numbers[limit:])
-    out = []
-    for n in numbers:
-        try:
-            out.append(forge.get_pr(n))
-        except Exception as e:  # one unreadable PR must not stop the sweep: run() reports it as that PR's error
-            out.append({"number": n, "fetch_error": f"{type(e).__name__}: {e}"})
-    return out, left_out
-
-
 def event_prs(forge, event):
     """The PR(s) the event itself names: labeled -> that PR; workflow_run -> open PRs with the head SHA;
     workflow_dispatch with input `pr` (digits) -> that PR; schedule / dispatch without `pr` -> none."""
@@ -800,41 +757,9 @@ def event_prs(forge, event):
     return out
 
 
-def find_prs(forge, event, max_prs=None):
-    """PR dicts one run evaluates: the event's own PR(s) first, then every other open PR labelled merge:ready.
-    EVERY event does the sweep, because all bot runs share one concurrency group that keeps one running and ONE pending
-    run: a newer narrow run replaces a pending one, so each run that survives must cover everything. Deduplicated by PR
-    number; at most max_prs (event PRs always kept, the sweep set is cut oldest-first) with a visible ::warning:: when
-    PRs are left out (the next wake takes them). Sweep-only PRs carry `_sweep_only`; a failure to list them is a warning
-    for event runs, not a failure of the event's own PRs. The event's own PRs carry `_event`. max_prs defaults to
-    MAX_PRS for schedule/dispatch and EVENT_MAX_PRS for event runs."""
-    if max_prs is None:
-        max_prs = MAX_PRS if is_sweep(event) else EVENT_MAX_PRS
-    prs = event_prs(forge, event)
-    for p in prs:
-        p["_event"] = True
-    try:
-        extra, left_out = labelled_prs(forge, {p.get("number") for p in prs}, max(max_prs - len(prs), 0))
-    except Exception as e:
-        if is_sweep(event) and not prs:   # a pure sweep with nothing to sweep is a failed run, not a silent one
-            raise
-        ci.warning(f"could not list open merge:ready PRs: {type(e).__name__}: {e}", file=sys.stderr)
-        extra, left_out = [], []
-    if left_out:
-        ci.warning(f"{len(prs) + len(extra) + len(left_out)} open PRs to evaluate, more than the cap of {max_prs}; "
-                   f"leaving out {', '.join('#' + str(n) for n in left_out)} until the next bot run", file=sys.stderr)
-    for p in extra:
-        p["_sweep_only"] = True
-    return prs + extra
-
-
-def is_sweep(event):
-    return not event.get("pull_request") and "workflow_run" not in event and ("schedule" in event or "inputs" in event)
-
-
 def run(forge, event, cfg, dry_run):
     results = []
-    prs = find_prs(forge, event)
+    prs = event_prs(forge, event)
     if not prs:
         return [{"pr": None, "decision": "skip", "reasons": ["no open PR for this event"]}]
     for pr in prs:
@@ -854,10 +779,7 @@ def run(forge, event, cfg, dry_run):
                         decision, reasons = "merged", problems
         except Exception as e:  # isolate every failure to this PR
             decision, reasons = "error", [f"{type(e).__name__}: {e}"]
-        item = {"pr": pr.get("number"), "decision": decision, "reasons": reasons, "dry_run": dry_run}
-        if pr.get("_sweep_only"):
-            item["sweep_only"] = True
-        results.append(item)
+        results.append({"pr": pr.get("number"), "decision": decision, "reasons": reasons, "dry_run": dry_run})
     return results
 
 
@@ -900,16 +822,7 @@ def main(argv=None):
         return 1
     for r in results:
         print(json.dumps(r))
-    errors = [r for r in results if r["decision"] == "error"]
-    if [r for r in errors if not r.get("sweep_only")]:   # an error on a PR the event itself names always fails the run
-        return 1
-    if errors:
-        # swept-in PRs only: one broken PR must not fail the (scheduled) run every 30 minutes and notify, unless NOTHING
-        # could be evaluated (all results are errors)
-        for r in errors:
-            ci.warning(f"PR {r['pr']}: {'; '.join(r['reasons'])}", file=sys.stderr)
-        return 1 if len(errors) == len(results) else 0
-    return 0
+    return 1 if any(r["decision"] == "error" for r in results) else 0
 
 
 if __name__ == "__main__":

@@ -66,16 +66,6 @@ class Fake(FakeForge):
             runs={self.pr["head"]["sha"]: on_head([r for r, _ in pairs], self.pr["head"]["sha"])})
         self.fresh, self.pr_gets = None, 0
         self.cmp = {"status": "behind", "ahead_by": 0, "behind_by": 3}
-        self.labelled = [{"number": 7, "pull_request": {}}]
-
-    @property
-    def labelled(self):
-        return list(self.issues.values())
-
-    @labelled.setter
-    def labelled(self, items):
-        """The open issues/PRs carrying merge:ready, as list_issues sees them."""
-        self.issues = {i["number"]: dict(i, state="open", labels=[{"name": "merge:ready"}]) for i in items}
 
     def compare(self, base, head):
         self.reads.append(("compare", base, head))
@@ -117,7 +107,7 @@ def decide(forge=None, cfg=None, pr=None):
     return bot.evaluate(forge, pr or forge.pr, cfg or CFG)
 
 
-orig = bot.find_prs
+orig = bot.event_prs
 
 
 def at(second):
@@ -993,79 +983,6 @@ class ZeroJobRuns(unittest.TestCase):
         self.assertEqual(forge.reads.count(("run_jobs", 2)), 1)
 
 
-class Sweep(unittest.TestCase):
-    def test_schedule_event_sweeps_labelled_prs(self):
-        forge = Fake()
-        res = bot.run(forge, {"schedule": "*/15 * * * *"}, CFG, False)
-        self.assertEqual([(r["pr"], r["decision"]) for r in res], [(7, "merge")])
-        self.assertIn(("list_issues", "open", "merge:ready"), forge.reads)
-        self.assertTrue(any(w[0] == "merge_pr" for w in forge.writes))
-
-    def test_dispatch_without_pr_sweeps_every_labelled_pr(self):
-        # the wake dispatches the bot without `pr` (one pending slot per concurrency group): it must cover all labelled PRs
-        forge = Fake()
-        forge.labelled = [{"number": 7, "pull_request": {}}, {"number": 8, "pull_request": {}}, {"number": 9}]
-        res = bot.run(forge, {"inputs": {}}, CFG, False)
-        self.assertEqual(len(res), 2)
-        self.assertIn(("list_issues", "open", "merge:ready"), forge.reads)
-
-    def test_sweep_skips_plain_issues_and_empty_is_skip(self):
-        forge = Fake()
-        forge.labelled = [{"number": 9}]
-        res = bot.run(forge, {"inputs": None}, CFG, False)
-        self.assertEqual(res[0]["decision"], "skip")
-        self.assertEqual(forge.writes, [])
-
-    def test_dispatch_input_pr_checks_only_that_pr(self):
-        forge = Fake()
-        res = bot.run(forge, {"inputs": {"pr": "7"}}, CFG, True)
-        self.assertEqual(res[0]["decision"], "merge")
-        self.assertEqual([r["pr"] for r in res], [7])   # the input PR is also the whole labelled set here
-
-    def test_dispatch_input_pr_must_be_digits(self):
-        for bad in ("7/../x", "+7", "7_0", "\u0667", "\u00b2", "1234567890", "-1", "7 8"):
-            with self.assertRaises(ValueError, msg=bad):
-                bot.find_prs(Fake(), {"inputs": {"pr": bad}})
-
-    def test_sweep_error_on_one_pr_exits_zero_but_all_failing_exits_one(self):
-        import io, json as _j, contextlib, tempfile
-        def go(runs_fail):
-            forge = Fake()
-            forge.labelled = [{"number": 7, "pull_request": {}}, {"number": 9, "pull_request": {}}]
-            orig_get = forge.get_pr
-            def get(number):
-                if number == 9 or (runs_fail and number == 7):
-                    raise RuntimeError("boom")
-                return orig_get(number)
-            forge.get_pr = get
-            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-                _j.dump({"schedule": "x"}, f)
-            env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO}
-            with mock.patch.dict(os.environ, env), mock.patch.object(bot, "open_forge", lambda *a, **k: forge), \
-                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                return bot.main(["--event-path", f.name, "--required-checks", "build", "--target-branches", "batch/*",
-                                 "--dry-run"])
-        self.assertEqual(go(False), 0)
-        self.assertEqual(go(True), 1)
-
-    def test_dispatch_with_pr_still_judges_that_pr_when_the_label_listing_fails(self):
-        forge = Fake()
-        def list_issues(state="open", label=None):
-            raise ForgeError(500, "boom")
-        forge.list_issues = list_issues
-        err = io.StringIO()
-        with redirect_stderr(err):
-            res = bot.run(forge, {"inputs": {"pr": "7"}}, CFG, True)
-        self.assertEqual([(r["pr"], r["decision"]) for r in res], [(7, "merge")])
-        self.assertIn("could not list", err.getvalue())
-
-    def test_sweep_waiting_pr_stays_silent(self):
-        forge = Fake(runs=[run_(1, status="in_progress")])
-        res = bot.run(forge, {"schedule": "x"}, CFG, False)
-        self.assertEqual(res[0]["decision"], "wait")
-        self.assertEqual(forge.writes, [])
-
-
 class Writes(unittest.TestCase):
     EVENT = {"pull_request": {"number": 7}}
 
@@ -1164,8 +1081,8 @@ class Writes(unittest.TestCase):
 
     def test_non_api_exception_isolated_per_pr(self):
         forge = Fake()
-        bot.find_prs = lambda a, e: [make_pr(number=7), make_pr(number=8)]
-        self.addCleanup(lambda: setattr(bot, "find_prs", orig))
+        bot.event_prs = lambda a, e: [make_pr(number=7), make_pr(number=8)]
+        self.addCleanup(lambda: setattr(bot, "event_prs", orig))
         def ev(a, pr, cfg):
             if pr["number"] == 7:
                 raise KeyError("boom")
@@ -1191,8 +1108,8 @@ class Writes(unittest.TestCase):
     def test_error_on_one_pr_does_not_stop_others(self):
         forge = Fake()
         prs = [make_pr(number=7), make_pr(number=8)]
-        bot.find_prs = lambda a, e: prs
-        self.addCleanup(lambda: setattr(bot, "find_prs", orig))
+        bot.event_prs = lambda a, e: prs
+        self.addCleanup(lambda: setattr(bot, "event_prs", orig))
         seen = []
         def ev(a, pr, cfg):
             seen.append(pr["number"])
@@ -1481,295 +1398,7 @@ class CancelledTwin(unittest.TestCase):
                                     cfg=dict(CFG, accept_dispatch_runs=True)), "refuse")
 
 
-class MultiFake(FakeForge):
-    """Several open merge:ready PRs, each with its own head sha and runs. specs: {number: (runs, files)}; all PRs target batch/x."""
-
-    def __init__(self, specs, labelled=None, unlabelled=()):
-        self.specs, self.unlabelled = specs, set(unlabelled)
-        prs = {n: make_pr(number=n, head={"sha": f"sha{n}", "ref": f"feat{n}", "repo": {"full_name": REPO}},
-                          labels=[] if n in self.unlabelled else [{"name": "merge:ready"}]) for n in specs}
-        pairs = [p for rs, _ in specs.values() for p in rs]
-        super().__init__(
-            prs=prs, repo=REPO, files={n: files for n, (_, files) in specs.items()},
-            runs={f"sha{n}": on_head([r for r, _ in rs], f"sha{n}") for n, (rs, _) in specs.items()},
-            jobs={r["id"]: [j for r2, j in pairs if r2["id"] == r["id"]] for r, _ in pairs})
-        self.labelled = [{"number": n, "pull_request": {}} for n in (labelled if labelled is not None else specs)
-                         if n not in self.unlabelled]
-
-    labelled = Fake.labelled
-
-    def compare(self, base, head):
-        return {"status": "behind", "ahead_by": 0}
-
-
-def green(n, **kw):
-    """(runs, files) for PR n: one green `build` run in scope (ids unique per PR)."""
-    return ([run_(n, prs=(n,), branch=f"feat{n}", **kw)], [{"filename": "src/a.py"}])
-
-
-class EveryRunSweeps(unittest.TestCase):
-    """All bot runs share one concurrency group (one running + ONE pending run; a newer run replaces the pending one),
-    so a narrow run must cover every labelled PR or a green PR waits for the next wake."""
-
-    def go(self, event, specs=None, **kw):
-        forge = MultiFake(specs or {7: green(7), 8: green(8), 9: green(9)}, **kw)
-        return forge, bot.run(forge, event, CFG, False)
-
-    def merged(self, res):
-        return sorted(r["pr"] for r in res if r["decision"] == "merge")
-
-    def test_each_event_kind_evaluates_every_labelled_pr(self):
-        events = {"workflow_run": {"workflow_run": {"head_sha": "sha7"}}, "labeled": {"pull_request": {"number": 7}},
-                  "schedule": {"schedule": "x"}, "dispatch": {"inputs": {}}, "dispatch_pr": {"inputs": {"pr": "7"}}}
-        for name, event in events.items():
-            forge, res = self.go(event)
-            self.assertEqual([r["pr"] for r in res], [7, 8, 9], name)
-            self.assertEqual(self.merged(res), [7, 8, 9], name)
-
-    def test_narrow_workflow_run_does_not_strand_a_green_pr(self):
-        # the lost wake: the surviving run is for PR 9's checks, PR 8 was green and labelled the whole time
-        forge, res = self.go({"workflow_run": {"head_sha": "sha9"}})
-        self.assertIn(8, [r["pr"] for r in res])
-        self.assertEqual([r["pr"] for r in res][0], 9)   # the event's own PR comes first
-
-    def test_event_pr_and_sweep_are_deduplicated(self):
-        forge, res = self.go({"pull_request": {"number": 8}})
-        self.assertEqual(sorted(r["pr"] for r in res), [7, 8, 9])
-        with_fake = MultiFake({7: green(7), 8: green(8), 9: green(9)})
-        bot.find_prs(with_fake, {"pull_request": {"number": 8}})
-        self.assertEqual(with_fake.reads.count(("get_pr", 8)), 1)   # read once for event and sweep together
-        self.assertEqual(sum(1 for w in forge.writes if w[:2] == ("merge_pr", 8)), 1)
-
-    def test_event_pr_without_label_is_skipped_and_sweep_still_runs(self):
-        forge, res = self.go({"workflow_run": {"head_sha": "sha7"}}, unlabelled=(7,))
-        self.assertEqual([(r["pr"], r["decision"]) for r in res], [(7, "skip"), (8, "merge"), (9, "merge")])
-
-    def test_one_failing_pr_does_not_stop_the_others(self):
-        specs = {7: green(7), 8: green(8), 9: green(9)}
-        forge = MultiFake(specs)
-        fail_read(forge, "get_pr", RuntimeError("boom"), when=lambda n: n == 8)
-        res = bot.run(forge, {"workflow_run": {"head_sha": "sha7"}}, CFG, False)
-        self.assertEqual({r["pr"]: r["decision"] for r in res}, {7: "merge", 8: "error", 9: "merge"})
-        self.assertTrue([r for r in res if r["pr"] == 8][0]["sweep_only"])
-
-    def test_waiting_swept_pr_stays_silent_and_failing_one_is_refused_label_first(self):
-        specs = {7: green(7), 8: ([run_(8, prs=(8,), branch="feat8", status="in_progress")], [{"filename": "a"}]),
-                 9: green(9, conclusion="failure")}
-        forge, res = self.go({"workflow_run": {"head_sha": "sha7"}}, specs)
-        self.assertEqual({r["pr"]: r["decision"] for r in res}, {7: "merge", 8: "wait", 9: "refuse"})
-        self.assertFalse([w for w in forge.writes if w[1] == 8])
-        w9 = [w[0] for w in forge.writes if w[1] == 9]
-        self.assertEqual(w9, ["remove_label", "add_comment"])   # label removed before the comment
-
-    def test_cap_keeps_event_pr_and_warns_visibly(self):
-        specs = {n: green(n) for n in range(1, 8)}
-        forge = MultiFake(specs)
-        err = io.StringIO()
-        with redirect_stderr(err):
-            prs = bot.find_prs(forge, {"workflow_run": {"head_sha": "sha7"}}, max_prs=4)
-        self.assertEqual([p["number"] for p in prs], [7, 1, 2, 3])
-        self.assertIn("::warning::", err.getvalue())
-        self.assertIn("#4", err.getvalue())
-        self.assertNotIn(("get_pr", 5), forge.reads)   # cut PRs are not even read: the API cost is bounded
-        self.assertEqual(bot.MAX_PRS, 25)
-
-    def test_under_the_cap_no_warning(self):
-        err = io.StringIO()
-        with redirect_stderr(err):
-            bot.find_prs(MultiFake({7: green(7), 8: green(8)}), {"inputs": {}})
-        self.assertEqual(err.getvalue(), "")
-
-    def test_listing_failure_is_a_warning_for_an_event_run_but_fatal_for_a_pure_sweep(self):
-        forge = MultiFake({7: green(7)})
-        fail_read(forge, "list_issues", ForgeError(500, "x"))
-        err = io.StringIO()
-        with redirect_stderr(err):
-            self.assertEqual([p["number"] for p in bot.find_prs(forge, {"pull_request": {"number": 7}})], [7])
-        self.assertIn("could not list", err.getvalue())
-        with self.assertRaises(ForgeError):
-            bot.find_prs(forge, {"schedule": "x"})
-
-    def test_event_run_fails_for_its_own_pr_but_not_for_a_swept_in_one(self):
-        def go(broken):
-            forge = MultiFake({7: green(7), 8: green(8)})
-            fail_read(forge, "get_pr", RuntimeError("boom"), when=lambda n: n == broken)
-            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-                json.dump({"workflow_run": {"head_sha": "sha7"}}, f)
-            env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO}
-            with mock.patch.dict(os.environ, env), mock.patch.object(bot, "open_forge", lambda *a, **k: forge), \
-                    redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-                return bot.main(["--event-path", f.name, "--required-checks", "build", "--target-branches", "batch/*",
-                                 "--dry-run"])
-        self.assertEqual(go(8), 0)   # PR 8 only swept in
-        self.assertEqual(go(7), 1)   # the event's own PR
-
-
-class SweptInOtherBase(unittest.TestCase):
-    """#196: a PR only swept in (not named by the event) whose base is outside target_branches belongs to another bot."""
-
-    def go(self, event, base="next"):
-        forge = MultiFake({7: green(7), 8: green(8)})
-        forge.prs[8]["base"] = {"ref": base, "repo": {"full_name": REPO}}
-        return forge, bot.run(forge, event, CFG, False)
-
-    def test_swept_in_pr_on_next_is_skipped_label_kept_no_comment(self):
-        forge, res = self.go({"workflow_run": {"head_sha": "sha7"}})
-        self.assertEqual({r["pr"]: r["decision"] for r in res}, {7: "merge", 8: "skip"})
-        self.assertFalse([w for w in forge.writes if w[1] == 8])
-        self.assertNotIn(("pr_files", 8), forge.reads)   # nothing else was read for it
-
-    def test_swept_in_pr_on_main_is_skipped_too(self):
-        forge, res = self.go({"schedule": "x"}, base="main")
-        self.assertEqual({r["pr"]: r["decision"] for r in res}, {7: "merge", 8: "skip"})
-        self.assertFalse([w for w in forge.writes if w[1] == 8])
-
-    def test_event_pr_on_a_non_target_base_is_skipped_label_kept_no_comment(self):
-        # PR 223 into `next`: the batch bot must not strip merge:ready, the next bot needs it.
-        forge = MultiFake({7: green(7)})
-        forge.prs[7]["base"] = {"ref": "next", "repo": {"full_name": REPO}}
-        res = bot.run(forge, {"workflow_run": {"head_sha": "sha7"}}, dict(CFG, target_branches=["batch/*", "rc/*"]), False)
-        self.assertEqual(res[0]["decision"], "skip")
-        self.assertFalse([w for w in forge.writes if w[1] == 7])
-
-    def test_event_pr_on_main_is_still_refused(self):
-        forge = MultiFake({7: green(7)})
-        forge.prs[7]["base"] = {"ref": "main", "repo": {"full_name": REPO}}
-        res = bot.run(forge, {"workflow_run": {"head_sha": "sha7"}}, CFG, False)
-        self.assertEqual(res[0]["decision"], "refuse")
-
-    def test_swept_in_pr_on_a_target_base_is_still_judged(self):
-        forge, res = self.go({"workflow_run": {"head_sha": "sha7"}}, base="batch/y")
-        self.assertEqual({r["pr"]: r["decision"] for r in res}, {7: "merge", 8: "merge"})
-
-
-class ApiBudget(unittest.TestCase):
-    """GITHUB_TOKEN allows 1000 REST requests/hour/repo and every bot run sweeps: a swept-in PR that only waits must be
-    cheap, one that failed must still be refused, and the event's own PR is always judged in full."""
-
-    def waiting(self, **kw):
-        return ([run_(8, prs=(8,), branch="feat8", status="in_progress", **kw)], [{"filename": "a"}])
-
-    def test_waiting_swept_in_pr_costs_at_most_two_reads(self):
-        forge = MultiFake({7: green(7), 8: self.waiting()})
-        pr8 = forge.prs[8]
-        pr8["_sweep_only"] = True
-        before = len(forge.reads)
-        self.assertEqual(bot.evaluate(forge, pr8, CFG)[0], "wait")
-        reads = forge.reads[before:]
-        self.assertLessEqual(len(reads), 2, reads)
-        self.assertEqual(reads[0], ("check_runs", "sha8"))
-        self.assertFalse([g for g in reads if g[0] in ("run_jobs", "pr_files", "default_branch")], reads)
-
-    def test_swept_in_pr_with_no_run_yet_waits_cheaply(self):
-        forge = MultiFake({7: green(7), 8: ([], [{"filename": "a"}])})
-        forge.prs[8]["_sweep_only"] = True
-        before = len(forge.reads)
-        self.assertEqual(bot.evaluate(forge, forge.prs[8], CFG)[0], "wait")
-        self.assertLessEqual(len(forge.reads) - before, 2)
-
-    def test_event_pr_is_still_evaluated_fully(self):
-        forge = MultiFake({7: ([run_(7, prs=(7,), branch="feat7", status="in_progress")], [{"filename": "a"}]),
-                        8: self.waiting()})
-        prs = bot.find_prs(forge, {"workflow_run": {"head_sha": "sha7"}})
-        self.assertTrue(prs[0]["_event"] and not prs[0].get("_sweep_only"))
-        self.assertTrue(prs[1]["_sweep_only"])
-        forge.reads.clear()
-        for p in prs:
-            bot.evaluate(forge, p, CFG)
-        self.assertTrue([g for g in forge.reads if g[0] == "run_jobs"], "the event PR reads its jobs")
-        self.assertTrue([g for g in forge.reads if g == ("pr_files", 7)], "the event PR reads its files")
-        self.assertFalse([g for g in forge.reads if g in (("pr_files", 8), ("run_jobs", 8))], "the swept PR does not")
-
-    def test_swept_in_pr_with_a_completed_failed_run_is_refused_even_beside_a_running_one(self):
-        runs = [run_(8, prs=(8,), branch="feat8", conclusion="failure"),
-                run_(9, prs=(8,), branch="feat8", status="in_progress", wf=2, name="other")]
-        forge = MultiFake({7: green(7), 8: (runs, [{"filename": "a"}])})
-        res = bot.run(forge, {"workflow_run": {"head_sha": "sha7"}}, CFG, False)
-        self.assertEqual({r["pr"]: r["decision"] for r in res}, {7: "merge", 8: "refuse"})
-        self.assertEqual([w[0] for w in forge.writes if w[1] == 8], ["remove_label", "add_comment"])
-
-    def test_cheap_path_never_merges(self):
-        # a swept-in PR whose runs are all green is judged in full (and may merge); the cheap path only returns wait
-        forge = MultiFake({7: green(7), 8: green(8)})
-        res = bot.run(forge, {"workflow_run": {"head_sha": "sha7"}}, CFG, False)
-        self.assertEqual({r["pr"]: r["decision"] for r in res}, {7: "merge", 8: "merge"})
-        forge = MultiFake({7: green(7), 8: self.waiting()})
-        res = bot.run(forge, {"workflow_run": {"head_sha": "sha7"}}, CFG, False)
-        self.assertFalse([w for w in forge.writes if w[1] == 8])
-
-    def test_cheap_path_does_not_merge_when_all_runs_are_green_but_the_pr_is_unmergeable(self):
-        # run-level conclusion "success" on every completed run: the cheap path must not return merge by itself; the
-        # full path still refuses a draft and a protected path
-        def swept(**kw):
-            specs = {7: green(7), 8: green(8, run_conclusion="success")}
-            if "files" in kw:
-                specs[8] = (specs[8][0], kw.pop("files"))
-            forge = MultiFake(specs)
-            forge.prs[8].update(kw)
-            forge.prs[8]["_sweep_only"] = True
-            return forge
-        for label, kw in (("draft", {"draft": True}), ("protected path", {"files": [{"filename": "toolkit/x.py"}]})):
-            forge = swept(**kw)
-            self.assertEqual(bot.evaluate(forge, forge.prs[8], CFG)[0], "refuse", label)
-        forge = swept()
-        self.assertEqual(bot.evaluate(forge, forge.prs[8], CFG)[0], "merge")   # control: otherwise mergeable
-
-    def test_runs_read_is_reused_by_the_full_evaluation(self):
-        forge = MultiFake({7: green(7), 8: green(8)})
-        bot.run(forge, {"workflow_run": {"head_sha": "sha7"}}, CFG, True)
-        self.assertEqual(forge.reads.count(("check_runs", "sha8")), 1)
-
-    def test_caps_event_runs_ten_and_sweeps_twenty_five(self):
-        self.assertEqual((bot.EVENT_MAX_PRS, bot.MAX_PRS), (10, 25))
-        specs = {n: green(n) for n in range(1, 41)}
-        err = io.StringIO()
-        with redirect_stderr(err):
-            ev = bot.find_prs(MultiFake(specs), {"workflow_run": {"head_sha": "sha40"}})
-            sw = bot.find_prs(MultiFake(specs), {"schedule": "x"})
-            dp = bot.find_prs(MultiFake(specs), {"inputs": {}})
-        self.assertEqual(len(ev), 10)
-        self.assertEqual(ev[0]["number"], 40)   # the event's own PR is always kept
-        self.assertEqual(len(sw), 25)
-        self.assertEqual(len(dp), 25)
-        self.assertIn("::warning::", err.getvalue())
-
-
 class EventErrors(unittest.TestCase):
-    def main(self, event, broken):
-        forge = MultiFake({7: green(7), 8: green(8)})
-        # the failure happens while EVALUATING the PR (not while reading it)
-        fail_read(forge, "check_runs", RuntimeError("runs boom"), when=lambda sha: sha == f"sha{broken}")
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-            json.dump(event, f)
-        env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO}
-        with mock.patch.dict(os.environ, env), mock.patch.object(bot, "open_forge", lambda *a, **k: forge), \
-                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-            return bot.main(["--event-path", f.name, "--required-checks", "build", "--target-branches", "batch/*",
-                             "--dry-run"])
-
-    def test_dispatch_with_pr_fails_when_that_pr_errors_even_if_a_swept_pr_succeeds(self):
-        self.assertEqual(self.main({"inputs": {"pr": "7"}}, 7), 1)
-        self.assertEqual(self.main({"inputs": {"pr": "7"}}, 8), 0)   # only the swept-in PR broke
-        self.assertEqual(self.main({"inputs": {}}, 8), 0)            # pure sweep: one of two broke
-        self.assertEqual(self.main({"pull_request": {"number": 7}}, 7), 1)
-
-    def test_event_pr_error_inside_the_run_is_flagged_event_not_sweep_only(self):
-        forge = MultiFake({7: green(7), 8: green(8)})
-        res = bot.run(forge, {"inputs": {"pr": "7"}}, CFG, True)
-        self.assertNotIn("sweep_only", [r for r in res if r["pr"] == 7][0])
-        self.assertTrue([r for r in res if r["pr"] == 8][0]["sweep_only"])
-
-    def test_event_run_with_no_matching_pr_is_a_skip_when_listing_fails(self):
-        forge = MultiFake({7: green(7)})
-        fail_read(forge, "list_issues", ForgeError(500, "x"))
-        err = io.StringIO()
-        with redirect_stderr(err):
-            res = bot.run(forge, {"workflow_run": {"head_sha": "nomatch"}}, CFG, True)   # e.g. a push run on main
-        self.assertEqual([(r["pr"], r["decision"]) for r in res], [(None, "skip")])
-        self.assertIn("could not list", err.getvalue())
-        with self.assertRaises(ForgeError):
-            bot.run(forge, {"schedule": "x"}, CFG, True)
-
     def test_refusal_comment_failure_after_label_removal_warns_naming_the_pr(self):
         forge = Fake()
         fail_read(forge, "add_comment", ForgeError(403, "no"))
@@ -1785,7 +1414,7 @@ class WorkflowPermissions(unittest.TestCase):
     """close_linked_issues writes to the issues API (comment + PATCH state), which needs `issues: write` on the job and
     on every caller (their top level is `permissions: {}`). A missing right is a 403 the bot only logs as a warning."""
     ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
-    FILES = (".github/workflows/reusable-merge-bot.yml", "examples/merge-bot/merge-bot-caller.yml")
+    FILES = (".github/workflows/reusable-next-bot.yml", "examples/next-bot/next-bot-caller.yml")
 
     def job_permissions(self, rel):
         with open(os.path.join(self.ROOT, rel), encoding="utf-8") as f:
