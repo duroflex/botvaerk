@@ -20,7 +20,8 @@
 # They may run alongside: safety comes from the ref checks and force=false. Whichever moves `release` second finds it moved and holds.
 # The caller must not use the same concurrency group (GitHub would cancel the run as a deadlock).
 # Trusted code: the scripts come from duroflex/botvaerk at `toolkit_ref` (the SHA this workflow is pinned at), moved out of the
-# workspace where the caller's branch is checked out. No code of that branch is run here.
+# workspace where the caller's branch is checked out. No code of that branch is run here. The report job takes them from the
+# commit of this workflow (job.workflow_sha), so that it can still comment when toolkit_ref is refused.
 # Identity: the built-in GITHUB_TOKEN. Refs made with it start no `push` runs, so the heavy checks are dispatched here.
 # Nothing from a PR (title, branch, body) reaches a shell: only the PR numbers (digits, checked) and shas come in, through env.
 name: "Reusable: Hotfix"
@@ -264,17 +265,17 @@ jobs:
     permissions:
       pull-requests: write   # one comment on every listed PR
     steps:
-      # this job also runs after the plan refused toolkit_ref, so it checks it itself before it runs code from it
-      - name: A full toolkit SHA
+      # this job also reports a refused toolkit_ref, so its code comes from the commit of this workflow, never from that input
+      - name: Require the workflow commit
         env:
-          TOOLKIT_REF: ${{ inputs.toolkit_ref }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
         run: |
-          [[ "$TOOLKIT_REF" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::toolkit_ref must be a full 40-char lowercase commit SHA"; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::job.workflow_sha is empty: call this workflow by full commit SHA"; exit 1; }
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: duroflex/botvaerk
-          ref: ${{ inputs.toolkit_ref }}
+          ref: ${{ job.workflow_sha }}
           path: .botvaerk-toolkit
           persist-credentials: false
 
