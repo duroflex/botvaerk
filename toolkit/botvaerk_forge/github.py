@@ -232,6 +232,9 @@ class GitHubForge(Forge):
             return self._call(self.api.get, path + "?per_page=100").get("check_runs", [])
         return self._call(self.api.paged, path, "check_runs")
 
+    def is_private(self):
+        return self._object(f"/repos/{self.repo}", "private", bool)["private"]
+
     def default_branch(self):
         if self._default_branch is None:
             self._default_branch = self._object(f"/repos/{self.repo}", "default_branch", str)["default_branch"]

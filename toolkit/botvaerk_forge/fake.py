@@ -99,6 +99,12 @@ class FakeForge(Forge):
         self.reads.append(("commit_check_runs", sha))
         return self.commit_checks.get(sha, [])
 
+    private = False
+
+    def is_private(self):
+        self.reads.append(("is_private",))
+        return self.private
+
     def default_branch(self):
         self.reads.append(("default_branch",))
         return self.default

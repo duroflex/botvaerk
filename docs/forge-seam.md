@@ -20,7 +20,7 @@ There are two plug-in places. Everything but the installed pre-push hook is in `
 | CI | `workflow_runs` `job_log` `count_runs` `count_merged_prs` `check_runs` `commit_check_runs` `list_runs` `get_run` `run_jobs` `cancel_run` `rerun_run` `rerun_failed_jobs` `dispatch_workflow` |
 | Releases | `release_by_tag` `release_assets` `asset_bytes` |
 | Scripts and reports | `get_branch` `branch_names` `list_artifacts` `delete_artifact` `delete_run` `delete_run_logs` `list_labels` `create_label` `delete_label` `reopen_issue` `commit_prs` `pr_body_edited_at` `recent_closed_prs` `branch_commits` `commit_statuses` |
-| Reading for the gate, the checks and reports | `for_repo` `issue_timeline` `parent_issue` `pr_commits` `pr_commit_shas` `merge_base` `compare_full` `compare_files` `branch_commit` `blob` `file_content` `required_status_checks` `pr_url` `repo_comments` `queued_runs` `raw_get` |
+| Reading for the gate, the checks and reports | `for_repo` `is_private` `issue_timeline` `parent_issue` `pr_commits` `pr_commit_shas` `merge_base` `compare_full` `compare_files` `branch_commit` `blob` `file_content` `required_status_checks` `pr_url` `repo_comments` `queued_runs` `raw_get` |
 
 `raw_get` takes a path in the host's own API. It is behind `root.api(path)` of project checks, which is therefore **GitHub only**: a check that uses it is tied to GitHub. Botvaerk's check engine and scripts use named calls. The tag calls need the `gh` CLI (a forge without a token). The scripts open the forge with `preview=True`, so a dry run prints each write and sends nothing.
 

@@ -471,6 +471,11 @@ class RedirectAndPreviewTest(unittest.TestCase):
         self.assertEqual(err.getvalue(), 'DRY-RUN POST labels {"name": "cleanup", "color": "c5def5"}\n'
                          "DRY-RUN DELETE git/refs/heads/x \n")
 
+    def test_is_private_reads_the_repository_and_refuses_an_answer_without_it(self):
+        self.assertFalse(gh(FakeApi().on("GET", "/repos/o/r", {"private": False}))[0].is_private())
+        with self.assertRaises(ForgeError):
+            gh(FakeApi().on("GET", "/repos/o/r", {"name": "r"}))[0].is_private()
+
     def test_a_label_that_exists_is_no_error_and_other_refusals_are(self):
         gh(FakeApi().on("POST", "/repos/o/r/labels", ApiError(422, "no")))[0].create_label("a", "ededed")
         with self.assertRaises(ForgeError):
