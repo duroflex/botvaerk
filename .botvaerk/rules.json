@@ -5,8 +5,10 @@
       "role": "developer",
       "decision": "https://github.com/duroflex/botvaerk/pull/103",
       "enforced_by": {"check": "build.base-allowed"},
-      "evidence_run": "https://github.com/duroflex/botvaerk/actions/runs/48960368786",
-      "last_run": "2026-12-12"
+      "evidence_run": "https://github.com/duroflex/botvaerk/actions/runs/53220557931",
+      "run_posted_at": "https://github.com/duroflex/botvaerk/pull/103#issuecomment-8294429537",
+      "last_run": "2027-01-02",
+      "max_age_days": 365
     }
   ]
 }
