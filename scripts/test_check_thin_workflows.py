@@ -28,6 +28,11 @@ class Thin(unittest.TestCase):
         self.assertIn("no reason", thin.problems(wf("gh api x"), {key: " "})[0])
         self.assertIn("needs no line", thin.problems(wf("echo"), {key: "why"})[0])
 
+    def test_a_github_script_step_fails_unless_listed(self):
+        text = {"w.yml": "jobs:\n  a:\n    steps:\n      - name: One\n        uses: actions/GitHub-Script@abc\n"}
+        self.assertIn("github-script", thin.problems(text, {})[0])
+        self.assertEqual(thin.problems(text, {"w.yml: a: One": "why"}), [])
+
     def test_what_cannot_be_read_fails(self):
         for text in ("jobs: {a: {steps: []}}\n", "jobs:\n  a:\n    steps:\n      - {run: gh api x}\n", "a: &x 1\n"):
             self.assertIn("cannot be read", thin.problems({"w.yml": text}, {})[0], text)
