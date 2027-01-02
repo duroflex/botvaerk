@@ -1,6 +1,6 @@
 # Hotfix (reusable workflow)
 
-`.github/workflows/reusable-hotfix.yml` cherry-picks merged PRs from `main` onto the live release, checks them and lands them. Rules: `toolkit/botvaerk_release/hotfix.py`.
+`.github/workflows/reusable-hotfix.yml` cherry-picks merged PRs from `main` onto the live release, checks them and lands them. Rules: `toolkit/botvaerk_release/hotfix.py`; the jobs: `toolkit/botvaerk_release/hotfix_ci.py`.
 
 ## What your repository needs
 
@@ -11,7 +11,7 @@
 
 ## Caller
 
-`.github/workflows/release-hotfix.yml` in your repository. Pin the workflow and `toolkit_ref` to the same commit SHA.
+`.github/workflows/release-hotfix.yml` in your repository. Pin the workflow and `toolkit_ref` to the same commit SHA: the jobs call commands that an older `toolkit_ref` does not have.
 
 ```yaml
 name: "Release: Hotfix"

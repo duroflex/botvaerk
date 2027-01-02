@@ -1,5 +1,5 @@
 # Reusable Hotfix (toolkit/docs/hotfix.md): cherry-pick one merged PR, or several dependent ones, from main onto the live release.
-# Rules live in toolkit/botvaerk_release/hotfix.py.
+# Rules live in toolkit/botvaerk_release/hotfix.py; the jobs run toolkit/botvaerk_release/hotfix_ci.py.
 #
 # A fix lands on main first (normal PR). Then this workflow
 #   1. plan: checks the PR list (ordered, digits, no duplicates) and that EVERY PR is merged into main, finds each landed commit (on main's
@@ -19,8 +19,9 @@
 # Queue: one group per PR list (never cancels), not the group of a release cut, so a hotfix and a cut never cancel each other's pending run.
 # They may run alongside: safety comes from the ref checks and force=false. Whichever moves `release` second finds it moved and holds.
 # The caller must not use the same concurrency group (GitHub would cancel the run as a deadlock).
-# Trusted code: the script comes from duroflex/botvaerk at `toolkit_ref`, moved out of the workspace, never from a checkout of the
-# caller's release branch, and no code of that branch is run here.
+# Trusted code: the scripts come from duroflex/botvaerk at `toolkit_ref` (the SHA this workflow is pinned at), moved out of the
+# workspace where the caller's branch is checked out. No code of that branch is run here. The report job takes them from the
+# commit of this workflow (job.workflow_sha), so that it can still comment when toolkit_ref is refused.
 # Identity: the built-in GITHUB_TOKEN. Refs made with it start no `push` runs, so the heavy checks are dispatched here.
 # Nothing from a PR (title, branch, body) reaches a shell: only the PR numbers (digits, checked) and shas come in, through env.
 name: "Reusable: Hotfix"
@@ -126,22 +127,7 @@ jobs:
         run: |
           rm -rf "$RUNNER_TEMP/toolkit"
           mv .botvaerk-toolkit "$RUNNER_TEMP/toolkit"
-          script="$RUNNER_TEMP/toolkit/toolkit/botvaerk_release/hotfix.py"
-          stop() { echo "reason=$1" >> "$GITHUB_OUTPUT"; echo "::error::$1"; echo "Hotfix stopped: $1" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
-          err="$RUNNER_TEMP/plan.err"
-          case "$HEAVY_INPUT" in *[!A-Za-z0-9_-]*) stop "heavy_input must be a plain input name" ;; esac
-          heavy=$(python3 -I "$script" workflows "$HEAVY" 2> "$err") || stop "$(head -n1 "$err")"
-          prs=$(python3 -I "$script" prs "$PRS" 2> "$err") || stop "$(head -n1 "$err")"
-          files=()
-          for n in $prs; do
-            gh api "repos/$GITHUB_REPOSITORY/pulls/$n" > "$RUNNER_TEMP/pr-$n.json" || stop "cannot read PR #$n"
-            files+=(--pr-file "$RUNNER_TEMP/pr-$n.json")
-          done
-          python3 -I "$script" plan "${files[@]}" > "$RUNNER_TEMP/plan.json" 2> "$err" || stop "$(head -n1 "$err")"
-          cat "$RUNNER_TEMP/plan.json"
-          jq -r 'del(.entries) | to_entries[] | "\(.key)=\(.value)"' "$RUNNER_TEMP/plan.json" >> "$GITHUB_OUTPUT"
-          echo "heavy=$heavy" >> "$GITHUB_OUTPUT"
-          jq -r '"## Hotfix plan\n- target: `\(.branch)` at `\(.tip)`\n- hotfix branch: `\(.hotfix)`", (.entries[] | "- #\(.pr): landed commit `\(.sha)` (pick flags `\(.flags)`), already in the target: \(.already)")' "$RUNNER_TEMP/plan.json" >> "$GITHUB_STEP_SUMMARY"
+          python3 -I "$RUNNER_TEMP/toolkit/toolkit/botvaerk_release/hotfix_ci.py" plan
 
   pick:
     name: hotfix pick
@@ -174,10 +160,9 @@ jobs:
         with:
           python-version: ${{ inputs.python_version }}
 
-      - name: Cherry-pick onto the hotfix branch and push it
+      - name: Cherry-pick onto the hotfix branch
         id: pick
         env:
-          GH_TOKEN: ${{ github.token }}
           PICKS: ${{ needs.plan.outputs.picks }}
           HOTFIX: ${{ needs.plan.outputs.hotfix }}
           TARGET: ${{ needs.plan.outputs.branch }}
@@ -185,43 +170,21 @@ jobs:
           # out of the workspace before the first pick: a picked commit cannot touch the script
           rm -rf "$RUNNER_TEMP/toolkit"
           mv .botvaerk-toolkit "$RUNNER_TEMP/toolkit"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$HOTFIX"
-          read -ra picks <<< "$PICKS"
-          rc=0
-          python3 -I "$RUNNER_TEMP/toolkit/toolkit/botvaerk_release/hotfix.py" pick "${picks[@]}" > "$RUNNER_TEMP/pick.json" || rc=$?
-          echo "pick exit code: $rc"; cat "$RUNNER_TEMP/pick.json"
-          result=$(jq -r '.result // "error"' "$RUNNER_TEMP/pick.json" 2>/dev/null || echo error)
-          result=${result:-error}
-          skipped=$(jq -r '(.skipped // []) | join(" ")' "$RUNNER_TEMP/pick.json" 2>/dev/null || true)
-          echo "skipped=$skipped" >> "$GITHUB_OUTPUT"
-          [ "$rc" = "0" ] || [ "$result" = "conflict" ] || result=error
-          case "$result" in
-            picked) ;;
-            empty)
-              echo "result=empty" >> "$GITHUB_OUTPUT"
-              echo "Already in release: the changes of \`$PICKS\` are already in \`$TARGET\`. Nothing to do." | tee -a "$GITHUB_STEP_SUMMARY"
-              exit 0 ;;
-            *)
-              failed=$(jq -r '.failed // empty' "$RUNNER_TEMP/pick.json" 2>/dev/null || true)
-              echo "result=$result" >> "$GITHUB_OUTPUT"
-              echo "failed=$failed" >> "$GITHUB_OUTPUT"
-              { echo "## Hotfix stopped: the cherry-pick of PR #${failed:-?} did not apply"
-                echo "Picking \`$PICKS\` onto \`$TARGET\` stopped at #${failed:-?} with: \`$result\`. Nothing was resolved, forced or pushed."
-                echo "Files in conflict: \`$(jq -r '(.files // []) | join(" ")' "$RUNNER_TEMP/pick.json" 2>/dev/null)\`"
-                echo "Check the order of the list and whether a PR it depends on is missing; else pick by hand onto a branch from \`$TARGET\`."; } >> "$GITHUB_STEP_SUMMARY"
-              echo "::error::cherry-pick of PR #${failed:-?} onto $TARGET: $result (no auto-resolution, nothing pushed)"
-              exit 1 ;;
-          esac
+          python3 -I "$RUNNER_TEMP/toolkit/toolkit/botvaerk_release/hotfix_ci.py" pick
+
+      - name: Push the hotfix branch
+        if: steps.pick.outputs.result == 'picked'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOTFIX: ${{ needs.plan.outputs.hotfix }}
+          TARGET: ${{ needs.plan.outputs.branch }}
+          TIP: ${{ steps.pick.outputs.tip }}
+        run: |
           # a plain push of one new branch: it fails if the branch exists (an earlier run), it never overwrites
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
           echo "::add-mask::$auth"
           git -c "http.$GITHUB_SERVER_URL/.extraheader=AUTHORIZATION: basic $auth" push origin "HEAD:refs/heads/$HOTFIX"
-          tip=$(git rev-parse HEAD)
-          echo "result=picked" >> "$GITHUB_OUTPUT"
-          echo "tip=$tip" >> "$GITHUB_OUTPUT"
-          echo "Pushed \`$HOTFIX\` at \`$tip\` (target \`$TARGET\`)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Pushed \`$HOTFIX\` at \`$TIP\` (target \`$TARGET\`)." >> "$GITHUB_STEP_SUMMARY"
 
   # The heavy checks on the hotfix branch, once for the whole list. A ref made with GITHUB_TOKEN starts no push run, so each is dispatched.
   heavy:
@@ -238,6 +201,17 @@ jobs:
       matrix:
         workflow: ${{ fromJSON(needs.plan.outputs.heavy) }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ inputs.toolkit_ref }}
+          path: .botvaerk-toolkit
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python_version }}
+
       - name: Dispatch ${{ matrix.workflow }} on the hotfix branch and wait
         env:
           GH_TOKEN: ${{ github.token }}
@@ -245,47 +219,8 @@ jobs:
           SHA: ${{ needs.pick.outputs.tip }}
           WORKFLOW: ${{ matrix.workflow }}
           HEAVY_INPUT: ${{ inputs.heavy_input }}
-        run: |
-          api="repos/$GITHUB_REPOSITORY"
-          # one call, retried: a transient API error (5xx, network) must not fail a hotfix; a permanent one fails after 5 tries
-          call() { local n=0; until gh api "$@"; do n=$((n+1)); [ "$n" -ge 5 ] && return 1; sleep $((n*10)); done; }
-          wf=$(call -H "Accept: application/vnd.github.raw+json" "$api/contents/.github/workflows/$WORKFLOW?ref=$BRANCH") || { echo "::error::cannot read $WORKFLOW on $BRANCH"; exit 1; }
-          args=(-f "ref=$BRANCH")
-          if [ -n "$HEAVY_INPUT" ]; then
-            if grep -Eq "^[[:space:]]+${HEAVY_INPUT}:[[:space:]]*$" <<< "$wf"; then
-              args+=(-F "inputs[$HEAVY_INPUT]=true")
-            else
-              echo "::warning::$WORKFLOW has no $HEAVY_INPUT input on $BRANCH: dispatched without it"
-            fi
-          fi
-          started=$(date -u -d '-2 minutes' +%Y-%m-%dT%H:%M:%SZ)   # only runs from this dispatch count, not an older run on the same sha
-          call -X POST "$api/actions/workflows/$WORKFLOW/dispatches" "${args[@]}" || { echo "::error::cannot dispatch $WORKFLOW on $BRANCH"; exit 1; }
-          deadline=$(( $(date +%s) + 80 * 60 ))
-          run=""
-          while [ -z "$run" ] && [ "$(date +%s)" -lt "$deadline" ]; do
-            sleep 15
-            run=$(call "$api/actions/workflows/$WORKFLOW/runs?event=workflow_dispatch&branch=$BRANCH&head_sha=$SHA&per_page=20" \
-              --jq "[.workflow_runs[] | select(.created_at >= \"$started\")] | sort_by(.created_at) | last | .id // empty") || run=""
-          done
-          [ -n "$run" ] || { echo "::error::no run of $WORKFLOW appeared on $BRANCH"; exit 1; }
-          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
-          echo "$WORKFLOW run: $url"
-          status=""
-          conclusion=""
-          while [ "$(date +%s)" -lt "$deadline" ]; do
-            if out=$(call "$api/actions/runs/$run" --jq '.status + " " + (.conclusion // "none")'); then
-              read -r status conclusion <<< "$out"
-              [ "$status" = "completed" ] && break
-            fi
-            sleep 30
-          done
-          echo "- \`$WORKFLOW\` on \`$BRANCH\`: ${conclusion:-timeout} ($url)" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$status" != "completed" ]; then
-            echo "::error::$WORKFLOW did not finish in time ($url)"; exit 1
-          fi
-          if [ "$conclusion" != "success" ]; then
-            echo "::error::$WORKFLOW concluded $conclusion ($url)"; exit 1
-          fi
+          RUNS_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs
+        run: python3 -I .botvaerk-toolkit/toolkit/botvaerk_release/hotfix_ci.py heavy
 
   land:
     name: hotfix land
@@ -300,6 +235,17 @@ jobs:
       landed: ${{ steps.land.outputs.landed }}
       reason: ${{ steps.land.outputs.reason }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ inputs.toolkit_ref }}
+          path: .botvaerk-toolkit
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python_version }}
+
       - name: Fast-forward the release branch and the release pointer, then delete the hotfix branch
         id: land
         env:
@@ -308,24 +254,7 @@ jobs:
           TARGET: ${{ needs.plan.outputs.branch }}
           BASE: ${{ needs.plan.outputs.tip }}
           TIP: ${{ needs.pick.outputs.tip }}
-        run: |
-          api="repos/$GITHUB_REPOSITORY"
-          hold() { echo "landed=false" >> "$GITHUB_OUTPUT"; echo "reason=$1" >> "$GITHUB_OUTPUT"; echo "::error::hotfix held: $1"; echo "Hotfix held: $1" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
-          # both refs must still be where the plan saw them, and the tip must be ahead of them: else nobody moves (the owner decides)
-          now_target=$(gh api "$api/git/ref/heads/$TARGET" --jq .object.sha) || hold "cannot read $TARGET"
-          now_release=$(gh api "$api/git/ref/heads/release" --jq .object.sha) || hold "cannot read the release pointer"
-          [ "$now_target" = "$BASE" ] || hold "$TARGET moved meanwhile ($now_target, planned $BASE)"
-          [ "$now_release" = "$BASE" ] || hold "the release pointer moved meanwhile ($now_release, planned $BASE)"
-          status=$(gh api "$api/compare/$BASE...$TIP" --jq .status) || hold "cannot compare $TIP with $BASE"
-          [ "$status" = "ahead" ] || hold "the hotfix tip is $status the release tip, not ahead: it cannot fast-forward"
-          gh api -X PATCH "$api/git/refs/heads/$TARGET" -f "sha=$TIP" -F force=false --jq '.ref + " -> " + .object.sha' || hold "cannot move $TARGET"
-          if ! gh api -X PATCH "$api/git/refs/heads/release" -f "sha=$TIP" -F force=false --jq '.ref + " -> " + .object.sha'; then
-            hold "$TARGET is now at $TIP but the release pointer could not be moved and stays at $BASE: $TARGET is ahead of release. The owner lines them up (fast-forward release to $TIP, or reset $TARGET to $BASE); $HOTFIX is kept"
-          fi
-          echo "landed=true" >> "$GITHUB_OUTPUT"
-          echo "reason=fast-forwarded $TARGET and release to $TIP" >> "$GITHUB_OUTPUT"
-          echo "Landed: \`$TARGET\` and \`release\` are now at \`$TIP\`." >> "$GITHUB_STEP_SUMMARY"
-          gh api -X DELETE "$api/git/refs/heads/$HOTFIX" || echo "::warning::could not delete $HOTFIX (delete it by hand)"
+        run: python3 -I .botvaerk-toolkit/toolkit/botvaerk_release/hotfix_ci.py land
 
   report:
     name: hotfix report
@@ -336,6 +265,24 @@ jobs:
     permissions:
       pull-requests: write   # one comment on every listed PR
     steps:
+      # this job also reports a refused toolkit_ref, so its code comes from the commit of this workflow, never from that input
+      - name: Require the workflow commit
+        env:
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: |
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::job.workflow_sha is empty: call this workflow by full commit SHA"; exit 1; }
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ job.workflow_sha }}
+          path: .botvaerk-toolkit
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python_version }}
+
       - name: Summary and comment on every listed PR
         env:
           GH_TOKEN: ${{ github.token }}
@@ -354,40 +301,4 @@ jobs:
           LANDED: ${{ needs.land.outputs.landed }}
           REASON: ${{ needs.land.outputs.reason }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          if [ "$PLAN_RESULT" != "success" ]; then
-            result="stopped before the pick: ${PLAN_REASON:-the plan failed}. Nothing moved"
-          elif [ "$ALREADY" = "true" ] || [ "$PICK_OUT" = "empty" ]; then
-            result="already in release: nothing to do"
-          elif [ "$PICK_RESULT" != "success" ]; then
-            result="the cherry-pick of #${FAILED:-?} onto $TARGET did not apply (conflict or error); nothing was resolved, forced or pushed. Check the order and the dependencies of the list, or pick by hand"
-          elif [ "$HEAVY_RESULT" != "success" ]; then
-            result="the heavy checks on $HOTFIX are not green ($HEAVY_RESULT); nothing was landed (the branch $HOTFIX is kept for a look; delete it before a re-try)"
-          elif [ "$LANDED" = "true" ]; then
-            result="landed: $REASON"
-          else
-            result="held: ${REASON:-the release pointer could not be fast-forwarded}. If a ref moved meanwhile (a cut or another hotfix), nothing was overwritten: delete $HOTFIX and run Hotfix again"
-          fi
-          list=${PRS//[^0-9 ]/ }   # only digits and spaces go into the summary and the comments
-          {
-            echo "## Hotfix report"
-            echo "- PRs: $list"
-            echo "- result: $result"
-            echo "- run: $RUN_URL"
-          } >> "$GITHUB_STEP_SUMMARY"
-          set -f   # split the list on spaces, never expand it
-          count=0
-          seen=" "
-          for pr in $PRS; do
-            case "$pr" in *[!0-9]*) echo "::warning::not a PR number, no comment"; continue ;; esac
-            case "$seen" in *" $pr "*) continue ;; esac
-            seen="$seen$pr "
-            count=$((count+1))
-            [ "$count" -le 10 ] || break
-            mine="$result"
-            if [ "$PLAN_RESULT" = "success" ]; then
-              case " $PLAN_SKIPPED $PICK_SKIPPED " in *" $pr "*) mine="already in release: this PR was skipped" ;; esac
-            fi
-            printf '🌊 Flow: Hotfix for #%s (list: %s): %s.\n\nRun: %s\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_\n' "$pr" "$list" "$mine" "$RUN_URL" > "$RUNNER_TEMP/comment.md"
-            gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" -F "body=@$RUNNER_TEMP/comment.md" --silent || echo "::warning::could not comment on #$pr"
-          done
+        run: python3 -I .botvaerk-toolkit/toolkit/botvaerk_release/hotfix_ci.py report
