@@ -5,13 +5,13 @@ heads (merge commits, no force push), dispatches the check workflows on it and r
 lands as exactly that tested tip (the base ref is advanced to it, never forced). Red: the group is split into halves; a single red PR is refused with a comment.
 `wait: hold` (default) polls in this run until the checks end; `wait: release` ends the run after the dispatch and a later
 run judges the branch (see released.py).
-The label is only a request: every PR goes through `botvaerk_merge_bot.evaluate` (same-repo, not draft, mergeable, no
+The label is only a request: every PR goes through `pr_rules.evaluate` (same-repo, not draft, mergeable, no
 protected path, the PR-level gate jobs green on its head) when it is queued and again right before it lands.
 """
 import json
 import sys
 
-import botvaerk_merge_bot as bot
+from . import pr_rules as bot
 from botvaerk_forge import ForgeError, ci
 
 from . import plan, releases

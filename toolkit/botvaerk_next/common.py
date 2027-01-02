@@ -1,11 +1,11 @@
-"""Shared config and check-reading code of the merge bot (queue and watch). Standard library only; reuses the rules of botvaerk_merge_bot."""
+"""Shared config and check-reading code of the merge bot (queue and watch). Standard library only; reuses the rules of pr_rules."""
 import os
 import re
 import sys
 import time
 from datetime import datetime, timezone
 
-import botvaerk_merge_bot as bot
+from . import pr_rules as bot
 from botvaerk_forge import ci
 
 from . import plan
@@ -106,7 +106,7 @@ def rerunnable(run, run_jobs, required):
 
 def commit_state(forge, sha, branch, required, check_workflows=()):
     """State of the required job names on one commit, read from the workflow_dispatch runs the bot itself dispatched on `branch`
-    (a dispatch by a person or a local script is ignored, see botvaerk_merge_bot.in_scope).
+    (a dispatch by a person or a local script is ignored, see pr_rules.in_scope).
 
     Returns {"state": green|wait|red, "failed": [job names], "seen": any run of the bot on this commit, "attempt": highest run attempt, "failed_runs": [run ids],
     "rerun_now": [run ids of finished, never re-run runs with a failed required job, whatever else is still running],

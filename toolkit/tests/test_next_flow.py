@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 
-import botvaerk_merge_bot as bot
+from botvaerk_next import pr_rules as bot
 from botvaerk_forge import ForgeError
 from botvaerk_forge.fake import FakeForge
 from botvaerk_next import common, plan, tested_merge, watch
@@ -481,7 +481,7 @@ class TrunkTest(unittest.TestCase):
                 common.load_cfg({**ENV, "INPUT_BASE": base})
 
     def test_a_protected_path_pr_is_refused_by_evaluate_and_in_a_queue_run_and_main_is_untouched(self):
-        for path in (".github/workflows/x.yml", "toolkit/botvaerk_merge_bot.py", ".botvaerk/config.json"):
+        for path in (".github/workflows/x.yml", "toolkit/botvaerk_next/pr_rules.py", ".botvaerk/config.json"):
             gh = FakeGh(prs=(3,))
             gh.files = {3: ["src/a.py", path]}
             decision, reasons = bot.evaluate(gh, gh.prs[3], {"target_branches": ["main"], "required_checks": ["gate"],

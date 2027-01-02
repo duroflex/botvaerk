@@ -315,7 +315,7 @@ A caller that leaves `push_environment` empty (the default) attaches no environm
 
 What uses the App token: the ref update that lands on the base branch (the fast-forward to the tested tip) and the watch's revert
 commit and ref update. What does not: test branches (`<base>-test/<n>`), merges of PR heads onto them, dispatches of the check
-workflows (they must stay actor `github-actions[bot]`, see `botvaerk_merge_bot.in_scope`), comments, labels, issues. If your
+workflows (they must stay actor `github-actions[bot]`, see `pr_rules.in_scope`), comments, labels, issues. If your
 ruleset also covers the test branches, they would need the bypass too; they do not today.
 
 Set up (owner, once):

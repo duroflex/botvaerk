@@ -32,7 +32,7 @@ strict ancestor of the pin in the same place on the base copy (without one there
 A branch, tag, expression or missing ref in place of a sha fails too. A place without a pin in either copy is compared with all
 pins of that reusable (or of checkouts) in the job, else in the file, and may repeat one. A changed toolkit checkout must write
 its `with` in block form. Runs on the `pr` event; the merge bot also runs it itself before it lands a protected-path PR
-(botvaerk_merge_bot.env_only_failures), so a PR cannot drop it by editing its own CI job.
+(pr_rules.env_only_failures), so a PR cannot drop it by editing its own CI job.
 """
 import re
 from collections import Counter, namedtuple

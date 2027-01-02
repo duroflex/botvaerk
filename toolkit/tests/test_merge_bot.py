@@ -1,23 +1,21 @@
-"""Tests for botvaerk_merge_bot. Run: python3 -m unittest discover -s toolkit/tests -t toolkit"""
+"""Tests for botvaerk_next.pr_rules. Run: python3 -m unittest discover -s toolkit/tests -t toolkit"""
 import inspect
 import io
 import json
 import os
 import re
 import unittest
-import tempfile
 from datetime import timedelta
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import redirect_stderr
 from unittest import mock
 
-import botvaerk_merge_bot as bot
+from botvaerk_next import pr_rules as bot
 from botvaerk_forge import ForgeError, GitHubForge
 from botvaerk_forge.fake import FakeForge
 from botvaerk_checks.lib.codeowners import LOCATIONS
 
 REPO = "o/r"
-CFG = {"target_branches": ["batch/*"], "required_checks": ["build"], "post_merge_workflow": "post.yml",
-       "sleep": lambda s: None}
+CFG = {"target_branches": ["batch/*"], "required_checks": ["build"], "sleep": lambda s: None}
 
 
 def run_(i, name="build", conclusion="success", status="completed", wf=1, number=None, event="pull_request",
@@ -54,8 +52,7 @@ def on_head(runs, sha):
 
 
 class Fake(FakeForge):
-    """FakeForge for one PR 7 (the event's own PR) with the given runs (list of (run, job)), files and default branch.
-    The first get_pr(7) returns `pr`; later reads (the pre-merge re-fetch) return `fresh` when a test sets it."""
+    """FakeForge for one PR 7 with the given runs (list of (run, job)), files and default branch."""
 
     def __init__(self, runs=None, files=None, default="main", pr=None):
         pairs = [run_(1)] if runs is None else runs
@@ -64,19 +61,11 @@ class Fake(FakeForge):
             prs={7: self.pr}, files={7: files or [{"filename": "src/a.py"}]}, default=default, repo=REPO,
             jobs={r["id"]: [j for r2, j in pairs if r2["id"] == r["id"]] for r, _ in pairs},
             runs={self.pr["head"]["sha"]: on_head([r for r, _ in pairs], self.pr["head"]["sha"])})
-        self.fresh, self.pr_gets = None, 0
         self.cmp = {"status": "behind", "ahead_by": 0, "behind_by": 3}
 
     def compare(self, base, head):
         self.reads.append(("compare", base, head))
         return self.cmp
-
-    def get_pr(self, number):
-        if number != 7:
-            return super().get_pr(number)
-        self.reads.append(("get_pr", 7))
-        self.pr_gets += 1
-        return self.fresh if self.fresh is not None and self.pr_gets > 1 else self.pr
 
 
 def refuse_write(forge, name, err, when=lambda *a: True):
@@ -107,7 +96,12 @@ def decide(forge=None, cfg=None, pr=None):
     return bot.evaluate(forge, pr or forge.pr, cfg or CFG)
 
 
-orig = bot.event_prs
+def queued(forge, cfg=None, dry_run=False):
+    """What the queue does with PR 7: evaluate it, and refuse it unless this is a dry run."""
+    decision, reasons = decide(forge, cfg)
+    if decision == "refuse" and not dry_run:
+        bot.refuse(forge, forge.pr, reasons)
+    return [{"decision": decision, "reasons": reasons}]
 
 
 def at(second):
@@ -281,18 +275,6 @@ class Refusals(unittest.TestCase):
         self.assertEqual(decide(Fake(files=[{"filename": "scripts/other.py"}]), cfg)[0], "merge")
         self.assertEqual(decide(Fake(files=[{"filename": "scripts/check_fragments.py"}]))[0], "merge")
 
-    def test_protected_paths_env_and_flag(self):
-        import os, tempfile
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-            json.dump({"pull_request": {"number": 7}}, f)
-        self.addCleanup(os.unlink, f.name)
-        seen = []
-        env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO, "INPUT_PROTECTED_PATHS": "a/b,\nc/"}
-        with mock.patch.dict(os.environ, env), mock.patch.object(bot, "run", lambda forge, e, cfg, d: seen.append(cfg) or []):
-            bot.main(["--event-path", f.name])
-            bot.main(["--event-path", f.name, "--protected-paths", "x/y"])
-        self.assertEqual([c["protected_paths"] for c in seen], [["a/b", "c/"], ["x/y"]])
-
     def test_protected_path_by_rename(self):
         d, _ = decide(Fake(files=[{"filename": "x.yml", "previous_filename": ".github/workflows/a.yml"}]))
         self.assertEqual(d, "refuse")
@@ -400,20 +382,11 @@ class LandProtected(unittest.TestCase):
 
     def test_input_plumbing(self):
         from botvaerk_next import common
-        cfg = common.load_cfg({"INPUT_BASE": "main", "INPUT_TRUNK": "true", "INPUT_LAND_PROTECTED": "true", "INPUT_PROTECTED_REQUIRED_CHECKS": "a, b"})
+        cfg = common.load_cfg({"INPUT_BASE": "main", "INPUT_TRUNK": "true", "INPUT_LAND_PROTECTED": "true",
+                               "INPUT_PROTECTED_REQUIRED_CHECKS": "a, b"})
         self.assertEqual((cfg["land_protected"], cfg["protected_required_checks"]), (True, ["a", "b"]))
-        self.assertFalse(common.load_cfg({"INPUT_BASE": "main", "INPUT_TRUNK": "true"})["land_protected"])
-        import tempfile
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-            json.dump({"pull_request": {"number": 7}}, f)
-        self.addCleanup(os.unlink, f.name)
-        seen = []
-        env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO}
-        with mock.patch.dict(os.environ, env), mock.patch.object(bot, "run", lambda api, e, cfg, d: seen.append(cfg) or []):
-            bot.main(["--event-path", f.name, "--land-protected", "true", "--protected-required-checks", "x,y"])
-            bot.main(["--event-path", f.name])
-        self.assertEqual([(c["land_protected"], c["protected_required_checks"]) for c in seen], [(True, ["x", "y"]), (False, [])])
-
+        off = common.load_cfg({"INPUT_BASE": "main", "INPUT_TRUNK": "true"})
+        self.assertEqual((off["land_protected"], off["protected_required_checks"]), (False, []))
 
 
 class LandProtectedEnvOnly(unittest.TestCase):
@@ -545,7 +518,7 @@ class LandProtectedEnvOnly(unittest.TestCase):
         forge = Fake(files=[{"filename": self.PATH}], pr=pr)
         forge.comments = {7: [LandProtected().qa()]}
         forge.texts = {(".botvaerk/config.json", "batch/x"): self.CONFIG, (self.PATH, LandProtected.HEAD): self.BAD}
-        out = bot.run(forge, {"pull_request": {"number": 7}}, dict(CFG, land_protected=True), False)
+        out = queued(forge, dict(CFG, land_protected=True))
         self.assertEqual(out[0]["decision"], "refuse")
         kinds = [w[0] for w in forge.writes]
         self.assertEqual(kinds, ["remove_label", "add_comment"])
@@ -829,22 +802,6 @@ class Scope(unittest.TestCase):
         d = run_(3, wf=1, prs=(), event="workflow_dispatch", number=99, conclusion="failure")
         self.assertEqual(decide(Fake(runs=[old, new, d]))[0], "merge")
 
-    def test_env_only_flag(self):
-        with mock.patch.object(bot, "run", return_value=[]) as m, \
-             mock.patch.dict("os.environ", {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO,
-                                            "INPUT_ACCEPT_DISPATCH_RUNS": "true"}, clear=True), \
-             mock.patch.object(bot, "open_forge"), mock.patch("builtins.open", mock.mock_open(read_data="{}")):
-            bot.main(["--event-path", "e.json"])
-            self.assertIs(m.call_args[0][2]["accept_dispatch_runs"], True)
-
-    def test_cli_flag_and_env(self):
-        for argv, want in ((["--accept-dispatch-runs", "true"], True), ([], False), (["--accept-dispatch-runs", "false"], False)):
-            with mock.patch.object(bot, "run", return_value=[]) as m, \
-                 mock.patch.dict("os.environ", {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO}, clear=True), \
-                 mock.patch.object(bot, "open_forge"), mock.patch("builtins.open", mock.mock_open(read_data="{}")):
-                bot.main(argv + ["--event-path", "e.json"])
-                self.assertIs(m.call_args[0][2]["accept_dispatch_runs"], want)
-
     def test_sha_query_requested(self):
         forge = Fake()
         decide(forge)
@@ -859,7 +816,7 @@ class Sanitising(unittest.TestCase):
     def test_comment_neutralises_file_names(self):
         evil = "toolkit/`@team` x.py"
         forge = Fake(files=[{"filename": evil}])
-        bot.run(forge, {"pull_request": {"number": 7}}, CFG, False)
+        queued(forge)
         body = next(w for w in forge.writes if w[0] == "add_comment")[2]
         self.assertNotIn("@", body)
         self.assertIn("`toolkit/team x.py`", body)
@@ -870,7 +827,7 @@ class Events(unittest.TestCase):
         pr = make_pr(head={"sha": "abc", "repo": {"full_name": "evil/r"}})
         forge = Fake(pr=pr)
         self.assertEqual(decide(forge)[0], "skip")
-        res = bot.run(forge, {"pull_request": {"number": 7}}, CFG, False)
+        res = queued(forge)
         self.assertEqual(res[0]["decision"], "skip")
         self.assertEqual(forge.writes, [])
 
@@ -879,18 +836,9 @@ class Events(unittest.TestCase):
 
     def test_label_missing_skips_silently(self):
         forge = Fake(pr=make_pr(labels=[]))
-        res = bot.run(forge, {"pull_request": {"number": 7}}, CFG, False)
+        res = queued(forge)
         self.assertEqual(res[0]["decision"], "skip")
         self.assertEqual(forge.writes, [])
-
-    def test_workflow_run_finds_pr_by_head_sha(self):
-        forge = Fake()
-        res = bot.run(forge, {"workflow_run": {"head_sha": "abc"}}, CFG, False)
-        self.assertEqual(res[0]["decision"], "merge")
-        other = Fake()
-        other.labelled = []   # nothing labelled either: no PR for this event at all
-        res = bot.run(other, {"workflow_run": {"head_sha": "other"}}, CFG, False)
-        self.assertEqual(res[0]["decision"], "skip")
 
 
 class ZeroJobRuns(unittest.TestCase):
@@ -986,29 +934,9 @@ class ZeroJobRuns(unittest.TestCase):
 class Writes(unittest.TestCase):
     EVENT = {"pull_request": {"number": 7}}
 
-    def test_merge_uses_sha_and_squash_then_dispatch(self):
-        forge = Fake()
-        bot.run(forge, self.EVENT, CFG, False)
-        self.assertEqual(forge.writes, [("merge_pr", 7, "squash", "abc"), ("dispatch_workflow", "post.yml", "batch/x")])
-
-    def test_dispatch_only_after_merge_and_not_on_failed_merge(self):
-        forge = Fake()
-        def merge_pr(number, method, sha):
-            forge.writes.append(("merge_pr", number, method, sha))
-            raise ForgeError(409, "sha changed")
-        forge.merge_pr = merge_pr
-        res = bot.run(forge, self.EVENT, CFG, False)
-        self.assertEqual(res[0]["decision"], "error")
-        self.assertEqual([w[0] for w in forge.writes], ["merge_pr"])
-
-    def test_no_dispatch_on_refusal(self):
-        forge = Fake(runs=[run_(1, conclusion="failure")])
-        bot.run(forge, self.EVENT, CFG, False)
-        self.assertFalse(any(w[0] in ("dispatch_workflow", "merge_pr") for w in forge.writes))
-
     def test_refusal_comments_with_footer_and_removes_label(self):
         forge = Fake(runs=[run_(1, conclusion="failure")])
-        bot.run(forge, self.EVENT, CFG, False)
+        queued(forge)
         (k1, n1, label), (k2, n2, body) = forge.writes
         self.assertEqual((k1, k2), ("remove_label", "add_comment"))
         self.assertEqual((n1, n2, label), (7, 7, "merge:ready"))
@@ -1018,209 +946,45 @@ class Writes(unittest.TestCase):
     def test_failing_label_removal_posts_no_comment(self):
         forge = Fake(runs=[run_(1, conclusion="failure")])
         refuse_write(forge, "remove_label", ForgeError(403, "forbidden"))
-        res = bot.run(forge, self.EVENT, CFG, False)
-        self.assertEqual(res[0]["decision"], "error")
+        with self.assertRaises(ForgeError):
+            queued(forge)
         self.assertEqual([w[0] for w in forge.writes], ["remove_label"])
 
     def test_label_already_gone_still_comments(self):
         forge = Fake(runs=[run_(1, conclusion="failure")])
         refuse_write(forge, "remove_label", ForgeError(404, "gone"))
-        bot.run(forge, self.EVENT, CFG, False)
+        queued(forge)
         self.assertEqual([w[0] for w in forge.writes], ["remove_label", "add_comment"])
 
     def test_wait_is_silent_and_keeps_label(self):
         for runs in ([run_(1, status="queued")], [], [run_(1, name="other", status="in_progress")]):
             forge = Fake(runs=runs)
-            res = bot.run(forge, self.EVENT, CFG, False)
+            res = queued(forge)
             self.assertEqual(res[0]["decision"], "wait")
             self.assertEqual(forge.writes, [])
 
-    def test_head_changed_before_merge_does_not_merge(self):
-        forge = Fake()
-        forge.fresh = make_pr(head={"sha": "new", "repo": {"full_name": REPO}})
-        res = bot.run(forge, self.EVENT, CFG, False)
-        self.assertEqual(res[0]["decision"], "refuse")
-        self.assertFalse(any(w[0] == "merge_pr" for w in forge.writes))
-
-    def test_base_changed_before_merge_does_not_merge(self):
-        forge = Fake()
-        forge.fresh = make_pr(base={"ref": "main", "repo": {"full_name": REPO}})
-        bot.run(forge, self.EVENT, CFG, False)
-        self.assertFalse(any(w[0] == "merge_pr" for w in forge.writes))
-
-    def test_label_removed_or_draft_before_merge_refuses_with_comment(self):
-        for fresh in (make_pr(labels=[]), make_pr(draft=True)):
-            forge = Fake()
-            forge.fresh = fresh
-            res = bot.run(forge, self.EVENT, CFG, False)
-            self.assertEqual(res[0]["decision"], "refuse")
-            self.assertEqual([w[0] for w in forge.writes], ["remove_label", "add_comment"])
-
-    def test_dispatch_failure_after_merge_is_merged_with_warning(self):
-        forge = Fake()
-        refuse_write(forge, "dispatch_workflow", ForgeError(404, "no workflow"))
-        err = io.StringIO()
-        with redirect_stderr(err):
-            res = bot.run(forge, self.EVENT, CFG, False)
-        self.assertEqual(res[0]["decision"], "merged")
-        self.assertIn("dispatching", res[0]["reasons"][0])
-        self.assertIn("warning", err.getvalue())
-
-    def test_dispatch_failure_exit_code_zero(self):
-        import os, tempfile
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-            json.dump(self.EVENT, f)
-        self.addCleanup(os.unlink, f.name)
-        res = [{"pr": 7, "decision": "merged", "reasons": ["w"], "dry_run": False}]
-        env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO}
-        with mock.patch.dict(os.environ, env), mock.patch.object(bot, "run", lambda *a: res), \
-                redirect_stderr(io.StringIO()), mock.patch("sys.stdout", io.StringIO()):
-            self.assertEqual(bot.main(["--event-path", f.name]), 0)
-            res[0]["decision"] = "error"
-            self.assertEqual(bot.main(["--event-path", f.name]), 1)
-
-    def test_non_api_exception_isolated_per_pr(self):
-        forge = Fake()
-        bot.event_prs = lambda a, e: [make_pr(number=7), make_pr(number=8)]
-        self.addCleanup(lambda: setattr(bot, "event_prs", orig))
-        def ev(a, pr, cfg):
-            if pr["number"] == 7:
-                raise KeyError("boom")
-            return "skip", ["x"]
-        with mock.patch.object(bot, "evaluate", ev):
-            res = bot.run(forge, self.EVENT, CFG, False)
-        self.assertEqual([r["decision"] for r in res], ["error", "skip"])
-        self.assertIn("KeyError", res[0]["reasons"][0])
-
     def test_closed_pr_skipped_without_writes(self):
         forge = Fake(pr=make_pr(state="closed"))
-        res = bot.run(forge, self.EVENT, CFG, False)
+        res = queued(forge)
         self.assertEqual(res[0]["decision"], "skip")
         self.assertEqual(forge.writes, [])
 
     def test_label_removal_404_tolerated(self):
         forge = Fake(runs=[run_(1, conclusion="failure")])
         refuse_write(forge, "remove_label", ForgeError(404, "no label"))
-        res = bot.run(forge, self.EVENT, CFG, False)
+        res = queued(forge)
         self.assertEqual(res[0]["decision"], "refuse")
         self.assertEqual([w[0] for w in forge.writes], ["remove_label", "add_comment"])
-
-    def test_error_on_one_pr_does_not_stop_others(self):
-        forge = Fake()
-        prs = [make_pr(number=7), make_pr(number=8)]
-        bot.event_prs = lambda a, e: prs
-        self.addCleanup(lambda: setattr(bot, "event_prs", orig))
-        seen = []
-        def ev(a, pr, cfg):
-            seen.append(pr["number"])
-            if pr["number"] == 7:
-                raise ForgeError(500, "boom")
-            return "skip", ["x"]
-        orig_ev = bot.evaluate
-        bot.evaluate = ev
-        self.addCleanup(lambda: setattr(bot, "evaluate", orig_ev))
-        res = bot.run(forge, self.EVENT, CFG, False)
-        self.assertEqual(seen, [7, 8])
-        self.assertEqual([r["decision"] for r in res], ["error", "skip"])
 
     def test_dry_run_does_no_writes(self):
         for runs in (None, [run_(1, conclusion="failure")]):
             forge = Fake(runs=runs)
-            res = bot.run(forge, self.EVENT, CFG, True)
+            res = queued(forge, dry_run=True)
             self.assertEqual(forge.writes, [])
             self.assertIn(res[0]["decision"], ("merge", "refuse"))
 
     def test_split_list(self):
         self.assertEqual(bot.split_list("a, b\nc,,"), ["a", "b", "c"])
-
-
-class MergeMethods(unittest.TestCase):
-    RULE = {"base": "batch/*", "head": "main", "method": "merge"}
-
-    def test_pick_matches_base_and_head(self):
-        self.assertEqual(bot.pick_merge_method([self.RULE], "batch/x", "main"), "merge")
-
-    def test_pick_default_squash_without_rules(self):
-        self.assertEqual(bot.pick_merge_method([], "batch/x", "main"), "squash")
-
-    def test_pick_non_matching_is_squash(self):
-        self.assertEqual(bot.pick_merge_method([self.RULE], "batch/x", "feat"), "squash")
-        self.assertEqual(bot.pick_merge_method([self.RULE], "other", "main"), "squash")
-
-    def test_pick_first_rule_wins(self):
-        rules = [{"base": "batch/*", "head": "*", "method": "squash"}, self.RULE]
-        self.assertEqual(bot.pick_merge_method(rules, "batch/x", "main"), "squash")
-        self.assertEqual(bot.pick_merge_method(list(reversed(rules)), "batch/x", "main"), "merge")
-
-    def test_parse_valid_and_empty(self):
-        self.assertEqual(bot.parse_merge_methods(json.dumps([self.RULE])), [self.RULE])
-        self.assertEqual(bot.parse_merge_methods(""), [])
-        self.assertEqual(bot.parse_merge_methods(None), [])
-        self.assertEqual(bot.parse_merge_methods("  \n"), [])
-
-    BAD = ["not json", "{}", '"merge"', "[1]", '["x"]',
-           '[{"base":"a","head":"b"}]', '[{"base":"a","method":"merge"}]', '[{"head":"a","method":"merge"}]',
-           '[{"base":1,"head":"b","method":"merge"}]', '[{"base":"a","head":"b","method":null}]',
-           '[{"base":"a","head":"b","method":"rebase"}]', '[{"base":"a","head":"b","method":"Squash"}]',
-           '[{"base":"a","head":"b","method":"fast-forward"}]']
-
-    def test_parse_refuses_bad_input(self):
-        for v in self.BAD:
-            with self.subTest(v=v), self.assertRaises(ValueError):
-                bot.parse_merge_methods(v)
-
-    def test_main_exits_2_before_api(self):
-        import os, tempfile
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-            json.dump({"pull_request": {"number": 7}}, f)
-        self.addCleanup(os.unlink, f.name)
-        env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO}
-        for v in self.BAD:
-            with self.subTest(v=v), mock.patch.dict(os.environ, env), \
-                    mock.patch.object(bot, "open_forge", side_effect=AssertionError("API touched")), \
-                    mock.patch.object(bot, "run", side_effect=AssertionError("run called")):
-                err = io.StringIO()
-                with redirect_stderr(err):
-                    self.assertEqual(bot.main(["--event-path", f.name, "--merge-methods", v]), 2)
-                self.assertIn("merge_methods", err.getvalue())
-        with mock.patch.dict(os.environ, dict(env, INPUT_MERGE_METHODS='[{"base":"a","head":"b","method":"rebase"}]')), \
-                redirect_stderr(io.StringIO()):
-            self.assertEqual(bot.main(["--event-path", f.name]), 2)
-
-    def test_main_passes_parsed_rules_to_cfg(self):
-        import os, tempfile
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-            json.dump({"pull_request": {"number": 7}}, f)
-        self.addCleanup(os.unlink, f.name)
-        seen = []
-        env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": REPO, "INPUT_MERGE_METHODS": json.dumps([self.RULE])}
-        with mock.patch.dict(os.environ, env), mock.patch.object(bot, "run", lambda a, e, c, d: seen.append(c) or []):
-            bot.main(["--event-path", f.name])
-            bot.main(["--event-path", f.name, "--merge-methods", ""])
-        self.assertEqual([c["merge_methods"] for c in seen], [[self.RULE], []])
-
-    def put_body(self, rules, head="main", base="batch/x"):
-        pr = make_pr(base={"ref": base, "repo": {"full_name": REPO}},
-                     head={"sha": "abc", "ref": head, "repo": {"full_name": REPO}})
-        forge = Fake(pr=pr)
-        res = bot.run(forge, {"pull_request": {"number": 7}}, dict(CFG, merge_methods=rules), False)
-        self.assertEqual(res[0]["decision"], "merge")
-        kind, number, method, sha = forge.writes[0]
-        self.assertEqual((kind, number, sha), ("merge_pr", 7, "abc"))
-        return method
-
-    def test_put_body_uses_matching_rule(self):
-        self.assertEqual(self.put_body([self.RULE]), "merge")
-
-    def test_put_body_squash_when_no_match_or_no_rules(self):
-        self.assertEqual(self.put_body([self.RULE], head="feat"), "squash")
-        self.assertEqual(self.put_body([]), "squash")
-
-    def test_method_uses_fresh_head_ref(self):
-        forge = Fake()  # event PR head ref "feat"
-        forge.fresh = make_pr(head={"sha": "abc", "ref": "main", "repo": {"full_name": REPO}})
-        bot.run(forge, {"pull_request": {"number": 7}}, dict(CFG, merge_methods=[self.RULE]), False)
-        self.assertEqual(forge.writes[0][2], "merge")
 
 
 class CloseIssues(unittest.TestCase):
@@ -1256,42 +1020,26 @@ class CloseIssues(unittest.TestCase):
 
     def test_closes_named_issues_with_a_comment_linking_the_pr(self):
         forge = self.forge("Closes #5\n\nResolves #6")
-        res = bot.run(forge, self.EVENT, CFG, False)
-        self.assertEqual(res[0]["decision"], "merge")
+        bot.close_linked_issues(forge, forge.pr, "batch/x")
         self.assertEqual(self.closed(forge), [5, 6])
         comment = next(w for w in forge.writes if w[:2] == ("add_comment", 5))
         self.assertIn(f"https://github.com/{REPO}/pull/7", comment[2])
         self.assertEqual(next(w for w in forge.writes if w[0] == "close_issue")[2], "completed")
-        order = [w[0] for w in forge.writes]
-        self.assertLess(order.index("merge_pr"), order.index("close_issue"))   # only after the merge
-
-    def test_only_for_claude_prs_into_batch(self):
-        for head, base in (("feat", "batch/x"), ("claude/fix-5-x", "rc/2026-12-10")):
-            forge = self.forge("Closes #5", head_ref=head, base=base)
-            bot.run(forge, self.EVENT, dict(CFG, target_branches=["batch/*", "rc/*"]), False)
-            self.assertEqual(self.closed(forge), [], (head, base))
 
     def test_skips_closed_issues_prs_missing_issues_and_the_pr_itself(self):
         forge = self.forge("Closes #5 Closes #6 Closes #7 Closes #8 Closes #9", issues={
             5: {"state": "closed"}, 6: {"state": "open", "pull_request": {"url": "x"}}, 7: {"state": "open"},
             8: {"state": "open"}})
-        res = bot.run(forge, self.EVENT, CFG, False)
+        self.assertEqual(bot.close_linked_issues(forge, forge.pr, "batch/x"), [])   # a missing #9 (404) is no warning
         self.assertEqual(self.closed(forge), [8])
-        self.assertEqual(res[0]["decision"], "merge")   # a missing #9 (404) is no warning
 
     def test_failure_to_close_is_a_warning_not_a_failed_merge(self):
         forge = self.forge("Closes #5 Closes #6")
         refuse_write(forge, "close_issue", ForgeError(403, "no"), when=lambda n, *a: n == 5)
         with redirect_stderr(io.StringIO()):
-            res = bot.run(forge, self.EVENT, CFG, False)
-        self.assertEqual(res[0]["decision"], "merged")
-        self.assertIn("#5", res[0]["reasons"][0])
+            warnings = bot.close_linked_issues(forge, forge.pr, "batch/x")
+        self.assertIn("#5", warnings[0])
         self.assertIn(6, self.closed(forge))
-
-    def test_dry_run_closes_nothing(self):
-        forge = self.forge("Closes #5")
-        bot.run(forge, self.EVENT, CFG, True)
-        self.assertEqual(forge.writes, [])
 
 
 class CancelledSuperseded(unittest.TestCase):
@@ -1464,33 +1212,15 @@ class PureSync(unittest.TestCase):
         d, r = decide(forge, cfg)
         self.assertEqual(d, "refuse")
         self.assertTrue(any("decide how PRs are judged" in x for x in r), r)
-        res = bot.run(forge, self.EVENT, cfg, False)
-        self.assertEqual(res[0]["decision"], "refuse")
-        self.assertFalse([w for w in forge.writes if w[0] == "merge_pr"], "must not merge")
 
-    def test_positive_merges_with_merge_commit(self):
+    def test_positive(self):
         forge = self.forge()
         self.assertEqual(decide(forge), ("merge", []))
-        forge = self.forge()
-        res = bot.run(forge, self.EVENT, CFG, False)
-        self.assertEqual(res[0]["decision"], "merge")
-        self.assertEqual(forge.writes[0], ("merge_pr", 7, "merge", SHA))
 
     def test_positive_identical_status(self):
         forge = self.forge()
         forge.cmp = {"status": "identical", "ahead_by": 0}
         self.assertEqual(decide(forge)[0], "merge")
-
-    def test_merge_method_is_merge_even_with_squash_rule_and_no_rules(self):
-        for rules in ([], [{"base": "batch/*", "head": "main", "method": "squash"}]):
-            forge = self.forge()
-            bot.run(forge, self.EVENT, dict(CFG, merge_methods=rules), False)
-            self.assertEqual(forge.writes[0][2], "merge", rules)
-
-    def test_ordinary_pr_keeps_squash(self):
-        forge = Fake()
-        bot.run(forge, self.EVENT, CFG, False)
-        self.assertEqual(forge.writes[0][2], "squash")
 
     def test_other_rules_unchanged_failed_check(self):
         d, _ = decide(self.forge(runs=[run_(1, conclusion="failure", branch="main")]))
@@ -1501,14 +1231,6 @@ class PureSync(unittest.TestCase):
         self.assertEqual(decide(self.forge(draft=True))[0], "refuse")
         self.assertEqual(decide(self.forge(labels=[]))[0], "skip")
 
-    def test_sync_touching_no_protected_path_still_merges_with_merge_commit(self):
-        for files in ([{"filename": "a.md"}], []):
-            forge = self.forge(files=files)
-            res = bot.run(forge, self.EVENT, CFG, False)
-            self.assertEqual(res[0]["decision"], "merge")
-            self.assertEqual(forge.writes[0],
-                             ("merge_pr", 7, "merge", SHA))
-
     def test_sync_without_protected_files_unchanged(self):
         self.assertEqual(decide(self.forge(files=[{"filename": "a.md"}]))[0], "merge")
 
@@ -1516,7 +1238,7 @@ class PureSync(unittest.TestCase):
         d, r = decide(self.forge(head_repo="evil/r"))
         self.assertEqual(d, "skip")
         forge = self.forge(head_repo="evil/r")
-        bot.run(forge, self.EVENT, CFG, False)
+        queued(forge)
         self.assertEqual(forge.writes, [])
 
     def test_abuse_base_repo_other(self):
@@ -1594,52 +1316,9 @@ class PureSync(unittest.TestCase):
         decide(forge)
         self.assertIn(("compare", "main", SHA), forge.reads)
 
-    def test_toctou_head_moved_before_merge(self):
-        forge = self.forge()
-        forge.fresh = sync_pr(sha="b" * 40)
-        res = bot.run(forge, self.EVENT, CFG, False)
-        self.assertEqual(res[0]["decision"], "refuse")
-        self.assertFalse([w for w in forge.writes if w[0] == "merge_pr"])
-
-    def test_toctou_no_longer_ancestor_at_merge(self):
-        forge = self.forge()
-        orig_compare = forge.compare
-        calls = []
-
-        def compare(base, head):
-            calls.append((base, head))
-            if len(calls) > 1:   # evaluate saw an ancestor; main rewound / head not an ancestor by merge time
-                return {"status": "diverged", "ahead_by": 1}
-            return orig_compare(base, head)
-        forge.compare = compare
-        res = bot.run(forge, self.EVENT, CFG, False)
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(res[0]["decision"], "refuse")
-        self.assertFalse([w for w in forge.writes if w[0] == "merge_pr"])
-        self.assertIn("pure main", next(w for w in forge.writes if w[0] == "add_comment")[2])
-
-    def test_toctou_author_or_head_ref_changed_at_merge(self):
-        for fresh in (sync_pr(user={"login": "mallory", "type": "User"}), sync_pr(head_ref="feat")):
-            forge = self.forge()
-            forge.fresh = fresh
-            res = bot.run(forge, self.EVENT, CFG, False)
-            self.assertEqual(res[0]["decision"], "refuse")
-            self.assertFalse([w for w in forge.writes if w[0] == "merge_pr"])
-
-    def test_put_carries_evaluated_sha(self):
-        forge = self.forge()
-        bot.run(forge, self.EVENT, CFG, False)
-        self.assertEqual(forge.writes[0][3], SHA)
-
-    def test_sync_closes_no_issues(self):
-        forge = self.forge()
-        forge.pr["body"] = "Closes #5"
-        bot.run(forge, self.EVENT, CFG, False)
-        self.assertEqual([w for w in forge.writes if w[0] == "close_issue"], [])
-
 
 class PureSyncDirect(unittest.TestCase):
-    """pure_sync is also called on the fresh PR at merge time, so each guard is pinned on its own."""
+    """Each guard of pure_sync is pinned on its own."""
 
     def ok(self, **kw):
         return bot.pure_sync(Fake(pr=sync_pr(**kw)), sync_pr(**kw), CFG)[0]

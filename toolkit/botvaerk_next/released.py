@@ -16,7 +16,7 @@ One test at a time.
 import re
 import sys
 
-import botvaerk_merge_bot as bot
+from . import pr_rules as bot
 from botvaerk_forge import ForgeError
 
 from . import plan, releases
