@@ -10,7 +10,7 @@ from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 from io import StringIO
 
-import botvaerk_merge_bot as bot
+from botvaerk_merge import pr_rules as bot
 import botvaerk_refresh_prs as refresh
 from botvaerk_forge import ForgeError
 from botvaerk_forge.fake import FakeForge
@@ -251,8 +251,10 @@ class MergeBotOnACancelledCheck(unittest.TestCase):
                                     for n, c in js] for i, js in by_run.items()})
         cfg = {"target_branches": ["batch/*"], "required_checks": ["build", "lint"], "sleep": lambda s: None,
                "now": lambda: NOW}
-        out = bot.run(forge, {"pull_request": {"number": 7}}, cfg, False)
-        return out[0]["decision"], forge.writes
+        decision, reasons = bot.evaluate(forge, forge.get_pr(7), cfg)
+        if decision == "refuse":
+            bot.refuse(forge, forge.get_pr(7), reasons)
+        return decision, forge.writes
 
     def test_cancelled_jobs_wait_and_keep_the_label(self):
         for jobs in ([("build", "cancelled"), ("lint", "cancelled")], [("build", "success"), ("lint", "cancelled")],

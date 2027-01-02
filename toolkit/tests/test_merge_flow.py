@@ -7,10 +7,10 @@ from datetime import datetime, timezone
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 
-import botvaerk_merge_bot as bot
+from botvaerk_merge import pr_rules as bot
 from botvaerk_forge import ForgeError
 from botvaerk_forge.fake import FakeForge
-from botvaerk_next import common, plan, tested_merge, watch
+from botvaerk_merge import common, plan, tested_merge, watch
 
 REPO = "o/r"
 ENV = {"INPUT_BASE": "main", "INPUT_TRUNK": "true", "INPUT_PR_CHECKS": "gate", "INPUT_TESTED_CHECKS": "checks",
@@ -467,7 +467,7 @@ class TrunkTest(unittest.TestCase):
                 common.load_cfg({**ENV, **env})
 
     def test_there_is_no_sync_action_and_no_sync_secret(self):
-        from botvaerk_next.__main__ import ACTIONS
+        from botvaerk_merge.__main__ import ACTIONS
         self.assertEqual(sorted(ACTIONS), ["queue", "watch"])
         with open(os.path.join(os.path.dirname(__file__), "..", "..", ".github", "workflows", "reusable-next-bot.yml"),
                   encoding="utf-8") as f:
@@ -481,7 +481,7 @@ class TrunkTest(unittest.TestCase):
                 common.load_cfg({**ENV, "INPUT_BASE": base})
 
     def test_a_protected_path_pr_is_refused_by_evaluate_and_in_a_queue_run_and_main_is_untouched(self):
-        for path in (".github/workflows/x.yml", "toolkit/botvaerk_merge_bot.py", ".botvaerk/config.json"):
+        for path in (".github/workflows/x.yml", "toolkit/botvaerk_merge/pr_rules.py", ".botvaerk/config.json"):
             gh = FakeGh(prs=(3,))
             gh.files = {3: ["src/a.py", path]}
             decision, reasons = bot.evaluate(gh, gh.prs[3], {"target_branches": ["main"], "required_checks": ["gate"],
@@ -1484,14 +1484,14 @@ class IssueTrustTest(unittest.TestCase):
         return base
 
     def test_find_needs_label_and_bot_author_not_the_title_alone(self):
-        from botvaerk_next import report
+        from botvaerk_merge import report
         self.assertEqual(report.find(self.api(self.issue()), "m1")["number"], 9)
         for bad in (self.issue(labels=[]), self.issue(user={"login": "mallory", "type": "User"}), self.issue(user=None),
                     self.issue(pull_request={})):
             self.assertIsNone(report.find(self.api(bad), "m1"))
 
     def test_the_failed_marker_is_only_trusted_in_bot_comments(self):
-        from botvaerk_next import report
+        from botvaerk_merge import report
         marker = report.failed_marker("m1")
         forged = {"body": marker, "user": {"login": "mallory", "type": "User"}}
         self.assertFalse(report.revert_failed(self.api(self.issue(comments=[forged])), "m1"))
@@ -1506,7 +1506,7 @@ class IssueTrustTest(unittest.TestCase):
         self.assertEqual(len(gh.issues), 2)
 
     def test_the_same_error_text_is_not_commented_twice_but_a_new_one_is(self):
-        from botvaerk_next import report
+        from botvaerk_merge import report
         gh = self.api(self.issue())
         for lines in (["writing failed: 500"], ["writing failed: 500"], ["writing failed: 502"], ["writing failed: 502"]):
             report.report(gh, cfg(), "m1", lines, write_failed=True)

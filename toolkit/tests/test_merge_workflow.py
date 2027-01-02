@@ -5,7 +5,7 @@ import subprocess
 import unittest
 
 
-from botvaerk_next import common
+from botvaerk_merge import common
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 

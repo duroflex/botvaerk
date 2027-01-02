@@ -48,7 +48,7 @@ import re
 import sys
 import time
 
-import botvaerk_merge_bot as mb
+from botvaerk_merge import pr_rules as mb
 from botvaerk_checks.checks import build_ready_means_ready as rmr
 from botvaerk_checks.lib import protected
 from botvaerk_forge import ForgeError, ci, open_forge

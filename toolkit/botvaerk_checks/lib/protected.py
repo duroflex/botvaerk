@@ -1,6 +1,6 @@
 """The project's protected paths: ONE source, the top-level `protected_paths` of .botvaerk/config.json (#152).
 
-The entries are always in addition to the built-ins (BUILTIN_GLOBS here, PROTECTED_PREFIXES in botvaerk_merge_bot.py). The merge
+The entries are always in addition to the built-ins (BUILTIN_GLOBS here, PROTECTED_PREFIXES in botvaerk_merge/pr_rules.py). The merge
 bot, the next bot, refresh-open-prs and the checks read them, always from a trusted copy (base commit or base/default branch),
 never from the PR head, and all judge them with `matches`.
 """

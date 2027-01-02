@@ -3,7 +3,7 @@ import os
 import unittest
 
 from botvaerk_checks import inventory, runner
-from botvaerk_merge_bot import split_list
+from botvaerk_merge.pr_rules import split_list
 from tests.test_merge_bot import CFG, Fake, decide
 
 try:
