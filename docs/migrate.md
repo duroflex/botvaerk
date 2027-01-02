@@ -19,7 +19,7 @@ It reads the workflows in `.github/workflows`, the composite actions in `.github
 and `.botvaerk/labels.json`, and changes values in place, so comments, layout and quotes stay.
 
 - Moves the pins of Botværk to the release commit: `uses:`, `toolkit_ref` and the `ref` of a toolkit checkout. A
-  workflow name changes only together with its pin.
+  workflow name changes only together with its pin, also a name from before 0.14.0.
 - Renames what is Botværk's: the merge bot's workflow in `uses:`, its inputs and job in calls of it, the wake job,
   its labels, and its package in a `python3 -m` call in a job whose checkout moves.
 - Renames old names in your Markdown files where an inline code span is exactly the name.
@@ -43,9 +43,11 @@ Your own workflow names stay as they are. `doctor` warns while a project still u
 
 ## Plugins
 
-Add the marketplace at the `release` branch, so that you get released versions only. If you added it without `#release`, remove it and add it again, then install the plugins:
+Add the marketplace at the `release` branch, so that you get released versions only. If you added it without `#release`, remove it and add it again. Removing it also uninstalls the plugins, so install them again:
 
 ```
 /plugin marketplace remove botvaerk
 /plugin marketplace add duroflex/botvaerk#release
+/plugin install botvaerk@botvaerk
+/plugin install botvaerk-guard@botvaerk
 ```
