@@ -197,6 +197,18 @@ jobs:
                 after, _, _ = planned({".github/workflows/a.yml": f"jobs:\n  a:\n    uses: {USE}{old}@{OLD}\n"})
                 self.assertIn(f"uses: {USE}{new}@{NEW}\n", after[".github/workflows/a.yml"])
 
+    def test_one_run_does_everything_for_every_old_workflow_name(self):
+        mig = migrate.load_table()["migration"]
+        jobs = {rule["calls"]: (job, rule["new"]) for job, rule in mig["jobs"].items()}
+        for old, new in mig["workflows"].items():
+            with self.subTest(old):
+                job, renamed = jobs.get(new, ("a", "a"))
+                text = f"jobs:\n  {job}:\n    uses: {USE}{old}@{OLD}\n  z:\n    needs: [{job}]\n    runs-on: x\n"
+                first = planned({".github/workflows/a.yml": text})[0]
+                self.assertIn(f"  {renamed}:\n", first[".github/workflows/a.yml"])
+                self.assertIn(f"needs: [{renamed}]", first[".github/workflows/a.yml"])
+                self.assertEqual(planned(first)[0], first)
+
     def test_the_simple_merge_bot_by_its_first_name_is_left_and_listed(self):
         text = f"jobs:\n  a:\n    uses: {USE}merge-bot.yml@{OLD}\n"
         after, hand, old = planned({".github/workflows/a.yml": text})

@@ -207,7 +207,9 @@ class _File:
             found = self.ours(uses)
             if found:
                 rule = self.mig["jobs"].get(job_id)
-                if self.call(job, uses, *found) and rule and found[0].endswith("/" + rule["calls"]) and rule["new"] not in jobs:
+                name = found[0].rsplit("/", 1)[-1]
+                name = self.mig["workflows"].get(name, name)  # the job rule names the workflow as it is called now
+                if self.call(job, uses, *found) and rule and name == rule["calls"] and rule["new"] not in jobs:
                     self.set(key, rule["new"])
                     renamed[job_id] = rule["new"]
             elif self.mig["repo"] + "/" in word(uses):
