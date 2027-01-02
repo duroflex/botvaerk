@@ -7,7 +7,7 @@ An unknown answer (no API, no access) is a WARN, never a FAIL.
 import re
 
 from ..api import Result, Status
-from .build_actions_pinned import USES, is_workflow
+from .build_actions_pinned import USES, is_workflow, present_files
 
 PIN = re.compile(r"^([\w.-]+/[\w.-]+)(?:/[^@\s]*)?@([0-9a-f]{40})$")
 
@@ -21,7 +21,7 @@ class PinOnMain:
     requires = frozenset({"changed_files", "reachable_from"})
 
     def run(self, ctx):
-        files = [p for p in ctx.changed_files if is_workflow(p)]
+        files = [p for p in present_files(ctx) if is_workflow(p)]
         if not files:
             return Result(self.id, Status.SKIP, ("no workflow files changed",))
         params = ctx.config.params(self.id)

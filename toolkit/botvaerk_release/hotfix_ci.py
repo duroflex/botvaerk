@@ -118,16 +118,20 @@ def _retry(sleep, fn, *args):
 def heavy(env, forge, runner, sleep=time.sleep, clock=time.monotonic):
     branch, sha, workflow, flag = env["BRANCH"], env["SHA"], env["WORKFLOW"], env["HEAVY_INPUT"]
     path = f".github/workflows/{workflow}"
+    def read():   # a missing file is an error too, so it is retried: the host may not show a new branch at once
+        text = forge().file_text(path, branch)
+        if text is None:
+            raise ForgeError(404, "Not Found", path)
+        return text
+
     try:
-        text = _retry(sleep, forge().file_text, path, branch)
+        text = _retry(sleep, read)
     except ForgeError:
-        text = None
-    if text is None:
         ci.error(f"cannot read {workflow} on {branch}")
         return 1
     inputs = {}
     if flag:
-        if re.search(rf"(?m)^[ \t]+{re.escape(flag)}:[ \t]*$", text):
+        if re.search(rf"(?m)^[ \t]+{re.escape(flag)}:\s*$", text):
             inputs[flag] = "true"
         else:
             ci.warning(f"{workflow} has no {flag} input on {branch}: dispatched without it")
