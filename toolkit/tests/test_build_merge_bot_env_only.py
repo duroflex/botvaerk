@@ -32,10 +32,10 @@ def allow(path=BOT, *jobs):
 
 
 SHA1, SHA2, SHA3 = "1" * 40, "2" * 40, "3" * 40
-TK = "duroflex/botvaerk/.github/workflows/reusable-next-bot.yml@"
+TK = "duroflex/botvaerk/.github/workflows/reusable-merge-bot.yml@"
 
 
-def call(uses="./.github/workflows/reusable-next-bot.yml", ref="main", extra="", top="", on="workflow_dispatch"):
+def call(uses="./.github/workflows/reusable-merge-bot.yml", ref="main", extra="", top="", on="workflow_dispatch"):
     """A caller whose job `a` hands the environment to a reusable workflow, as the merge bot's own callers do."""
     toolkit = f"      toolkit_ref: {ref}\n" if ref else ""
     return (f"name: x\non:\n  {on}:\n{top}jobs:\n  a:\n    uses: {uses}\n    secrets:\n      k: ${{{{ secrets.K }}}}\n"
@@ -49,7 +49,7 @@ def patch_of(old, new):
 
 
 def steps_job(more=""):
-    """A job `a` that runs steps with the key, as the reusable next bot does."""
+    """A job `a` that runs steps with the key, as the reusable merge bot does."""
     return ("name: x\non:\n  workflow_call:\njobs:\n  a:\n    environment: merge-bot\n    runs-on: x\n    steps:\n"
             f"      - uses: actions/checkout@{SHA1} # v1\n        with:\n          ref: main\n"
             "      - name: Run\n        env:\n          K: ${{ secrets.K }}\n        run: |\n          bot run\n" + more)
@@ -104,7 +104,7 @@ class MergeBotEnvOnlyTest(unittest.TestCase):
                          wf("    environment:\n"))
 
     def test_push_environment(self):
-        call = "on: push\njobs:\n  a:\n    uses: ./.github/workflows/reusable-next-bot.yml\n    with:\n      push_environment: {}\n"
+        call = "on: push\njobs:\n  a:\n    uses: ./.github/workflows/reusable-merge-bot.yml\n    with:\n      push_environment: {}\n"
         self.assertFails(call.format("merge-bot"), call.format("${{ vars.E }}"), call.format("x").replace(
             "with:\n      push_environment: x", "with: {push_environment: merge-bot}"))
         self.assertPasses(call.format("staging"), call.format("''"))
@@ -194,7 +194,7 @@ class MergeBotEnvOnlyTest(unittest.TestCase):
         reach = {SHA2: True, f"{SHA1}...{SHA2}": False}
         self.assertPasses(call(TK + SHA2, SHA2), base=base, path=BOT, params=params, reach=reach)
         self.assertFails(call(TK + SHA2, SHA1), call(TK + SHA2, "main"), call(TK + SHA2, ""), call(TK + "main", "main"),
-                         call(TK + SHA2[:7], SHA2[:7]), call(TK.replace("next", "merge") + SHA2, SHA2),
+                         call(TK + SHA2[:7], SHA2[:7]), call(TK.replace("merge-bot", "other") + SHA2, SHA2),
                          base=base, path=BOT, params=params, reach=reach)
         for unconfirmed in ({**reach, SHA2: False}, {f"{SHA1}...{SHA2}": False}):   # not on main, or the API cannot say
             with self.subTest(reach=unconfirmed):
@@ -699,22 +699,22 @@ class MergeBotEnvOnlyWiringTest(unittest.TestCase):
         """As new, only the steps of the job that runs with the key are left for the owner."""
         r = self.judge_all()
         self.assertEqual(len(r.findings), 2, r.findings)
-        self.assertTrue(all(W + "reusable-next-bot.yml job next: has a new" in f for f in r.findings), r.findings)
+        self.assertTrue(all(W + "reusable-merge-bot.yml job merge: has a new" in f for f in r.findings), r.findings)
         edited = {W + "merge-bot.yml": read(W + "merge-bot.yml").replace("action: queue", "action: queue   # x")
                   .replace("action: watch", "action: watch   # x").replace('group_size: "1"', 'group_size: "2"')}
         self.assertIn('group_size: "2"', edited[W + "merge-bot.yml"])
         r = self.judge_all(edited, base=ROOT)
         self.assertEqual(r.status, Status.PASS, r.findings)
 
-    def test_edits_of_the_real_next_job(self):
-        path = W + "reusable-next-bot.yml"
+    def test_edits_of_the_real_merge_job(self):
+        path = W + "reusable-merge-bot.yml"
         text = read(path)
         sha = re.search(r"actions/checkout@([0-9a-f]{40})", text).group(1)
         for old, new, status in (
                 (sha, SHA1, Status.PASS),
                 ("timeout-minutes: 180", "timeout-minutes: 90", Status.PASS),
                 ("    steps:\n", f"    steps:\n      - uses: evil/action@{SHA1}\n", Status.FAIL),
-                ('run: python3 -m botvaerk_next "$ACTION"', 'run: env; python3 -m botvaerk_next "$ACTION"', Status.FAIL),
+                ('run: python3 -m botvaerk_merge "$ACTION"', 'run: env; python3 -m botvaerk_merge "$ACTION"', Status.FAIL),
                 ("          ACTION:", "          BASH_ENV: x\n          ACTION:", Status.FAIL)):
             with self.subTest(new=new):
                 self.assertIn(old, text)
@@ -729,10 +729,9 @@ class MergeBotEnvOnlyWiringTest(unittest.TestCase):
 
     def test_allowed_files_exist_and_are_protected(self):
         allowed = self.params["allowed_files"]
-        self.assertEqual(allowed, [allow(W + "merge-bot.yml", "queue", "watch"), allow(W + "reusable-next-bot.yml", "next"), allow(W + "reusable-merge-bot.yml", "merge")])
+        self.assertEqual(allowed, [allow(W + "merge-bot.yml", "queue", "watch"), allow(W + "reusable-merge-bot.yml", "merge")])
         for path in [a["file"] for a in allowed]:
-            if path != W + "reusable-merge-bot.yml":   # listed ahead of the rename (#535), so that it can be judged
-                self.assertIn(path, self.files)
+            self.assertIn(path, self.files)
             self.assertTrue(path.startswith(PROTECTED_PREFIXES), path)
 
     def test_job_compares_the_live_head_on_both_events(self):

@@ -1,8 +1,7 @@
 # Trunk flow: tested merges on `main`
 
 The Botværk flow for a repo where many agents open small PRs (Release Flow, #370). Standard library Python plus GitHub Actions.
-`claude/<type>-<issue>-<topic>` PRs target `main`; the merge bot test-merges each and fast-forwards `main`. The file, job and label names
-keep "next" (`reusable-next-bot.yml`, `next:reverted`, `next-red`, the `Next-group:` trailer) because consumers depend on them.
+`claude/<type>-<issue>-<topic>` PRs target `main`; the merge bot test-merges each and fast-forwards `main`.
 
 ## Config
 
@@ -93,7 +92,7 @@ that time. With `wait: release` it builds the test branch, dispatches the checks
 - While `base` is frozen the branch stays, and the queue-waiting marker makes the watch wake the queue.
 - A queue run is safe to repeat (a second wake finds nothing left to do). Keep the workflow's concurrency group.
 
-**Waking.** Every dispatched check workflow needs the `wake-next` job ("Waking the bot" below), after all its tested jobs,
+**Waking.** Every dispatched check workflow needs the `wake-merge-bot` job ("Waking the bot" below), after all its tested jobs,
 and the queue job must run on that `workflow_dispatch`. A cancelled run skips a job with `!cancelled()`: use `always()`
 instead. A lost wake, a timeout or a cancel is only seen by another queue run, so also run the queue on a `schedule` or
 dispatch it from outside. A plain dispatch without inputs is enough. A stale test branch is cheap to spot from its name,
@@ -106,7 +105,7 @@ gh api "repos/OWNER/REPO/git/matching-refs/heads/main-test/" \
 ```
 
 No new permission: the jobs already hold `contents: write` and `actions: write`. A ruleset must not stop `GITHUB_TOKEN`
-from creating and deleting `<base>-test/*` and `next-bot/*` branches. A complete caller is `examples/next-bot/next-bot-caller.yml`.
+from creating and deleting `<base>-test/*` and `next-bot/*` branches. A complete caller is `examples/merge-bot/merge-bot-caller.yml`.
 
 ## Releases go first (`release_workflows`, opt-in)
 
@@ -219,7 +218,7 @@ issue `next is red: <sha>` as well, so a person looks at it.
 ## Waking the bot (required)
 
 The queue skips `workflow_run` events whose branch is `main` or `main-test/*` (loop protection), and the checks it dispatches fire no
-`workflow_run` for the caller. So **after a landing the queue stops until something wakes it**: a `wake-next` job at the end of each
+`workflow_run` for the caller. So **after a landing the queue stops until something wakes it**: a `wake-merge-bot` job at the end of each
 check workflow dispatches the caller on the default branch (`workflow_dispatch`), through `reusable-wake-merge-bot.yml`; the caller
 runs queue and watch on that dispatch. Without a wake, queued PRs wait for the next gate or label event.
 
@@ -237,7 +236,7 @@ The bot dispatches the checks on `main` and `main-test/*` with no inputs, but th
 only warns and wakes nothing), so pass `pr: '0'`:
 
 ```yaml
-  wake-next:
+  wake-merge-bot:
     needs: [checks]   # the jobs whose end means "the checks on main are done"
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (github.ref_name == 'main' || startsWith(github.ref_name, 'main-test/')) }}
     permissions:
@@ -307,7 +306,7 @@ call uses `GITHUB_TOKEN` exactly as before.
 
 | Name | Kind | Meaning |
 |---|---|---|
-| `push_environment` | input | Name of the environment (e.g. `merge-bot`) that holds the App secrets. The job in `reusable-next-bot.yml` declares it. |
+| `push_environment` | input | Name of the environment (e.g. `merge-bot`) that holds the App secrets. The job in `reusable-merge-bot.yml` declares it. |
 | `push_app_id`, `push_app_private_key` | secrets | App ID and PEM private key. The caller passes them **by name**. |
 | `bot_login` | input | Login of the App's bot user (`<slug>[bot]`, default `github-actions[bot]`). |
 
@@ -329,7 +328,7 @@ Set up (owner, once):
 4. In the caller (jobs `queue` and `watch`) pass the secrets by name and set the inputs:
 
 ```yaml
-    uses: duroflex/botvaerk/.github/workflows/reusable-next-bot.yml@<pinned-sha-or-tag>
+    uses: duroflex/botvaerk/.github/workflows/reusable-merge-bot.yml@<pinned-sha-or-tag>
     secrets:
       push_app_id: ${{ secrets.PUSH_APP_ID }}                    # the value comes from the environment secret
       push_app_private_key: ${{ secrets.PUSH_APP_PRIVATE_KEY }}
@@ -355,7 +354,7 @@ The bot mints only when `push_environment` is set: secrets passed with an empty 
 Loop guard. Pushes with an App token, unlike `GITHUB_TOKEN` pushes, start workflow runs (push triggers on `main`, and through them `workflow_run`
 events for the caller). Note that App-token pushes also start the `on: push` workflows on the base (CI, deploy), which a `GITHUB_TOKEN` push never did, so CI may run twice per landing (the push-triggered run and the checks the bot dispatches); the push-triggered runs do not count for the bot (their actor is not `github-actions[bot]`). Three things stop an endless queue:
 
-- When `push_environment` is set and `bot_login` is not `github-actions[bot]`, the job of `reusable-next-bot.yml` is skipped when the event is a `push` or `workflow_run` caused
+- When `push_environment` is set and `bot_login` is not `github-actions[bot]`, the job of `reusable-merge-bot.yml` is skipped when the event is a `push` or `workflow_run` caused
   by `bot_login` (`github.actor`). The bot's own landing or revert on `main` never wakes it. The checks the bot dispatches run as `github-actions[bot]`,
   so the normal wake chain (checks finish, wake job dispatches the caller) is not cut.
 - The landing is idempotent: after it the PRs are merged (or closed) and the label is gone, so a woken queue finds nothing to land. The revert is a single normal
@@ -383,8 +382,8 @@ self-hosted runner timing. See the PR description.
 
 ## Botværk uses it too
 
-Botværk runs this flow on itself (`.github/workflows/merge-bot.yml`, the `wake-next` jobs of `pr-checks.yml`,
-`pr-changelog-fragments.yml` and `security-secret-scan.yml`). It calls `./.github/workflows/reusable-next-bot.yml` by relative path with
+Botværk runs this flow on itself (`.github/workflows/merge-bot.yml`, the `wake-merge-bot` jobs of `pr-checks.yml`,
+`pr-changelog-fragments.yml` and `security-secret-scan.yml`). It calls `./.github/workflows/reusable-merge-bot.yml` by relative path with
 `toolkit_ref: main`, so there is no pin. The queue requires QA and `branch policy`. Protected-path PRs land too (`land_protected`), after a
 deep-tier QA PASS with the job `merge-bot-env-only` of `pr-checks.yml` green. The bot also runs `build.merge-bot-env-only` itself from its
 own checkout of `main` before it lands such a PR, and refuses it when the check is not configured. So a project that sets `land_protected`
@@ -392,5 +391,5 @@ needs `params."build.merge-bot-env-only".allowed_files` in `.botvaerk/config.jso
 (and `allowed_reusables` for the pinned reusables; see toolkit/README.md). A toolkit reusable listed by path, without `@<sha>`,
 may be re-pinned to any commit on the toolkit's `main` in one PR. Versions before this one refuse path entries: add them once the
 repo is pinned to this version. For a caller `.github/workflows/merge-bot.yml` with jobs `queue` and `watch`:
-`"params": {"build.merge-bot-env-only": {"allowed_files": [{"file": ".github/workflows/merge-bot.yml", "jobs": ["queue", "watch"]}], "allowed_reusables": ["duroflex/botvaerk/.github/workflows/reusable-next-bot.yml"]}}`.
+`"params": {"build.merge-bot-env-only": {"allowed_files": [{"file": ".github/workflows/merge-bot.yml", "jobs": ["queue", "watch"]}], "allowed_reusables": ["duroflex/botvaerk/.github/workflows/reusable-merge-bot.yml"]}}`.
 Changes the check refuses are merged by the owner. To switch the bot off, disable the workflow under Actions.

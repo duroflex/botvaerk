@@ -1,4 +1,4 @@
-# Reusable merge bot (toolkit/docs/trunk-flow.md): tested merges on the trunk. The file and job names keep "next" because consumers pin them.
+# Reusable merge bot (toolkit/docs/trunk-flow.md): tested merges on the trunk.
 # Two actions, one workflow, chosen by the caller:
 #   queue  PRs labelled merge:ready into `base`, oldest first: test base + PR on `<base>-test/<n>`,
 #          advance base to the tested tip only if green
@@ -10,7 +10,7 @@
 # merge made with the Actions token starts no other run). Their runs count only when started by github-actions[bot].
 # Optional App token for the writes to base (a ruleset-protected main): see push_environment, toolkit/docs/trunk-flow.md.
 # Callers must grant the job `contents: write`, `pull-requests: write`, `issues: write` and `actions: write`.
-name: "Reusable: Next bot"
+name: "Reusable: Merge bot"
 
 on:
   workflow_call:
@@ -138,12 +138,14 @@ on:
 permissions: {}
 
 jobs:
-  next:
-    name: next bot
+  merge:
+    name: merge bot
     # One run per action group and repository. Only one run can wait in a group and a newer waiting run replaces it:
     # every run reads the whole queue again, so a replaced run loses nothing.
     # timeout-minutes must stay >= 3x the timeout_minutes input (a cut run leaves a temp branch, never a half landing).
     # The ref updates are never forced, so no action can overwrite another.
+    # The group keeps its name from before the rename, so that a run of the old file and one of this file never run at
+    # the same time (it may change in 2.0).
     concurrency:
       group: next-bot-${{ inputs.action == 'watch' && 'watch' || 'write' }}-${{ github.repository }}
       cancel-in-progress: false
@@ -195,4 +197,4 @@ jobs:
           INPUT_FLAKE_FILE: ${{ inputs.flake_file }}
           INPUT_REVERT_LABEL: ${{ inputs.revert_label }}
           INPUT_UNBLOCK_LABEL: ${{ inputs.unblock_label }}
-        run: python3 -m botvaerk_next "$ACTION"
+        run: python3 -m botvaerk_merge "$ACTION"

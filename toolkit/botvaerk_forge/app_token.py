@@ -1,4 +1,4 @@
-"""Mint a short-lived GitHub App installation token for the pushes of the next bot (no third-party action).
+"""Mint a short-lived GitHub App installation token for the pushes of the merge bot (no third-party action).
 
 Standard library plus the `openssl` binary: an RS256 JWT is signed with the App's private key, the installation of this
 repository is looked up (`GET /repos/{owner}/{repo}/installation`) and a token is requested

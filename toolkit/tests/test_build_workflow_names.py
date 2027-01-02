@@ -153,7 +153,7 @@ RENAMED = {
     "stage-bot": ("chore-stage-bot", "stage bot"),
     "merge-gate": ("reusable-merge-gate", "merge gate"),
     "merge-bot": ("reusable-merge-bot", "merge bot"),
-    "next-bot": ("reusable-next-bot", "next bot"),
+    "next-bot": ("reusable-merge-bot", "next bot"),
     "branch-cleanup": ("reusable-branch-cleanup", "branch cleanup"),
     "housekeeping": ("reusable-housekeeping", "housekeeping"),
     "monthly-cleanup": ("reusable-monthly-cleanup", "monthly cleanup"),
@@ -168,7 +168,7 @@ TAKEN_OVER = {new for new, _ in RENAMED.values()} & set(RENAMED)
 DERIVED = (
     # any.context-lint's ignore_targets: file names in a caller project that docs mention
     *(('.botvaerk/config.json', '"any.context-lint"', old) for old in ("branch-policy", "flow-report", "stage-bot", "toolkit-pr")),
-    ("examples/next-bot/next-bot-caller.yml", "saved in a project as", "merge-bot"),
+    ("examples/merge-bot/merge-bot-caller.yml", "saved in a project as", "merge-bot"),
     ("examples/refresh-open-prs/refresh-open-prs-caller.yml", "saved in a project as", "refresh-open-prs"),
     ("examples/refresh-open-prs/refresh-open-prs-caller.yml", "        repo-checks.yml", "repo-checks"),
     ("docs/branch-policy-setup.md", "to your project", "branch-policy"),
@@ -177,8 +177,7 @@ DERIVED = (
     ("docs/flow-report/README.md", "to `.github/workflows/", "flow-report"),
     ("docs/flow-report/flow-report.yml.example", "Template: copy to", "flow-report"),
     ("docs/flow-report/monthly-cleanup.yml.example", "Template: copy to", "monthly-cleanup"),
-    ("toolkit/tests/test_next_workflow.py", "next-bot", "next-bot"),
-    (".github/workflows/merge-bot.yml", "a private project's next-bot.yml", "next-bot"),
+    ("toolkit/tests/test_merge_workflow.py", "next-bot", "next-bot"),
     # #393: any.rules-alive accepts the old call path for one release (remove these lines with it at 0.16.0)
     ("toolkit/botvaerk_checks/lib/rules.py", "toolkit-pr", "toolkit-pr"),
     ("toolkit/README.md", "the old remote path", "toolkit-pr"),

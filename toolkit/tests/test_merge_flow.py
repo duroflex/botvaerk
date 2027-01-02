@@ -469,7 +469,7 @@ class TrunkTest(unittest.TestCase):
     def test_there_is_no_sync_action_and_no_sync_secret(self):
         from botvaerk_merge.__main__ import ACTIONS
         self.assertEqual(sorted(ACTIONS), ["queue", "watch"])
-        with open(os.path.join(os.path.dirname(__file__), "..", "..", ".github", "workflows", "reusable-next-bot.yml"),
+        with open(os.path.join(os.path.dirname(__file__), "..", "..", ".github", "workflows", "reusable-merge-bot.yml"),
                   encoding="utf-8") as f:
             text = f.read()
         for gone in ("sync_token", "SYNC_TOKEN", "freeze_while_release_pr_ready", "sync_main"):

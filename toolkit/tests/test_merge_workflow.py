@@ -15,15 +15,20 @@ def read(*path):
         return f.read()
 
 
-class NextBotWorkflowTest(unittest.TestCase):
+class MergeBotWorkflowTest(unittest.TestCase):
     def setUp(self):
-        self.text = read(".github", "workflows", "reusable-next-bot.yml")
+        self.text = read(".github", "workflows", "reusable-merge-bot.yml")
 
     def test_only_workflow_call_and_no_permissions_at_the_top(self):
         on = self.text.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
         self.assertEqual(re.findall(r"^  (\w+):", on, re.M), ["workflow_call"])
         self.assertIn("\npermissions: {}\n", self.text)
         self.assertNotRegex(self.text, r"(?m)^\s*(?:on:|\s+)pull_request(?:_target)?:")
+
+    def test_the_concurrency_group_is_the_one_of_before_the_rename(self):
+        # a queue run of the old workflow file must never overlap one of this file; may change in 2.0
+        self.assertIn("      group: next-bot-${{ inputs.action == 'watch' && 'watch' || 'write' }}-${{ github.repository }}\n"
+                      "      cancel-in-progress: false\n", self.text)
 
     def test_job_holds_the_four_minimum_rights_and_nothing_else(self):
         job = self.text.split("    permissions:\n", 1)[1].split("    steps:", 1)[0]
@@ -72,7 +77,7 @@ def evaluates(expr, event, head_branch="", path=""):
     return eval(py, {}, {"EV": event, "HB": head_branch, "ONLY": "", "PATH": path, "REF": "refs/heads/main"})   # noqa: S307  (our own file)
 
 
-class NextCallerWakeTest(unittest.TestCase):
+class MergeCallerWakeTest(unittest.TestCase):
     """After a landing the queue stops until woken: the wake is a workflow_dispatch of the caller, which runs both jobs."""
 
     def test_a_dispatch_runs_the_queue_and_the_watch(self):
@@ -118,7 +123,7 @@ class NextCallerWakeTest(unittest.TestCase):
         self.assertRegex(re.search(r"(?m)^      pr: '([^']*)'", docs)[1], r"^[0-9]{1,9}$")
 
     def test_the_freeze_limit_is_an_input_of_the_workflow(self):
-        text = read(".github", "workflows", "reusable-next-bot.yml")
+        text = read(".github", "workflows", "reusable-merge-bot.yml")
         self.assertIn("freeze_timeout_minutes:", text)
         self.assertIn("INPUT_FREEZE_TIMEOUT_MINUTES: ${{ inputs.freeze_timeout_minutes }}", text)
         self.assertEqual(common.load_cfg({"INPUT_BASE": "main", "INPUT_TRUNK": "true"})["freeze_timeout_minutes"], 90)

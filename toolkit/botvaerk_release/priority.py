@@ -17,14 +17,14 @@ import os
 import sys
 import time
 
-from botvaerk_merge import pr_rules as bot
+from botvaerk_merge import compat, pr_rules as bot
 from botvaerk_forge import ForgeError, ci, open_forge
 
 ACTIVE = ("queued", "in_progress", "waiting", "requested", "pending")
 EVENTS = ("pull_request",)   # a pull_request_target run carries the base branch and sha, so it would never match a PR head
 DEFAULT_PROTECTED = ("merge-bot.yml", "merge-request.yml", "merge-refresh-prs.yml")
 # the merge bot's reusable workflows: a run that calls one is the bot's, whatever its file is called
-BOT_REUSABLES = ("reusable-next-bot.yml", "reusable-merge-bot.yml", "reusable-refresh-open-prs.yml")
+BOT_REUSABLES = (compat.OLD_REUSABLE, "reusable-merge-bot.yml", "reusable-refresh-open-prs.yml")
 WAIT_SECONDS, POLL_SECONDS, TRIES = 600, 10, 3
 
 

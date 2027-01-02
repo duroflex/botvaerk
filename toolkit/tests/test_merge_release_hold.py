@@ -257,7 +257,7 @@ class ConfigAndWiringTest(unittest.TestCase):
                 common.load_cfg({**ENV, **ref, key: value})
 
     def test_the_reusable_passes_both_inputs_and_may_read_runs(self):
-        text = read(".github", "workflows", "reusable-next-bot.yml")
+        text = read(".github", "workflows", "reusable-merge-bot.yml")
         for name in ("release_workflows", "release_wait_max_minutes"):
             self.assertIn(f"INPUT_{name.upper()}: ${{{{ inputs.{name} }}}}", text)
         self.assertIn('default: "360"', text)

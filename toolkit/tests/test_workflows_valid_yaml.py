@@ -65,7 +65,7 @@ class WorkflowsParse(unittest.TestCase):
 
     def test_no_expression_in_call_interface_descriptions(self):
         """GitHub evaluates `${{ }}` even inside a `description:` of workflow_call/workflow_dispatch inputs, secrets and
-        outputs. reusable-next-bot.yml@110e8bf had `secrets.NAME` there and every caller failed at startup with
+        outputs. reusable-merge-bot.yml@110e8bf had `secrets.NAME` there and every caller failed at startup with
         "Unrecognized named-value: 'secrets'"."""
         if yaml is None:
             self.skipTest("PyYAML not installed")

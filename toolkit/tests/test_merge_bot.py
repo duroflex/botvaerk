@@ -487,7 +487,7 @@ class LandProtectedEnvOnly(unittest.TestCase):
                     self.assertIn(part, text)
 
     def test_the_refusal_shows_an_example_from_the_repos_bot_file(self):
-        pin = "duroflex/botvaerk/.github/workflows/reusable-next-bot.yml@" + "a" * 40
+        pin = "duroflex/botvaerk/.github/workflows/reusable-merge-bot.yml@" + "a" * 40
         caller = f"on: push\njobs:\n  queue:\n    uses: {pin}\n  watch:\n    uses: {pin}\n  other:\n    runs-on: x\n"
         for path, env in ((".github/workflows/merge-bot.yml", {}),
                           (".github/workflows/my-bot.yml", {"GITHUB_WORKFLOW_REF": "o/r/.github/workflows/my-bot.yml@x"})):
@@ -1162,7 +1162,7 @@ class WorkflowPermissions(unittest.TestCase):
     """close_linked_issues writes to the issues API (comment + PATCH state), which needs `issues: write` on the job and
     on every caller (their top level is `permissions: {}`). A missing right is a 403 the bot only logs as a warning."""
     ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
-    FILES = (".github/workflows/reusable-next-bot.yml", "examples/next-bot/next-bot-caller.yml")
+    FILES = (".github/workflows/reusable-merge-bot.yml", "examples/merge-bot/merge-bot-caller.yml")
 
     def job_permissions(self, rel):
         with open(os.path.join(self.ROOT, rel), encoding="utf-8") as f:

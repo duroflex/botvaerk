@@ -1,7 +1,7 @@
 # Deterministic repo checks (scripts in scripts/, tests included). No third-party action besides checkout.
 name: "PR: Checks"
 
-# run-name names the PR on a dispatch with `pr` (the next bot's dispatch helper matches runs by `#<N>`).
+# run-name names the PR on a dispatch with `pr` (the merge bot's dispatch helper matches runs by `#<N>`).
 run-name: "PR: Checks${{ (inputs.pr || github.event.pull_request.number) && format(' #{0}', inputs.pr || github.event.pull_request.number) || '' }}"
 
 on:
@@ -10,7 +10,7 @@ on:
   push:
     branches: [main]
   # Two uses: refresh-open-prs runs it on a PR branch after the base moved (a token push starts no pull_request run),
-  # without `pr`; the next bot dispatches it for a bot-opened PR with `pr`.
+  # without `pr`; the merge bot dispatches it for a bot-opened PR with `pr`.
   workflow_dispatch:
     inputs:
       pr:
@@ -53,7 +53,7 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/toolkit
         run: python3 -P -m botvaerk_checks run --event weekly --context local --only any.context-lint --trusted-root "$GITHUB_WORKSPACE" --data-root "$GITHUB_WORKSPACE"
 
-  # Guard of the push App key (ADR 0889, #384): only merge-bot.yml and reusable-next-bot.yml may use the environment `merge-bot`
+  # Guard of the push App key (ADR 0889, #384): only merge-bot.yml and reusable-merge-bot.yml may use the environment `merge-bot`
   # (params build.merge-bot-env-only). The merge bot requires this job by name before it lands a protected-path PR.
   # TRUSTED CODE: the engine and its rules come from the PR's BASE sha; no code of the PR head runs here (the engine reads the
   # head's workflow files through the API). Skipped on push and on a dispatch without `pr` (main, main-test/*): there is no PR.
@@ -105,9 +105,9 @@ jobs:
           fi
           python3 -m botvaerk_checks run --event pr --context github --repo "$REPO" --pr "$PR_NUMBER" --trusted-root "$GITHUB_WORKSPACE/trusted-base" --only build.merge-bot-env-only
 
-  # Wakes the next bot when the checks the bot dispatched on main or main-test/* end (no inputs, so `pr: '0'`; see
+  # Wakes the merge bot when the checks the bot dispatched on main or main-test/* end (no inputs, so `pr: '0'`; see
   # toolkit/docs/trunk-flow.md). Not a required check, never fails.
-  wake-next:
+  wake-merge-bot:
     needs: [checks]
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (github.ref_name == 'main' || startsWith(github.ref_name, 'main-test/')) }}
     permissions:
