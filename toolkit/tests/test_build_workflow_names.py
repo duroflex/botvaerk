@@ -178,12 +178,12 @@ DERIVED = (
     ("docs/flow-report/monthly-cleanup.yml.example", "Template: copy to", "monthly-cleanup"),
     ("toolkit/tests/test_merge_workflow.py", "next-bot", "next-bot"),
     ("toolkit/tests/test_any_rules_alive.py", "toolkit-pr", "toolkit-pr"),
-    # #547: the migration table and its note name the old file that no longer counts
-    ("toolkit/renames.json", "toolkit-pr", "toolkit-pr"),
+    # #547: the note names the old file that no longer counts
     ("changelog.d/547-docs.md", "old file name", "toolkit-pr"),
 )
 EXCEPT_FILES = {"CHANGELOG.md", "changelog.d/386-workflow-namespace.md", "toolkit/tests/test_build_workflow_names.py",
-                "toolkit/tests/test_migrate.py"}
+                "toolkit/tests/test_migrate.py",
+                "toolkit/renames.json"}  # the table of old names the migration command reads
 EXCEPT_FOLDER = "toolkit/tests/fixtures/project-0.14.0/"  # a made-up caller project of before the renames
 
 

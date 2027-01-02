@@ -4,17 +4,7 @@ From an empty GitHub repository to a first merged pull request.
 
 **You need:** a GitHub account, the `gh` command line tool signed in, `git` and Claude Code.
 
-## 0. Try the checks first (optional)
-
-```bash
-git clone https://github.com/duroflex/botvaerk
-cd botvaerk/toolkit
-python3 -m botvaerk_checks run --event local --stage build --fixture ../docs/demo/sloppy-pr.json
-python3 -m botvaerk_checks list
-python3 -m botvaerk_checks explain build.pr-evidence
-```
-
-The first command fails a made-up pull request; the others list the checks and explain one.
+To try the checks before you install anything, run the [60 second demo](../README.md#see-it-catch-a-sloppy-pull-request-in-60-seconds).
 
 ## 1. Make the repository and set up the project
 
@@ -59,7 +49,7 @@ Also add a file `.github/CODEOWNERS` with one line, so that every file has an ow
 * @your-login
 ```
 
-Commit these files to `main` and push, **in your own terminal** (the guard stops the agent from doing it). The checks read their rules from `main`, so they must be there before the first pull request.
+Commit these files to `main` together with `.botvaerk/profile.md`, and push, **in your own terminal** (the guard stops the agent from doing it). The checks read their rules from `main`, so they must be there before the first pull request.
 
 ## 3. Take an issue to a merged pull request
 
@@ -91,20 +81,25 @@ On a private repository, GitHub may need a paid plan for rulesets.
 
 When agents open many small pull requests, merging each one takes your time. The merge bot merges `claude/*` pull requests labelled `merge:ready` once the checks and an independent QA report pass and a test merge is green.
 
+First decide how the bot pushes to `main`:
+
+- **With your own GitHub App**, if you keep the rules from step 4: give the App access to write contents and workflows, add it to the ruleset's bypass list, and store its ID and key in an environment named `merge-bot`. Follow "Push with a GitHub App token" in [trunk-flow.md](../toolkit/docs/trunk-flow.md), which also adds lines to `merge-bot.yml`.
+- **With the built-in `GITHUB_TOKEN`:** only if `main` has no rule that requires a pull request or a check. Nothing to set up, but nothing stops a direct push either.
+
+Then add the files:
+
 1. Copy `examples/quick-start/tests.yml` (put your test command in) and `merge-gate.yml` to `.github/workflows/`.
 2. Copy `examples/merge-bot/merge-bot-caller.yml` to `.github/workflows/merge-bot.yml`, and `merge-request.yml` next to it.
 3. Replace `<release commit>`, `<pinned-sha>` and `<same-pinned-sha>` with the release commit.
 4. Create the label: `gh label create merge:ready`.
-5. Merge these files through a pull request that you merge yourself.
 
-Then decide how the bot pushes to `main`:
-
-- **With the built-in `GITHUB_TOKEN`:** only if `main` has no rule that requires a pull request or a check. Nothing to set up, but nothing stops a direct push either.
-- **With your own GitHub App** (recommended with the rules from step 4): give the App access to write contents and workflows, add it to the ruleset's bypass list, and store its ID and key in an environment named `merge-bot`. Follow "Push with a GitHub App token" in [trunk-flow.md](../toolkit/docs/trunk-flow.md).
+These files go in like any other change, as in step 3: an issue, a `claude/` branch, a pull request and a QA report. Without them the checks fail and the rule from step 4 blocks the merge. Ask Claude to take an issue "Add the merge bot" through the factory, with QA on your strongest model because workflows change. You merge it.
 
 Pull requests that change workflows or `.botvaerk/` stay yours to merge.
 
 ## 6. Add more when you need it
+
+Files you add here go through a pull request the same way.
 
 | What | Where |
 |---|---|
