@@ -7,7 +7,7 @@ Simple line-based reading: top-level or job-level `permissions:` as a block, `{}
 import re
 
 from ..api import Result, Status
-from .build_actions_pinned import is_workflow
+from .build_actions_pinned import is_workflow, present_files
 
 RANK = {"none": 0, "read": 1, "write": 2}
 
@@ -104,7 +104,7 @@ class WorkflowPermissions:
     requires = frozenset({"changed_files"})
 
     def run(self, ctx):
-        files = [p for p in ctx.changed_files if is_workflow(p) and p.startswith(".github/workflows/")]
+        files = [p for p in present_files(ctx) if is_workflow(p) and p.startswith(".github/workflows/")]
         if not files:
             return Result(self.id, Status.SKIP, ("no workflow files changed",))
         remote_known = ctx.config.params(self.id).get("callee_permissions") or {}
@@ -139,7 +139,7 @@ class WorkflowPermissions:
                 lacks = missing(granted, required)
                 if lacks:
                     errs.append(f"{where} but its 'permissions:' lack {', '.join(lacks)}; add them to the caller job")
-        if not calls:
+        if not calls and not errs:
             return Result(self.id, Status.SKIP, ("no job calls a reusable workflow",))
         status = Status.FAIL if errs else Status.WARN if warns else Status.PASS
         return Result(self.id, status, tuple(errs + warns), f"{calls} reusable calls")

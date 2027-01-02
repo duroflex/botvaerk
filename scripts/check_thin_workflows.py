@@ -2,7 +2,8 @@
 """A workflow only checks out, hands over values and calls a command: logic belongs in tested Python.
 
 Fails a `run:` block of .github/workflows with more than MAX_LINES lines that are no comment, and one that runs `gh` or names
-the API host, unless .botvaerk/thin-workflows-allowlist.json lists the step with a reason. A key of that JSON object is
+the API host, and a step that uses
+actions/github-script, unless .botvaerk/thin-workflows-allowlist.json lists the step with a reason. A key of that JSON object is
 "<file>: <job id>: <step name, or #<position>>". A listed step that no longer needs its line fails too, and so does a
 workflow that cannot be read. Usage: python3 scripts/check_thin_workflows.py [repo root]
 """
@@ -19,11 +20,15 @@ from botvaerk_checks.lib import rules  # noqa: E402
 WF_DIR = ".github/workflows"
 ALLOWLIST = ".botvaerk/thin-workflows-allowlist.json"
 MAX_LINES = 12
+SCRIPT_ACTION = "actions/github-script@"
 HOST_CALL = re.compile(r"(?<![\w.-])gh\s|api\.github|GITHUB_API_URL|github\.api_url")
 
 
-def faults(run):
-    """Why this `run:` text is not thin; [] when it is."""
+def faults(step):
+    """Why this step is not thin; [] when it is."""
+    if str(step.get("uses", "")).lower().startswith(SCRIPT_ACTION):
+        return ["holds a script in the workflow (actions/github-script)"]
+    run = step.get("run", "")
     lines = [line for line in run.split("\n") if line.strip() and not line.strip().startswith("#")]
     out = [f"{len(lines)} lines of shell (at most {MAX_LINES})"] if len(lines) > MAX_LINES else []
     if any(HOST_CALL.search(line) for line in lines):
@@ -32,7 +37,7 @@ def faults(run):
 
 
 def steps(name, text):
-    """(key, run text) of every step of a workflow; raises ValueError on anything that cannot be read."""
+    """(key, step) of every step of a workflow; raises ValueError on anything that cannot be read."""
     jobs = rules.load_workflow(text).get("jobs")
     if not isinstance(jobs, dict):
         raise ValueError("no jobs mapping")
@@ -42,8 +47,7 @@ def steps(name, text):
         for i, step in enumerate(job.get("steps", []), 1):
             if not isinstance(step, dict) or not isinstance(step.get("run", ""), str):
                 raise ValueError(f"job {job_id}, step {i} cannot be read")
-            if "run" in step:
-                yield f"{name}: {job_id}: {step.get('name') or f'#{i}'}", step["run"]
+            yield f"{name}: {job_id}: {step.get('name') or f'#{i}'}", step
 
 
 def problems(workflows, allowed):
@@ -55,8 +59,8 @@ def problems(workflows, allowed):
         except ValueError as e:   # WorkflowError is one
             out.append(f"{name}: cannot be read ({e})")
             continue
-        for key, run in found:
-            why = faults(run)
+        for key, step in found:
+            why = faults(step)
             if why and key in used:
                 out.append(f"{key}: two steps share this name; give each its own")
             elif why and key not in allowed:
