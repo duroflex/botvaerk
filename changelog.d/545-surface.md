@@ -1,1 +1,0 @@
-- What projects rely on is listed in `toolkit/surface.json`. A pull request that removes or changes an entry needs a fragment whose bullet starts with `**Breaking**`, and `scripts/assemble_changelog.py` picks the next version number from the fragments and that list (#545).

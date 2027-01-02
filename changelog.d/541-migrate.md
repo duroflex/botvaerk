@@ -1,1 +1,0 @@
-- New command `python3 -m botvaerk_migrate` moves a project from 0.14.0 to 1.0: a dry run by default, `--write` changes the files, and it lists what is left to do by hand. `doctor` warns while a project still uses an old name. See `docs/migrate.md` (#541).

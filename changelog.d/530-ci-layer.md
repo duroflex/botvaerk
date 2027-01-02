@@ -1,1 +1,0 @@
-- What a CI job tells a script now comes from `botvaerk_forge/ci.py`; log messages with line breaks stay on one line. `scripts/flow_report.py` uses named calls and the forge seam allowlist is empty again. Nothing changes on GitHub (#530).

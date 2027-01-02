@@ -1,1 +1,0 @@
-- Workflow logic moves into tested commands: `botvaerk_checks pr-info`, `botvaerk_gate.qa_queue` and `merge_gate --qa-bases-from-config`. The QA queue, merge gate and PR-reading steps switch to them in a later change, once the base holds them. `scripts/check_thin_workflows.py` fails a workflow that holds logic (#532).
