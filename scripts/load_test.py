@@ -6,7 +6,8 @@
   page     write the page from the saved results, one `<run>.json` per run
 
 Prepare all runs of one version from the same checkout of this repository (its version and commit are recorded in the
-issues), and start the agents right after `prepare`: the run's clock starts when the first issue is filed.
+issues), and start the agents right after `prepare`: the run's clock starts when the first issue is filed. Each run has
+its own folder, `load_test/<run>/`, so one test repository serves all runs.
 Environment: GITHUB_TOKEN, else the sign-in of the host's own command line tool.
 """
 import argparse
@@ -30,7 +31,8 @@ ROOT = os.path.dirname(HERE)
 REPO = re.compile(r"[\w.-]+/[\w.-]+")
 RUN = re.compile(r"[a-z0-9][a-z0-9._-]{0,39}")
 MARK = re.compile(r"<!-- botvaerk:load-test (\{.*?\}) -->")
-STAGES = ("building", "waiting for CI", "waiting for review", "waiting to merge")
+SETUP = ("model", "reviewer", "setup")  # what has to be the same for a fair comparison
+STAGES = ("waiting to start", "building", "waiting for CI", "waiting for review", "waiting to merge")
 AGENTS = (1, 2, 4)
 # (file name, what the one function must do); each change stands alone
 CHANGES = (
@@ -103,13 +105,15 @@ def issue_text(run, slug, task, mark):
     folder = f"load_test/{run}"
     return (f"Made-up change for a load test. Add one function, {task}\n\n"
             f"Add only `{folder}/{slug}.py` with the function and `{folder}/test_{slug}.py` with its unit test "
-            "(plus a changelog fragment if this repository asks for one). Change nothing else.\n\n"
+            "(plus a changelog fragment if this repository asks for one). Change nothing else, and do not read the "
+            "folders of other runs.\n\n"
             f"## Acceptance criteria\n- [ ] AC1: the function does what is said above.\n\n"
             f"## Test plan\n- AC1: unit (`python3 -m unittest discover -s {folder}`)\n\n"
-            f"<!-- botvaerk:load-test {json.dumps(mark)} -->")
+            # < and > stay out of the comment, so that no note can end it
+            f"<!-- botvaerk:load-test {json.dumps(mark).replace('<', chr(92) + 'u003c').replace('>', chr(92) + 'u003e')} -->")
 
 
-def prepare(forge, run, agents, dry_run, out, source=None, own=None):
+def prepare(forge, run, agents, dry_run, out, source=None, own=None, setup=None):
     """File what is missing of the run's issues. `source` and `own` default to those of this checkout."""
     if forge.repo.lower() in (own_repos() if own is None else own) or forge.file_text("scripts/load_test.py") is not None:
         raise Refused(f"{forge.repo} is the repository this script lives in; use a test repository")
@@ -119,7 +123,12 @@ def prepare(forge, run, agents, dry_run, out, source=None, own=None):
     others = {mark.get("agents") for _, mark in found.values()} - {agents}
     if others:
         raise Refused(f"run {run} was prepared for {', '.join(map(str, others))} agents; pick another run name")
-    source = next((m for _, m in found.values()), None) or source or source_version()  # one version per run
+    first = next((m for _, m in found.values()), None)
+    setup = {k: (setup or {}).get(k) for k in SETUP}
+    changed = [k for k in SETUP if first and setup[k] is not None and setup[k] != first.get(k)]
+    if changed:
+        raise Refused(f"run {run} was prepared with another {', '.join(changed)}; pick another run name")
+    source = first or {**(source or source_version()), **setup}  # one version and setup per run
     if not dry_run and len(found) < len(CHANGES):
         forge.create_label(label(run), "ededed", "Load test run")
     for n, (slug, task) in enumerate(CHANGES):
@@ -130,7 +139,7 @@ def prepare(forge, run, agents, dry_run, out, source=None, own=None):
             shown = "would file"
         else:
             mark = {"run": run, "change": slug, "agents": agents, "agent": agent,
-                    "version": source["version"], "commit": source["commit"]}
+                    **{k: source.get(k) for k in ("version", "commit", *SETUP)}}
             issue = forge.create_issue(f"Load test {run}: add {slug}", issue_text(run, slug, task, mark), [label(run)])
             shown = f"#{issue['number']}"
         print(f"agent {agent}: {shown} {slug}", file=out)
@@ -165,12 +174,18 @@ def same(marks, key):
     return values.pop() if len(values) == 1 else None
 
 
-def minutes_of(forge, pr):
-    """{stage: minutes or None} of one merged PR."""
+def minutes_of(forge, pr, start, attempts):
+    """{stage: minutes or None} of one merged PR. `attempts` are all PRs for its issue; the first work on it is the first
+    commit of the merged one or the first of them to be opened."""
     p = flow_report.pr_phases(forge, waits, pr)
     checks = waits.check_minutes(forge.commit_check_runs(pr["head"]["sha"], first_page_only=True))
     merge = None if p["hand-over"] is None or p["merge"] is None else p["hand-over"] + p["merge"]
-    return dict(zip(STAGES, (p["build"], checks, p["review"], merge)))
+    dates = [((c.get("commit") or {}).get("author") or {}).get("date") for c in forge.pr_commits(pr["number"])]
+    wait = None
+    if any(dates):
+        first = min(ts(d) for d in [*dates, *(a.get("created_at") for a in attempts)] if d)
+        wait = (first - ts(start)).total_seconds() / 60
+    return dict(zip(STAGES, (wait if wait is not None and wait >= 0 else None, p["build"], checks, p["review"], merge)))
 
 
 def measure(forge, run, tokens=None):
@@ -180,8 +195,10 @@ def measure(forge, run, tokens=None):
         raise Refused(f"no issues of run {run} in {forge.repo}")
     marks = [mark for _, mark in found.values()]
     base = forge.default_branch()
-    merged = sorted((p for p in forge.list_prs("all") if p.get("merged_at") and (p.get("base") or {}).get("ref") == base),
+    prs = forge.list_prs("all")
+    merged = sorted((p for p in prs if p.get("merged_at") and (p.get("base") or {}).get("ref") == base),
                     key=lambda p: ts(p["merged_at"]))
+    start = min((i["created_at"] for i, _ in found.values()), key=ts)
     landed, unlanded, over, ends, measured = 0, [], len(found) == len(CHANGES), [], []
     for slug, _ in CHANGES:
         if slug not in found:
@@ -192,20 +209,20 @@ def measure(forge, run, tokens=None):
         if pr:
             landed += 1
             ends.append(pr["merged_at"])
-            measured.append(minutes_of(forge, pr))
+            measured.append(minutes_of(forge, pr, start, [p for p in prs if closes(p, issue["number"])]))
             continue
         unlanded.append({"change": slug, "issue": issue["number"], "state": issue["state"]})
         if issue["state"] == "closed" and issue.get("closed_at"):
             ends.append(issue["closed_at"])
         else:
             over = False  # still being worked on: the run has no end yet
-    start = min((i["created_at"] for i, _ in found.values()), key=ts)
     end = max(ends, key=ts) if over else None
     hours = (ts(end) - ts(start)).total_seconds() / 3600 if end else 0
     agents = same(marks, "agents")
     total = None if tokens is None else token_total(tokens, agents)
     known = {s: [m[s] for m in measured if m[s] is not None] for s in STAGES}
     return {"run": run, "agents": agents, "version": same(marks, "version"), "commit": same(marks, "commit"),
+            **{k: same(marks, k) for k in SETUP},
             "start": start, "end": end, "planned": len(CHANGES), "landed": landed, "unlanded": unlanded,
             "changes_per_hour": round(landed / hours, 2) if hours > 0 else None,
             "median_minutes": {s: round(statistics.median(v), 1) if v else None for s, v in known.items()},
@@ -240,11 +257,15 @@ def ratio(a, b):
 
 
 def summary(runs):
-    """One table row's numbers for the runs of one version and agent count: medians over the known values."""
+    """One table row of the runs of one version and agent count: the known values of each number, and the setups."""
+    def known(values):
+        return [v for v in values if v is not None]
+
     return {"runs": len(runs), "landed": sum(r["landed"] for r in runs), "planned": sum(r["planned"] for r in runs),
-            "rate": median(r["changes_per_hour"] for r in runs),
-            "tokens": median(r["tokens_per_landed_change"] for r in runs),
-            "stages": [median(r["median_minutes"].get(s) for r in runs) for s in STAGES]}
+            "rate": known(r["changes_per_hour"] for r in runs),
+            "tokens": known(r["tokens_per_landed_change"] for r in runs),
+            "stages": [known(r["median_minutes"].get(s) for r in runs) for s in STAGES],
+            **{k: {r.get(k) for r in runs} for k in SETUP}}
 
 
 def versions(results):
@@ -265,15 +286,34 @@ def shown(value, pattern="{:.1f}"):
     return "-" if value is None else pattern.format(value)
 
 
+def spread(values, pattern="{:.1f}"):
+    """The median, and with more than one known value the lowest and highest."""
+    if len(values) < 2:
+        return shown(median(values), pattern)
+    return f"{pattern.format(median(values))} ({pattern.format(min(values))} to {pattern.format(max(values))})"
+
+
+def note(value):
+    """A recorded model or setup note, on one line and with no markup of its own."""
+    return "unknown" if value is None else " ".join(str(value).split()).replace("<", "&lt;")
+
+
+def differing(rows):
+    """The parts of the setup that are not one and the same in all these rows."""
+    return [k for k in SETUP if len(set().union(*(r[k] for r in rows))) > 1]
+
+
 def render(results):
     lines = ["# Load test", "",
              "Eight small made-up changes, worked on by 1, 2 and 4 agents in a private test repository. "
              "This page is written from the saved results; do not edit it by hand.", ""]
     if not results:
         return "\n".join(lines + ["Not measured yet."]) + "\n"
-    lines += ["Each number is the median over the runs of that row; `-` means not known. Speed-up and token cost compare with "
-              "one agent of the same version. Waiting for CI is the time checks ran on the last commit of a PR, so it "
-              "overlaps the wait for review. A run that has no end yet has no rate.", ""]
+    lines += ["Each number is the median over the runs of that row, followed by the lowest and highest when there are "
+              "several; `-` means not known. Speed-up and token cost compare with one agent of the same version. "
+              "Waiting to start is from the start of the run to the first commit or PR for a change. Waiting for CI is "
+              "the time checks ran on the last commit of a PR, so it overlaps the wait for review. A run that has no "
+              "end yet has no rate.", ""]
     head = ["Agents", "Runs", "Landed", "Changes per hour", "Speed-up", "Tokens per change", "Token cost",
             *(f"Minutes {s}" for s in STAGES)]
     previous = None
@@ -282,6 +322,14 @@ def render(results):
         lines += [f"## {name}", ""]
         if previous:
             lines += [f"Differences are against {previous[0][0].lower() + previous[0][1:]}.", ""]
+        if differing(rows.values()):
+            lines += [f"**Warning:** the runs of this version differ in {', '.join(differing(rows.values()))}, "
+                      "so comparing its rows is not fair.", ""]
+        for n in sorted(rows):
+            old = previous[1].get(n) if previous else None
+            if old and differing([rows[n], old]):
+                lines += [f"**Warning:** with {n} agents, this and the previous version differ in "
+                          f"{', '.join(differing([rows[n], old]))}, so the difference is not a fair comparison.", ""]
         lines += ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
         one = rows.get(1, {})
         for n in sorted(set(AGENTS) | set(rows)):
@@ -289,15 +337,20 @@ def render(results):
             if not s:
                 lines.append("| " + " | ".join([str(n), "not measured"] + ["-"] * (len(cols) - 2)) + " |")
                 continue
-            cells = [str(n), str(s["runs"]), f"{s['landed']}/{s['planned']}", shown(s["rate"], "{:.2f}"),
-                     shown(ratio(s["rate"], one.get("rate")), "{:.2f}x"), shown(s["tokens"], "{:,.0f}"),
-                     shown(ratio(s["tokens"], one.get("tokens")), "{:.2f}x"), *(shown(v) for v in s["stages"])]
+            rate, tokens = median(s["rate"]), median(s["tokens"])
+            cells = [str(n), str(s["runs"]), f"{s['landed']}/{s['planned']}", spread(s["rate"], "{:.2f}"),
+                     shown(ratio(rate, median(one.get("rate", []))), "{:.2f}x"), spread(s["tokens"], "{:,.0f}"),
+                     shown(ratio(tokens, median(one.get("tokens", []))), "{:.2f}x"), *(spread(v) for v in s["stages"])]
             if previous:
                 old = previous[1].get(n, {})
-                for key, pattern in (("rate", "{:+.2f}"), ("tokens", "{:+,.0f}")):
-                    both = s[key] is not None and old.get(key) is not None
-                    cells.append(shown(s[key] - old[key] if both else None, pattern))
+                for key, value, pattern in (("rate", rate, "{:+.2f}"), ("tokens", tokens, "{:+,.0f}")):
+                    before = median(old.get(key, []))
+                    cells.append(shown(None if value is None or before is None else value - before, pattern))
             lines.append("| " + " | ".join(cells) + " |")
+        lines.append("")
+        for n in sorted(rows):
+            lines.append(f"- {n} agents: " + "; ".join(
+                f"{k} {', '.join(sorted(map(note, rows[n][k])))}" for k in SETUP))
         lines.append("")
         previous = (name, rows)
     return "\n".join(lines)
@@ -327,6 +380,9 @@ def main(argv=None, out=sys.stdout, forge=None, own=None):
         commands[name].add_argument("--run", required=True, type=matching(RUN), help="name of the run")
     commands["prepare"].add_argument("--agents", required=True, type=count)
     commands["prepare"].add_argument("--dry-run", action="store_true")
+    commands["prepare"].add_argument("--model", help="the model of the agents")
+    commands["prepare"].add_argument("--reviewer", help="the model of the reviewer")
+    commands["prepare"].add_argument("--setup", help="a note on the rest of the setup")
     commands["measure"].add_argument("--tokens", metavar="FILE", help='{"total": n} or {"per_agent": [n, ...]}')
     commands["page"].add_argument("--results", required=True, metavar="DIR")
     commands["page"].add_argument("--out", required=True)
@@ -339,7 +395,8 @@ def main(argv=None, out=sys.stdout, forge=None, own=None):
             return 0
         forge = forge or open_forge(args.repo, ci.token() or None, getattr(args, "dry_run", False))
         if args.command == "prepare":
-            prepare(forge, args.run, args.agents, args.dry_run, out, own=own)
+            prepare(forge, args.run, args.agents, args.dry_run, out, own=own,
+                    setup={k: getattr(args, k) for k in SETUP})
         else:
             tokens = None
             if args.tokens:

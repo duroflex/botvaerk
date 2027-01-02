@@ -23,9 +23,9 @@ class Forge(FakeForge):
         return issue
 
 
-def prepare(forge, agents=2, dry_run=False, own=()):
+def prepare(forge, agents=2, dry_run=False, own=(), run="r1", setup=None):
     out = io.StringIO()
-    lt.prepare(forge, "r1", agents, dry_run, out, source=SOURCE, own=set(own))
+    lt.prepare(forge, run, agents, dry_run, out, source=SOURCE, own=set(own), setup=setup)
     return out.getvalue().splitlines()
 
 
@@ -75,6 +75,23 @@ class Prepare(unittest.TestCase):
         del forge.issues[3]
         prepare(forge)
         self.assertEqual([w[0] for w in forge.writes], ["create_label", "create_issue"])
+
+    def test_each_run_has_its_own_folder(self):
+        forge = Forge()
+        prepare(forge)
+        prepare(forge, run="r2")
+        self.assertEqual(len(forge.issues), 16)
+        self.assertIn("load_test/r2/clamp.py", forge.issues[9]["body"])
+        self.assertNotIn("load_test/r1/", forge.issues[9]["body"])
+
+    def test_setup_is_recorded_and_fixed_for_a_run(self):
+        forge, setup = Forge(), {"model": "m1", "reviewer": "m2", "setup": "a --> b"}
+        prepare(forge, setup=setup)
+        r = lt.measure(forge, "r1")
+        self.assertEqual({k: r[k] for k in lt.SETUP}, setup)
+        prepare(forge)  # nothing said: what was recorded stays
+        with self.assertRaisesRegex(lt.Refused, "another model"):
+            prepare(forge, setup={"model": "m3"})
 
     def test_another_agent_count_is_refused(self):
         forge = Forge()
@@ -126,7 +143,7 @@ class Measure(unittest.TestCase):
         self.assertEqual((r["agents"], r["version"], r["commit"]), (2, "1.2.3", "a" * 40))
         self.assertEqual((r["start"], r["end"]), ("2026-12-01T10:00:00Z", "2026-12-01T12:00:00Z"))
         self.assertEqual((r["landed"], r["unlanded"], r["changes_per_hour"]), (8, [], 4.0))
-        self.assertEqual(list(r["median_minutes"].values()), [10.0, 4.0, 20.0, 70.0])
+        self.assertEqual(list(r["median_minutes"].values()), [20.0, 10.0, 4.0, 20.0, 70.0])
         self.assertEqual((r["tokens"], r["tokens_per_landed_change"]), (8000, 1000))
         self.assertNotIn(self.forge.repo, json.dumps(r))  # a saved result must not name the test repository
 
@@ -150,8 +167,16 @@ class Measure(unittest.TestCase):
         self.forge.comments[101] = self.forge.events[101] = []
         self.forge.commit_checks.clear()
         r = lt.measure(self.forge, "r1")
-        self.assertEqual(list(r["median_minutes"].values()), [10.0, None, None, None])
+        self.assertEqual(list(r["median_minutes"].values()), [20.0, 10.0, None, None, None])
         self.assertEqual(r["measured_changes"]["waiting for CI"], 0)
+
+    def test_wait_to_start_ends_at_the_first_commit_or_pr(self):
+        land(self.forge, 1)
+        self.forge.prs[200] = {"number": 200, "body": "Closes #1", "created_at": "2026-12-01T10:05:00Z",
+                               "state": "closed", "base": {"ref": "main"}}  # a first try, given up
+        self.assertEqual(lt.measure(self.forge, "r1")["median_minutes"]["waiting to start"], 5.0)
+        self.forge.commit_lists.clear()
+        self.assertIsNone(lt.measure(self.forge, "r1")["median_minutes"]["waiting to start"])
 
     def test_issues_never_filed_leave_the_run_without_an_end(self):
         del self.forge.issues[8]
@@ -185,7 +210,7 @@ class Page(unittest.TestCase):
     def test_repeats_are_medians_and_unknown_stays_unknown(self):
         table = rows(lt.render([result(2, 1.0, landed=7), result(2, 3.0), result(2, None)]))
         self.assertEqual(table[0][:2], ["1", "not measured"])
-        self.assertEqual(table[1][1:7], ["3", "23/24", "2.00", "-", "-", "-"])
+        self.assertEqual(table[1][1:7], ["3", "23/24", "2.00 (1.00 to 3.00)", "-", "-", "-"])
 
     def test_difference_from_the_previous_version(self):
         old = [result(1, 2.0, 100)]
@@ -193,6 +218,16 @@ class Page(unittest.TestCase):
         text = lt.render(new + old)
         self.assertLess(text.index("commit aaaaaaaaaa"), text.index("commit bbbbbbbbbb"))
         self.assertEqual(rows(text)[3][-2:], ["+0.50", "-20"])
+
+    def test_warns_when_compared_rows_differ_in_setup(self):
+        same = [{**result(n, 1.0), "model": "m1"} for n in (1, 2)]
+        self.assertNotIn("Warning", lt.render(same))
+        self.assertIn("model m1; reviewer unknown; setup unknown", lt.render(same))
+        self.assertIn("runs of this version differ in model", lt.render([same[0], {**same[1], "model": "m2"}]))
+        later = {**result(1, 1.0, commit="b" * 40, start="2026-12-02T10:00:00Z"), "model": "m1", "setup": "x\n<y"}
+        text = lt.render(same + [later])
+        self.assertIn("with 1 agents, this and the previous version differ in setup", text)
+        self.assertIn("setup x &lt;y", text)
 
     def test_page_from_files(self):
         with tempfile.TemporaryDirectory() as d:
