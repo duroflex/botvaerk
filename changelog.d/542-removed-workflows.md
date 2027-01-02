@@ -1,0 +1,1 @@
+- Fixed (#542): checks that read changed workflow files no longer try to read a deleted file or the old name of a renamed one, so `build.actions-pinned` and `build.workflow-permissions` no longer fail a pull request that removes or renames a workflow.
