@@ -740,18 +740,20 @@ class MergeBotEnvOnlyWiringTest(unittest.TestCase):
         self.assertNotIn("\n        if:", step)
         self.assertIn("RUN_SHA: ${{ github.event.pull_request.head.sha || github.sha }}", step)
         self.assertIn("PR: ${{ github.event.pull_request.number || inputs.pr }}", step)
-        self.assertRegex(step, r'if \[ "\$head" != "\$RUN_SHA" \]; then\n.*\n +fi')
-        self.assertIn("exit 1", step.split('"$head" != "$RUN_SHA"')[1].split("fi\n")[0])
+        self.assertIn("run: python3 -m botvaerk_checks pr-info", step)   # refuses a stale head
+        self.assertIn("PYTHONPATH: ${{ github.workspace }}/reader/toolkit", step)
+        self.assertIn("ref: ${{ github.event.pull_request.base.sha || github.event.repository.default_branch }}", job)
 
     def test_job_runs_the_base_engine_and_fails_closed(self):
         job = re.search(r"(?ms)^  merge-bot-env-only:\n.*?(?=^  # |\Z)", read(W + "pr-checks.yml")).group(0)
         self.assertIn("name: merge-bot-env-only", job)
         self.assertIn("ref: ${{ github.event.pull_request.base.sha || steps.pr.outputs.base }}", job)
-        self.assertEqual(job.count("actions/checkout@"), 1)
+        self.assertEqual(job.count("actions/checkout@"), 2)   # the PR reader and the base
+        self.assertNotIn("head.sha }}", job)
         self.assertIn("working-directory: trusted-base/toolkit", job)
         self.assertIn('--trusted-root "$GITHUB_WORKSPACE/trusted-base" --only build.merge-bot-env-only', job)
         self.assertIn("the guard fails closed\"; exit 1", job)
-        self.assertNotIn("PYTHONPATH", job)
+        self.assertNotIn("PYTHONPATH", job.split("- name: Only the merge bot")[1])
 
 
 if __name__ == "__main__":

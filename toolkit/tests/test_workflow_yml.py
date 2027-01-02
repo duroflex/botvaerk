@@ -25,20 +25,19 @@ class ToolkitPrWorkflow(unittest.TestCase):
         self.assertIn("exit 1", step)
 
     def test_empty_toolkit_ref_uses_the_base_engine_never_the_head(self):
-        self.assertIn("if: inputs.toolkit_ref != ''\n        uses: actions/checkout", self.step("Checkout toolkit"))
+        self.assertIn("if: inputs.toolkit_ref != '' || github.event_name == 'workflow_dispatch'\n        uses: actions/checkout", self.step("Checkout toolkit"))
         run = self.step("Run checks")
         self.assertIn("PYTHONPATH: ${{ github.workspace }}/${{ inputs.toolkit_ref != '' && 'toolkit-src' || 'trusted' }}/toolkit", run)
         self.assertNotIn("head/toolkit", self.text)
 
-    def test_dispatch_reads_the_pr_and_refuses_closed_or_stale(self):
+    def test_dispatch_reads_the_pr_with_trusted_code(self):
         step = self.step("Read the PR (dispatch)")
         self.assertIn("if: github.event_name == 'workflow_dispatch'\n", step)
         self.assertIn("PR: ${{ github.event.inputs.pr }}", step)
         self.assertIn("RUN_SHA: ${{ github.sha }}", step)
-        self.assertIn('[[ "$PR" =~ ^[0-9]+$ ]]', step)
-        self.assertIn('[ "$state" != "open" ]', step)
-        self.assertIn('[ "$head" != "$RUN_SHA" ]', step)
-        self.assertEqual(step.count("exit 1"), 3)
+        self.assertIn("PYTHONPATH: ${{ github.workspace }}/toolkit-src/toolkit", step)
+        self.assertIn("run: python3 -m botvaerk_checks pr-info", step)
+        self.assertIn("ref: ${{ inputs.toolkit_ref || github.event.repository.default_branch }}", self.step("Checkout toolkit"))
 
     def step(self, name):
         m = re.search(r"- name: %s\n.*?(?=\n      - name:|\n      #|\Z)" % re.escape(name), self.text, re.S)

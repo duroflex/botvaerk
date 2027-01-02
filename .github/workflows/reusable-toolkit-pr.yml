@@ -31,30 +31,6 @@ jobs:
       issues: read
     timeout-minutes: 10
     steps:
-      # workflow_dispatch only: a bot opened the PR with GITHUB_TOKEN, or a refresh runs the checks again, so there is no
-      # pull_request payload. Read the PR through the API (digits only, values through env) and refuse a closed PR or a head
-      # that is not the commit this run reports on.
-      - name: Read the PR (dispatch)
-        id: pr
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          RUN_SHA: ${{ github.sha }}
-          PR: ${{ github.event.inputs.pr }}
-        run: |
-          if ! [[ "$PR" =~ ^[0-9]+$ ]]; then echo "::error::input pr must be digits only"; exit 1; fi
-          info=$(gh api "repos/$REPO/pulls/$PR" --jq '[.state, .base.sha, .head.sha] | @tsv')
-          IFS=$'\t' read -r state base head <<< "$info"
-          if [ "$state" != "open" ]; then echo "::error::PR #$PR is not open ($state)"; exit 1; fi
-          if [ "$head" != "$RUN_SHA" ]; then
-            echo "::error::stale dispatch: PR #$PR head is $head but this run is on $RUN_SHA"; exit 1
-          fi
-          {
-            echo "base=$base"
-            echo "head=$head"
-          } >> "$GITHUB_OUTPUT"
-
       - name: Validate toolkit_ref
         env:
           TOOLKIT_REF: ${{ inputs.toolkit_ref }}
@@ -65,6 +41,29 @@ jobs:
             exit 0
           fi
           printf '%s' "$TOOLKIT_REF" | grep -Eq '^[0-9a-f]{40}$' || { echo "toolkit_ref must be a full 40-char lowercase commit SHA"; exit 1; }
+
+      # On pull_request with an empty toolkit_ref nothing is needed here: the engine comes from the base checkout below.
+      # A dispatch needs code to read the PR before the base is known: the pinned toolkit, or (botvaerk only) the default branch.
+      - name: Checkout toolkit
+        if: inputs.toolkit_ref != '' || github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: duroflex/botvaerk
+          ref: ${{ inputs.toolkit_ref || github.event.repository.default_branch }}
+          path: toolkit-src
+          persist-credentials: false
+
+      # workflow_dispatch only: a bot opened the PR with GITHUB_TOKEN, or a refresh runs the checks again, so there is no
+      # pull_request payload. `pr-info` refuses a closed PR or a head that is not the commit this run reports on.
+      - name: Read the PR (dispatch)
+        id: pr
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_SHA: ${{ github.sha }}
+          PR: ${{ github.event.inputs.pr }}
+          PYTHONPATH: ${{ github.workspace }}/toolkit-src/toolkit
+        run: python3 -m botvaerk_checks pr-info
 
       # Trust boundary: base is trusted (rules, config, project checks), head is data only.
       - name: Checkout base (trusted)
@@ -79,15 +78,6 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || steps.pr.outputs.head }}
           path: head
-          persist-credentials: false
-
-      - name: Checkout toolkit
-        if: inputs.toolkit_ref != ''
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: duroflex/botvaerk
-          ref: ${{ inputs.toolkit_ref }}
-          path: toolkit-src
           persist-credentials: false
 
       # Values reach the script through env vars only. The engine writes $GITHUB_STEP_SUMMARY

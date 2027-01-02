@@ -106,6 +106,24 @@ class QaQueue(Case):
         self.assertEqual(self.call(qa_queue.main, ["--pr", "9", "--trusted-root", "t"], forge=FakeForge())[0], 1)
 
 
+class Workflows(unittest.TestCase):
+    """Every workflow that reads a PR on a dispatch runs `pr-info` from a ref the PR cannot choose."""
+
+    REFS = {"pr-changelog-fragments.yml": "${{ github.event.repository.default_branch }}",
+            "security-secret-scan.yml": "${{ github.event.repository.default_branch }}",
+            "pr-checks.yml": "${{ github.event.pull_request.base.sha || github.event.repository.default_branch }}",
+            "reusable-merge-gate.yml": "${{ inputs.toolkit_ref }}",
+            "reusable-toolkit-pr.yml": "${{ inputs.toolkit_ref || github.event.repository.default_branch }}"}
+
+    def test_the_command_comes_from_a_trusted_ref_checked_out_before_it(self):
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".github", "workflows")
+        for name, ref in self.REFS.items():
+            with self.subTest(name), open(os.path.join(root, name), encoding="utf-8") as f:
+                before = f.read().split("run: python3 -m botvaerk_checks pr-info")[0]
+                self.assertIn(f"ref: {ref}\n", before)
+                self.assertNotIn("head.sha }}\n          path", before)
+
+
 class QaBasesFromConfig(Case):
     def gate(self, text):
         path = os.path.join(self.dir, "config.json")

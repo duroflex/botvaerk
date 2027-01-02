@@ -73,23 +73,22 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      # Both events: the engine reads the PR's LIVE head, so it must still be the commit this run reports on.
+      # Both events: the engine reads the PR's LIVE head, so it must still be the commit this run reports on. `pr-info` comes
+      # from the base commit; on a dispatch, where the base is not known yet, from the default branch.
+      - name: Checkout the PR reader (trusted)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.repository.default_branch }}
+          path: reader
+          persist-credentials: false
       - name: Read the PR
         id: pr
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
           RUN_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           PR: ${{ github.event.pull_request.number || inputs.pr }}
-        run: |
-          if ! [[ "$PR" =~ ^[0-9]+$ ]]; then echo "::error::input pr must be digits only"; exit 1; fi
-          info=$(gh api "repos/$REPO/pulls/$PR" --jq '[.state, .base.sha, .head.sha] | @tsv')
-          IFS=$'\t' read -r state base head <<< "$info"
-          if [ "$state" != "open" ]; then echo "::error::PR #$PR is not open ($state)"; exit 1; fi
-          if [ "$head" != "$RUN_SHA" ]; then
-            echo "::error::stale run: PR #$PR head is $head but this run is on $RUN_SHA"; exit 1
-          fi
-          echo "base=$base" >> "$GITHUB_OUTPUT"
+          PYTHONPATH: ${{ github.workspace }}/reader/toolkit
+        run: python3 -m botvaerk_checks pr-info
       - name: Checkout base commit (trusted rules and engine)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -1,10 +1,8 @@
 """The low risk tier (#512): low_risk_paths, the merge gate, the QA checks, the QA queue and drafts. No network."""
 import json
 import os
-import subprocess
 import sys
 import tempfile
-import textwrap
 import unittest
 
 from botvaerk_checks.api import Status
@@ -148,7 +146,7 @@ class GateTest(unittest.TestCase):
 
     def test_the_workflow_passes_the_base_config(self):
         step = read(".github/workflows/reusable-merge-gate.yml").split("- name: Independent QA")[1]
-        self.assertIn("args=(--config base/.botvaerk/config.json)", step)
+        self.assertIn("--config base/.botvaerk/config.json --qa-bases-from-config", step)
 
 
 def check(cls, files, lines=5, comments=(), config=None, **data):
@@ -213,34 +211,6 @@ class RepoTest(unittest.TestCase):
                      "changelog.d/CLAUDE.md", "docs/.claude/agents/x.md", "docs/.cursor/rules.md", ".github/x.md"):
             self.assertEqual(level(path), "deep", path)
             self.assertIn("instructs agents", qa_tier.path_problem([path], ["**"]), path)
-
-
-class QueueTest(unittest.TestCase):
-    """Runs the script of merge-qa-queue.yml with a fake `gh` and engine."""
-    def run_queue(self, tier):
-        script = textwrap.dedent(read(".github/workflows/merge-qa-queue.yml").split("        run: |\n")[-1])
-        pr = {"state": "open", "draft": False, "head": {"repo": {"full_name": "o/r"}},
-              "labels": [{"name": "qa:needed"}, {"name": "qa:tier-deep"}]}
-        results = [{"check_id": "validate.qa-tier", "status": "PASS", "evidence": f"tier={tier}; x"},
-                   {"check_id": "validate.qa-report", "status": "FAIL", "evidence": ""}]
-        with tempfile.TemporaryDirectory() as d:
-            log = os.path.join(d, "log")
-            for name, body in (("gh", f'echo "$*" >> "{log}"\ncase "$*" in "api repos/o/r/pulls/5") echo \'{json.dumps(pr)}\';; esac\n'),
-                               ("python3", f"echo '{json.dumps(results)}'\n")):
-                with open(os.path.join(d, name), "w") as f:
-                    f.write("#!/bin/sh\n" + body)
-                os.chmod(os.path.join(d, name), 0o755)
-            env = {**os.environ, "PATH": d + os.pathsep + os.environ["PATH"], "REPO": "o/r", "PR_NUMBER": "5",
-                   "RUNNER_TEMP": d, "GITHUB_WORKSPACE": d}
-            subprocess.run(["bash", "-c", script], env=env, check=True, capture_output=True)
-            with open(log) as f:
-                calls = f.read()
-        return calls.count("-X DELETE"), calls.count("-X POST")
-
-    def test_low_gets_no_qa_label_and_loses_old_ones(self):
-        self.assertEqual(self.run_queue("low"), (2, 0))
-        self.assertEqual(self.run_queue("deep"), (0, 0))   # control: both labels already there
-        self.assertEqual(self.run_queue("light")[1], 1)
 
 
 class DraftAndBotTest(unittest.TestCase):

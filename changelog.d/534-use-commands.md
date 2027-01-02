@@ -1,0 +1,1 @@
+- **Breaking** only if your `toolkit_ref` differs from the pinned workflow commit (#534): the merge gate, QA queue and own-checks workflows now call commands of the toolkit instead of shell, and an older `toolkit_ref` with these workflows fails closed. Keep both at the same commit. Botværk's changelog, secret scan and repo checks workflows use the same commands.

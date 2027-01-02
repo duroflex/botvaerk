@@ -17,8 +17,8 @@
 # from the BASE commit and the scripts from the toolkit ref the caller pins. Callers pin this file and toolkit_ref
 # to the same commit SHA. The job is named `merge-gate`; in a caller it is reported as `<caller job id> / merge-gate`.
 # Dispatch: PRs the bot opens itself get no pull_request run, so the bot dispatches the CALLER workflow (workflow_dispatch,
-# input `pr`) on the PR's head branch. Then there is no pull_request event, so the first step reads the PR through the
-# API and refuses a stale dispatch (head sha != this run's sha) or a PR that is not open.
+# input `pr`) on the PR's head branch. Then there is no pull_request event, so `pr-info` of the toolkit reads the PR through
+# the API and refuses a stale dispatch (head sha != this run's sha) or a PR that is not open.
 name: "Reusable: Merge gate"
 
 on:
@@ -57,41 +57,33 @@ jobs:
     env:
       PR: ${{ inputs.pr }}
     steps:
-      # workflow_dispatch only: there is no pull_request event, so read base and head from the API. The PR number
-      # comes through env and must be digits; it is never interpolated into the script.
-      - name: Read the PR (dispatch)
-        id: pr
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          RUN_SHA: ${{ github.sha }}
-        run: |
-          if ! [[ "$PR" =~ ^[0-9]+$ ]]; then echo "::error::input pr must be digits only"; exit 1; fi
-          info=$(gh api "repos/$REPO/pulls/$PR" --jq '[.state, .base.sha, .head.sha] | @tsv')
-          IFS=$'\t' read -r state base head <<< "$info"
-          if [ "$state" != "open" ]; then echo "::error::PR #$PR is not open ($state)"; exit 1; fi
-          if [ "$head" != "$RUN_SHA" ]; then
-            echo "::error::stale dispatch: PR #$PR head is $head but this run is on $RUN_SHA"; exit 1
-          fi
-          echo "base=$base" >> "$GITHUB_OUTPUT"
-
       - name: PR number is digits
         run: |
           if ! [[ "$PR" =~ ^[0-9]+$ ]]; then echo "::error::input pr must be digits only"; exit 1; fi
-
-      # the BASE commit: .botvaerk/config.json is the one the PR is judged by, not the PR's own
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ steps.pr.outputs.base || github.event.pull_request.base.sha }}
-          path: base
-          persist-credentials: false
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: duroflex/botvaerk
           ref: ${{ inputs.toolkit_ref }}
           path: .botvaerk-toolkit
+          persist-credentials: false
+
+      # workflow_dispatch only: there is no pull_request event, so `pr-info` reads base and head through the API. It is the
+      # toolkit's code, never the PR's.
+      - name: Read the PR (dispatch)
+        id: pr
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_SHA: ${{ github.sha }}
+          PYTHONPATH: .botvaerk-toolkit/toolkit
+        run: python3 -m botvaerk_checks pr-info
+
+      # the BASE commit: .botvaerk/config.json is the one the PR is judged by, not the PR's own
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.pr.outputs.base || github.event.pull_request.base.sha }}
+          path: base
           persist-credentials: false
 
       - name: build.base-allowed (rules from the base branch)
@@ -118,22 +110,6 @@ jobs:
         run: |
           qa=--require-qa
           [ "$REQUIRE_QA" = "true" ] || qa=--no-require-qa
-          # QA bases from the BASE config (a PR cannot change its own judging rules); default main. A bad value fails closed.
-          qa_bases=$(python3 - base/.botvaerk/config.json <<'PY'
-          import json, sys
-          v = (json.load(open(sys.argv[1], encoding="utf-8")).get("merge_gate") or {}).get("qa_bases", ["main"])
-          if not (isinstance(v, list) and v and all(isinstance(b, str) and b and not any(c.isspace() for c in b) for b in v)):
-              sys.exit("merge_gate.qa_bases must be a non-empty list of branch names")
-          print(" ".join(v))
-          PY
-          )
-          # always pass the bases: the requirement never depends on the default of the toolkit at toolkit_ref; a toolkit_ref
-          # from before --qa-base cannot enforce it, so fail closed
-          if ! python3 -m botvaerk_gate.merge_gate --help | grep -q -- '--qa-base'; then
-            echo "::error::merge_gate.qa_bases is $qa_bases but toolkit_ref has no --qa-base; pin a newer toolkit_ref"; exit 1
-          fi
-          # low_risk_paths from the BASE config too; a toolkit_ref without that rule ignores --config here: QA stays required
-          args=(--config base/.botvaerk/config.json)
-          read -ra words <<< "$qa_bases"   # no globbing; the script validates each name
-          for b in "${words[@]}"; do args+=(--qa-base "$b"); done
-          python3 -m botvaerk_gate.merge_gate --pr "$PR" "$qa" "${args[@]}"
+          # QA bases and low_risk_paths come from the BASE config (a PR cannot change its own judging rules); a bad value fails
+          # closed, and so does a toolkit_ref too old to know --qa-bases-from-config
+          python3 -m botvaerk_gate.merge_gate --pr "$PR" "$qa" --config base/.botvaerk/config.json --qa-bases-from-config

@@ -7,9 +7,7 @@ import io
 import json
 import os
 import subprocess
-import sys
 import tempfile
-import textwrap
 import unittest
 from unittest import mock
 
@@ -373,36 +371,13 @@ class QaBasesTest(unittest.TestCase):
 
 
 class WorkflowQaBasesTest(unittest.TestCase):
-    """Runs the QA step's script of reusable-merge-gate.yml; a python3 shim records the arguments of the gate."""
-    SHIM = ('#!/bin/sh\nif [ "$1" = -m ] && [ "$3" != --help ]; then echo "$*" > "$ARGS"; exit 0; fi\n'
-            'exec "$REAL" "$@"\n')
+    """The QA step of reusable-merge-gate.yml hands the base config to the gate; test_workflow_commands.py tests what it reads."""
 
-    def gate_args(self, config):
+    def test_the_gate_reads_the_qa_bases_from_the_base_config(self):
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
         with open(os.path.join(root, ".github", "workflows", "reusable-merge-gate.yml"), encoding="utf-8") as f:
-            step = f.read().split("- name: Independent QA")[1].split("        run: |\n")[1]
-        script = textwrap.dedent(step)
-        with tempfile.TemporaryDirectory() as d:
-            os.makedirs(os.path.join(d, "base", ".botvaerk"))
-            with open(os.path.join(d, "base", ".botvaerk", "config.json"), "w") as f:
-                json.dump(config, f)
-            shim = os.path.join(d, "python3")
-            with open(shim, "w") as f:
-                f.write(self.SHIM)
-            os.chmod(shim, 0o755)
-            out = os.path.join(d, "args")
-            env = {**os.environ, "PATH": d + os.pathsep + os.environ["PATH"], "REAL": sys.executable, "ARGS": out,
-                   "PR": "5", "REQUIRE_QA": "true", "PYTHONPATH": os.path.join(root, "toolkit")}
-            subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script], cwd=d, env=env, check=True)
-            with open(out) as f:
-                return f.read().split()
-
-    def test_qa_base_is_always_passed_also_for_main(self):
-        for config in ({}, {"merge_gate": {"qa_bases": ["main"]}}):
-            self.assertEqual(self.gate_args(config)[-2:], ["--qa-base", "main"], config)
-
-    def test_configured_bases_are_passed(self):
-        self.assertEqual(self.gate_args({"merge_gate": {"qa_bases": ["a", "b"]}})[-4:], ["--qa-base", "a", "--qa-base", "b"])
+            step = f.read().split("- name: Independent QA")[1]
+        self.assertIn('--pr "$PR" "$qa" --config base/.botvaerk/config.json --qa-bases-from-config', step)
 
 
 class ExportTrustedRootTest(unittest.TestCase):
